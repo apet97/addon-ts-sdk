@@ -55,12 +55,12 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     this.schedules = plan.machines.flatMap(({ name, spec }) =>
       spec.every ? [{ job: name, every: spec.every }] : [],
     );
-    this.scheduler = (now = (env.now ?? Date.now)(), waitUntil) =>
+    this.scheduler = (now, waitUntil) =>
       runSchedules(
         stores.db,
         plan.machines,
         (identity) => runtime.installationJobs(identity, waitUntil),
-        now,
+        now === undefined ? (env.now ?? Date.now) : () => now,
       );
     this.runtime = runtime;
     this.counters = counters;

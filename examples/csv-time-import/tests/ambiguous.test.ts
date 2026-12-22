@@ -128,7 +128,7 @@ for (const store of stores) {
     const [entry] = entriesNamed(run.clock, "Row 1");
     const stored = await row(run, preview.importId);
     assert.equal(stored.outcome, "created");
-    assert.equal(stored.entry_id, entry.id);
+    assert.equal(stored.entry_id, entry?.id);
     assert.equal(entriesNamed(run.clock, "Row 1").length, 1);
   });
 
@@ -173,7 +173,7 @@ for (const store of stores) {
       assert.equal(probe.sends, 1);
       const recovered = await row(run, preview.importId);
       assert.equal(recovered.outcome, "created");
-      assert.equal(recovered.entry_id, entry.id);
+      assert.equal(recovered.entry_id, entry?.id);
       assert.equal(entriesNamed(run.clock, "Row 1").length, 1);
     });
 
@@ -195,7 +195,7 @@ for (const store of stores) {
         assert.equal(entries.length, 1);
         const stored = await row(run, preview.importId);
         assert.equal(stored.outcome, "created");
-        assert.equal(stored.entry_id, entries[0].id);
+        assert.equal(stored.entry_id, entries[0]?.id);
       });
 
   for (const extra of ["duplicate", "billable"] as const)

@@ -199,7 +199,7 @@ async function start(t: TestContext, entries: readonly Seed[]) {
       );
     }
     assert.equal(request.method, "PATCH");
-    const id = found[1];
+    const [, id = ""] = found;
     const body = (await request.json()) as { state: string; note?: string };
     patches.push({ id, ...body });
     if (typeof failure === "number")
@@ -307,9 +307,9 @@ async function start(t: TestContext, entries: readonly Seed[]) {
     /** The status that the tab shows for a person and a client. */
     async status(name: string, client: string) {
       const rows = [...(await tab()).matchAll(/<tr>(.*?)<\/tr>/gs)]
-        .map(([, row]) =>
-          [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(([, cell]) =>
-            words(cell),
+        .map(([, row = ""]) =>
+          [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(
+            ([, cell = ""]) => words(cell),
           ),
         )
         .filter((cells) => cells[0] === name && cells[2] === client);

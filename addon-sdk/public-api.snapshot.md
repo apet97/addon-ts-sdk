@@ -9727,6 +9727,8 @@ export type JobReceipt = {
     readonly finishedAt: number;
 } & Outcome<unknown>));
 export declare function readReceipt(db: SqlDatabase, id: string): Promise<JobReceipt | undefined>;
+/** When the latest run of a subject started, or `undefined` when it never ran. */
+export declare function lastStart(db: SqlDatabase, subjectId: string): Promise<number | undefined>;
 export interface JobRun<T extends JobStateTableSpec> {
     readonly subject: JobSubject<T>;
     readonly kind: Kind<T>;
@@ -11490,13 +11492,22 @@ export declare function decide(stored: StoredEntry | undefined, seen: Observatio
 import type { JobCompletion, JobRefusal } from "../jobs/runner.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Machine } from "./job-machines.js";
-import type { AddonJobs } from "./jobs.js";
-/** How often a scheduled job starts for each active installation. */
-export type JobPeriod = "hour" | "day";
+import { type AddonJobs } from "./jobs.js";
+/**
+ * How often a scheduled job starts for each active installation, counted from the start of its last run. A period in
+ * minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a Worker.
+ */
+export type JobPeriod = "5 minutes" | "10 minutes" | "15 minutes" | "20 minutes" | "30 minutes" | "hour" | "day";
 /** The length of each job period. */
 export declare const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>>;
 /** How often the Node runtime checks for due scheduled jobs. A Worker uses its cron trigger. */
 export declare const SCHEDULE_TICK_MS = 300000;
+/**
+ * How long before the end of its period a job may start again. A run starts a moment after the check that found it due,
+ * and a timer or a cron trigger is not exact. Without this margin the check one period later comes too soon, and the
+ * job waits for the next one.
+ */
+export declare const SCHEDULE_MARGIN_MS = 60000;
 type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
@@ -11517,10 +11528,11 @@ export type ScheduleOutcome = Identity & {
 /** A scheduled job runs again after it ends, so its start kind must leave each final state. */
 export declare function checkSchedule(machine: Omit<Machine, "table">): void;
 /**
- * Start each due scheduled job once. A scheduled run uses the job name as its subject ID and
- * expects the revision it judged due, so processes that share a store start it once per period.
+ * Start each due scheduled job once. A job is due when its period has passed since its last run started, however long
+ * that run took, and when no run is open. A scheduled run uses the job name as its subject ID and expects the revision
+ * it judged due, so processes that share a store start it once per period.
  */
-export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => AddonJobs, now: number): Promise<ScheduleOutcome[]>;
+export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => AddonJobs, now: () => number): Promise<ScheduleOutcome[]>;
 export {};
 ```
 
@@ -11616,6 +11628,8 @@ type Identity = {
 type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "now">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
+/** The stored ID of a subject: subject IDs are unique within one installation. */
+export declare const scopedSubjectId: (workspaceId: string, addonId: string, id: string) => string;
 /** The longest real wait between two fence checks of `ctx.sleep`. */
 export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */

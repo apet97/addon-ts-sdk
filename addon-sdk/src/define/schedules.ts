@@ -1,20 +1,37 @@
 import type { JobCompletion, JobRefusal } from "../jobs/runner";
+import { lastStart } from "../jobs/receipts";
 import { sql, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Machine } from "./job-machines";
-import type { AddonJobs } from "./jobs";
+import { scopedSubjectId, type AddonJobs } from "./jobs";
 
-/** How often a scheduled job starts for each active installation. */
-export type JobPeriod = "hour" | "day";
+/**
+ * How often a scheduled job starts for each active installation, counted from the start of its last run. A period in
+ * minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a Worker.
+ */
+export type JobPeriod =
+  "5 minutes" | "10 minutes" | "15 minutes" | "20 minutes" | "30 minutes" | "hour" | "day";
 
 /** The length of each job period. */
 export const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>> = {
+  "5 minutes": 300_000,
+  "10 minutes": 600_000,
+  "15 minutes": 900_000,
+  "20 minutes": 1_200_000,
+  "30 minutes": 1_800_000,
   hour: 3_600_000,
   day: 86_400_000,
 };
 
 /** How often the Node runtime checks for due scheduled jobs. A Worker uses its cron trigger. */
 export const SCHEDULE_TICK_MS = 300_000;
+
+/**
+ * How long before the end of its period a job may start again. A run starts a moment after the check that found it due,
+ * and a timer or a cron trigger is not exact. Without this margin the check one period later comes too soon, and the
+ * job waits for the next one.
+ */
+export const SCHEDULE_MARGIN_MS = 60_000;
 
 const INSTALLATION_PAGE_SIZE = 100;
 
@@ -32,8 +49,10 @@ export function checkSchedule(machine: Omit<Machine, "table">) {
   const { name, spec, source, kind } = machine;
   const every: unknown = spec.every;
   if (every === undefined) return;
-  if (every !== "hour" && every !== "day")
-    throw new AddonDefinitionError(`Job ${name}: use hour or day for every.`);
+  if (typeof every !== "string" || !Object.hasOwn(JOB_PERIOD_MS, every))
+    throw new AddonDefinitionError(
+      `Job ${name}: use one of these periods for every: ${Object.keys(JOB_PERIOD_MS).join(", ")}.`,
+    );
   if (typeof spec.run !== "function")
     throw new AddonDefinitionError(`Job ${name}: a scheduled job needs its run method.`);
   const start = source.kinds[kind];
@@ -70,14 +89,15 @@ async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {
 }
 
 /**
- * Start each due scheduled job once. A scheduled run uses the job name as its subject ID and
- * expects the revision it judged due, so processes that share a store start it once per period.
+ * Start each due scheduled job once. A job is due when its period has passed since its last run started, however long
+ * that run took, and when no run is open. A scheduled run uses the job name as its subject ID and expects the revision
+ * it judged due, so processes that share a store start it once per period.
  */
 export async function runSchedules(
   db: SqlDatabase | undefined,
   machines: readonly Machine[],
   jobsFor: (identity: Identity) => AddonJobs,
-  now: number,
+  now: () => number,
 ): Promise<ScheduleOutcome[]> {
   const scheduled = machines.flatMap(({ name, spec }) =>
     spec.every ? [{ name, period: JOB_PERIOD_MS[spec.every] }] : [],
@@ -93,7 +113,10 @@ export async function runSchedules(
         outcomes.push({ ...at, status: "skipped", reason: "running" });
         continue;
       }
-      if (subject && now - subject.updatedAt < period) {
+      const last =
+        subject &&
+        (await lastStart(db, scopedSubjectId(identity.workspaceId, identity.addonId, name)));
+      if (last !== undefined && now() - last < period - SCHEDULE_MARGIN_MS) {
         outcomes.push({ ...at, status: "skipped", reason: "not-due" });
         continue;
       }

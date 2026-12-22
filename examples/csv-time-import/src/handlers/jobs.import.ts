@@ -233,11 +233,13 @@ const handler: JobHandler<"jobs.import"> = async (ctx) => {
         ),
       ];
       const results = await Promise.all(
-        rows.map((row) => attempt(ctx, ref, row)),
+        rows.map(async (row) => ({
+          rowNumber: row.rowNumber,
+          result: await attempt(ctx, ref, row),
+        })),
       );
       let stop: string | undefined;
-      results.forEach((result, index) => {
-        const { rowNumber } = rows[index];
+      results.forEach(({ rowNumber, result }) => {
         due.delete(rowNumber);
         if (result.kind === "stop") stop ??= result.message;
         if (result.kind !== "uncertain") return;

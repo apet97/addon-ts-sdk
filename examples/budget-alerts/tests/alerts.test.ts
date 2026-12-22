@@ -60,7 +60,7 @@ for (const store of stores) {
     for (const { headers, body } of it.inbox.received) {
       const alert = raised.find(({ id }) => id === headers[ID_HEADER]);
       assert.ok(alert, "The ID header names the alert.");
-      const [stamp, mac] = String(headers[SIGNATURE_HEADER]).split(",");
+      const [stamp = "", mac] = String(headers[SIGNATURE_HEADER]).split(",");
       const timestamp = stamp.replace(/^t=/, "");
       assert.ok(Math.abs(Number(timestamp) - Date.now() / 1000) < 60);
       assert.equal(
@@ -400,6 +400,7 @@ for (const store of stores) {
     const raised = await it.alerts();
     assert.equal(raised.length, 2);
     const [half, most] = raised;
+    assert.ok(half && most);
     const page = await (
       await it.clock.sendComponent("/components/alerts")
     ).text();

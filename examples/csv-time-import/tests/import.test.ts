@@ -366,7 +366,7 @@ for (const store of stores) {
     const second = await run.boot();
     const [resume, ...others] = await second.addon.runSchedules();
     assert.deepEqual(others, []);
-    assert.ok(resume.job === "resume" && resume.status === "started");
+    assert.ok(resume?.job === "resume" && resume.status === "started");
     const completion = await resume.completion;
     assert.deepEqual(completion.status === "succeeded" && completion.result, {
       resumed: preview.importId,

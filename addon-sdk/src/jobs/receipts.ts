@@ -61,6 +61,18 @@ export async function readReceipt(db: SqlDatabase, id: string): Promise<JobRecei
   }
 }
 
+/** When the latest run of a subject started, or `undefined` when it never ran. */
+export async function lastStart(db: SqlDatabase, subjectId: string): Promise<number | undefined> {
+  const row = await firstRow(
+    db,
+    sql(
+      "SELECT started_at FROM clockify_job_receipts WHERE subject_id = ? ORDER BY started_at DESC LIMIT 1",
+      [subjectId],
+    ),
+  );
+  return row && sqlInt(row.started_at, "started_at");
+}
+
 export interface JobRun<T extends JobStateTableSpec> {
   readonly subject: JobSubject<T>;
   readonly kind: Kind<T>;

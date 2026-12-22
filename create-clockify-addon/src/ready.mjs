@@ -5,6 +5,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { cronLine, unkeptPeriods } from "./cron.mjs";
+import { auditGap } from "./dependency-audit.mjs";
+import { older } from "./node-version.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -20,7 +23,7 @@ const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const nodeWarning =
   /^\(node:\d+\) (?:\[[^\]]+\] )?\w*Warning:|^\(Use `[^`]+ --trace-[\w-]+ \.\.\.` to show where /;
 const internalFrame = /\(node:|^at node:/;
-const minimumNode = /^>=\s*(\d+)\.(\d+)\.(\d+)$/;
+const minimumNode = /^>=\s*(\d+\.\d+\.\d+)$/;
 const shownLines = 2;
 const projectFailures = new Set([
   "E_GENERATED_DRIFT",
@@ -180,14 +183,19 @@ function plan(directory, manifest, spec, chosen) {
   );
 }
 
-function deployment(target, files, schedules) {
+function deployment(target, files, jobs) {
   const { wrangler = "", ignore = "" } = files;
   const config = [];
   if (target.store === "d1") {
     if (wrangler.includes(placeholderDatabase))
       config.push("replace the D1 database ID in wrangler.toml");
-    if (schedules.length && !/^crons\s*=/m.test(wrangler))
-      config.push("add the cron trigger to wrangler.toml");
+    const unkept = unkeptPeriods(wrangler, jobs);
+    if (unkept.length)
+      config.push(
+        /^crons\s*=/m.test(wrangler)
+          ? `set ${cronLine} in wrangler.toml, because the trigger there does not keep the period of ${unkept.join(" and ")}`
+          : "add the cron trigger to wrangler.toml",
+      );
     if (/^ADDON_KEY\s*=/m.test(wrangler))
       config.push("store ADDON_KEY with wrangler secret put");
   }
@@ -272,14 +280,9 @@ export async function blocked(directory, store) {
       ?.map((folder) => join(folder, "miniflare", "package.json"))
       .find((path) => existsSync(path));
   const range = file && parsed(await readFile(file, "utf8"))?.engines?.node;
-  const floor = minimumNode
-    .exec(range || "")
-    ?.slice(1)
-    .map(Number);
-  const node = process.versions.node.split(".").map(Number);
-  const at = floor?.findIndex((part, index) => part !== node[index]) ?? -1;
-  if (at >= 0 && node[at] < floor[at])
-    return `The D1 checks run miniflare, which needs Node ${floor.join(".")} or later. This is Node ${process.versions.node}.`;
+  const floor = minimumNode.exec(range || "")?.[1];
+  if (floor && older(process.versions.node, floor))
+    return `The D1 checks run miniflare, which needs Node ${floor} or later. This is Node ${process.versions.node}.`;
   try {
     project.resolve(sdkPackage);
   } catch (error) {
@@ -358,13 +361,9 @@ async function audit(directory, signal) {
     auditTimeoutMs,
     signal,
   );
-  const counts = parsed(stdout)?.metadata?.vulnerabilities;
-  if (!counts)
-    return {
-      id: "dependencies",
-      status: "warn",
-      message: "npm audit did not finish. Run it again with network access.",
-    };
+  const report = parsed(stdout);
+  const counts = report?.metadata?.vulnerabilities;
+  if (!counts) return auditGap(report);
   const serious = counts.high + counts.critical;
   return serious
     ? {
@@ -442,9 +441,6 @@ export async function checkAddonReadiness(options = {}) {
     ].map(read),
   );
   const parsed = JSON.parse(spec);
-  const schedules = Object.keys(parsed.jobs ?? {}).filter(
-    (id) => parsed.jobs[id].every,
-  );
   const files = await sources(directory);
   for (const { id, status, pattern, passed, failed } of rules) {
     const found = files.flatMap(([name, text]) =>
@@ -460,7 +456,7 @@ export async function checkAddonReadiness(options = {}) {
   const compiled = JSON.parse(manifest);
   checks.push(
     plan(directory, compiled, parsed, options.plan),
-    ...deployment(target, { wrangler, ignore }, schedules),
+    ...deployment(target, { wrangler, ignore }, parsed.jobs),
     compiled.key === placeholderKey
       ? {
           id: "key",

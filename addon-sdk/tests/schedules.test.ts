@@ -2,7 +2,13 @@ import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { defineAddon, job, type CompiledAddon, type RuntimeEnv } from "../src/define";
 import { JOB_LEASE_EXPIRY_MARGIN_MS } from "../src/define/jobs";
-import { JOB_PERIOD_MS, SCHEDULE_TICK_MS, type ScheduleOutcome } from "../src/define/schedules";
+import {
+  JOB_PERIOD_MS,
+  SCHEDULE_MARGIN_MS,
+  SCHEDULE_TICK_MS,
+  type JobPeriod,
+  type ScheduleOutcome,
+} from "../src/define/schedules";
 import { serve } from "../src/runtime/node";
 import { worker } from "../src/runtime/worker";
 import { DatabaseSync } from "node:sqlite";
@@ -117,7 +123,9 @@ describe("scheduled jobs", () => {
       defineAddon({ ...base, store: "sqlite", jobs: { report: spec as never } }).compile({
         operations: [],
       });
-    expect(define({ every: "week", run })).toThrow("Job report: use hour or day for every.");
+    expect(define({ every: "week", run })).toThrow(
+      "Job report: use one of these periods for every: 5 minutes, 10 minutes, 15 minutes, 20 minutes, 30 minutes, hour, day.",
+    );
     expect(
       define({
         every: "day",
@@ -168,14 +176,69 @@ describe("scheduled jobs", () => {
       { workspaceId: emulator.workspaceId, addonId: emulator.addonId },
       () => Promise.reject(new Error("A status read needs no client.")),
     );
-    const { updatedAt } = (await jobs.status("report"))!;
-    expect(summary(await app.runSchedules({ now: updatedAt + JOB_PERIOD_MS.hour - 1 }))).toEqual([
+    const { createdAt: startedAt } = (await jobs.status("report"))!;
+    const due = startedAt + JOB_PERIOD_MS.hour - SCHEDULE_MARGIN_MS;
+    expect(summary(await app.runSchedules({ now: due - 1 }))).toEqual([
       ["report", "skipped", "not-due"],
     ]);
-    const again = await app.runSchedules({ now: updatedAt + JOB_PERIOD_MS.hour });
+    const again = await app.runSchedules({ now: due });
     expect(summary(again)).toEqual([["report", "started", ""]]);
     await settle(again);
     expect(reads).toHaveLength(2);
+  });
+
+  /** Check for due jobs every 5 minutes, as both runtimes do, and give the minute of each start. */
+  async function startsOf(every: JobPeriod, hours: number, runMs: number, lateMs = () => 0) {
+    let clock = start;
+    const starts: number[] = [];
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      jobs: {
+        watch: job({
+          every,
+          run(ctx) {
+            starts.push((ctx.now() - start) / 60_000);
+            clock += runMs;
+          },
+        }),
+      },
+    });
+    const { app } = await installed(addon, {
+      now: () => clock,
+      jobOptions: { autoRenew: false, leaseMs: JOB_PERIOD_MS.day },
+    });
+    for (let tick = 0; tick * SCHEDULE_TICK_MS < hours * JOB_PERIOD_MS.hour; tick++) {
+      clock = Math.max(clock, start + tick * SCHEDULE_TICK_MS + lateMs());
+      await settle(await app.runSchedules());
+    }
+    return starts.map(Math.round);
+  }
+
+  it("counts a period from the start of the last run, so an hourly job starts every hour", async () => {
+    expect(await startsOf("hour", 5, 90_000)).toEqual([0, 60, 120, 180, 240]);
+  });
+
+  it.each([
+    ["5 minutes", 5],
+    ["10 minutes", 10],
+    ["15 minutes", 15],
+    ["20 minutes", 20],
+    ["30 minutes", 30],
+  ] as const)(
+    "keeps a period of %s when each check comes up to 40 s late",
+    async (every, length) => {
+      const late = [0, 40_000, 5_000, 0, 25_000, 1_000];
+      let tick = 0;
+      const starts = await startsOf(every, 2, 2_000, () => late[tick++ % late.length]!);
+      expect(starts.map((minute) => Math.round(minute / 5) * 5)).toEqual(
+        Array.from({ length: 120 / length }, (_, run) => run * length),
+      );
+    },
+  );
+
+  it("starts the next run at the first check after a run that took longer than its period", async () => {
+    expect(await startsOf("5 minutes", 0.5, 7 * 60_000)).toEqual([0, 7, 14, 21, 28, 35]);
   });
 
   it("skips a running job and inactive or removed installations", async () => {

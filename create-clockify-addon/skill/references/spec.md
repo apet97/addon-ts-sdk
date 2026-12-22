@@ -113,7 +113,7 @@
 ## Job
 
 - `concurrency` (`parallel`, `one-per-workspace`, `one-per-job`): parallel sets no limit. one-per-job allows one open run of this job in each workspace. one-per-workspace allows one open run of all such jobs in each workspace.
-- `every` (`hour`, `day`): Start the job once per hour or day for each active installation.
+- `every` (`5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`, `30 minutes`, `hour`, `day`): Start the job once per period for each active installation. The period counts from the start of the last run.
 - `kind` (text): The kind of a started run. The default is the first kind.
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `states` (list of text): All states of a custom state table.

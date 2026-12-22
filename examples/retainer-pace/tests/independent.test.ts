@@ -58,11 +58,11 @@ const text = (html: string) => html.replaceAll(/<[^>]*>/g, "").trim();
 /** Read the page's table as a person does: one record for each row, with the column titles as keys. */
 function table(html: string) {
   const cells = (row: string) =>
-    [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(([, cell]) =>
+    [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(([, cell = ""]) =>
       text(cell),
     );
   const [head = [], ...rows] = [...html.matchAll(/<tr>(.*?)<\/tr>/gs)].map(
-    ([, row]) => cells(row),
+    ([, row = ""]) => cells(row),
   );
   return new Map(
     rows.map((row) => [
@@ -237,11 +237,11 @@ test("the pace compares the hours used with the working days that have passed", 
   assert.equal(within.Used, "20.0 h of 42.0 h");
   assert.equal(within["Expected by now"], "25.0 h"); // 42 / 21 × 12.5
   assert.equal(within.Projected, "33.6 h"); // 20 / 12.5 × 21
-  assert.match(within.Status, /^Within budget/);
+  assert.match(within.Status ?? "", /^Within budget/);
   await track(BEN, SITE, "2026-11-12T13:00:00Z", "2026-11-12T23:00:00Z");
   const over = await row("Site (project)");
   assert.equal(over.Projected, "50.4 h"); // 30 / 12.5 × 21
-  assert.doesNotMatch(over.Status, /^Within budget/);
+  assert.doesNotMatch(over.Status ?? "", /^Within budget/);
 });
 
 test("an entry across midnight counts whole in the week where it starts, in the retainer's time zone", async (t) => {
@@ -450,7 +450,7 @@ test("every hour the detailed report adds missed entries, corrects changed ones 
   assert.deepEqual(await timer(), ["started"]);
   const { Used, Reconciled } = await row("Site (project)");
   assert.equal(Used, "6.5 h of 10.0 h"); // 2.5 + 4
-  assert.match(Reconciled, /^2026-11-18T13:00:01.000Z: 3 corrected$/);
+  assert.match(Reconciled ?? "", /^2026-11-18T13:00:01.000Z: 3 corrected$/);
 });
 
 test("a project that leaves the client leaves the client's total at the next reconciliation", async (t) => {

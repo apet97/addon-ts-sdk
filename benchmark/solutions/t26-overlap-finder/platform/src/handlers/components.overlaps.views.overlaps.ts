@@ -27,12 +27,13 @@ const handler: ViewHandler<"components.overlaps.views.overlaps"> = async (
   for (const [userId, list] of spans) {
     list.sort((a, b) => a.start - b.start || a.end - b.end);
     for (const [i, first] of list.entries())
-      for (let j = i + 1; j < list.length && list[j].start < first.end; j++) {
-        const shared = Math.min(first.end, list[j].end) - list[j].start;
+      for (const later of list.slice(i + 1)) {
+        if (later.start >= first.end) break;
+        const shared = Math.min(first.end, later.end) - later.start;
         if (shared <= 0) continue; // an empty entry covers no time
         overlaps.push({
           userId,
-          entryIds: [first.id, list[j].id],
+          entryIds: [first.id, later.id],
           minutes: Math.floor(shared / 60_000),
         });
       }

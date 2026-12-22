@@ -131,18 +131,16 @@ const BILLABLE: Readonly<Record<string, boolean>> = {
 };
 
 function wallClock(format: Intl.DateTimeFormat, instant: number): number {
-  const part = Object.fromEntries(
-    format
-      .formatToParts(instant)
-      .map(({ type, value }) => [type, Number(value)]),
-  );
+  const parts = format.formatToParts(instant);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((item) => item.type === type)?.value);
   return Date.UTC(
-    part.year,
-    part.month - 1,
-    part.day,
-    part.hour,
-    part.minute,
-    part.second,
+    part("year"),
+    part("month") - 1,
+    part("day"),
+    part("hour"),
+    part("minute"),
+    part("second"),
   );
 }
 
@@ -171,22 +169,19 @@ function instantOf(
 ): number | "format" | "skipped" {
   const match = TIME.exec(text);
   if (!match) return "format";
-  const [, year, month, day, hour, minute, second, offset] = match;
-  const wall = Date.UTC(
-    +year,
-    +month - 1,
-    +day,
-    +hour,
-    +minute,
-    +(second || 0),
-  );
+  // Only the seconds can be missing.
+  const [year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] = match
+    .slice(1, 7)
+    .map((digits: string | undefined) => Number(digits ?? 0));
+  const offset = match[7];
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second);
   const date = new Date(wall);
   if (
-    date.getUTCFullYear() !== +year ||
-    date.getUTCMonth() !== +month - 1 ||
-    date.getUTCDate() !== +day ||
-    date.getUTCHours() !== +hour ||
-    date.getUTCMinutes() !== +minute
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day ||
+    date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute
   )
     return "format";
   if (!offset) return zone(wall) ?? "skipped";
@@ -198,8 +193,9 @@ function instantOf(
 
 function durationOf(text: string): number | undefined {
   const clock = CLOCK_DURATION.exec(text);
+  const [, hours = 0, minutes = 0, rest = 0] = clock ?? [];
   const seconds = clock
-    ? +clock[1] * 3_600 + +clock[2] * 60 + +(clock[3] || 0)
+    ? Number(hours) * 3_600 + Number(minutes) * 60 + Number(rest)
     : HOURS_DURATION.test(text)
       ? Math.round(Number(text) * 3_600)
       : 0;
@@ -263,7 +259,7 @@ export async function readRow(
     };
   const cell = (column: Column) => {
     const index = columns.get(column);
-    return index === undefined ? "" : cells[index].trim();
+    return index === undefined ? "" : (cells[index] ?? "").trim();
   };
   const problems: string[] = [];
   function pick<T>(value: T | string): T | undefined {

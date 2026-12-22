@@ -1450,7 +1450,9 @@ describe("spec project ownership", () => {
     );
     expect(() =>
       compileSpec({ ...baseSpec, jobs: { digest: { ...custom, every: "week" } } }),
-    ).toThrow("E_SPEC_SCHEMA $.jobs.digest.every — Expected one of hour, day.");
+    ).toThrow(
+      "E_SPEC_SCHEMA $.jobs.digest.every — Expected one of 5 minutes, 10 minutes, 15 minutes, 20 minutes, 30 minutes, hour, day.",
+    );
     const once = {
       ...custom,
       moves: { idle: ["running"], running: ["done"], done: [] },

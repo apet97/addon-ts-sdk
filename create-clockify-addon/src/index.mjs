@@ -504,6 +504,7 @@ export async function scaffoldClockifyAddon(options) {
       lib: ["ES2022", worker ? "WebWorker" : "DOM"],
       types: worker ? [] : ["node"],
       strict: true,
+      noUncheckedIndexedAccess: true,
       noEmit: true,
       skipLibCheck: true,
     },

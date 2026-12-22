@@ -17,11 +17,12 @@ const handler: ActionHandler<"actions.remove"> = async (ctx) => {
       key,
     ),
   ]);
+  const count = removed?.length ?? 0;
   return {
-    message: removed.length
+    message: count
       ? "Removed the retainer. Reload the page to see the list."
       : "No retainer has this project or client.",
-    removed: removed.length,
+    removed: count,
   };
 };
 export default handler;

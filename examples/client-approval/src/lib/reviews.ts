@@ -439,8 +439,8 @@ export async function decide(
     logged(workspaceId, now, op, verdict.decision, verdict.note),
     logged(workspaceId, now, others, "stopped", review.clientName),
   ]);
-  if (!recorded.length) return "gone";
-  return approved && !completed.length ? "waiting" : "complete";
+  if (!recorded?.length) return "gone";
+  return approved && !completed?.length ? "waiting" : "complete";
 }
 
 /** How many clients of one request approved, and the clients that it still waits for. */

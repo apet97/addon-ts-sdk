@@ -19,7 +19,7 @@ Install the public package from npm:
 npm install @apet97/clockify-addon-sdk
 ```
 
-Node 22.13.0+. Ships ESM and CommonJS builds with type declarations.
+Ships ESM and CommonJS builds with type declarations. You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
 
 ## Imports
 

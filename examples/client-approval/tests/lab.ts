@@ -296,7 +296,7 @@ export async function lab(
           ...html.matchAll(
             /<label for="(links-[^"]+)">([^<]+)<\/label>.*?<input id="\1"[^>]* value="([^"]+)"/g,
           ),
-        ].map(([, , label, value]) => [label, value]),
+        ].map(([, , label = "", value = ""]) => [label, value]),
       );
     },
     /** Open a link as the link page script does. */

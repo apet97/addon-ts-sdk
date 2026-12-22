@@ -482,6 +482,7 @@ function references(types, scripts, projects) {
       );
   const tick = types.constant(schedules, "SCHEDULE_TICK_MS");
   const minutes = tick.value / 60_000;
+  const margin = types.constant(schedules, "SCHEDULE_MARGIN_MS").value / 1_000;
   const expiry = types.constant(links, "DEFAULT_LINK_EXPIRY_SECONDS");
   const longest = types.constant(links, "MAX_LINK_EXPIRY_SECONDS");
   const passes = types.constant(
@@ -526,9 +527,19 @@ function references(types, scripts, projects) {
       "Run `npm run regenerate`, write the handler, then `npm run verify`. The signed test sends each event example and expects success. `npm run studio` sends an example again with the same idempotency key, to show how the add-on handles a repeated delivery.",
     ]),
     "scheduled-job.md": recipe("Add a scheduled job", [
-      "Add a job with `every` set to `hour` or `day`. Each period the SDK starts it once for each active installation, with the installation token. A run uses the job ID as its subject ID and does not start while the previous run is open. Jobs need a SQL store. See the [job fields](spec.md#job).",
+      "Add a job with `every` set to a period. Each period the SDK starts it once for each active installation, with the installation token. A run uses the job ID as its subject ID and does not start while the previous run is open. Jobs need a SQL store. See the [job fields](spec.md#job).",
       json("daily"),
-      `On Node, \`serve\` checks for due jobs every ${minutes} minutes. ${code("schedule")}: ${schedule.doc} On Workers, the cron trigger in \`wrangler.toml\` starts due jobs: \`${cron}\`.`,
+      `On Node, \`serve\` checks for due jobs every ${minutes} minutes. ${code("schedule")}: ${schedule.doc} On Workers, the cron trigger in \`wrangler.toml\` checks for them: \`${cron}\`. \`npm run ready\` fails when you change it to a trigger that does not keep the period of each job.`,
+      [
+        "What a period promises:",
+        "",
+        "- The period counts from the start of the last run, so an hourly job starts every hour, however long a run takes. A failed or interrupted run counts as a run.",
+        `- A job starts at the first check at or after the end of its period. A check up to ${margin} s before the end counts too, because timers are not exact. So the time between two starts can be ${minutes} minutes longer than the period, and never more than ${margin} s shorter.`,
+        "- A run that is still open at the end of its period is not started a second time. The next run starts at the first check after it ends.",
+        "- While no process runs, no job starts. After that the job runs once and not once for each missed period. So let a run find its work by reading what is due, and never count runs to measure time.",
+        "- A period has no time of day. For a report at 08:00 in the user's time zone, run every hour or more often, and let the run decide with `ctx.now()` whether the report is due and not yet sent.",
+        "- To act on something that happens at any minute, such as a timer that has run for 12 hours, take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.",
+      ].join("\n"),
       `The handler type is \`JobHandler<"jobs.<id>">\`. Return a JSON value; the SDK stores it as the result.\n\n${members(context("AddonJobContext"))}`,
       stub("daily", "jobs.digest"),
       "The signed test runs each scheduled job and checks that it succeeds. `npm run studio` starts due jobs, or starts them as if a period had passed. For a long job, read `background-job.md`.",

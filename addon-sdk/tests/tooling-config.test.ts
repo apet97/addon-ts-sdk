@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ciSteps } from "./ci-steps.js";
+import { packageNode, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 
 describe("tooling configuration", () => {
   const packageRoot = process.cwd();
@@ -67,6 +68,50 @@ describe("tooling configuration", () => {
     expect(rootPackageJson.scripts["format:check"]).toBe(
       "npm run format:check -w @apet97/clockify-addon-sdk && npm run format:release-tools:check",
     );
+  });
+
+  it("states the Node version for building an add-on in one sentence, everywhere", () => {
+    const sentence =
+      "You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.";
+    expect([projectNode, packageNode]).toEqual(["24.15.0", "22.13.0"]);
+    for (const file of [
+      "README.md",
+      "AGENTS.md",
+      "docs/getting-started.md",
+      "docs/quick-start.md",
+      "docs/maintainers/quality-gates.md",
+      "addon-sdk/README.md",
+      "addon-sdk/docs/dependency-strategy.md",
+      "create-clockify-addon/README.md",
+    ]) {
+      const text = readFileSync(resolve(repoRoot, file), "utf8").replace(/\s+/g, " ");
+      expect(text, file).toContain(sentence);
+      // What remains can name the oldest version in CI, but no second requirement.
+      const rest = text.replaceAll(sentence, "");
+      expect(rest, file).not.toMatch(
+        /24\.15|Node 22\.\d+(?:\.\d+)?\+? or (?:newer|later)|Node 22\.13\.0\+/,
+      );
+    }
+  });
+
+  it("checks indexed access in every generated project, example and platform solution", () => {
+    const folders = [
+      // Other tests keep temporary copies in folders that start with a dot.
+      ...readdirSync(resolve(repoRoot, "examples"))
+        .filter((name) => !name.startsWith("."))
+        .map((name) => `examples/${name}`),
+      ...readdirSync(resolve(repoRoot, "benchmark/solutions")).flatMap((task) => [
+        `benchmark/solutions/${task}/platform`,
+        `benchmark/solutions/${task}/wrong`,
+      ]),
+    ].filter((folder) => existsSync(resolve(repoRoot, folder, "tsconfig.json")));
+    expect(folders.length).toBeGreaterThan(40);
+    for (const folder of folders) {
+      const { compilerOptions } = JSON.parse(
+        readFileSync(resolve(repoRoot, folder, "tsconfig.json"), "utf8"),
+      );
+      expect(compilerOptions.noUncheckedIndexedAccess, folder).toBe(true);
+    }
   });
 
   it("keeps source tooling on its tested Node and dependency lines", () => {

@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import pkg from "../package.json" with { type: "json" };
+import { cronLine } from "./cron.mjs";
 import { e2e, routeTests, twinHelper } from "./e2e.mjs";
+import { projectNode } from "./node-version.mjs";
 import { header, routeSamples, sources } from "./typescript.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
@@ -101,6 +103,8 @@ const tsconfig = {
     lib: ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     types: ["node"],
     strict: true,
+    // An index can miss: without this the type says that it never does, and the lint rule rejects the guard.
+    noUncheckedIndexedAccess: true,
     noEmit: true,
     skipLibCheck: true,
     resolveJsonModule: true,
@@ -110,7 +114,7 @@ const tsconfig = {
 
 function packageJson({ name, worker, postgres, once, store }, options) {
   const fields = {
-    ...(!worker && { engines: { node: ">=24.15.0" } }),
+    engines: { node: ">=" + projectNode },
     scripts: {
       dev: "node --import tsx --watch --test tests/addon.e2e.test.ts",
       start: worker
@@ -280,7 +284,7 @@ database_name = "${name}"
 database_id = "00000000-0000-0000-0000-000000000000"
 
 [triggers]
-crons = ["*/5 * * * *"]
+${cronLine}
 `
     : ""
 }`,

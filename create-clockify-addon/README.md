@@ -162,11 +162,13 @@ named job and returns `{ status: "started", subjectId }` or the refusal.
 Declare the operations on the job. The signed test checks that the job
 starts and, on Node SQL stores, that it succeeds.
 
-Set `every` to `hour` or `day` to start a job once per period for each active
-installation, with the installation's token. A scheduled run uses the job name
-as its subject ID and is skipped while the previous run is still running. Node
-checks for due jobs every five minutes. Workers use the cron trigger in the
-generated `wrangler.toml`. The signed test runs each scheduled job and checks
+Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
+`30 minutes`, `hour` or `day` to start a job once per period for each active
+installation, with the installation's token. The period counts from the start of
+the last run. A scheduled run uses the job name as its subject ID and is skipped
+while the previous run is still running. Node checks for due jobs every five
+minutes, and so does the cron trigger in the generated `wrangler.toml` of a
+Worker. The signed test runs each scheduled job and checks
 that it succeeds.
 
 Set `icon` to an SVG file in the project. The add-on serves it at `iconPath`,
@@ -176,7 +178,9 @@ not have the file yet, the generator copies it from beside the spec.
 
 ### Choose a runtime and store
 
-Node projects require Node 24.15.0 or newer. For `npm start`, set
+You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
+
+For `npm start`, set
 `PUBLIC_BASE_URL` and `CLOCKIFY_PARENT_ORIGIN` to exact HTTPS origins in
 the host environment, `.env` on Node, or `.dev.vars` on Workers. With the
 parent origin `https://developer.clockify.me`, also set `DEVELOPER_MODE=true`;
@@ -210,6 +214,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                  |
 | `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                             |
+| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Pass it as its own argument, or pass `ctx.clockify` and call it by its name.       |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
@@ -246,11 +251,13 @@ that a tool can read. The checks are:
   `@apet97/clockify115-sdk`.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
-  cron trigger for scheduled jobs and no `ADDON_KEY` in `wrangler.toml`.
+  cron trigger that keeps the period of each scheduled job and no `ADDON_KEY` in `wrangler.toml`.
 - `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each
   handler calls exactly the operations in its `uses` list, and each manifest
   scope is needed by one of them. A call of a kit or SDK helper counts as the
   operations that the package's `helper-operations.json` lists for the helper.
+  A resource passed to your own function counts as the resource that the call
+  passes.
   A direct `timeEntries.listForUser` call that can send `start` or `end` fails
   with `E_RAW_TIME_WINDOW`, unless a `// raw-time-window: <reason>` comment
   above it accepts it; the check prints each accepted call. A read of the
@@ -266,7 +273,7 @@ that a tool can read. The checks are:
   access levels, accept the example deliveries, run scheduled jobs, and delete
   the installation on removal. A PostgreSQL project needs
   `CLOCKIFY_TEST_POSTGRES_URL` for these checks. A D1 project runs them in
-  `miniflare`, which needs Node 22.19 or later. When they cannot start, or the
+  `miniflare`. When they cannot start, or the
   add-on process stops first, the `runtime` check fails with the reason: a Node
   version, an SDK that does not load, or the exit code and first error lines.
 - `tokens.stored`: no table of the database holds the installation token in
@@ -283,7 +290,9 @@ that a tool can read. The checks are:
 - `logs.redacted` and `errors`: no token or key appears in the output or in an
   error report during the run.
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
-  production dependencies. Without network access this check is a warning.
+  production dependencies. A machine that does not reach the npm registry skips
+  it, because that says nothing about the add-on. Run it elsewhere before you
+  publish.
 
 Each check has `guidance`, the Marketplace page that it enforces
 (`readinessGuidance` maps check IDs to pages). `--ready` prints it under each
@@ -331,7 +340,7 @@ and an add-on that does not start within 60 seconds is stopped. Its store is
 temporary, so each restart begins with a new installation. A PostgreSQL project
 needs `CLOCKIFY_TEST_POSTGRES_URL` and gets a schema that the Studio drops when
 it stops, after waiting at most 3 seconds for a running action and 3 seconds
-for running jobs. A D1 project needs Node 22.19 or later.
+for running jobs.
 
 Tools can start it from code. `onEvent` receives each restart, start failure,
 unexpected stop, readiness report and watch error:

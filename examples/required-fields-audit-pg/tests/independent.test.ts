@@ -72,7 +72,7 @@ async function open(
     const response = await clock.sendComponent(path, viewer);
     assert.equal(response.status, 200, path);
     return [...(await response.text()).matchAll(/<p>(.*?)<\/p>/g)].map(
-      (match) => match[1],
+      ([, text = ""]) => text,
     );
   };
   return {

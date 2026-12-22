@@ -52,7 +52,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
   });
   const db = createPostgresDatabase(pool, { schema });
   const [selected] = await db.run(sql("SELECT current_schema() AS name"));
-  assert.equal(selected.name, schema);
+  assert.equal(selected?.name, schema);
   const server = await serve(addon, {
     env: {},
     port: 0,
