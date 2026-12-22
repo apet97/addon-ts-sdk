@@ -15,6 +15,26 @@ Do not use `userNames` as the list of employees: a reminder to people without en
 
 A reminder on a working day needs `workingDays`: without it, a person who works part time gets a message on a free day. Each person takes one request, so read the profile only of those who would get the message. When a scheduled job sends reminders and no handler reads the profile, the proposal asks `delivery.freeDays`.
 
+`dayOff(day, person, { timeOff, holidays, groups })` from `@apet97/clockify-addon-sdk/define` says why this person does not work on a day, or `undefined`:
+
+```ts
+const settings = (await ctx.clockify.workspaces.get()).workspaceSettings ?? {};
+const profile = await ctx.clockify.memberProfiles.get({ userId });
+const off = dayOff(
+  day,
+  {
+    id: userId,
+    timeZone,
+    // A person who never chose these has the ones of the workspace.
+    workingDays: profile.workingDays ?? settings.workingDays ?? [],
+    workCapacity: profile.workCapacity ?? settings.workCapacity ?? "PT8H",
+  },
+  { timeOff, holidays, groups },
+);
+```
+
+`timeOff` holds the rows of `timeOff.list` from a day before to a day after, `holidays` those of `holidays.list` and `groups` those of `userGroups.list`. Do not write these rules again. A half day gives its hours in `halfDayHours`, and its `period` is the whole day. Two requests can hold the same hours. A pending request is no day off.
+
 Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows. `distinctNames(people)` does the same for a list of people that the handler has read already. `projectNames` adds the client to the name of two projects in the same way.
 
 Clockify documents that the user list omits limited and deleted accounts, also with `status: "ALL"`. `listAll(ctx.clockify.users.list, { "account-statuses": "LIMITED" })` asks for the limited ones; no recording has such an account. No list has the deleted ones: Clockify refuses that status (measured). Show an unknown `userId` with `names.get(id) ?? id`, and do not drop the row. To read the entries of such a person, give the ID in `userIds` to `timeEntriesIn`.

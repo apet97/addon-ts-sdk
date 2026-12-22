@@ -40,6 +40,14 @@ export {
   type EntryType,
 } from "./reports";
 export { clockHourIn } from "./days";
+export {
+  dayOff,
+  type DayOff,
+  type DaysOff,
+  type HolidayRow,
+  type TimeOffRow,
+  type WorkingPerson,
+} from "./day-off";
 export { inputRefusalOf } from "../clockify115/input-refusal";
 export {
   billableAmount,

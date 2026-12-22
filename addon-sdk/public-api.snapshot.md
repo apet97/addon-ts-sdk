@@ -11253,6 +11253,7 @@ export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from 
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
 export { clockHourIn } from "./days.js";
+export { dayOff, type DayOff, type DaysOff, type HolidayRow, type TimeOffRow, type WorkingPerson, } from "./day-off.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, entryFingerprint, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
 export { distinctNames, isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
@@ -11604,6 +11605,83 @@ export declare function instantOf(wallClock: number, timeZone: string): {
  * read with the offset before the change, so 02:30 becomes 03:30. Throws a RangeError for a bad day, hour or zone.
  */
 export declare function clockHourIn(day: string, hour: number, timeZone: string): string;
+```
+
+### define/day-off.d.ts
+
+```ts
+type Hours = {
+    readonly start?: string;
+    readonly end?: string;
+};
+/** A request for time off as `timeOff.list` gives it. */
+export interface TimeOffRow {
+    readonly userId?: string;
+    readonly status?: {
+        readonly statusType?: string;
+    };
+    readonly timeUnit?: string;
+    readonly timeOffPeriod?: {
+        readonly period?: Hours;
+        readonly halfDay?: boolean;
+        readonly halfDayHours?: Hours | null;
+    };
+}
+/** A holiday as `holidays.list` gives it. */
+export interface HolidayRow {
+    readonly name?: string;
+    readonly datePeriod?: {
+        readonly startDate?: string;
+        readonly endDate?: string;
+    };
+    readonly occursAnnually?: boolean;
+    readonly everyoneIncludingNew?: boolean;
+    readonly userIds?: readonly string[];
+    readonly userGroupIds?: readonly string[];
+}
+/** What Clockify says about the days off of everybody. */
+export interface DaysOff {
+    /** The rows of `timeOff.list`, with every status: only an approved request counts. */
+    readonly timeOff: readonly TimeOffRow[];
+    readonly holidays: readonly HolidayRow[];
+    /** The rows of `userGroups.list`. Needed when a holiday has `userGroupIds`. */
+    readonly groups?: readonly {
+        readonly id?: string;
+        readonly userIds?: readonly string[];
+    }[];
+}
+/** When a person works. A profile leaves a field empty when the settings of the workspace count. */
+export interface WorkingPerson {
+    readonly id: string;
+    readonly timeZone: string;
+    /** Such as `["MONDAY", "TUESDAY"]`. */
+    readonly workingDays: readonly string[];
+    /** The length of a working day as Clockify writes it, such as `PT7H30M`. */
+    readonly workCapacity: string;
+}
+/** Why somebody does not work on a day. */
+export type DayOff = {
+    readonly kind: "timeOff";
+} | {
+    readonly kind: "holiday";
+    readonly name: string;
+} | {
+    readonly kind: "notWorkingDay";
+};
+/**
+ * Why a person does not work on a YYYY-MM-DD day, or undefined for a day on which they work. For a reminder that must not
+ * reach somebody on a free day.
+ *
+ * Time off counts when it is approved and takes the whole working day, in one request or in several. A pending request is
+ * no day off yet. A half day is none, except when other approved hours fill the rest. A holiday counts for the people and
+ * the groups that it names.
+ *
+ * Read `timeOff.list` from a day before to a day after, because Clockify compares instants and people live in different
+ * time zones. Throws a RangeError for a day or a working time that cannot be read, and for an unknown time zone when the
+ * person has time off.
+ */
+export declare function dayOff(day: string, person: WorkingPerson, { timeOff, holidays, groups }: DaysOff): DayOff | undefined;
+export {};
 ```
 
 ### clockify115/input-refusal.d.ts

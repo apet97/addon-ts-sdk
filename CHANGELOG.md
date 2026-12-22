@@ -1330,6 +1330,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `dayOff(day, person, { timeOff, holidays, groups })` says why a person does not work on a day: approved time off for the
+  whole working day, a holiday or a free day of the week. Each add-on that sends reminders had to write this, and took a half
+  day for a whole one or counted the same hours in two requests twice.
 - The page about offline tests says how the tests of a Worker with D1 run on SQLite, in about half the time:
   `redefineAddon(addon, { runtime: "node", store: "sqlite" })`.
 - `distinctNames(people)` gives each person of a list a name that no other one has. A page that had read the list of people
