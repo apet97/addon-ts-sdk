@@ -4,7 +4,8 @@
  */
 import { redefineAddon, type AddonJobContext, type CompiledAddon } from "../define";
 import type { DeliveryMessage } from "../define/deliver";
-import type { InvariantRandom } from "./invariants";
+import type { Declared } from "./everyday";
+import type { DefaultName, InvariantRandom } from "./invariants";
 import type { OutsideAnswer, OutsideReceiver } from "./outside";
 
 /** A message that a run of a job gave to `ctx.deliver`. */
@@ -185,24 +186,90 @@ export function watchMessages(
 /** How long a service can ask the add-on to wait, in seconds. */
 const LONGEST_WAIT_S = 2 * 3_600;
 
+/** What a fault knows of the message that meets it. */
+interface Meeting {
+  readonly random: InvariantRandom;
+  /** The answer of the service when it takes the message. */
+  readonly accept: () => Promise<OutsideAnswer>;
+  /** Write into the trace what the service does. */
+  tell(what: string): void;
+  /** Let the service answer HTTP 503 to this many messages after this one. */
+  stayDown(messages: number): void;
+}
+
+/** What goes wrong at an outside service when a message of a job arrives. */
+export interface ServiceFault {
+  readonly name: DefaultName;
+  /** Whether it can happen to this add-on. */
+  readonly applies: (facts: Declared) => boolean;
+  answer(meeting: Meeting): OutsideAnswer | Promise<OutsideAnswer>;
+}
+
+const sendsMessages = ({ messages }: Declared) => messages;
+
+export const SERVICE_FAULTS: readonly ServiceFault[] = [
+  {
+    name: "an outside service refuses a message",
+    applies: sendsMessages,
+    answer({ tell }) {
+      tell("refuses with HTTP 422");
+      return 422;
+    },
+  },
+  {
+    name: "an outside service is down",
+    applies: sendsMessages,
+    answer({ random, tell, stayDown }) {
+      const more = random.int(3);
+      stayDown(more);
+      tell(`answers HTTP 503${more ? `, also to the next ${more}` : ""}`);
+      return 503;
+    },
+  },
+  {
+    name: "an outside service asks to wait",
+    applies: sendsMessages,
+    answer({ random, tell }) {
+      const retryAfter = 1 + random.int(LONGEST_WAIT_S);
+      tell(`answers HTTP 429 and asks to wait ${retryAfter} s`);
+      return { status: 429, retryAfter };
+    },
+  },
+  {
+    name: "the answer of an outside service gets lost",
+    applies: sendsMessages,
+    async answer({ accept, tell }) {
+      tell("takes it, and its answer gets lost");
+      await accept();
+      return "drop" as const;
+    },
+  },
+];
+
+/** The fault that plays a run once more: see `refused` of {@link watchMessages}. */
+export const FIRST_REFUSED = {
+  name: "an outside service refuses the first of several messages",
+  applies: sendsMessages,
+} as const satisfies Omit<ServiceFault, "answer">;
+
 /**
- * Services that fail as a seed chooses. In each run of a job, a message that arrives is hit with the chance `rate`,
- * until one was: the service refuses it, is down for it and for up to two more, asks to wait, or takes it and loses its
- * answer. After `recover`, the services take everything.
+ * Services that fail as a seed chooses. In each run of a job, a message that arrives meets one of `faults` with the
+ * chance `rate`, until one did. After `recover` the services take everything, until `failAgain`.
  */
 export function failingServices(
+  faults: readonly ServiceFault[],
   randomOf: (run: number) => InvariantRandom,
   rate: number,
-  note: (line: string) => void,
-): { readonly answer: MessageAnswer; recover(): void } {
-  /** The random source of each run that was not hit yet. Runs at the same time do not change each other's. */
+  met: (name: DefaultName, line: string) => void,
+): { readonly answer: MessageAnswer; recover(): void; failAgain(): void } {
+  /** The random source of each run without a fault so far. Runs at the same time do not change each other's. */
   const sources = new Map<number, InvariantRandom | undefined>();
   /** How many more messages a service answers with 503. */
   const down = new Map<string, number>();
-  let recovered = false;
+  let failing = true;
   return {
     async answer({ job, run, service, id }, accept) {
-      if (recovered) return accept();
+      if (!failing) return accept();
       const left = down.get(service) ?? 0;
       if (left) {
         down.set(service, left - 1);
@@ -210,33 +277,26 @@ export function failingServices(
       }
       if (!sources.has(run)) sources.set(run, randomOf(run));
       const random = sources.get(run);
-      if (!random?.chance(rate)) return accept();
+      const fault = random?.chance(rate) ? random.pick(faults) : undefined;
+      if (!random || !fault) return accept();
       sources.set(run, undefined);
-      const tell = (what: string) =>
-        note(`${service} ${what}: the message ${JSON.stringify(id)} of the job ${job}`);
-      switch (random.int(4)) {
-        case 0:
-          tell("refuses with HTTP 422");
-          return 422;
-        case 1: {
-          const more = random.int(3);
-          down.set(service, more);
-          tell(`answers HTTP 503${more ? `, also to the next ${more}` : ""}`);
-          return 503;
-        }
-        case 2: {
-          const retryAfter = 1 + random.int(LONGEST_WAIT_S);
-          tell(`answers HTTP 429 and asks to wait ${retryAfter} s`);
-          return { status: 429, retryAfter };
-        }
-        default:
-          tell("takes it, and its answer gets lost");
-          await accept();
-          return "drop";
-      }
+      return fault.answer({
+        random,
+        accept,
+        tell: (what) =>
+          met(
+            fault.name,
+            `${service} ${what}: the message ${JSON.stringify(id)} of the job ${job}`,
+          ),
+        stayDown: (messages) => void down.set(service, messages),
+      });
     },
     recover() {
-      recovered = true;
+      failing = false;
+      down.clear();
+    },
+    failAgain() {
+      failing = true;
     },
   };
 }

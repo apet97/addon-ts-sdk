@@ -105,7 +105,15 @@ test("the rules hold", async () => {
   const report = await checkInvariants({
     addon,
     env: { codec: tokenCodec(Buffer.alloc(32, 1).toString("base64")) },
-    invariants: [{ name: "no workspace is ever audited", check: () => false }],
+    invariants: [
+      {
+        name: "no workspace is ever audited",
+        check(world) {
+          world.compared(1, "a workspace");
+          return false;
+        },
+      },
+    ],
     steps: [{ name: "nothing happens", run: () => undefined }],
     runs: 1,
   });
@@ -171,7 +179,15 @@ test("the rules hold", ${options}async () => {
   const report = await checkInvariants({
     addon,
     env: { codec: tokenCodec(Buffer.alloc(32, 1).toString("base64")) },
-    invariants: [{ name: "a planted rule", check: () => ${String(holds)} }],
+    invariants: [
+      {
+        name: "a planted rule",
+        check(world) {
+          world.compared(1, "an answer");
+          return ${String(holds)};
+        },
+      },
+    ],
     steps: [{ name: "an admin peeks", run: (world) => world.action("/actions/peek", { deep: true }) }],
     runs: 1,
     length: 1,

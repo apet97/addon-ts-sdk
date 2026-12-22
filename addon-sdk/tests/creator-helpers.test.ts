@@ -444,7 +444,7 @@ export default handler;
 /** The smallest invariants file that a proposal accepts. */
 const oneInvariant = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "the view answers", description: "The view never fails.", check: () => undefined }],
+  invariants: [{ name: "the view answers", description: "The view never fails.", check: (world) => world.compared(1, "an answer") }],
   steps: [{ name: "a user opens the page", run: () => undefined }],
 });
 `;

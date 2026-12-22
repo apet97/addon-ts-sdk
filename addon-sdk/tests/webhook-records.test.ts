@@ -131,7 +131,7 @@ describe("the proposal of an add-on that follows time entries", () => {
         join(directory, "workflow/invariants.ts"),
         `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "each entry has one copy", check: () => undefined }],
+  invariants: [{ name: "each entry has one copy", check: (world) => world.compared(1, "a record") }],
   steps: [{ name: "wait", run: () => undefined }],
 });
 `,

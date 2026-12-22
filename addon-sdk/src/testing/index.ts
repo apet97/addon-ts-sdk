@@ -2,6 +2,9 @@ export * from "./requests";
 export {
   INVARIANT_JOB_PROGRESS,
   INVARIANT_REFUSED_MESSAGE,
+  INVARIANT_PAGES,
+  INVARIANT_PERSON_EDIT,
+  INVARIANT_REST,
   INVARIANT_UNINSTALL_DATA,
   INVARIANT_UNINSTALL_INSTALLATION,
   INVARIANT_UPGRADE_INSTALLATION,
@@ -14,6 +17,8 @@ export {
   type AddonInvariant,
   type InvariantActor,
   type CheckInvariantsOptions,
+  type DefaultChoice,
+  type DefaultName,
   type InvariantEmulator,
   type InvariantFailure,
   type InvariantFault,
