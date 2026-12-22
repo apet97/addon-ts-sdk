@@ -896,22 +896,25 @@ describe("the generated handler stub", () => {
 
 describe("the recipes", () => {
   it.each([
-    ["local-time.md", ["viewerCalendar(", "workedDays(", "workShifts("]],
     [
-      "stop-timer.md",
+      ["local-time.md", "work-shifts.md"],
+      ["viewerCalendar(", "workedDays(", "workShifts("],
+    ],
+    [
+      ["stop-timer.md"],
       ["stopTimer(", '"other-stopped"', "Date.parse(timeInterval.start) + LONGEST"],
     ],
     [
-      "outside-service.md",
+      ["outside-service.md", "send-message.md", "typed-address.md"],
       ["ctx.deliver(", ".fetch(address, {", "hook.problem(", "ctx.secrets.put("],
     ],
   ])(
     "%s recommends a spec and handlers that pass verify",
-    async (name, calls) => {
-      const recipe = await readFile(
-        resolve(kit, "../create-clockify-addon/skill/references", name),
-        "utf8",
+    async (names, calls) => {
+      const pages = names.map((name) =>
+        readFile(resolve(kit, "../create-clockify-addon/skill/references", name), "utf8"),
       );
+      const recipe = (await Promise.all(pages)).join("\n");
       const blocks = (language: string) =>
         [...recipe.matchAll(new RegExp("```" + language + "\\n([\\s\\S]*?)```", "g"))].map(
           ([, text]) => text!,

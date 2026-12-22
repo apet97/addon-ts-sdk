@@ -235,6 +235,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
+  `SKILL.md` has at most 8,000 bytes and says first when an add-on is done. A recipe has at most 10,000. The long recipes
+  are split: `context.md`, `emulator.md`, `import-job.md`, `installation-job.md`, `invariants.md`, `invariants-world.md`,
+  `open-questions.md`, `send-message.md`, `spec-parts.md`, `time-checks.md`, `typed-address.md`, `view-action.md`,
+  `work-shifts.md` and `workflow-verify.md` are new. `npm run docs:agents:check` fails when a page is too long.
 - `--ready` and `--workflow propose` refuse a webhook, a job, a lifecycle hook or a link page that adds
   or changes time entries when `minimalSubscriptionPlan` is FREE. These act for the whole workspace, and
   Clockify has adding and changing other people's time from BASIC. A page or an action with such an
@@ -1185,7 +1190,7 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - The recipe `import-in-step.md` says how an add-on undoes only its own import. Its job gives `planImport` an empty source
   for all days that have a stored piece: it deletes what is still as the add-on wrote it, and leaves what a person
   changed, moved, deleted or made. An entry counts as deleted only when Clockify does not find it by its ID.
-- The recipe `offline-test.md` describes the fault option `operation`, and names the kinds that do not take it.
+- The recipe `emulator.md` describes the fault option `operation`, and names the kinds that do not take it.
 - `create-clockify-addon --check` (and so `npm run verify`) prints `pending E_APPROVAL_STALE` when
   the approval in `workflow/approval.json` is out of date: it does not cover the request, the spec or the invariants
   as they are. The line does not fail the check, because only a person can approve. `--ready` and `--deploy` refuse the project until the person has.
