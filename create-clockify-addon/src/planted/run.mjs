@@ -860,11 +860,14 @@ async function load(directory) {
  * With `within` (seconds) it starts with the bugs that show a weak test most often and ends at that time. Then
  * `tried` is smaller than `planned`. A test file that has not passed twice when half of the time is over takes no part:
  * `slow` names it, and `onlySlow` the places whose bug only such a file could notice.
+ *
+ * With `part` (`{ number: 1, of: 2 }`) it tries only this part of the bugs. All parts together try each bug once.
  */
 export async function checkPlantedBugs({
   directory = ".",
   signal,
   within,
+  part,
 } = {}) {
   const started = Date.now();
   const project = await load(resolve(directory));
@@ -889,12 +892,17 @@ export async function checkPlantedBugs({
     onlySlow: [],
     skipped: [],
     worker: project.spec.runtime === "worker",
+    ...(part && { part }),
   };
   const helpers = platformBugs(project.uses, project.spec);
+  // The place in this list decides the part. The list does not depend on what the tests reach, which can be another
+  // thing on the machine that tries the other part.
+  const possible = [...helpers, ...declared, ...project.sites];
+  const inPart = (bug) =>
+    !part || possible.indexOf(bug) % part.of === part.number - 1;
   report.planned =
-    helpers.length +
-    declared.length +
-    Math.min(project.sites.length, CODE_BUGS);
+    [...helpers, ...declared].filter(inPart).length +
+    Math.min(project.sites.filter(inPart).length, CODE_BUGS);
   if (!report.planned) return { ...report, ms: Date.now() - started };
 
   const root = await mkdtemp(join(project.directory, ".planted-"));
@@ -1040,7 +1048,7 @@ export async function checkPlantedBugs({
     report.untried = differing
       .filter((site) => !chosen.includes(site))
       .map(place);
-    const code = chosen.map((site) => {
+    const code = chosen.filter(inPart).map((site) => {
       const tests = differs(site.id);
       return {
         ...codeBug(site, project.sources.get(site.file)),
@@ -1051,7 +1059,11 @@ export async function checkPlantedBugs({
           : [],
       };
     });
-    const bugs = [...helpers, ...code, ...declared];
+    const bugs = [
+      ...helpers.filter(inPart),
+      ...code,
+      ...declared.filter(inPart),
+    ];
     if (!report.slow.length) report.planned = bugs.length;
 
     const found = new Map();

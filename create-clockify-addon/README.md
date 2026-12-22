@@ -361,7 +361,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_PLANTED_BUG`                                    | Write the check that the message names. See [Planted bugs](#planted-bugs).                                                                                                                                                                                                              |
 | `E_PLANTED_UNSTABLE`                               | Give the test fixed data. Its answers differ from run to run and hide the effect of the bug.                                                                                                                                                                                            |
 | `E_PLANTED_NONE`                                   | No test notices any planted bug. Compare an answer with a value that the test works out itself.                                                                                                                                                                                         |
-| `E_PLANTED_TEST`                                   | Do not read or change the text of `src` in a test. Use free ports and own files. List your own bug in `tests/planted.json`.                                                                                                                                                             |
+| `E_PLANTED_TEST`                                   | Run `npm test` and correct this test. If it passes there, it must not read or change the text of `src` (list your own bug in `tests/planted.json`) or need `dist`. Use free ports and own files.                                                                                        |
 | `E_PLANTED_TIME`                                   | Run `npm run planted`. `npm run verify` tried no planted bug within its time limit, so it proves nothing about the tests.                                                                                                                                                               |
 | `E_PLANTED`                                        | Repair the entry of `tests/planted.json` that the message names, or make the project's tests pass.                                                                                                                                                                                      |
 | `E_BODY_UNDECLARED`                                | The action reads a field that its `body` does not declare, or its page has a button that sends no fields. Declare each field of the form. Leave `body` out for a form with a `secret` field.                                                                                            |
@@ -446,7 +446,8 @@ last. After 30 s the check goes on with the files that have passed. A `note` the
 too slow, and the places whose bug only they could notice. When the run tried no bug at all, its last line
 is `warning E_PLANTED_TIME`: such a run proves nothing about the tests. `npm run planted`,
 `npm run ready` and `--workflow verify` have no time limit and try every bug, which can take some minutes
-in a project with slow tests.
+in a project with slow tests. CI jobs can share such a run: `npm run planted -- --part 1/2` in one job and
+`--part 2/2` in another one try each bug once.
 
 A bug in the first two kinds is missed only with a reason. Either no test runs the code or
 has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
@@ -456,7 +457,7 @@ show the same change. When each run with the bug shows something new, but the ru
 themselves, the bug gets `warning E_PLANTED_UNSTABLE`. What comes and goes from run to run is no effect of
 the bug: an ID that the emulator draws at random, the order of two rows that only such an ID decides, or one
 more state of a page that a test reads until a job ends. A bug without an effect is printed as a `note`,
-because the changed code can mean the same. A run in which no test notices any
+because the changed code can mean the same. A run without `--part` in which no test notices any
 bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` and `E_PLANTED_TIME` fail
 `npm run ready`.
 
