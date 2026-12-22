@@ -26,6 +26,7 @@ async function proposed(
   const suite = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 ${before}
 export const invariants = defineInvariants({
+  runs: 5,
   ${inside}
   invariants: [{
     name: "the clock runs",
