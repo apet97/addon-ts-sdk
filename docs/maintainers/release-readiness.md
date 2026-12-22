@@ -51,6 +51,9 @@ npm publish --dry-run -w create-clockify-addon --access public
 Before you publish a new version, confirm:
 
 - The working tree is clean after `npm run release:verify`.
+- `CHANGELOG.md` has the version and its date in place of `Unreleased`. From then on `distribution-docs.test.ts` names
+  each page that still says that the version is not on npm. The READMEs and the skill go into the packages, so remove
+  the notes before you publish.
 - `addon-sdk/public-api.snapshot.md` matches the built declarations.
 - `npm whoami` identifies the intended owner account, and that owner has given explicit npm-owner
   approval for the exact package name, version, and publish command.

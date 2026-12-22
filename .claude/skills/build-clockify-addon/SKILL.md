@@ -9,7 +9,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 ## Done means
 
-Before you report, run `npm run format`, then `npm run verify` in the project. The add-on is done only when `npm run verify` passes: `npm test` is only a part of it. When `npm run verify` fails, fix the code and run both again. When you cannot run it, say so in the report.
+Before you report, run `npm run format`, then `npm run verify` in the project. The add-on is done only when `npm run verify` passes: `npm test` is only a part of it. When it fails, fix the code and run both again. When you cannot run it, say so in the report.
 
 ## Recipes
 
@@ -17,7 +17,7 @@ The recipes are in `node_modules/create-clockify-addon/skill/references/`. Read 
 
 ## Start from a shape
 
-Five kinds of add-ons have a working start. `create-clockify-addon <directory> --shape <shape> --request "<text>"` writes the spec, the handlers, the page, the invariants and tests that plant bugs. `npm run verify` passes as it is. When no shape fits the request, start with the workflow below.
+`create-clockify-addon <directory> --shape <shape> --request "<text>"` writes a working add-on of one kind: the spec, handlers, page, invariants and tests that plant bugs. `npm run verify` passes as it is. When no shape fits, start with the workflow below.
 
 - `team-report`: A page that adds up the time of several people for a range of days. Not for one person's own hours, for a check of rules or for a file.
 - `threshold-alert`: A message, once, when a total reaches a share of its limit. Not for a page that only shows the total, or for a reminder at a fixed time.
@@ -25,7 +25,7 @@ Five kinds of add-ons have a working start. `create-clockify-addon <directory> -
 - `import`: A person uploads a file once, checks the rows and starts the import. Not for a source that Clockify must follow, such as a calendar (recipe `import-in-step.md`).
 - `scheduled-export`: Another tool, such as Excel or payroll, fetches the data again and again. Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape.
 
-The spec holds each question that a request must answer, with `"by": "open"`, its options and what the code does now. `npm run verify` only counts the open ones. `npm run ready` lists them. It refuses until each one has an answer, and so do `npm run deploy` and the approval. Answer them before you call the work done:
+The spec holds each question that a request must answer, with `"by": "open"`, its options and what the code does now. `npm run verify` only counts the open ones. `npm run ready` lists them and refuses until each one has an answer, and so do `npm run deploy` and the approval. Answer them before you call the work done:
 
 1. When the request gives the answer, set `by` to `answered` and quote the request in `reason`.
 2. When it does not, you may decide `period.runningTimers`, `period.entryTypes`, `period.rounding`, `records.deletedEntries` and `limits.budget` yourself: take the usual value, set `by` to `defaulted` and write a `reason`.
@@ -35,11 +35,11 @@ Where an answer is not what the code does now, change the code and `workflow/inv
 
 ## Workflow
 
-When a person must approve the add-on before you write it, follow `request-workflow.md`. It adds a proposal, an approval, the audit and a preview bundle to the steps below.
+When a person must approve the add-on before you write it, follow `request-workflow.md`. It adds a proposal, an approval, the audit and a preview bundle.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick `runtime` and `store` from `deploy.md`.
 2. Write `addon.spec.json`. `spec.md` lists the fields. In the `uses` list of a handler, put each Clockify operation that it calls, by its name in `@apet97/clockify115-sdk`.
-3. Generate. For a new project, run `npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json`, then `npm install` in `my-addon`. In a project, run `npm run regenerate`, then `npm run doctor`, and `npm install` if `package.json` changed.
+3. Generate. For a new project, run `npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json`, then `npm install` in `my-addon`. Until version 2 is on npm, run `npm run local:new` in `apet97/addon-ts-sdk` instead. In a project, run `npm run regenerate`, then `npm run doctor`, and `npm install` if `package.json` changed.
 4. Write each new handler file. Its stub shows how to call each operation in `uses` on `ctx.clockify`, or the helper of the SDK to use instead. Recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`. For a copy of the time entries, `projection.md`. For mail, chat or another service, `outside-service.md`. For totals by day, week or month, `local-time.md`. To end a running timer, `stop-timer.md`. For names, managers and people who left, `people.md`. For a source outside Clockify that changes, `import-in-step.md`.
 5. Test offline: `npm test` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in `tests/routes.test.ts`: seed the workspace with `twin.user`, call the route with a signed token with `twin.call`, and check the reply and the workspace, including the success path. Recipe: `offline-test.md`.
 6. Finish: run `npm run format`, then `npm run verify`. It fails while a handler that calls Clockify, or a webhook, job, action, view, link or projection, is still the generated stub. It prints `warning E_PLANTED_BUG` for each planted bug that no test notices: write the check that the message names. `npm run ready` tries every bug. Do not change the generated scripts: `npm run spec:check` fails on a changed one.

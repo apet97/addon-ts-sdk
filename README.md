@@ -94,7 +94,7 @@ The SDK root is runtime-neutral. Import the host integration explicitly:
 | Express | `@apet97/clockify-addon-sdk/adapters/express` |
 | Fetch / Workers | `@apet97/clockify-addon-sdk/adapters/fetch` |
 
-To add the SDK to an existing project:
+To add the SDK to an existing project, install it from npm. Until version 2 is on npm, this installs 1.3.1. To use what this page describes, [pack the source](addon-sdk/README.md#unreleased-changes) instead.
 
 ```bash quick-start=install
 npm install @apet97/clockify-addon-sdk

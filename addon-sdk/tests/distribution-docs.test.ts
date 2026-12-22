@@ -307,6 +307,32 @@ describe("published distribution docs", () => {
     ).toEqual([]);
   });
 
+  it("says at the first npm command of a page that npm has an older version, until the release", () => {
+    // The release gives the version its heading in the changelog. From then on no page may say it.
+    const changelog = readFileSync(resolve(repoRoot, "CHANGELOG.md"), "utf8");
+    const released = /^## 2\.0\.0\b/m.test(changelog);
+    const says = (page: string) => {
+      const text = readFileSync(resolve(repoRoot, page), "utf8");
+      const command =
+        /npm create clockify-addon|npm install @apet97\/clockify-addon-sdk|npx -p create-clockify-addon/;
+      const start = text.search(command);
+      expect(start, page).toBeGreaterThan(0);
+      const before = text.slice(0, text.indexOf("\n", start));
+      const introduction = before.slice(0, before.indexOf("\n## "));
+      const section = before.slice(before.lastIndexOf("\n#"));
+      return /version 2\b[^.]*\bon npm\b/i.test(introduction + section);
+    };
+    const wrong = [
+      "README.md",
+      "addon-sdk/README.md",
+      "create-clockify-addon/README.md",
+      "create-clockify-addon/skill/SKILL.md",
+      "docs/getting-started.md",
+      "docs/quick-start.md",
+    ].filter((page) => says(page) === released);
+    expect(wrong).toEqual([]);
+  });
+
   it("numbers the ci:verify steps in the quality gates runbook in script order", () => {
     const runbook = readFileSync(resolve(repoRoot, "docs/maintainers/quality-gates.md"), "utf8");
     const documented = [...runbook.matchAll(/^(\d+)\. \*\*`([^`]+)`\*\*/gm)].map(

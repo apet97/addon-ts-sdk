@@ -5,6 +5,11 @@ Scaffold a fail-closed Node or Fetch/Worker Clockify add-on project using
 
 ## Quick start
 
+> Until version 2 is on npm, the `npm create` and `npx` commands on this page fetch 1.3.1, which has
+> no `--key`, `--shape`, `--spec` or `--workflow`. Build the packages from source as the
+> [repository README](https://github.com/apet97/addon-ts-sdk#build-your-first-add-on) shows
+> (`npm run local:setup`, then `npm run build`), and start a project with `npm run local:new`.
+
 Create the default Node project with a component, lifecycle routes, and a webhook route:
 
 ```bash quick-start=default
@@ -59,10 +64,6 @@ handler together. The compiler reads the add-on definition API from
 `@apet97/clockify115-sdk`. Install compatible builds of both beside
 `create-clockify-addon`, in the project or in the directory that runs the CLI.
 The original templates do not need them.
-
-Until the versions that the generator writes to `package.json` are on npm, build
-them from source as the [repository README](https://github.com/apet97/addon-ts-sdk#build-your-first-add-on)
-shows (`npm run local:setup`, then `npm run build`) and start a project with `npm run local:new`.
 
 The generator writes some files once and then leaves them to you: `src/index.ts`,
 the handler stubs, `tests/twin.ts`, `tests/addon.e2e.test.ts`,
