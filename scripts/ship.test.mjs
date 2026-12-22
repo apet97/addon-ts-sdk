@@ -18,6 +18,7 @@ const script = join(dirname(fileURLToPath(import.meta.url)), "ship.sh");
 // The stand-in applies the caller's --jq filter with the real jq, so the script's own filters are what is tested.
 const fakeGh = `#!/bin/sh
 kind="$1 $2"; jq=""; log=0
+[ -f "$GH_FIXTURE/newer" ] && [ "$kind" = "run view" ] && git -C "$(cat "$GH_FIXTURE/newer")" push --quiet origin HEAD:main 2>/dev/null
 while [ $# -gt 0 ]; do case "$1" in --jq) jq="$2"; shift;; --log-failed) log=1;; esac; shift; done
 case "$kind" in
   "run list") jq -r "$jq" "$GH_FIXTURE/list.json";;
@@ -187,6 +188,48 @@ test("a failed Pages deploy and a half-published dependency each get their own h
   assert.match(run.stdout, /gh workflow run docs\.yml --ref main/);
   assert.match(run.stdout, /ETARGET.*gh run rerun 9 --failed/);
   assert.doesNotMatch(run.stdout, /got no runner/);
+});
+
+test("a run that a newer push replaced says which commit to follow", (t) => {
+  const w = world(t);
+  w.commit(w.work, "second");
+  w.fixtures(
+    [
+      ...green,
+      {
+        databaseId: 5,
+        status: "completed",
+        conclusion: "cancelled",
+        workflowName: "Docs",
+      },
+    ],
+    {
+      workflowName: "Docs",
+      conclusion: "cancelled",
+      jobs: [
+        {
+          name: "deploy",
+          conclusion: "cancelled",
+          steps: [{ name: "Install", conclusion: "cancelled" }],
+        },
+      ],
+    },
+  );
+  const other = join(w.root, "other");
+  w.git(w.root, "clone", "--quiet", w.work, other);
+  w.git(other, "remote", "set-url", "origin", w.remote);
+  w.git(other, "config", "user.email", "ship@example.invalid");
+  w.git(other, "config", "user.name", "ship test");
+  const newer = w.commit(other, "third");
+  writeFileSync(join(w.root, "fixture", "newer"), other);
+  const run = w.ship();
+  assert.equal(run.status, 1);
+  assert.match(
+    run.stdout,
+    new RegExp(
+      `a newer push to main replaced this run\\. Follow that commit: ${newer}`,
+    ),
+  );
 });
 
 test("an ordinary failure gets no hint", (t) => {

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ciSteps } from "./ci-steps.js";
 
 const node = process.execPath;
 const packageRoot = process.cwd();
@@ -130,7 +131,7 @@ describe("public API verification", () => {
     expect(rootPackageJson.scripts["verify:public-api"]).toBe(
       "npm run verify:public-api -w @apet97/clockify-addon-sdk",
     );
-    expect(rootPackageJson.scripts["ci:verify"]).toContain("npm run verify:public-api");
+    expect(ciSteps("ci:verify")).toContain("npm run verify:public-api");
   });
 
   it("passes when the public API declaration snapshot matches", () => {
