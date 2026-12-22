@@ -127,6 +127,9 @@ function memoryStores(now: () => number): AddonStores {
         running.set(key, { owner, until: time + leaseMs, dirty: false });
         return "acquired";
       },
+      async reconcileOwner({ workspaceId, addonId, key }) {
+        return get(workspaceId, addonId)?.running.get(key)?.owner;
+      },
       async finishReconcile({ workspaceId, addonId, key, owner, leaseMs }, finalPass = false) {
         const running = get(workspaceId, addonId)?.running;
         const lease = running?.get(key);

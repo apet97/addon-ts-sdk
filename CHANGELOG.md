@@ -212,14 +212,25 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   deleted entry again. A delivery that finds its record busy is stored and answered 202, and the running
   delivery runs its handler next. When a stored delivery fails, the running one answers 503, so that
   Clockify sends it again. A `once` webhook takes its turn too.
+- A webhook delivery that repeats a running one gets 503, in both modes. Before, it got 202: when the
+  process of the running one died, Clockify had an accepted answer and sent neither again. A `once`
+  delivery whose key is in progress gets 503 too. `reconcileLeases.reconcileOwner` says who holds a lease.
+- Each stored delivery runs with a whole webhook lease. Before, all of them shared one lease, so the next
+  delivery about the record could run beside them. A delivery that lost its turn runs no more of them.
+- When a stored delivery fails, `onError` hears it and `failedWebhooks` lists it. A running delivery that
+  gets 503 only because a stored one failed is not listed.
+- `BILLABLE_RATE_UPDATED` and `COST_RATE_UPDATED` take their record from the person and the project.
+  Before, overlapping rate changes of two members of one project counted as one change, and one was lost.
 - `ctx.now()` says how old a reading of Clockify is: as old as its request, so take the time before the
   read. The `required-fields-audit` examples took it after the read of a new or changed entry, so an
   answer that arrived late counted as newer than a change that came in between.
 - The stub of a webhook handler and the webhook recipe say to read the record on a deletion too, when a
   person can restore it (`TIME_ENTRY_DELETED`, `EXPENSE_DELETED`). Clockify can send an old deletion
-  again after the restore. The proposal lists a webhook that gets such a deletion and can read nothing
-  as a risk. The examples that believed a late deletion read the entry.
-- A pass that follows an overlap runs with the newest payload of each event. Before, it ran the handler
+  again after the restore. The proposal lists a webhook that gets such a deletion and has no operation in
+  `uses` that reads the record as a risk. The examples that believed a late deletion read the entry. Only
+  the answer that Clockify does not have the record confirms a deletion. After 401, 403 or another refusal
+  the delivery fails, and Clockify sends it again.
+- A pass that follows an overlap runs with the last payload of each event to arrive. Before, it ran the handler
   again with the first payload. The `retainer-pace` example reads a project's client from Clockify and not
   from the payload.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another

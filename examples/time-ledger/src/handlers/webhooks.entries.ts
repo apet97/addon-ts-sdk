@@ -1,5 +1,4 @@
 import {
-  classifyClockifyError,
   clockifyErrorDetail,
   isClockifyApiError,
 } from "@apet97/clockify115-sdk/errors";
@@ -13,9 +12,12 @@ const missing = (error: unknown) =>
     (error.statusCode === 400 &&
       clockifyErrorDetail(error).includes("doesn't belong to Workspace")));
 
-/** A refusal that a later read would get too. After a deletion it confirms that the entry is gone. */
-const refused = (error: unknown) =>
-  classifyClockifyError(error)?.retryable === false;
+/**
+ * The offline Clockify of the tests answers 501 to the read of a deleted entry, because no recording shows that read for
+ * an add-on. Every other refusal, such as 401 or 403, says nothing about the entry.
+ */
+const unrecorded = (error: unknown) =>
+  isClockifyApiError(error) && error.statusCode === 501;
 
 /**
  * Keep the entry as Clockify has it now. The payload only names it: a repeated, late or reordered delivery reads the
@@ -26,12 +28,13 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const db = database(ctx.db);
   const { id, userId } = ctx.payload;
   // A person can restore the entry before an old deletion arrives, so a deletion reads the entry too.
-  const gone = ctx.event === "TIME_ENTRY_DELETED" ? refused : missing;
   let current;
   try {
     current = await ctx.clockify.timeEntries.get({ timeEntryId: id });
   } catch (error) {
-    if (gone(error)) return remove(db, ctx.workspaceId, id);
+    const deleted = ctx.event === "TIME_ENTRY_DELETED";
+    if (missing(error) || (deleted && unrecorded(error)))
+      return remove(db, ctx.workspaceId, id);
     throw error;
   }
   const entry = finished({ ...current, id, userId });

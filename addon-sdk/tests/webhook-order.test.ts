@@ -3,7 +3,8 @@ import type { ClockifyWebhookEvent } from "@apet97/clockify115-sdk/webhook-event
 import pg from "pg";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { defineAddon, httpResponse, webhook, type CompiledAddon } from "../src/define";
-import { recordOf } from "../src/define/deliveries";
+import { recordOf, recordTurn, type Delivery } from "../src/define/deliveries";
+import type { WorkspaceData } from "../src/define/kit";
 import { createPostgresDatabase } from "../src/stores/postgres";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { sql, type SqlDatabase } from "../src/stores/sql";
@@ -40,6 +41,7 @@ async function open(
   store: "memory" | "sqlite" | "postgres",
   build: () => CompiledAddon,
   clock: { now: number } = { now: 1_000_000_000_000 },
+  webhookLeaseMs?: number,
 ) {
   const databases: (SqlDatabase | undefined)[] =
     store === "memory" ? [undefined] : store === "sqlite" ? sqlite() : await postgres();
@@ -59,6 +61,7 @@ async function open(
         publicKey: emulator.publicKeyPem,
         fetch: emulator.fetch,
         now: () => clock.now,
+        webhookLeaseMs,
         onError: (error) => errors.push(error),
         db,
       }),
@@ -96,6 +99,8 @@ async function open(
   return { apps, clock, emulator, errors, ids: { workspaceId, addonId }, kept, send };
 }
 
+type Lab = Awaited<ReturnType<typeof open>>;
+
 function gate() {
   let open!: () => void;
   const opened = new Promise<void>((resolve) => (open = resolve));
@@ -108,8 +113,85 @@ it("takes the record from the event, and lets an invitation share its turn with 
   expect(record({ event: "TIME_OFF_REQUEST_APPROVED", id: "r", userId: "u" })).toBe("r");
   expect(record({ event: "EXPENSE_DELETED", expenseId: "x" })).toBe("x");
   expect(record({ event: "BALANCE_UPDATED", userId: "u" })).toBe("u");
+  // spec/evidence/webhook-deliveries/billable-rate-updated.json: a member's rate on a project names both.
+  const rate = (userId: string) =>
+    record({
+      event: "BILLABLE_RATE_UPDATED",
+      rateChangeSource: "PROJECT_MEMBER",
+      modifiedEntity: { userId, targetId: "project", membershipType: "PROJECT" },
+    });
+  expect(rate("ann")).toBe(rate("ann"));
+  expect(rate("ann")).not.toBe(rate("ben"));
   const invitation = { event: "USERS_INVITED_TO_WORKSPACE", workspaceId: "w" };
   expect(record(invitation)).not.toBe(record(invitation));
+});
+
+it("stores a delivery again when another one was stored at the same moment", async () => {
+  const delivery = (at: number, description: string) =>
+    ({ at, path: "/p", event: "e", claims: {}, payload: { description } }) as unknown as Delivery;
+  let kept: { value: Delivery; revision: number } | undefined;
+  const puts: (number | undefined)[] = [];
+  const storage = {
+    get: async () => kept,
+    async put(_: string, __: string, value: unknown, options?: { expectedRevision?: number }) {
+      puts.push(options?.expectedRevision);
+      if (puts.length === 1) kept = { value: delivery(1, "old"), revision: 7 };
+      if (options?.expectedRevision !== kept?.revision) return { ok: false };
+      kept = { value: value as Delivery, revision: 8 };
+      return { ok: true, revision: 8 };
+    },
+  } as unknown as WorkspaceData;
+  const unused = () => Promise.reject(new Error("Not used."));
+  const turn = await recordTurn({
+    storage,
+    record: "record",
+    slot: "slot",
+    own: delivery(2, "new"),
+    owner: "own:1",
+    holder: async () => "other:1",
+    mark: unused,
+    renew: unused,
+    now: () => 2,
+    handle: unused,
+    isActive: unused,
+    list: unused,
+    report: () => undefined,
+  });
+  expect(await turn.hold()).toBe(true);
+  expect(puts).toEqual([0, 7]);
+  expect(kept?.value.payload).toEqual({ description: "new" });
+});
+
+it("drops a stored delivery whose handler the add-on no longer has", async () => {
+  const entered = gate();
+  const resume = gate();
+  const seen: string[] = [];
+  let builds = 0;
+  const { apps, ids, kept, send } = await open("sqlite", () => {
+    // The first process still has the handler of the deletion. The second one runs a newer version.
+    const old = ++builds < 3;
+    return defineAddon({
+      ...base,
+      webhooks: {
+        entries: webhook({
+          events: old ? ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"] : ["TIME_ENTRY_UPDATED"],
+          async handler({ event }) {
+            seen.push(event);
+            entered.open();
+            await resume.opened;
+          },
+        }),
+      },
+    });
+  });
+  const update = send("TIME_ENTRY_UPDATED");
+  await entered.opened;
+  expect(await send("TIME_ENTRY_DELETED")).toBe(202);
+  resume.open();
+  expect(await update).toBe(204);
+  expect(seen).toEqual(["TIME_ENTRY_UPDATED"]);
+  expect(await kept()).toBe(0);
+  expect(await apps[0]!.failedWebhooks(ids)).toEqual([]);
 });
 
 const stores = ["memory", "sqlite", ...(url ? (["postgres"] as const) : [])] as const;
@@ -154,7 +236,7 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await kept()).toBe(0);
   });
 
-  it("gives the next pass the newest payload, once for each event", async () => {
+  it("gives the next pass the last payload to arrive, once for each event", async () => {
     const entered = gate();
     const resume = gate();
     const seen: string[] = [];
@@ -257,7 +339,8 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     );
     const first = send("TIME_ENTRY_UPDATED", { description: "one" });
     await entered.opened;
-    expect(await send("TIME_ENTRY_UPDATED", { description: "one" })).toBe(202);
+    // A repeat of the running delivery is not accepted: only that one can say that it was handled.
+    expect(await send("TIME_ENTRY_UPDATED", { description: "one" })).toBe(503);
     expect(await send("TIME_ENTRY_UPDATED", { description: "two" })).toBe(202);
     expect(await send("TIME_ENTRY_UPDATED", { description: "three" })).toBe(202);
     resume.open();
@@ -292,6 +375,237 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     resume.open();
     expect(await first).toBe(204);
     expect(seen).toEqual(["one", "two"]);
+  });
+
+  it.each(["reconcile", "once"] as const)(
+    "loses no accepted delivery when the process that has the turn dies (%s)",
+    async (mode) => {
+      const entered = gate();
+      const never = gate();
+      onTestFinished(never.open);
+      const seen: string[] = [];
+      const { apps, clock, ids, kept, send } = await open(store, () =>
+        defineAddon({
+          ...base,
+          webhooks: {
+            entries: webhook({
+              events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+              ...(mode === "once" ? { mode, key: () => "one" } : { mode }),
+              async handler({ event }) {
+                seen.push(event);
+                if (seen.length > 1) return;
+                entered.open();
+                await never.opened;
+              },
+            }),
+          },
+        }),
+      );
+      void send("TIME_ENTRY_UPDATED");
+      await entered.opened;
+      clock.now += 3_000;
+      expect(await send("TIME_ENTRY_DELETED")).toBe(202);
+      // Clockify sends the first one again after 19 seconds. The lease still runs, and nobody else will come.
+      clock.now += 16_000;
+      expect(await send("TIME_ENTRY_UPDATED")).toBe(503);
+      expect(seen).toEqual(["TIME_ENTRY_UPDATED"]);
+      expect(await apps[0]!.failedWebhooks(ids)).toEqual([]);
+      // The next attempt comes 11 minutes later.
+      clock.now += 660_000;
+      expect(await send("TIME_ENTRY_UPDATED")).toBe(204);
+      expect(seen.slice(1)).toEqual(["TIME_ENTRY_DELETED", "TIME_ENTRY_UPDATED"]);
+      expect(await kept()).toBe(0);
+    },
+  );
+
+  it("runs a delivery that arrives while an earlier one of its event runs, with its own request", async () => {
+    const entered = gate();
+    const resume = gate();
+    const seen: unknown[] = [];
+    let second: number | undefined;
+    const lab: Lab = await open(store, () =>
+      defineAddon({
+        ...base,
+        webhooks: {
+          entries: webhook({
+            events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+            async handler({ event, payload, request }) {
+              if (event === "TIME_ENTRY_UPDATED") {
+                entered.open();
+                return void (await resume.opened);
+              }
+              const { description } = request.body as typeof payload;
+              seen.push([payload.description, description, Object.keys(request.headers)]);
+              if (payload.description !== "one") return;
+              lab.clock.now++;
+              second = await lab.send("TIME_ENTRY_DELETED", { description: "two" });
+            },
+          }),
+        },
+      }),
+    );
+    const update = lab.send("TIME_ENTRY_UPDATED");
+    await entered.opened;
+    expect(await lab.send("TIME_ENTRY_DELETED", { description: "one" })).toBe(202);
+    resume.open();
+    expect(await update).toBe(204);
+    expect(second).toBe(202);
+    expect(seen).toEqual([
+      ["one", "one", []],
+      ["two", "two", []],
+    ]);
+    expect(await lab.kept()).toBe(0);
+  });
+
+  it("runs a stored delivery and not an older one that an operator replays", async () => {
+    const entered = gate();
+    const never = gate();
+    onTestFinished(never.open);
+    const seen: string[] = [];
+    let failing = true;
+    const { apps, clock, ids, kept, send } = await open(store, () =>
+      defineAddon({
+        ...base,
+        webhooks: {
+          entries: webhook({
+            events: ["TIME_ENTRY_UPDATED", "TIMER_STOPPED"],
+            async handler({ event, payload }) {
+              if (failing) throw new Error("Down");
+              seen.push(`${event} ${payload.description}`);
+              if (event !== "TIMER_STOPPED") return;
+              entered.open();
+              await never.opened;
+            },
+          }),
+        },
+      }),
+    );
+    expect(await send("TIME_ENTRY_UPDATED", { description: "old" })).toBe(500);
+    failing = false;
+    clock.now += 1000;
+    // The process that has the turn dies.
+    void send("TIMER_STOPPED", { description: "stop" });
+    await entered.opened;
+    expect(await send("TIME_ENTRY_UPDATED", { description: "new" })).toBe(202);
+    clock.now += 61_000;
+    expect(await apps[0]!.replayWebhooks(ids)).toMatchObject([{ outcome: "done", status: 204 }]);
+    expect(seen).toEqual(["TIMER_STOPPED stop", "TIME_ENTRY_UPDATED new"]);
+    expect(await kept()).toBe(0);
+  });
+
+  const waiting = ["a", "b", "c", "d", "e"];
+  /** Deliveries that wait behind a first one, with a lease of 1 second. `work` runs in each waiting one. */
+  async function queue(
+    work: (description: string, lab: Lab) => unknown,
+    descriptions: readonly string[] = waiting,
+  ) {
+    const entered = gate();
+    const resume = gate();
+    const seen: string[] = [];
+    const running = { now: 0, most: 0 };
+    const lab: Lab = await open(
+      store,
+      () =>
+        defineAddon({
+          ...base,
+          webhooks: {
+            entries: webhook({
+              events: "TIME_ENTRY_UPDATED",
+              mode: "once",
+              key: (payload) => payload.description!,
+              async handler({ payload }) {
+                running.most = Math.max(running.most, ++running.now);
+                seen.push(payload.description!);
+                if (seen.length === 1) {
+                  entered.open();
+                  await resume.opened;
+                } else await work(payload.description!, lab);
+                running.now--;
+              },
+            }),
+          },
+        }),
+      { now: 1_000_000_000_000 },
+      1000,
+    );
+    const first = lab.send("TIME_ENTRY_UPDATED", { description: "first" });
+    await entered.opened;
+    for (const description of descriptions) {
+      lab.clock.now++;
+      expect(await lab.send("TIME_ENTRY_UPDATED", { description })).toBe(202);
+    }
+    resume.open();
+    return { status: await first, seen, most: running.most, lab };
+  }
+
+  it("runs more stored deliveries than one page of the storage has", async () => {
+    const many = Array.from({ length: 101 }, (_, index) => "n" + index);
+    const { status, seen, lab } = await queue(() => undefined, many);
+    expect(status).toBe(204);
+    expect(seen).toEqual(["first", ...many]);
+    expect(await lab.kept()).toBe(0);
+  }, 20_000);
+
+  it("gives each stored delivery a whole lease", async () => {
+    let late: number | undefined;
+    const { status, seen, most } = await queue(async (description, { clock, send }) => {
+      clock.now += 400;
+      if (description === "d") late = await send("TIME_ENTRY_UPDATED", { description: "late" });
+    });
+    // The later renewals do not hide the delivery that came during the pass.
+    expect({ status, late, most }).toEqual({ status: 204, late: 202, most: 1 });
+    expect(seen).toEqual(["first", "a", "b", "c", "d", "e", "late"]);
+  });
+
+  it("stops the pass when a handler outlived the lease and another delivery took the turn", async () => {
+    const taken = gate();
+    const release = gate();
+    let next: Promise<number> | undefined;
+    const { status, seen, lab } = await queue(async (_, { clock, send }) => {
+      if (!next) {
+        clock.now += 1500;
+        next = send("TIME_ENTRY_UPDATED", { description: "next" });
+        await taken.opened;
+      } else {
+        taken.open();
+        await release.opened;
+      }
+    });
+    // The first delivery runs none of "b" to "e" beside the one that has the turn now.
+    expect({ status, seen: [...seen] }).toEqual({ status: 503, seen: ["first", "a", "a"] });
+    release.open();
+    expect(await next).toBe(204);
+    expect(seen).toEqual(["first", "a", "a", "b", "c", "d", "e", "next"]);
+    expect(await lab.kept()).toBe(0);
+  });
+
+  it("accepts nothing on the word of a replay, because Clockify does not send that one again", async () => {
+    const entered = gate();
+    const resume = gate();
+    let calls = 0;
+    const { apps, ids, send } = await open(store, () =>
+      defineAddon({
+        ...base,
+        webhooks: {
+          entries: webhook({
+            events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+            async handler() {
+              if (!calls++) throw new Error("Down");
+              if (calls > 2) return;
+              entered.open();
+              await resume.opened;
+            },
+          }),
+        },
+      }),
+    );
+    expect(await send("TIME_ENTRY_UPDATED")).toBe(500);
+    const replay = apps[0]!.replayWebhooks(ids);
+    await entered.opened;
+    expect(await send("TIME_ENTRY_DELETED")).toBe(503);
+    resume.open();
+    expect(await replay).toMatchObject([{ outcome: "done", status: 204 }]);
+    expect(await send("TIME_ENTRY_DELETED")).toBe(204);
   });
 
   it("keeps an accepted delivery until its handler accepts it, and asks Clockify to send again", async () => {
@@ -330,15 +644,20 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await send("TIME_ENTRY_UPDATED")).toBe(204);
     expect(seen.slice(2)).toEqual(["TIME_ENTRY_DELETED", "TIME_ENTRY_UPDATED"]);
     expect(await kept()).toBe(0);
-    expect(errors).toEqual([]);
-    expect(await apps[0]!.failedWebhooks(ids)).toMatchObject([{ event: "TIME_ENTRY_UPDATED" }]);
+    // Only the deletion failed: the update was accepted each time.
+    expect(errors.map(String)).toEqual([
+      "Error: Stored webhook TIME_ENTRY_DELETED on /webhooks/time-entry-deleted returned HTTP 503.",
+    ]);
+    expect(await apps[0]!.failedWebhooks(ids)).toMatchObject([
+      { event: "TIME_ENTRY_DELETED", error: "HTTP 503" },
+    ]);
   });
 
-  it("moves a delivery that fails for a day to the failed webhooks", async () => {
+  it("lists a stored delivery that fails once, and drops it after a day", async () => {
     const entered = gate();
     const resume = gate();
     let calls = 0;
-    const { apps, clock, ids, kept, send } = await open(store, () =>
+    const { apps, clock, errors, ids, kept, send } = await open(store, () =>
       defineAddon({
         ...base,
         webhooks: {
@@ -359,14 +678,14 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await send("TIME_ENTRY_DELETED")).toBe(202);
     resume.open();
     expect(await update).toBe(503);
+    expect(await send("TIME_ENTRY_UPDATED")).toBe(503);
     clock.now += 25 * HOUR;
     expect(await send("TIME_ENTRY_UPDATED")).toBe(204);
     expect(await kept()).toBe(0);
-    const failed = await apps[0]!.failedWebhooks(ids);
-    expect(failed.map(({ event }) => event).toSorted()).toEqual([
-      "TIME_ENTRY_DELETED",
-      "TIME_ENTRY_UPDATED",
+    expect(await apps[0]!.failedWebhooks(ids)).toMatchObject([
+      { event: "TIME_ENTRY_DELETED", error: "Error" },
     ]);
+    expect(errors.map(String)).toEqual(Array(3).fill("Error: Never"));
     expect(await send("TIME_ENTRY_UPDATED")).toBe(204);
   });
 

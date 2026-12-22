@@ -9,7 +9,15 @@ import type { AddonResponse } from "../shared/response";
 import { WebhookLeaseExpiredError, type ReconcileLeaseInput } from "../stores/schema";
 import type { Subscription } from "./compile";
 import type { Services } from "./context";
-import { recordOf, recordTurn, type Delivery, type Handled } from "./deliveries";
+import {
+  accepted,
+  recordOf,
+  recordTurn,
+  sendAgain,
+  turnOwner,
+  type Delivery,
+  type Handled,
+} from "./deliveries";
 import { response } from "./responses";
 import type { Router } from "./lifecycle";
 import type { AddonRequest } from "../shared/request";
@@ -28,13 +36,13 @@ export async function reconcile(
   lease: ReconcileLeaseInput,
   work: () => Promise<AddonResponse>,
   report: (error: unknown) => void,
-  /** Store the delivery that finds the lease busy, so that the owner's next pass finds it. */
-  hold?: () => Promise<void>,
+  /** Store the delivery that finds the lease busy, so that the owner's next pass finds it. False when it must come again. */
+  hold?: () => Promise<boolean>,
 ): Promise<AddonResponse> {
   const start = () => leases.startReconcile(lease).catch(expiredLease);
   let state = await start();
   if (state === "dirty" && hold) {
-    await hold();
+    if (!(await hold())) return sendAgain.response;
     // The owner may have finished before it was stored. The second start then takes the lease.
     state = await start();
   }
@@ -110,6 +118,7 @@ export function registerWebhooks(router: Router, services: Services) {
     target: Subscription,
     own: Delivery,
     generation: string,
+    replayed: boolean,
   ): Promise<Handled> {
     const { claims, payload, event, path } = own;
     const { workspaceId, addonId } = claims;
@@ -123,8 +132,11 @@ export function registerWebhooks(router: Router, services: Services) {
     const record = JSON.stringify(
       once || !select ? ["reconcile", "record", recordOf(payload)] : ["reconcile", "key", chosen],
     );
-    const report = (error: unknown) =>
-      reportAddonError(onError, error, { source: "router", request });
+    const report = (error: unknown, delivery = own) =>
+      reportAddonError(onError, error, {
+        source: "router",
+        request: delivery === own ? request : storedRequest(delivery),
+      });
 
     async function handle(delivery: Delivery): Promise<Handled> {
       const { event, path, claims, payload } = delivery;
@@ -150,34 +162,45 @@ export function registerWebhooks(router: Router, services: Services) {
         work,
       ).catch(expiredLease);
       if (result === "expired") return { response: { status: 503 }, duplicate: false };
-      return result.status === "completed"
-        ? { response: result.value, duplicate: false }
-        : {
-            response: { status: result.duplicateReason === "in_progress" ? 202 : 204 },
-            duplicate: true,
-          };
+      if (result.status === "completed") return { response: result.value, duplicate: false };
+      // The run that has the key can still fail or die, so only a completed one makes a repeat needless.
+      return result.duplicateReason === "in_progress"
+        ? sendAgain
+        : { response: { status: 204 }, duplicate: true };
     }
 
+    const lease = {
+      workspaceId,
+      addonId,
+      key: record,
+      owner: await turnOwner(own, replayed),
+      leaseMs,
+    };
     const turn = await recordTurn({
       storage: kit.data(workspaceId, addonId, generation),
       record,
       slot: JSON.stringify([path, event, ...(once ? [chosen] : [])]),
       own,
+      owner: lease.owner,
+      holder: () => reconcileLeases.reconcileOwner(lease),
+      mark: async () =>
+        (await reconcileLeases.startReconcile(lease).catch(expiredLease)) !== "acquired",
+      renew: async () => (await reconcileLeases.finishReconcile(lease)) === "again",
       now,
       handle,
       isActive: () => isActive(workspaceId, addonId),
-      abandon: (delivery, error) =>
+      list: (delivery, error) =>
         kit.recordFailure(workspaceId, addonId, kept(delivery, error), generation),
       report,
     });
-    const answer = await reconcile(
-      reconcileLeases,
-      { workspaceId, addonId, key: record, owner: crypto.randomUUID(), leaseMs },
-      turn.pass,
-      report,
-      turn.hold,
-    );
-    return { response: answer, duplicate: turn.answer()?.duplicate ?? false };
+    const answer = await reconcile(reconcileLeases, lease, turn.pass, report, turn.hold);
+    if (answer === sendAgain.response) return sendAgain;
+    const handled = turn.answer();
+    return {
+      response: answer,
+      duplicate: handled?.duplicate ?? false,
+      sendAgain: handled && accepted(handled.response),
+    };
   }
 
   /** Dispatch, keep a failed delivery for replay and observe the outcome. */
@@ -197,7 +220,7 @@ export function registerWebhooks(router: Router, services: Services) {
     };
     let result: Handled;
     try {
-      result = await dispatch(request, target, delivery, generation);
+      result = await dispatch(request, target, delivery, generation, replayed !== undefined);
     } catch (error) {
       await failed(error instanceof Error ? error.name : "Error").catch((cause: unknown) =>
         reportAddonError(onError, cause, { source: "storage" }),
@@ -206,7 +229,8 @@ export function registerWebhooks(router: Router, services: Services) {
       throw error;
     }
     const status = result.response.status ?? 200;
-    const failure = status >= 500;
+    // Clockify sends this one again, but nothing failed for it. A replayed one stays listed: it does not come again.
+    const failure = status >= 500 && (!result.sendAgain || replayed !== undefined);
     if (failure) await failed("HTTP " + status);
     else if (replayed) await kit.retried(workspaceId, addonId, replayed, "done");
     observe({

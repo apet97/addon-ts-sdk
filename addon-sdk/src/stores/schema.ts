@@ -659,6 +659,22 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
         sqlInt(row.confirmed_until, "confirmed_until"),
       );
     },
+    /** Who holds the lease, also after it expired and until another owner takes it. */
+    async reconcileOwner({
+      workspaceId,
+      addonId,
+      key,
+    }: Pick<ReconcileLeaseInput, "workspaceId" | "addonId" | "key">): Promise<string | undefined> {
+      const row = await firstRow(
+        db,
+        sql(`SELECT owner FROM ${scopedTable} WHERE ${scopedWhere} AND mode = 'reconcile'`, [
+          workspaceId,
+          addonId,
+          key,
+        ]),
+      );
+      return row && sqlText(row.owner, "owner");
+    },
     async finishReconcile(
       { workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput,
       finalPass = false,

@@ -225,6 +225,22 @@ test("A deleted entry leaves the list and a restored one returns, each time", as
   const deletion = twin.clock.events.find(
     ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
   );
+  // A refusal of the add-on or a failure of Clockify says nothing about the entry, so the deletion must come again.
+  for (const kind of ["expired-token", "server-error"] as const) {
+    twin.clock.inject({
+      kind,
+      operation: "timeEntries.get",
+      caller: "addon",
+      remaining: 100,
+    });
+    const refused = await twin.clock.sendWebhook(
+      "TIME_ENTRY_DELETED",
+      JSON.parse(deletion!.requestBody),
+    );
+    assert.equal(refused.status, 500, kind);
+    twin.clock.clearFaults();
+    assert.deepEqual(await twin.listed(), ["Call: project"], kind);
+  }
   const again = await twin.clock.sendWebhook(
     "TIME_ENTRY_DELETED",
     JSON.parse(deletion!.requestBody),

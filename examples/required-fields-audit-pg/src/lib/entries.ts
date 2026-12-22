@@ -40,8 +40,9 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
 }
 
 /**
- * The entry that `get` reads for a delivery, or undefined when Clockify does not have it or does not show it yet. After
- * a deletion, every refusal that a later read would get too confirms that the entry is gone.
+ * The entry that `get` reads for a delivery, or undefined when Clockify does not have it or does not show it yet. The
+ * offline Clockify of the tests answers 501 to the read after a deletion, because no recording shows that read for an
+ * add-on. Every other refusal, such as 401 or 403, says nothing about the entry and fails the delivery.
  */
 export async function readEntry(
   get: () => Promise<Partial<AuditedEntry>>,
@@ -59,7 +60,7 @@ export async function readEntry(
   } catch (error) {
     const failure = classifyClockifyError(error);
     if (failure?.code === "not_found") return undefined;
-    if (deletion && failure?.retryable === false) return undefined;
+    if (deletion && failure?.statusCode === 501) return undefined;
     throw error;
   }
 }

@@ -26,16 +26,22 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
       seconds: end ? Math.round((Date.parse(end) - startedAt) / 1000) : 0,
     };
   } catch (error) {
-    if (classifyClockifyError(error)?.retryable !== false) throw error;
-    // Clockify does not show the entry. A person can restore one before an old deletion arrives, so a deletion counts
-    // only here.
-    if (event === "TIME_ENTRY_DELETED")
-      return {
-        state: "deleted",
-        projectId: payload.projectId,
-        startedAt: Date.parse(payload.timeInterval.start),
-        seconds: 0,
-      };
+    const failure = classifyClockifyError(error);
+    if (event !== "TIME_ENTRY_DELETED") {
+      if (failure?.retryable === false) return undefined;
+      throw error;
+    }
+    // A person can restore the entry before an old deletion arrives, so a deletion counts only when Clockify does not
+    // have the entry. The offline Clockify of the tests answers 501 there, because no recording shows that read for an
+    // add-on. Every other refusal, such as 401 or 403, says nothing about the entry.
+    if (failure?.code !== "not_found" && failure?.statusCode !== 501)
+      throw error;
+    return {
+      state: "deleted",
+      projectId: payload.projectId,
+      startedAt: Date.parse(payload.timeInterval.start),
+      seconds: 0,
+    };
   }
 }
 

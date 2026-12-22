@@ -14,8 +14,9 @@ order, so the add-on does not store its payload:
   version, a late creation after a deletion and a late start after a stop change nothing.
 - It reads the client of the entry's project with `projects.get`, not from the payload, so an old delivery does not
   move the project to an earlier client.
-- When Clockify refuses the read after `TIME_ENTRY_DELETED`, it marks the entry deleted. An old deletion that arrives
-  after the entry was restored finds the entry and changes nothing.
+- When Clockify answers after `TIME_ENTRY_DELETED` that it does not have the entry, it marks the entry deleted. An old
+  deletion that arrives after the entry was restored finds the entry and changes nothing. After another refusal, such
+  as 401 or 403, the webhook answers 500 and Clockify sends the event again.
 - When Clockify refuses the read after another event, for example with 400, 403 or 404, the entry stays as it is, and
   the next delivery for it or the next reconciliation settles it.
 - When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the

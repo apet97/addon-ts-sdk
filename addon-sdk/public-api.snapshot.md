@@ -9047,6 +9047,8 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     reconcileLeases: {
         once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
         startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        /** Who holds the lease, also after it expired and until another owner takes it. */
+        reconcileOwner({ workspaceId, addonId, key, }: Pick<ReconcileLeaseInput, "workspaceId" | "addonId" | "key">): Promise<string | undefined>;
         finishReconcile({ workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput, finalPass?: boolean): Promise<"again" | "idle" | "lost">;
         clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
     };
@@ -9193,6 +9195,8 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     reconcileLeases: {
         once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
         startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        /** Who holds the lease, also after it expired and until another owner takes it. */
+        reconcileOwner({ workspaceId, addonId, key, }: Pick<ReconcileLeaseInput, "workspaceId" | "addonId" | "key">): Promise<string | undefined>;
         finishReconcile({ workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput, finalPass?: boolean): Promise<"again" | "idle" | "lost">;
         clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
     };
@@ -9342,6 +9346,8 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     reconcileLeases: {
         once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
         startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        /** Who holds the lease, also after it expired and until another owner takes it. */
+        reconcileOwner({ workspaceId, addonId, key, }: Pick<ReconcileLeaseInput, "workspaceId" | "addonId" | "key">): Promise<string | undefined>;
         finishReconcile({ workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput, finalPass?: boolean): Promise<"again" | "idle" | "lost">;
         clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
     };
@@ -12049,8 +12055,8 @@ import type { Router } from "./lifecycle.js";
 import type { AddonStores } from "./storage.js";
 export declare const MAX_RECONCILE_PASSES: 3;
 export declare function reconcile(leases: AddonStores["reconcileLeases"], lease: ReconcileLeaseInput, work: () => Promise<AddonResponse>, report: (error: unknown) => void, 
-/** Store the delivery that finds the lease busy, so that the owner's next pass finds it. */
-hold?: () => Promise<void>): Promise<AddonResponse>;
+/** Store the delivery that finds the lease busy, so that the owner's next pass finds it. False when it must come again. */
+hold?: () => Promise<boolean>): Promise<AddonResponse>;
 export interface ReplayOutcome {
     readonly id: string;
     readonly event: string;

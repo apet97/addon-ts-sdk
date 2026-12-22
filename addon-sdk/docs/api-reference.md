@@ -62,8 +62,8 @@ This handler requires `WORKSPACE_READ`. Explicit `scopes` must match the derived
 The manifest allows one sidebar and up to
 20 webhook subscriptions. Only widgets accept `width` and `height`. Choose managed fields or
 `hostedSettings` for an admin page at `/settings`. Deliveries about one record run one after another.
-A delivery that overlaps a live owner is stored and gets 202. The owner runs the handler of each stored
-delivery, in up to three passes. A `reconcile` webhook runs only the newest delivery of an event. If
+A delivery that overlaps a live owner is stored and gets 202. A repeat of the owner's own delivery
+gets 503. The owner runs the handler of each stored delivery, in up to three passes. A `reconcile` webhook runs only the last delivery of an event to arrive. If
 work is still pending, the owner releases the lease and returns 503. In both modes, a SQL claim that returns at or after the running lease’s deadline
 throws `WebhookLeaseExpiredError`. The route returns 503 for redelivery.
 

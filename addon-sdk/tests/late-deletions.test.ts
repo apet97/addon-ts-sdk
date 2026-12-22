@@ -46,6 +46,9 @@ it("tells the author of a webhook handler to read the record on a deletion that 
   expect(await stub("entries")).toContain(
     "// TIME_ENTRY_DELETED can arrive after a person restored the record. Read the record on a deletion too",
   );
+  // A refusal for another reason, such as 403, does not confirm the deletion.
+  expect(await stub("entries")).toContain("does not have the record");
+  expect(await stub("entries")).toContain("not after another refusal, such as 401 or 403");
   // Nobody can restore a tag, so its deletion is final.
   expect(await stub("tags")).not.toContain("restored");
 });
@@ -70,7 +73,11 @@ export const invariants = defineInvariants({
 });
 `,
   );
-  const risk = "`webhooks.entries` gets `TIME_ENTRY_DELETED` but calls no operation.";
+  const risk =
+    "`webhooks.entries` gets `TIME_ENTRY_DELETED` but calls no operation that reads the record.";
   expect(await risks({ mode: "once" })).toContain(risk);
   expect(await risks({ uses: ["timeEntries.get"] })).not.toContain(risk);
+  // Another operation does not show the entry. A list of the entries does.
+  expect(await risks({ uses: ["users.getCurrentUser", "tags.list"] })).toContain(risk);
+  expect(await risks({ uses: ["timeEntries.listForUser"] })).not.toContain(risk);
 });

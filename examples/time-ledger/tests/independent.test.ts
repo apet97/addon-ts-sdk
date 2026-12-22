@@ -194,6 +194,19 @@ test("A deletion that arrives after the entry was restored does not remove it", 
   const { status } = await clock.sendWebhook("TIME_ENTRY_UPDATED", deletion);
   assert.equal(status, 204);
   assert.equal(await sidebar(), before);
+  // A refusal of the add-on or a failure of Clockify says nothing about the entry, so the deletion must come again.
+  for (const kind of ["expired-token", "server-error"] as const) {
+    clock.inject({
+      kind,
+      operation: "timeEntries.get",
+      caller: "addon",
+      remaining: 100,
+    });
+    const refused = await clock.sendWebhook("TIME_ENTRY_DELETED", deletion);
+    assert.equal(refused.status, 500, kind);
+    clock.clearFaults();
+    assert.equal(await sidebar(), before, kind);
+  }
   assert.ok((await clock.sendWebhook("TIME_ENTRY_DELETED", deletion)).ok);
   assert.equal(await sidebar(), before);
 });

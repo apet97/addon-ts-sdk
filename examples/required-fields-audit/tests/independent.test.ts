@@ -271,6 +271,22 @@ test("an entry that is deleted, restored and deleted again is not listed", async
   const deletion = app.clock.events.find(
     ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
   );
+  // A refusal of the add-on or a failure of Clockify says nothing about the entry, so the deletion must come again.
+  for (const kind of ["expired-token", "server-error"] as const) {
+    app.clock.inject({
+      kind,
+      operation: "timeEntries.get",
+      caller: "addon",
+      remaining: 100,
+    });
+    const refused = await app.clock.sendWebhook(
+      "TIME_ENTRY_DELETED",
+      JSON.parse(deletion!.requestBody),
+    );
+    assert.equal(refused.status, 500, kind);
+    app.clock.clearFaults();
+    assert.deepEqual(await app.missing(), [OWNER_SEEDED], kind);
+  }
   const again = await app.clock.sendWebhook(
     "TIME_ENTRY_DELETED",
     JSON.parse(deletion!.requestBody),

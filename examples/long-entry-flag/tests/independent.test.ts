@@ -317,6 +317,22 @@ test("a deleted entry leaves the page, and comes back when it is restored", asyn
   const deletion = at.clock.events.find(
     ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
   );
+  // A refusal of the add-on or a failure of Clockify says nothing about the entry, so the deletion must come again.
+  for (const kind of ["expired-token", "server-error"] as const) {
+    at.clock.inject({
+      kind,
+      operation: "timeEntries.get",
+      caller: "addon",
+      remaining: 100,
+    });
+    const refused = await at.clock.sendWebhook(
+      "TIME_ENTRY_DELETED",
+      JSON.parse(deletion!.requestBody),
+    );
+    assert.equal(refused.status, 500, kind);
+    at.clock.clearFaults();
+    assert.deepEqual((await at.page()).rows.sort(), both, kind);
+  }
   const again = await at.clock.sendWebhook(
     "TIME_ENTRY_DELETED",
     JSON.parse(deletion!.requestBody),

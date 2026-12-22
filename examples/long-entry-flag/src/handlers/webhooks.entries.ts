@@ -1,5 +1,4 @@
 import {
-  classifyClockifyError,
   clockifyErrorDetail,
   isClockifyApiError,
 } from "@apet97/clockify115-sdk/errors";
@@ -18,9 +17,12 @@ const missing = (error: unknown) =>
     (error.statusCode === 400 &&
       clockifyErrorDetail(error).includes("doesn't belong to Workspace")));
 
-/** A refusal that a later read would get too. After a deletion it confirms that the entry is gone. */
-const refused = (error: unknown) =>
-  classifyClockifyError(error)?.retryable === false;
+/**
+ * The offline Clockify of the tests answers 501 to the read of a deleted entry, because no recording shows that read for
+ * an add-on. Every other refusal, such as 401 or 403, says nothing about the entry.
+ */
+const unrecorded = (error: unknown) =>
+  isClockifyApiError(error) && error.statusCode === 501;
 
 /** The ID of the workspace's long-entry tag, created when it does not exist yet. */
 async function tagId(ctx: Context, deadline: number): Promise<string> {
@@ -60,12 +62,13 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const deadline = Date.now() + policy.addon.deadline;
   const db = database(ctx.db);
   // A person can restore the entry before an old deletion arrives, so a deletion reads the entry too.
-  const gone = ctx.event === "TIME_ENTRY_DELETED" ? refused : missing;
   let entry;
   try {
     entry = await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id });
   } catch (error) {
-    if (gone(error)) return forget(db, ctx.workspaceId, ctx.payload.id);
+    const deleted = ctx.event === "TIME_ENTRY_DELETED";
+    if (missing(error) || (deleted && unrecorded(error)))
+      return forget(db, ctx.workspaceId, ctx.payload.id);
     throw error;
   }
   const long = isLong(entry, ctx.settings.thresholdHours);

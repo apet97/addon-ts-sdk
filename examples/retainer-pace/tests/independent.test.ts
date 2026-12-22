@@ -390,6 +390,19 @@ test("a repeated or late webhook counts nothing twice and brings nothing back", 
   assert.equal(await again("NEW_TIME_ENTRY", created), "0.0 h of 10.0 h");
   await clock.act("timeEntries.restore", { timeEntryId: id });
   await pass(SECOND);
+  // A refusal of the add-on or a failure of Clockify says nothing about the entry, so the deletion must come again.
+  for (const kind of ["expired-token", "server-error"] as const) {
+    clock.inject({
+      kind,
+      operation: "timeEntries.get",
+      caller: "addon",
+      remaining: 100,
+    });
+    const refused = await clock.sendWebhook("TIME_ENTRY_DELETED", created);
+    assert.equal(refused.status, 500, kind);
+    clock.clearFaults();
+    assert.equal((await row("Site (project)")).Used, "5.0 h of 10.0 h", kind);
+  }
   // The old deletion arrives again after the restore.
   assert.equal(await again("TIME_ENTRY_DELETED", created), "5.0 h of 10.0 h");
 });
@@ -466,6 +479,34 @@ test("an old delivery that names an earlier client of the project does not move 
   });
   assert.equal(again.status, 204);
   assert.equal((await row("Acme (client)")).Used, "2.0 h of 10.0 h");
+});
+
+test("the next delivery takes a project that lost its client out of the client's total", async (t) => {
+  const { clock, save, track, row, sent } = await workspace(t, WEDNESDAY);
+  await save({ target: "client", id: ACME });
+  const day = "2026-11-16T";
+  await track(ANA, SITE, day + "09:00:00Z", day + "11:00:00Z");
+  const body = JSON.parse(sent("NEW_TIME_ENTRY").requestBody) as object;
+  const site = clock.state.projects.find(({ id }) => id === SITE);
+  assert.ok(site);
+  Object.assign(site, { clientId: "", clientName: "" });
+  const deliver = async () =>
+    assert.equal(
+      (await clock.sendWebhook("TIME_ENTRY_UPDATED", body)).status,
+      204,
+    );
+  // Clockify refuses the read of the project: the client stays as it is, and the delivery is accepted.
+  clock.inject({
+    kind: "expired-token",
+    operation: "projects.get",
+    caller: "addon",
+    remaining: 1,
+  });
+  await deliver();
+  assert.equal(clock.clearFaults(), 0, "The delivery did not meet the fault.");
+  assert.equal((await row("Acme (client)")).Used, "2.0 h of 10.0 h");
+  await deliver();
+  assert.equal((await row("Acme (client)")).Used, "0.0 h of 10.0 h");
 });
 
 test("a project that leaves the client leaves the client's total at the next reconciliation", async (t) => {
