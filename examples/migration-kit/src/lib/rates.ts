@@ -60,19 +60,24 @@ export function isChanged(lent: LentRates, now: MemberRates): boolean {
 }
 
 /**
- * Give a member the own rates again. A rate that somebody else changed stays, and then the answer is true. The own rate
- * is sent also when Clockify shows it already, because a read right after a write can be old.
+ * Give a member the own rates again. A rate that somebody else changed stays, and then the answer is true. `recent` says
+ * that the import set its rates a moment ago. A read can be old then, so the own rate is sent also when Clockify shows it
+ * already.
  */
 export async function giveBack(
   destination: Pick<Destination, "memberRates" | "setMemberRates">,
   lent: LentRates,
+  recent = false,
 ): Promise<boolean> {
   const { projectId, userId, since, back } = lent;
   const now = await destination.memberRates(projectId, userId);
   // The project or the member is gone, and the rate with it.
   if (!now) return false;
   const own = (kind: Kind) =>
-    wasSent(lent, kind) && !isReplaced(lent, now, kind) ? back[kind] : null;
+    isLent(lent, now, kind) ||
+    (recent && wasSent(lent, kind) && !isReplaced(lent, now, kind))
+      ? back[kind]
+      : null;
   await destination.setMemberRates(projectId, userId, {
     hourlyCents: own("hourlyCents"),
     costCents: own("costCents"),

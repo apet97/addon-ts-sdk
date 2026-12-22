@@ -21,7 +21,11 @@
         },
         "close": {
           "accessLevel": "ADMINS",
-          "uses": [],
+          "uses": [
+            "projects.get",
+            "projects.updateUserHourlyRate",
+            "projects.updateUserCostRate"
+          ],
           "body": { "migrationId": "string" }
         }
       }

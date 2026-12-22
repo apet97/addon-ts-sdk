@@ -107,6 +107,7 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
         <p>${STATUSES[migration.status]}</p>
         ${job ? html`<p>${job.done} of ${job.total ?? "?"} rows. ${job.message ?? ""}</p>` : ""}
         ${migration.stop ? html`<p>${migration.stop.code}: ${migration.stop.message}</p>` : ""}
+        ${migration.lent && migration.status !== "importing" ? html`<p>${migration.lent.who} still has a rate of the import, because Clockify did not take the own one. The next start or Close gives it back.</p>` : ""}
         ${migration.ratesLeft ? html`<p>Somebody changed these rates in Clockify during the import, so they stay as they are: ${migration.ratesLeft.join(", ")}.</p>` : ""}
         ${migration.locked ? html`<p>The mapping is locked.</p>` : ""}`,
       form({

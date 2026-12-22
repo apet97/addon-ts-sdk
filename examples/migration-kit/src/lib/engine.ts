@@ -4,10 +4,11 @@ import {
   type AddonJobs,
   type WorkspaceData,
 } from "@apet97/clockify-addon-sdk/define";
-import type {
-  JobRow,
-  ReadbackOutcome,
-  WriteOutcome as RowOutcome,
+import {
+  JobFenceError,
+  type JobRow,
+  type ReadbackOutcome,
+  type WriteOutcome as RowOutcome,
 } from "@apet97/clockify-addon-sdk/jobs";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { createClockifyLag } from "@apet97/clockify115-sdk/lag";
@@ -334,7 +335,8 @@ export async function runImport(
   }
   /** Give the member who has rates of the import the own ones again. */
   async function ownRates() {
-    if (lent) await keepLent(undefined, await giveBack(destination, lent));
+    if (lent)
+      await keepLent(undefined, await giveBack(destination, lent, true));
   }
 
   /** Write a row unless Clockify has it, or refused it since the admin last started this migration. */
@@ -430,6 +432,10 @@ export async function runImport(
     await report("The import is complete.");
     return { status: "imported", written: done };
   } catch (error) {
+    // An import can stay stopped for long, or be closed. When Clockify does not take the rates now, they stay stored,
+    // and the next start or Close gives them back.
+    if (!(error instanceof JobFenceError))
+      await ownRates().catch(() => undefined);
     if (error instanceof Stop)
       return { status: "stopped", code: error.code, message: error.message };
     if (error instanceof MigrationFailure)

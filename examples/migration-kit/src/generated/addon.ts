@@ -51,6 +51,7 @@ export const addon = defineAddon({
         close: handlers.action({
           accessLevel: "ADMINS",
           body: { migrationId: "string" },
+          uses: operations["components.migrate.actions.close"],
           handler: components$migrate$actions$close,
         }),
       },

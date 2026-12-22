@@ -125,6 +125,12 @@ type ImportClient = {
     "list" | "create" | "get" | "updateUserHourlyRate" | "updateUserCostRate"
   >;
 };
+type RateClient = {
+  projects: Pick<
+    Full["projects"],
+    "get" | "updateUserHourlyRate" | "updateUserCostRate"
+  >;
+};
 type EntryClient = {
   timeEntries: Pick<Context["jobs.import"]["clockify"]["timeEntries"], "get">;
 };
@@ -245,6 +251,44 @@ export type MemberRateWrite = MemberRates & {
   readonly since: string;
 };
 
+/** Read and set the rates of a project member. */
+export function memberRateAccess(
+  clockify: RateClient,
+): Pick<Destination, "memberRates" | "setMemberRates"> {
+  return {
+    async memberRates(projectId, userId) {
+      const project = await recordOrGone(() =>
+        clockify.projects.get({ projectId }),
+      );
+      const member = project?.memberships?.find((m) => m.userId === userId);
+      return (
+        member && {
+          hourlyCents: amount(member.hourlyRate),
+          costCents: amount(member.costRate),
+        }
+      );
+    },
+    // Each rate is sent again only while Clockify refuses it for its own rate limit, which applied nothing.
+    async setMemberRates(projectId, userId, { hourlyCents, costCents, since }) {
+      const member = { projectId, userId, since };
+      if (hourlyCents !== null)
+        await resendRefusedWrite(() =>
+          clockify.projects.updateUserHourlyRate({
+            ...member,
+            amount: hourlyCents,
+          }),
+        );
+      if (costCents !== null)
+        await resendRefusedWrite(() =>
+          clockify.projects.updateUserCostRate({
+            ...member,
+            amount: costCents,
+          }),
+        );
+    },
+  };
+}
+
 /** The destination of the import job. */
 export function clockifyDestination(clockify: ImportClient): Destination {
   return {
@@ -293,36 +337,7 @@ export function clockifyDestination(clockify: ImportClient): Destination {
       return found && { id: found.id };
     },
     projects: () => readProjects(clockify),
-    async memberRates(projectId, userId) {
-      const project = await recordOrGone(() =>
-        clockify.projects.get({ projectId }),
-      );
-      const member = project?.memberships?.find((m) => m.userId === userId);
-      return (
-        member && {
-          hourlyCents: amount(member.hourlyRate),
-          costCents: amount(member.costRate),
-        }
-      );
-    },
-    // Each rate is sent again only while Clockify refuses it for its own rate limit, which applied nothing.
-    async setMemberRates(projectId, userId, { hourlyCents, costCents, since }) {
-      const member = { projectId, userId, since };
-      if (hourlyCents !== null)
-        await resendRefusedWrite(() =>
-          clockify.projects.updateUserHourlyRate({
-            ...member,
-            amount: hourlyCents,
-          }),
-        );
-      if (costCents !== null)
-        await resendRefusedWrite(() =>
-          clockify.projects.updateUserCostRate({
-            ...member,
-            amount: costCents,
-          }),
-        );
-    },
+    ...memberRateAccess(clockify),
   };
 }
 

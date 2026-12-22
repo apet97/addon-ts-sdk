@@ -56,19 +56,37 @@
   {
     "bug": "an import that puts an old rate over the one that an admin set meanwhile",
     "file": "src/lib/rates.ts",
-    "from": "wasSent(lent, kind) && !isReplaced(lent, now, kind) ? back[kind] : null;",
-    "to": "wasSent(lent, kind) ? back[kind] : null;"
+    "from": "(recent && wasSent(lent, kind) && !isReplaced(lent, now, kind))",
+    "to": "(recent && wasSent(lent, kind))"
   },
   {
     "bug": "an import that takes an old answer for a rate that is back",
     "file": "src/lib/rates.ts",
-    "from": "wasSent(lent, kind) && !isReplaced(lent, now, kind) ? back[kind] : null;",
-    "to": "isLent(lent, now, kind) ? back[kind] : null;"
+    "from": "(recent && wasSent(lent, kind) && !isReplaced(lent, now, kind))",
+    "to": "false"
   },
   {
     "bug": "an import that leaves the member at its last rate",
     "file": "src/lib/engine.ts",
-    "from": "if (lent) await keepLent(undefined, await giveBack(destination, lent));",
+    "from": "await keepLent(undefined, await giveBack(destination, lent, true));",
+    "to": "await Promise.resolve();"
+  },
+  {
+    "bug": "an import that stops and leaves the member at its rate",
+    "file": "src/lib/engine.ts",
+    "from": "await ownRates().catch(() => undefined);",
+    "to": "await Promise.resolve();"
+  },
+  {
+    "bug": "a close that sends a rate that is back already",
+    "file": "src/lib/rates.ts",
+    "from": "recent = false",
+    "to": "recent = true"
+  },
+  {
+    "bug": "a close that leaves the member at a rate of the import",
+    "file": "src/handlers/components.migrate.actions.close.ts",
+    "from": "await giveBack(memberRateAccess(ctx.clockify), lent);",
     "to": "await Promise.resolve();"
   },
   {

@@ -75,11 +75,27 @@ function written(app: Lab, name: string) {
   return [entry.userId, project?.name ?? null, start, end];
 }
 
-/** The hourly rate of the owner in Joined Project, set by an admin in Clockify. */
-const setMyRate = (app: Pick<Lab, "clock">, amount: number) =>
-  owner(app, "PUT", `/projects/${JOINED}/users/${OWNER.id}/hourly-rate`, {
+/** The hourly or the cost rate of the owner in Joined Project, set by an admin in Clockify. */
+const setMyRate = (
+  app: Pick<Lab, "clock">,
+  amount: number,
+  kind: "hourly" | "cost" = "hourly",
+) =>
+  owner(app, "PUT", `/projects/${JOINED}/users/${OWNER.id}/${kind}-rate`, {
     amount,
   });
+
+/** No recording has the answers for the admin who presses Close and is in no project, so they come from the model. */
+const MODEL = { decisions: "model" } as const;
+
+const joinedAt = (app: Lab) =>
+  app.clock.state.projects.findIndex(({ id }) => id === JOINED);
+
+/** Joined Project, as Clockify has it. */
+const joined = (app: Lab) =>
+  app.clock.state.projects[joinedAt(app)] as unknown as {
+    memberships: { userId: string; costRate?: { amount: number } }[];
+  };
 
 /** The owner logs a billable hour in Joined Project, in Clockify and not through the import. */
 const logAnHour = (app: Lab, description: string, start: string) =>
@@ -444,6 +460,94 @@ test("The own rate comes back also when Clockify still shows it while the rate o
     [5000, 4000],
   );
 });
+
+const refusal = () =>
+  Response.json({ code: 501, message: "Entry is locked." }, { status: 400 });
+const noConnection = (): Response => {
+  const cause = Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
+  throw new TypeError("fetch failed", { cause });
+};
+for (const [what, part, answer] of [
+  ["refuses five rows", "Row", refusal],
+  ["cannot be reached", "Row", noConnection],
+  ["takes the hourly rate and not the cost rate", "/cost-rate", refusal],
+] as const)
+  test(`An import that stops gives the member the own rates back, also when it is closed and not continued: Clockify ${what}`, async () => {
+    const failing: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      const sent = request.url + (await request.clone().text());
+      return sent.includes(part) ? answer() : clock.fetch(request);
+    };
+    await using app = await lab({ transport: failing, emulator: MODEL });
+    await setMyRate(app, 4000);
+    await setMyRate(app, 1000, "cost");
+    const stopped = await app.importAll(
+      file(
+        [1, 2, 3, 4, 5].map(
+          (n) =>
+            `${n},${MINE},Joined Project,Row ${n},2026-12-02 0${n}:00,2026-12-02 0${n}:30,,yes,50,20`,
+        ),
+      ),
+    );
+    assert.equal(stopped.status, "stopped");
+    assert.equal((await app.press("/actions/close")).reason, "PARTIAL");
+    await logAnHour(app, "Logged afterwards", "2026-12-10T10:00:00Z");
+    assert.deepEqual(ratesOf(app, ["Logged afterwards"]), [4000]);
+    const me = joined(app).memberships.find((m) => m.userId === OWNER.id);
+    assert.equal(me?.costRate?.amount, 1000);
+  });
+
+for (const then of [
+  "Clockify answers again",
+  "an admin has set it",
+  "the member is gone",
+  "the project is gone",
+])
+  test(`Close gives a member the own rate back when Clockify did not take it as the import stopped: ${then}`, async () => {
+    let down = false;
+    const failing: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      if (down && request.method !== "GET") throw new TypeError("fetch failed");
+      const response = await clock.fetch(request);
+      down ||= isCreate(request);
+      return response;
+    };
+    await using app = await lab({ transport: failing, emulator: MODEL });
+    await setMyRate(app, 4000);
+    const stopped = await app.importAll(
+      file([
+        `1,${MINE},Joined Project,Written,2026-12-01 09:00,2026-12-01 10:15,,yes,50,`,
+        `2,${MINE},Joined Project,Not sent,2026-12-02 09:00,2026-12-02 10:15,,yes,50,`,
+      ]),
+    );
+    assert.equal(stopped.status, "stopped");
+    const left = /Mock User in Joined Project still has a rate of the import/;
+    const seen = await app.page();
+    assert.match(await page(app), left);
+    const refused = await app.press("/actions/close");
+    assert.equal(refused.status, "failed");
+    assert.match(String(refused.message), left);
+    const project = joined(app);
+    if (then === "Clockify answers again") down = false;
+    else if (then === "an admin has set it") await setMyRate(app, 4000);
+    else if (then === "the member is gone")
+      project.memberships = project.memberships.filter(
+        ({ userId }) => userId !== OWNER.id,
+      );
+    else app.clock.state.projects.splice(joinedAt(app), 1);
+    // Two admins close it at once.
+    const closed = await Promise.all([
+      app.press("/actions/close", seen),
+      app.press("/actions/close", seen),
+    ]);
+    assert.equal(closed.filter(({ status }) => status === "closed").length, 1);
+    if (then.endsWith("gone")) return;
+    await logAnHour(app, "Logged afterwards", "2026-12-10T10:00:00Z");
+    assert.deepEqual(
+      ratesOf(app, ["Written", "Logged afterwards"]),
+      [5000, 4000],
+    );
+  });
 
 test("Only an admin can open the page or use its actions", async () => {
   await using app = await lab();
