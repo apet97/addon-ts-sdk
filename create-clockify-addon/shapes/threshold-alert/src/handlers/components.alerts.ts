@@ -13,6 +13,7 @@ import { page } from "../generated/pages.js";
 import { alertCount, alerts, database, type Delivery } from "../lib/alerts.js";
 import { configOf, LIMITS, type Limit } from "../lib/config.js";
 import { stored } from "../lib/stored.js";
+import { LATE_DAYS } from "../lib/usage.js";
 
 const DELIVERIES: Readonly<Record<Delivery, string>> = {
   pending: "Waits",
@@ -33,7 +34,7 @@ const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
     ...page("components.alerts"),
     body: [
       config
-        ? "The add-on checks the hours of the month once each hour."
+        ? `The add-on checks the hours of the month once each hour. In the first ${LATE_DAYS} days of a month it also checks the month before, for time that somebody saved late.`
         : "Save the settings to start the checks.",
       table({
         caption: "Alerts, newest first",

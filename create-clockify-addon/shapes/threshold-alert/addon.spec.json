@@ -171,6 +171,27 @@
       "choice": "webhook",
       "by": "open",
       "reason": "src/lib/alerts.ts has the content."
+    },
+    "late": {
+      "question": "How long does time count that somebody saves for a month that has ended?",
+      "options": {
+        "week": "For 7 days. A message for the ended month still goes out, and it names the month.",
+        "none": "Not at all. Time that is saved after the last check of a month sends nothing.",
+        "other": "For another number of days, at most 28. Change LATE_DAYS in src/lib/usage.ts."
+      },
+      "choice": "week",
+      "by": "open",
+      "reason": "In the first 7 days of a month the check also reads the month before. It compares that month again when it has more time than at the last check."
+    },
+    "overnight": {
+      "question": "To which month belongs an entry that starts on the last day of a month and ends after midnight?",
+      "options": {
+        "start": "The whole entry counts in the month in which it starts.",
+        "split": "The part before midnight counts in the first month and the rest in the next one."
+      },
+      "choice": "start",
+      "by": "open",
+      "reason": "src/lib/usage.ts adds up each entry that starts in the month, as a whole."
     }
   }
 }

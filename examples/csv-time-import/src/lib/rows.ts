@@ -1,3 +1,4 @@
+import { parseTime } from "@apet97/clockify-addon-sdk/define";
 import { file } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { inputLimitRefusal } from "@apet97/clockify115-sdk/input-limits";
@@ -112,11 +113,8 @@ export function readHeader(
   return columns;
 }
 
-const TIME =
-  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?$/i;
 const CLOCK_DURATION = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/;
 const HOURS_DURATION = /^\d+(?:\.\d+)?$/;
-const OFFSET_PASSES = 2;
 const BILLABLE: Readonly<Record<string, boolean>> = {
   yes: true,
   true: true,
@@ -125,67 +123,6 @@ const BILLABLE: Readonly<Record<string, boolean>> = {
   false: false,
   "0": false,
 };
-
-function wallClock(format: Intl.DateTimeFormat, instant: number): number {
-  const parts = format.formatToParts(instant);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((item) => item.type === type)?.value);
-  return Date.UTC(
-    part("year"),
-    part("month") - 1,
-    part("day"),
-    part("hour"),
-    part("minute"),
-    part("second"),
-  );
-}
-
-function zoneOf(timeZone: string): (wall: number) => number | undefined {
-  const format = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-  });
-  return (wall) => {
-    let instant = wall;
-    for (let pass = 0; pass < OFFSET_PASSES; pass++)
-      instant = wall - (wallClock(format, instant) - instant);
-    return wallClock(format, instant) === wall ? instant : undefined;
-  };
-}
-
-function instantOf(
-  text: string,
-  zone: (wall: number) => number | undefined,
-): number | "format" | "skipped" {
-  const match = TIME.exec(text);
-  if (!match) return "format";
-  // Only the seconds can be missing.
-  const [year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] = match
-    .slice(1, 7)
-    .map((digits: string | undefined) => Number(digits ?? 0));
-  const offset = match[7];
-  const wall = Date.UTC(year, month - 1, day, hour, minute, second);
-  const date = new Date(wall);
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day ||
-    date.getUTCHours() !== hour ||
-    date.getUTCMinutes() !== minute
-  )
-    return "format";
-  if (!offset) return zone(wall) ?? "skipped";
-  if (offset.toUpperCase() === "Z") return wall;
-  const digits = offset.slice(1).replace(":", "");
-  const minutes = Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2));
-  return wall - (offset.startsWith("-") ? -minutes : minutes) * 60_000;
-}
 
 function durationOf(text: string): number | undefined {
   const clock = CLOCK_DURATION.exec(text);
@@ -321,13 +258,14 @@ export async function readRow(
     description,
   }))
     problems.push(`The workspace requires a ${field}.`);
-  const zone = zoneOf(user?.timeZone ?? "UTC");
-  const start = instantOf(cell("start"), zone);
-  const end = cell("end") ? instantOf(cell("end"), zone) : undefined;
+  const timeZone = user?.timeZone ?? "UTC";
+  const start = parseTime(cell("start"), timeZone);
+  const end = cell("end") ? parseTime(cell("end"), timeZone) : undefined;
+  const skipped = start?.skipped || end?.skipped;
   const duration = cell("duration") ? durationOf(cell("duration")) : undefined;
-  if (start === "format") problems.push("Write the start as YYYY-MM-DD HH:MM.");
-  if (end === "format") problems.push("Write the end as YYYY-MM-DD HH:MM.");
-  if (start === "skipped" || end === "skipped")
+  if (!start) problems.push("Write the start as YYYY-MM-DD HH:MM.");
+  if (cell("end") && !end) problems.push("Write the end as YYYY-MM-DD HH:MM.");
+  if (skipped)
     problems.push("This time does not exist in the time zone of the user.");
   if (cell("duration") && duration === undefined)
     problems.push("Write the duration as H:MM or as hours, for example 1.5.");
@@ -339,29 +277,25 @@ export async function readRow(
   if (cell("billable") && billable === undefined)
     problems.push("Write billable as yes or no.");
   let finish: number | undefined;
-  if (typeof start === "number" && typeof end !== "string") {
-    finish = end ?? (duration === undefined ? undefined : start + duration);
-    if (finish !== undefined && finish <= start)
+  if (start && !skipped && (end || !cell("end"))) {
+    finish =
+      end?.time ?? (duration === undefined ? undefined : start.time + duration);
+    if (finish !== undefined && finish <= start.time)
       problems.push("The end must be after the start.");
     else if (finish !== undefined && Number.isNaN(new Date(finish).getTime()))
       problems.push("The duration is too long.");
     else if (
-      end !== undefined &&
+      end &&
       duration !== undefined &&
-      end - start !== duration
+      end.time - start.time !== duration
     )
       problems.push("The end and the duration do not agree.");
   }
-  if (
-    problems.length ||
-    !user ||
-    typeof start !== "number" ||
-    finish === undefined
-  )
+  if (problems.length || !user || !start || finish === undefined)
     return { row, outcome: "invalid", problem: problems.join(" ") };
   const entry: Entry = {
     userId: user.id,
-    start: iso(start),
+    start: iso(start.time),
     end: iso(finish),
     ...(description && { description }),
     ...(project && { projectId: project.id }),

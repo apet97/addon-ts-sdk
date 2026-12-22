@@ -25,6 +25,7 @@ const handler: ActionHandler<"components.alerts.actions.configure"> = async (
     percents: [...percents],
     destination,
     timeZone,
+    savedAt: ctx.now(),
   });
   return { message: "Saved. The next check uses these settings." };
 };

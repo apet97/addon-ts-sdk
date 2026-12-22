@@ -19,7 +19,7 @@ import { dayIn } from "@apet97/clockify115-sdk/dates";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { wrong } from "../lib/rule.js";
-import { MAX_ENTRIES, RUNS, type Run } from "../lib/runs.js";
+import { MAX_ENTRIES, RUNS, unfinished, type Run } from "../lib/runs.js";
 import { stored } from "../lib/stored.js";
 
 const DAY_MS = 86_400_000;
@@ -68,7 +68,13 @@ const handler: ComponentHandler<"components.fix"> = async (ctx) => {
   const last = (await stored<Run>(ctx.storage, RUNS))
     .sort((a, b) => a.startedAt - b.startedAt)
     .at(-1);
-  const running = last && (await ctx.jobs.status(last.id))?.status;
+  const running =
+    last && (await ctx.jobs.status(last.id))?.status === "running";
+  const state = running
+    ? ", which still runs"
+    : last && unfinished(last)
+      ? ", which stopped. The add-on goes on with the entries that wait within an hour"
+      : "";
   return defineComponent({
     ...page("components.fix"),
     body: [
@@ -108,7 +114,7 @@ const handler: ComponentHandler<"components.fix"> = async (ctx) => {
       !last
         ? ""
         : table({
-            caption: `The last fix${running === "running" ? ", which still runs" : ""}`,
+            caption: `The last fix${state}`,
             rows: Object.entries(last.outcomes),
             key: ([id]) => id,
             empty: "",

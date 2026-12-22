@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { refuse } from "./schema.mjs";
 import {
@@ -42,11 +42,12 @@ export async function createFromShape({
     await readFile(join(folder, workflowFiles.spec), "utf8"),
   );
   const identity = identityOf(target);
-  await mkdir(target, { recursive: true });
-  await cp(join(folder, spec.icon), join(target, spec.icon));
+  const text = request === undefined ? undefined : requestText(request);
+  // It refuses a wrong option before it writes. So do the lines above, and the corrected command finds no files.
   const result = await generateFromSpec({
     ...dependencies,
     directory: target,
+    source: folder,
     spec: { ...spec, key: key ?? identity.key, name: name ?? identity.name },
   });
   // The written handlers replace the generated stubs, as a person's files do.
@@ -58,10 +59,10 @@ export async function createFromShape({
     join(target, invariantsTest),
     await formatted(invariantsTest, invariantsTestSource(spec.store)),
   );
-  if (request !== undefined)
+  if (text !== undefined)
     await writeFile(
       join(target, workflowFiles.request),
-      await formatted(workflowFiles.request, requestText(request)),
+      await formatted(workflowFiles.request, text),
     );
   return {
     ...result,

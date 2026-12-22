@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,11 +11,10 @@ import {
   startAddonRequest,
   type ShapeName,
 } from "create-clockify-addon";
-import { shapeFor, shapes } from "../../create-clockify-addon/src/shapes.mjs";
-import { decisionRequests } from "./fixtures/decision-requests.js";
-import { shapeRequests } from "./fixtures/shape-requests.js";
+import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
+const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
 const names = shapes.map(({ name }) => name) as ShapeName[];
 
 async function empty() {
@@ -94,6 +93,33 @@ describe("a new add-on from a shape", { timeout: 180_000 }, () => {
     });
   });
 
+  // Each of these adds up or lists whole entries of a day or a month.
+  it.each(["team-report", "threshold-alert", "scheduled-export"])(
+    "%s asks where an entry over midnight belongs",
+    async (shape) => {
+      const spec = await readFile(
+        join(repository, "create-clockify-addon/shapes", shape, "addon.spec.json"),
+        "utf8",
+      );
+      expect(JSON.parse(spec).questions.overnight).toMatchObject({ choice: "start", by: "open" });
+    },
+  );
+
+  it("writes nothing when it refuses an option, so the corrected command works", async () => {
+    const directory = await empty();
+    const target = join(directory, "new");
+    for (const option of [{ key: "x" }, { name: "" }, { request: " " }, { sdkSpec: "" }]) {
+      await expect(
+        createFromShape({ directory: target, shape: "team-report", ...option }),
+      ).rejects.toMatchObject({ code: expect.stringMatching(/^E_(?:SPEC_SCHEMA|WORKFLOW)$/) });
+      expect(existsSync(target), JSON.stringify(option)).toBe(false);
+    }
+    await expect(
+      createFromShape({ directory: target, shape: "team-report", request: "Show hours." }),
+    ).resolves.toMatchObject({ shape: "team-report" });
+    expect(existsSync(join(target, "icon.svg"))).toBe(true);
+  });
+
   it("refuses an unknown shape, a used directory and the options of the plain project", async () => {
     const directory = await empty();
     await expect(
@@ -109,13 +135,7 @@ describe("a new add-on from a shape", { timeout: 180_000 }, () => {
     ]) {
       const { status, stderr } = spawnSync(
         process.execPath,
-        [
-          join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs"),
-          join(directory, "new"),
-          "--shape",
-          "import",
-          ...option,
-        ],
+        [creator, join(directory, "new"), "--shape", "import", ...option],
         { encoding: "utf8" },
       );
       expect(status).toBe(1);
@@ -124,63 +144,34 @@ describe("a new add-on from a shape", { timeout: 180_000 }, () => {
   });
 });
 
-describe("the offer of a shape", { timeout: 60_000 }, () => {
-  const wanted: Record<string, string> = {
-    "t10-hours-by-project": "team-report",
-    "t13-csv-export": "scheduled-export",
-    "t16-utilization": "team-report",
-    "t18-client-hours": "team-report",
-    "t24-fill-descriptions": "bulk-fix",
-    "t28-billable-sweep": "bulk-fix",
-    "t31-payroll-week": "team-report",
-    "t32-under-hours": "team-report",
-  };
-  const tasks = join(repository, "benchmark/tasks");
-  it.each(readdirSync(tasks))("%s", (task) => {
-    const request = readFileSync(join(tasks, task, "request.md"), "utf8");
-    expect(shapeFor(request)?.name).toBe(wanted[task]);
-  });
-  it.each(shapeRequests.map(([request, shape]) => [request.slice(0, 50), shape, request] as const))(
-    "%s: %s",
-    (_start, shape, request) => expect(shapeFor(request)?.name).toBe(shape),
-  );
-  it("makes no wrong offer on requests that did not shape the rules", () => {
-    const offers = decisionRequests.flatMap(({ request }) => {
-      const shape = request && shapeFor(request);
-      return shape ? [[shape.name, request.split(/[ .]/).slice(0, 4).join(" ")]] : [];
+describe("the choice of a shape", () => {
+  it("is the reader's: start lists every shape, with when to take it and when not", async () => {
+    const directory = await empty();
+    const run = spawnSync(
+      process.execPath,
+      [creator, directory, "--workflow", "start", "--request", "Fill all blank descriptions."],
+      { encoding: "utf8" },
+    );
+    expect(run.status, run.stderr).toBe(0);
+    for (const { name, take, leave } of shapes)
+      expect(run.stdout).toContain(`  ${name}: ${take} ${leave}`);
+    const { shapes: rows } = await startAddonRequest({
+      directory: join(directory, "node"),
+      request: "Show the hours of the team.",
     });
-    expect(offers).toEqual([
-      ["threshold-alert", "Set targets of hours"],
-      ["threshold-alert", "When a project reaches"],
-      ["import", "Import expenses, time off"],
-    ]);
+    expect(rows.map(({ name }) => name)).toEqual(names);
   });
 
-  it("stands in the start and the proposal, until the spec or the code says otherwise", async () => {
-    const directory = await empty();
-    const request = "Fill all blank descriptions at once.";
-    const started = await startAddonRequest({ directory, request });
-    expect(started.shape?.name).toBe("bulk-fix");
-    const file = join(directory, "addon.spec.json");
-    const spec = JSON.parse(await readFile(file, "utf8"));
-    await writeFile(
-      join(directory, "workflow/invariants.ts"),
-      `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
-export const invariants = defineInvariants({
-  invariants: [{ name: "a rule", check: () => undefined }],
-  steps: [{ name: "a step", run: () => undefined }],
-});
-`,
-    );
-    const offered = async (uses: string[]) => {
-      await writeFile(
-        file,
-        JSON.stringify({ ...spec, components: { page: { type: "sidebar", uses } } }),
+  it("reads the same in the skill and the README", async () => {
+    for (const guide of ["skill/SKILL.md", "README.md"]) {
+      const text = await readFile(join(repository, "create-clockify-addon", guide), "utf8");
+      const rows = text
+        .split("\n")
+        .filter((line) => names.some((name) => line.startsWith(`| \`${name}\``)))
+        .map((line) => line.split("|").map((cell) => cell.trim()));
+      expect(rows).toEqual(
+        shapes.map(({ name, take, leave }) => ["", `\`${name}\``, take, leave, ""]),
       );
-      return (await proposeAddon({ directory })).shape?.name;
-    };
-    expect(await offered(["timeEntries.update"])).toBe("bulk-fix");
-    // A spec that writes nothing is no bulk fix, whatever the request says.
-    expect(await offered(["timeEntries.listForUser"])).toBeUndefined();
+    }
   });
 });

@@ -168,14 +168,6 @@ const keptLine = ({ item, message }) => `kept ${item}: ${message}`;
 const requestOf = (request) =>
   request?.startsWith("@") ? readFile(request.slice(1), "utf8") : request;
 
-const shapeLines = (shape) =>
-  shape
-    ? [
-        `The request asks for the shape ${shape.name}: ${shape.take} ${shape.leave}`,
-        `To start from a working add-on of this kind, run create-clockify-addon <new directory> --shape ${shape.name} --request @<this directory>/workflow/request.md.`,
-      ]
-    : [];
-
 const workflowOptions = {
   start: ["request", "key", "name"],
   propose: ["json"],
@@ -215,8 +207,12 @@ async function workflow(values, positionals) {
     });
     print(result, [
       `Started ${result.directory}: ${result.files.join(", ")}.`,
-      ...shapeLines(result.shape),
-      "Next: write addon.spec.json and workflow/invariants.ts for the request, then run --workflow propose.",
+      "Choose the shape that fits the request, or start without one:",
+      ...result.shapes.map(
+        ({ name, take, leave }) => `  ${name}: ${take} ${leave}`,
+      ),
+      "To start from a shape, run create-clockify-addon <new directory> --shape <shape> --request @<this directory>/workflow/request.md.",
+      "Next, without a shape: write addon.spec.json and workflow/invariants.ts for the request, then run --workflow propose.",
     ]);
   } else if (step === "propose") {
     const result = await proposeAddon({ directory });
@@ -232,7 +228,6 @@ async function workflow(values, positionals) {
       `Wrote ${result.proposal} (digest ${result.digest}).`,
       `${result.effects.length} Clockify operations, ${result.invariants.length} invariants, ${result.decisions.length} decisions.`,
       ...(approval?.changes ?? []),
-      ...shapeLines(result.shape),
       ...(result.notAsked.length
         ? [
             `Not asked, because the request has no word for them: ${result.notAsked.map(({ id }) => id).join(", ")}. If the add-on does one of these things, record the answer too.`,

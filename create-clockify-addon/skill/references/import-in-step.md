@@ -1,6 +1,6 @@
 # Import from outside and keep in step
 
-Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`).
+Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).
 
 Give each event an `occurrence`. It must stay the same in every read of the source, also after the event moves:
 

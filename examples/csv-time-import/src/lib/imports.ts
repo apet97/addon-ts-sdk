@@ -54,6 +54,8 @@ export interface ShownRow {
 export interface ShownImport {
   readonly importId: string;
   readonly createdAt: number;
+  /** The name of the person who previewed the file. */
+  readonly previewedBy: string;
   readonly status: ImportStatus;
   readonly message?: string;
 }
@@ -77,7 +79,7 @@ function marks(values: readonly unknown[]) {
 /** Store a preview and its rows. A new preview replaces the preview that did not start. */
 export function storePreview(
   ref: ImportRef,
-  createdAt: number,
+  { createdAt, previewedBy }: Pick<ShownImport, "createdAt" | "previewedBy">,
   rows: readonly StoredRow[],
 ): SqlStatement[] {
   const inserts: SqlStatement[] = [];
@@ -105,8 +107,8 @@ export function storePreview(
       [ref.workspaceId, ref.addonId],
     ),
     sql(
-      "INSERT INTO csv_imports (workspace_id, addon_id, import_id, created_at, status) VALUES (?, ?, ?, ?, 'previewed')",
-      [...ids(ref), createdAt],
+      "INSERT INTO csv_imports (workspace_id, addon_id, import_id, created_at, previewed_by, status) VALUES (?, ?, ?, ?, ?, 'previewed')",
+      [...ids(ref), createdAt, previewedBy],
     ),
     ...inserts,
   ];
@@ -135,7 +137,7 @@ export async function newest<const S extends ImportStatus = ImportStatus>(
 ): Promise<(ShownImport & { readonly status: S })[]> {
   const rows = await db.run(
     sql(
-      `SELECT import_id, created_at, status, message FROM csv_imports WHERE workspace_id = ? AND addon_id = ?${statuses ? ` AND status IN (${marks(statuses)})` : ""} ORDER BY created_at DESC, import_id DESC LIMIT ?`,
+      `SELECT import_id, created_at, previewed_by, status, message FROM csv_imports WHERE workspace_id = ? AND addon_id = ?${statuses ? ` AND status IN (${marks(statuses)})` : ""} ORDER BY created_at DESC, import_id DESC LIMIT ?`,
       [
         installation.workspaceId,
         installation.addonId,
@@ -149,6 +151,7 @@ export async function newest<const S extends ImportStatus = ImportStatus>(
     return {
       importId: sqlText(row.import_id, "import_id"),
       createdAt: sqlInt(row.created_at, "created_at"),
+      previewedBy: sqlText(row.previewed_by, "previewed_by"),
       status: sqlText(row.status, "status") as S,
       ...(message !== undefined && { message }),
     };

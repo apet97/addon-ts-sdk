@@ -6,7 +6,7 @@ Lists finished time entries that miss a project, task, tag or description when t
 - The sidebar page shows each person their own entries that miss a field, latest 50 first, and how many entry changes
   the add-on received for them.
 - The admin settings page counts the entries of everyone and starts the backfill, which checks the entries that started
-  in the last 30 days.
+  in the last 30 days and removes entries that Clockify no longer has.
 - After that, webhooks for created, edited, deleted and restored entries update the list. For each delivery, the add-on
   reads the entry as Clockify has it now, so a repeated or late delivery does not bring back an older state. When Clockify
   still returns an entry that a delivery calls deleted, a person restored it, and the add-on lists the entry as it is now.
@@ -23,6 +23,7 @@ Lists finished time entries that miss a project, task, tag or description when t
 - When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it
   does not know, and keeps what it has for an entry that it knows. So a restored entry can stay off the list. The next
   change of the entry or a backfill corrects this.
+- When Clockify still returns an entry right after its deletion, the entry stays on the list until the next backfill.
 - When entries are deleted while a backfill reads the lists, the backfill can miss an entry that it did not know before.
   Run it again.
 - An entry older than 30 days is checked only when it changes.

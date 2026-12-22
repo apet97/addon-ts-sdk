@@ -13,9 +13,6 @@ export const shapeFolder = (name) =>
  *
  * `shared` names the files that are copies of an example's files. `npm run docs:agents` writes the copies, and
  * `npm run docs:agents:check` fails when one differs, so a shape and its example cannot drift apart in them.
- *
- * `asks` says when a request asks for the shape: every pattern of one entry holds in one sentence, and `not` holds
- * nowhere. `writes` says whether such an add-on changes records in Clockify, where only one answer fits.
  */
 export const shapes = Object.freeze([
   {
@@ -23,16 +20,6 @@ export const shapes = Object.freeze([
     take: "A page that adds up the time of several people for a range of days.",
     leave:
       "Not for one person's own hours, for a check of rules or for a file.",
-    // The request gives the time of several people as a total.
-    asks: [
-      [
-        /\b(?:hours|time|entries)\b/i,
-        /\b(?:all|every|each)\b[^.]{0,20}\b(?:users?|person|people|members?|employees?)\b/i,
-        /\b(?:totals?|sums?|adds? up|compares?|for one (?:day|week|month))\b/i,
-      ],
-    ],
-    not: /\bin the background\b|\b(?:revenue|profits?|amounts?)\b/i,
-    writes: false,
     shared: {
       "weekly-report": ["icon.svg", "src/lib/subjects.ts"],
       "data-feeds": ["tests/planted.ts"],
@@ -43,12 +30,6 @@ export const shapes = Object.freeze([
     take: "A message, once, when a total reaches a share of its limit.",
     leave:
       "Not for a page that only shows the total, or for a reminder at a fixed time.",
-    asks: [
-      [
-        /\b(?:alerts?|warns?|notif(?:y|ies)|tells?|messages?)\b/i,
-        /\b(?:targets?|budgets?|thresholds?|limits?|percentages?)\b|\d ?%/i,
-      ],
-    ],
     shared: {
       "budget-alerts": [
         "icon.svg",
@@ -63,13 +44,6 @@ export const shapes = Object.freeze([
     take: "A person starts one change of many existing records, after a preview.",
     leave:
       "Not for a change that the add-on makes by itself when a record is saved.",
-    asks: [
-      [
-        /\b(?:fill|fix|make|change|update|set|correct|rename|delete|merge|trim)s?\b/i,
-        /\b(?:bulk|at once|in one go|nothing changes before)\b/i,
-      ],
-    ],
-    writes: true,
     shared: {
       "required-fields-audit": ["icon.svg", "src/lib/found.ts"],
       "data-feeds": ["src/lib/stored.ts", "tests/planted.ts"],
@@ -80,11 +54,6 @@ export const shapes = Object.freeze([
     take: "A person uploads a file once, checks the rows and starts the import.",
     leave:
       "Not for a source that Clockify must follow, such as a calendar (recipe `import-in-step.md`).",
-    asks: [
-      [/\bupload (?:page|form)\b/i],
-      [/\bimports?\b/i, /\bfrom (?:a|an|the) (?:\w+ )?(?:file|spreadsheet)\b/i],
-    ],
-    writes: true,
     shared: {
       "csv-time-import": [
         "icon.svg",
@@ -95,7 +64,6 @@ export const shapes = Object.freeze([
         "src/handlers/jobs.import.ts",
         "src/handlers/jobs.resume.ts",
         "src/lib/clockify.ts",
-        "src/lib/csv.ts",
         "src/lib/imports.ts",
         "src/lib/rows.ts",
       ],
@@ -106,15 +74,7 @@ export const shapes = Object.freeze([
     name: "scheduled-export",
     take: "Another tool, such as Excel or payroll, fetches the data again and again.",
     leave:
-      "Not for a report that the add-on must send itself, such as a mail to clients.",
-    asks: [
-      [
-        /\b(?:CSV|Excel|Power BI|spreadsheet)\b/i,
-        /\b(?:every|each) (?:hour|day|night|week|month)\b|\b(?:hourly|daily|weekly|monthly|on a schedule)\b/i,
-      ],
-    ],
-    not: /\bupload/i,
-    writes: false,
+      "Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape.",
     shared: {
       "data-feeds": [
         "icon.svg",
@@ -160,29 +120,9 @@ export function requestText(request) {
   return `# Request\n\n${request.replace(/^# Request\s*/, "").trim()}\n`;
 }
 
-/**
- * The shape that a request asks for, or undefined. A wrong offer costs more than none, so a request that fits two
- * shapes gets none, and neither does a spec that writes to Clockify where the shape does not, or the other way.
- */
-export function shapeFor(request, writes) {
-  const sentences = request.split(/(?<=[.!?])\s|\n/);
-  const found = shapes.filter(
-    (shape) =>
-      !shape.not?.test(request) &&
-      (writes === undefined ||
-        shape.writes === undefined ||
-        shape.writes === writes) &&
-      shape.asks.some((patterns) =>
-        sentences.some((sentence) =>
-          patterns.every((pattern) => pattern.test(sentence)),
-        ),
-      ),
-  );
-  return found.length === 1 ? found[0] : undefined;
-}
-
-/** The part of a command's result that names the shape. */
-export const shapeOffer = (shape) =>
-  shape && {
-    shape: { name: shape.name, take: shape.take, leave: shape.leave },
-  };
+/** The rows for a reader who chooses a shape: `take` says when, `leave` when not. The guides show the same rows. */
+export const shapeRows = shapes.map(({ name, take, leave }) => ({
+  name,
+  take,
+  leave,
+}));

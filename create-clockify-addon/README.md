@@ -30,20 +30,20 @@ npm install
 npm run verify
 ```
 
-| Shape              | Take it for                                                          |
-| ------------------ | -------------------------------------------------------------------- |
-| `team-report`      | A page that adds up the time of several people for a range of days   |
-| `threshold-alert`  | A message, once, when a total reaches a share of its limit           |
-| `bulk-fix`         | A person starts one change of many existing records, after a preview |
-| `import`           | A person uploads a file once, checks the rows and starts the import  |
-| `scheduled-export` | Another tool fetches the data again and again                        |
+| Shape              | Take it for                                                               | Do not take it                                                                                               |
+| ------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `team-report`      | A page that adds up the time of several people for a range of days.       | Not for one person's own hours, for a check of rules or for a file.                                          |
+| `threshold-alert`  | A message, once, when a total reaches a share of its limit.               | Not for a page that only shows the total, or for a reminder at a fixed time.                                 |
+| `bulk-fix`         | A person starts one change of many existing records, after a preview.     | Not for a change that the add-on makes by itself when a record is saved.                                     |
+| `import`           | A person uploads a file once, checks the rows and starts the import.      | Not for a source that Clockify must follow, such as a calendar (recipe `import-in-step.md`).                 |
+| `scheduled-export` | Another tool, such as Excel or payroll, fetches the data again and again. | Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape. |
 
 The project has the spec, handlers, a page, `workflow/invariants.ts` and `tests/planted.test.ts`, which plants bugs
 that the invariants must find. `npm run verify` and `npm run ready` pass as it is. The spec holds each question that
 the request must answer, with `"by": "open"` and what the code does now: known ones in `decisions`, and ones of this
 kind in `questions` with their options. `--workflow approve` refuses while one is open.
 
-`--workflow start` and `--workflow propose` name a shape when the request asks for one, until the project has code.
+`--workflow start` lists the same rows. Choose the row that fits the request, or start without a shape.
 
 A shape is a spec project, and there is no `--template` option. `--shape` takes no `--runtime`, `--features` or
 `--plan`: change those in the spec. The command without `--shape` or `--spec` makes the plain project of the quick

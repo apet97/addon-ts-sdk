@@ -1,4 +1,5 @@
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { Context } from "../generated/context.js";
 import type { JobHandler } from "../generated/handlers.js";
@@ -54,7 +55,11 @@ const handler: JobHandler<"jobs.fix"> = async (ctx) => {
   const outcomes = { ...run.outcomes };
   for (const [id, outcome] of Object.entries(outcomes)) {
     if (outcome !== "waiting") continue;
-    outcomes[id] = await fix(ctx, id, run.text);
+    outcomes[id] = await fix(ctx, id, run.text).catch((error: unknown) => {
+      // Clockify did not answer the read, so nothing was sent. The other entries still get their fix.
+      if (!classifyClockifyError(error)) throw error;
+      return "not sent";
+    });
     await ctx.fence();
     await ctx.storage.put(RUNS, run.id, { ...run, outcomes });
   }

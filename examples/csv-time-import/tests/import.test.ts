@@ -12,6 +12,7 @@ import {
   isEntryWrite,
   lab,
   LEASE_MS,
+  MEMBER,
   outcomes,
   pause,
   previewed,
@@ -67,6 +68,7 @@ for (const store of stores) {
       run,
       csv([...validRows(rows), UNKNOWN_USER]),
     );
+    const opened = await run.page();
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "completed");
     assertEachOnce(run.clock, rows);
@@ -80,9 +82,10 @@ for (const store of stores) {
     assert.match(page, new RegExp(`${rows} created`));
     assert.match(page, /1 not valid/);
     assert.match(page, /No user has this email or name\./);
-    assert.deepEqual(await run.action("/actions/start"), {
+    assert.doesNotMatch(page, /action="\/actions\/(start|cancel)"/);
+    assert.deepEqual(await run.action("/actions/start", opened), {
       status: "nothing",
-      message: "No import waits to start. Preview a file first.",
+      message: "This import is complete.",
     });
     assertEachOnce(run.clock, rows);
   });
@@ -248,6 +251,7 @@ for (const store of stores) {
     await using run = await lab({ store, transport: held.transport });
     const rows = 2 * PAGE_SIZE + 5;
     const preview = await previewed(run, csv(validRows(rows)));
+    const opened = await run.page();
     assert.equal((await run.action("/actions/start")).status, "started");
     await reached(held.held, "time entry write 3");
     assert.deepEqual(await run.action("/actions/cancel"), {
@@ -262,10 +266,41 @@ for (const store of stores) {
     for (let row = PAGE_SIZE + 1; row <= rows; row++)
       assert.equal(entriesNamed(run.clock, `Row ${row}`).length, 0);
     assert.match(await run.page(), /The import is cancelled\./);
-    assert.deepEqual(await run.action("/actions/start"), {
+    assert.deepEqual(await run.action("/actions/start", opened), {
       status: "nothing",
-      message: "No import waits to start. Preview a file first.",
+      message: "This import is cancelled. Preview the file again to import it.",
     });
+  });
+
+  test(`${store}: Start and Cancel act on the file that the page shows`, async () => {
+    await using run = await lab({ store });
+    const checked = await previewed(run, csv(validRows(2)));
+    const opened = await run.page();
+    // Another admin previews another file while the first page is still open.
+    await run.clock.advance(1_000);
+    const other = await previewed(run, csv(validRows(5).slice(2)), MEMBER.id);
+    assert.deepEqual(await run.action("/actions/start", opened), {
+      status: "nothing",
+      message: `Nothing was imported. ${MEMBER.name} previewed a newer file, and it replaced this one. This page now shows the newer file.`,
+    });
+    assert.deepEqual(await run.action("/actions/cancel", opened), {
+      status: "nothing",
+      message: "This import is not open.",
+    });
+    assert.match(
+      await run.page(),
+      new RegExp(`Previewed by ${MEMBER.name}\\.`),
+    );
+    assert.deepEqual(await run.action("/actions/start"), {
+      status: "started",
+      importId: other.importId,
+    });
+    assert.equal(await run.settled(other.importId), "completed");
+    assert.equal((await outcomes(run.db, checked.importId)).size, 0);
+    for (const row of [1, 2])
+      assert.equal(entriesNamed(run.clock, `Row ${row}`).length, 0);
+    for (const row of [3, 4, 5])
+      assert.equal(entriesNamed(run.clock, `Row ${row}`).length, 1);
   });
 
   test(`${store}: uninstall during an import stops it and removes its rows`, async () => {
@@ -299,9 +334,10 @@ for (const store of stores) {
   });
 
   test(`${store}: uninstall between two pages of row claims stops the import there`, async () => {
+    // Start reads the status once, and the job reads it before each page.
     const between = pause(
       "SELECT status FROM csv_imports WHERE workspace_id",
-      2,
+      3,
     );
     await using run = await lab({ store, pause: between });
     const writes = () =>

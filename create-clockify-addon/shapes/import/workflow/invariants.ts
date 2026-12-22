@@ -39,7 +39,7 @@ const local = (instant: number, timeZone: string) =>
     timeStyle: "medium",
   }).format(instant);
 
-async function act(world: InvariantWorld, path: string, body: object = {}) {
+async function act(world: InvariantWorld, path: string, body: object) {
   const response = await world.action(path, body);
   const reply = (await response.json()) as Record<string, unknown>;
   if (!response.ok)
@@ -82,7 +82,9 @@ function rowsOf(world: InvariantWorld): Row[] {
 async function start(world: InvariantWorld) {
   const { waiting, wanted } = done(world);
   if (!waiting) return;
-  const reply = await act(world, "/actions/start");
+  const reply = await act(world, "/actions/start", {
+    importId: waiting.id,
+  });
   if (reply.status !== "started")
     throw new Error(`Start answered ${JSON.stringify(reply)}.`);
   await world.finished(waiting.id);

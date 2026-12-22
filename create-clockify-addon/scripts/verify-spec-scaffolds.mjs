@@ -329,6 +329,21 @@ export async function verifySpecScaffolds({
     cwd: runner,
     stdio: "inherit",
   });
+  // addon-sdk/tests/shapes.test.ts verifies each shape. Only this check reads them from the packed creator.
+  for (const shape of readdirSync(join(root, "create-clockify-addon/shapes")))
+    execFileSync(
+      process.execPath,
+      [
+        join(
+          runner,
+          "node_modules/create-clockify-addon/bin/create-clockify-addon.mjs",
+        ),
+        join(runner, shape),
+        "--shape",
+        shape,
+      ],
+      { stdio: "inherit" },
+    );
   const generate = join(runner, "generate.mjs");
   writeFileSync(
     generate,

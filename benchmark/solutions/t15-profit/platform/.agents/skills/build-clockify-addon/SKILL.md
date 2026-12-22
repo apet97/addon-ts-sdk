@@ -13,13 +13,13 @@ The recipes are in the installed creator package, in `node_modules/create-clocki
 
 Five kinds of add-ons have a working start. `create-clockify-addon <directory> --shape <shape> --request "<text>"` writes the spec, the handlers, the page, the invariants and tests that plant bugs. `npm run verify` passes as it is. When no row fits the request, start with the workflow below.
 
-| Shape              | Take it for                                                               | Do not take it                                                                               |
-| ------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `team-report`      | A page that adds up the time of several people for a range of days.       | Not for one person's own hours, for a check of rules or for a file.                          |
-| `threshold-alert`  | A message, once, when a total reaches a share of its limit.               | Not for a page that only shows the total, or for a reminder at a fixed time.                 |
-| `bulk-fix`         | A person starts one change of many existing records, after a preview.     | Not for a change that the add-on makes by itself when a record is saved.                     |
-| `import`           | A person uploads a file once, checks the rows and starts the import.      | Not for a source that Clockify must follow, such as a calendar (recipe `import-in-step.md`). |
-| `scheduled-export` | Another tool, such as Excel or payroll, fetches the data again and again. | Not for a report that the add-on must send itself, such as a mail to clients.                |
+| Shape              | Take it for                                                               | Do not take it                                                                                               |
+| ------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `team-report`      | A page that adds up the time of several people for a range of days.       | Not for one person's own hours, for a check of rules or for a file.                                          |
+| `threshold-alert`  | A message, once, when a total reaches a share of its limit.               | Not for a page that only shows the total, or for a reminder at a fixed time.                                 |
+| `bulk-fix`         | A person starts one change of many existing records, after a preview.     | Not for a change that the add-on makes by itself when a record is saved.                                     |
+| `import`           | A person uploads a file once, checks the rows and starts the import.      | Not for a source that Clockify must follow, such as a calendar (recipe `import-in-step.md`).                 |
+| `scheduled-export` | Another tool, such as Excel or payroll, fetches the data again and again. | Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape. |
 
 The spec holds each question that a request must answer with `"by": "open"`, its options and what the code does now. Ask the requester. Change the code where the answer differs, then set `by` to `answered`. The approval is refused while a question is open.
 

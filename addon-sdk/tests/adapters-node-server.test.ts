@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import type { Server } from "node:http";
-import { connect, type AddressInfo } from "node:net";
+import { connect, Socket, type AddressInfo } from "node:net";
 import {
   createClockifyRequestIdMiddleware,
   ClockifyAddon,
@@ -179,6 +179,39 @@ describe("Node HTTP server boot (integration)", () => {
     expect(await res.text()).toBe("Payload Too Large");
     expect(dispatched).toBe(false);
   });
+
+  /** Send a whole upload, then read: a browser does it in this order. */
+  function upload(port: number, headers: string[], body: Buffer): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const answer: Buffer[] = [];
+      const socket = new Socket().pause().on("error", reject);
+      socket.on("close", () => resolve(Buffer.concat(answer).toString()));
+      socket.connect(port, "127.0.0.1");
+      socket.write(["POST /hooks/np HTTP/1.1", "Host: localhost", ...headers, "", ""].join("\r\n"));
+      socket.write(body, () => socket.on("data", (part) => answer.push(part)).resume());
+    });
+  }
+
+  it.each([
+    ["declares its length", (body: Buffer) => [`Content-Length: ${body.length}`], ""],
+    ["is sent in chunks", () => ["Transfer-Encoding: chunked"], "chunked"],
+  ])(
+    "answers 413 to a client that %s and sends everything before it reads",
+    async (_, headers, how) => {
+      const text = Buffer.alloc(8 * 1024 * 1024, "x");
+      const body = how
+        ? Buffer.concat([
+            Buffer.from(`${text.length.toString(16)}\r\n`),
+            text,
+            Buffer.from("\r\n0\r\n\r\n"),
+          ])
+        : text;
+      const port = await listen(new ClockifyAddon(base()), { maxBodyBytes: 4 });
+      const answer = await upload(port, headers(body), body);
+      expect(answer).toMatch(/^HTTP\/1\.1 413 /);
+      expect(answer.endsWith("\r\n\r\nPayload Too Large")).toBe(true);
+    },
+  );
 
   it("returns 400 without reporting malformed parser-accepted content lengths", async () => {
     const onError = vi.fn();

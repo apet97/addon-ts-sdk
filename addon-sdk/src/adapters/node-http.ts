@@ -1,6 +1,7 @@
 import { parseRequestBody } from "./request-body";
 import { Buffer } from "node:buffer";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { finished } from "node:stream/promises";
 import { Addon, AddonErrorReporter } from "../shared/addon";
 import { reportAdapterError } from "./report";
 import { requestId, requestIdIssuer } from "../shared/request-id";
@@ -110,6 +111,26 @@ function setAddonHeaders(res: ServerResponse, addon: object): void {
   for (const [key, value] of Object.entries(headers ?? {})) res.setHeader(key, value);
 }
 
+/** A refused request may go on sending for this long, and may pause for this long. */
+const REFUSED_BODY_MS = 30_000;
+const REFUSED_PAUSE_MS = 5_000;
+
+/**
+ * Answer a request whose body the add-on does not take, and close the connection. A browser reads
+ * the answer after it has sent its whole body. A connection that closes earlier is reset, and the
+ * answer is lost. So read the rest of the body first, and drop it.
+ */
+async function refuse(req: IncomingMessage, res: ServerResponse, text: string): Promise<void> {
+  res.setHeader("connection", "close");
+  res.setHeader("content-length", Buffer.byteLength(text));
+  res.write(text);
+  req.setTimeout(REFUSED_PAUSE_MS); // Node closes a connection that stays silent for this long.
+  await finished(req.resume(), { signal: AbortSignal.timeout(REFUSED_BODY_MS) }).catch(() => {
+    // The client went away or sends too long: only the end of the connection is left.
+  });
+  res.end(() => req.destroy());
+}
+
 export function createNodeHttpAddonServer(
   addon: Addon<unknown>,
   options: BodyLimitOptions & { readonly onError?: AddonErrorReporter } = {},
@@ -132,10 +153,8 @@ export function createNodeHttpAddonServer(
         e instanceof InvalidRequestTargetError
       ) {
         res.statusCode = tooLarge ? 413 : 400;
-        res.setHeader("connection", "close");
         setAddonHeaders(res, addon);
-        res.end(tooLarge ? "Payload Too Large" : "Bad Request", () => req.destroy());
-        return;
+        return refuse(req, res, tooLarge ? "Payload Too Large" : "Bad Request");
       }
       reportAdapterError(options.onError, e, "node-http-adapter");
       res.statusCode = 500;

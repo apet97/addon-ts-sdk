@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { finished, pipeline } from "node:stream/promises";
 import { launchBrowser } from "./browser.mjs";
 
 export const HOST_ROLES = Object.freeze([
@@ -765,11 +765,27 @@ export function toRequest(incoming, origin) {
       ([name, values]) => values.map((value) => [name, value]),
     ),
     ...(method !== "GET" &&
-      method !== "HEAD" && { body: Readable.toWeb(incoming), duplex: "half" }),
+      method !== "HEAD" && {
+        // An add-on that refuses a body stops reading it. That must not close the connection.
+        body: ReadableStream.from(
+          incoming.iterator({ destroyOnReturn: false }),
+        ),
+        duplex: "half",
+      }),
   });
 }
 
+/** How long a request may go on sending after the add-on has answered it. */
+const refusedBodyMs = 30_000;
+
+/**
+ * Send the answer when the request has arrived completely. A browser reads the answer after it has sent its whole
+ * body. A connection that closes earlier is reset, and the page never sees why the add-on refused the request.
+ */
 export async function respond(outgoing, response) {
+  await finished(outgoing.req.resume(), {
+    signal: AbortSignal.timeout(refusedBodyMs),
+  }).catch(() => undefined);
   outgoing.writeHead(response.status, Object.fromEntries(response.headers));
   if (response.body) await pipeline(Readable.fromWeb(response.body), outgoing);
   else outgoing.end();

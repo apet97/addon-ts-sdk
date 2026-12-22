@@ -9,11 +9,11 @@ export interface Context {
   "components.import.actions.start": SDK.ComponentContext<
     Uses<"components.import.actions.start">,
     Settings
-  >;
+  > & { readonly body: SDK.InputValues<{ importId: "string" }> };
   "components.import.actions.cancel": SDK.ComponentContext<
     Uses<"components.import.actions.cancel">,
     Settings
-  >;
+  > & { readonly body: SDK.InputValues<{ importId: "string" }> };
   "components.import": SDK.ComponentContext<
     Uses<"components.import">,
     Settings

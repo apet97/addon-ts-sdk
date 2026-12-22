@@ -24,8 +24,8 @@ describe("planted bugs", { concurrency: true }, () => {
     [
       "reads the times in UTC",
       "lib/rows.ts",
-      'zoneOf(user?.timeZone ?? "UTC")',
-      'zoneOf("UTC")',
+      'const timeZone = user?.timeZone ?? "UTC";',
+      'const timeZone = "UTC";',
     ],
   ] as const)
     test(`the invariants find an add-on that ${bug}`, async () => {

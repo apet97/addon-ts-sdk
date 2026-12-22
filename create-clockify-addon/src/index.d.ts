@@ -469,8 +469,8 @@ export type ShapeName =
   | "import"
   | "scheduled-export";
 
-/** The shape that a request asks for, with when to take it and when not. */
-export interface ShapeOffer {
+/** A shape, with when to take it and when not. */
+export interface ShapeRow {
   readonly name: ShapeName;
   readonly take: string;
   readonly leave: string;
@@ -1106,8 +1106,8 @@ export function startAddonRequest(options: {
 }): Promise<{
   readonly directory: string;
   readonly files: readonly string[];
-  /** The shape that the request asks for, if it asks for one. */
-  readonly shape?: ShapeOffer;
+  /** The shapes to choose from. Take the one that fits the request, or none. */
+  readonly shapes: readonly ShapeRow[];
 }>;
 
 /** One Clockify operation in the plan of API effects, with the behaviour model's claims and their evidence labels. */
@@ -1139,8 +1139,6 @@ export function proposeAddon(options?: {
   readonly proposal: string;
   /** The digest that an approval binds: request, spec, invariants and proposal. */
   readonly digest: string;
-  /** The shape that the request asks for and the spec fits, while the project has no code. */
-  readonly shape?: ShapeOffer;
   /**
    * The earlier approval. `current` is true when it covers this proposal. Otherwise `changes` holds the lines of
    * "Changes since the approval" in the proposal.

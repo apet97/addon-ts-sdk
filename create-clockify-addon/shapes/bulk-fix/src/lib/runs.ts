@@ -13,3 +13,7 @@ export interface Run {
   readonly text: string;
   readonly outcomes: Readonly<Record<string, Outcome>>;
 }
+
+/** Whether an entry of the fix has no outcome yet. */
+export const unfinished = ({ outcomes }: Run): boolean =>
+  Object.values(outcomes).includes("waiting");

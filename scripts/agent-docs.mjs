@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { format } from "prettier";
 import ts from "typescript";
 import schema from "../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
-import { shapes } from "../create-clockify-addon/src/shapes.mjs";
+import { shapeRows, shapes } from "../create-clockify-addon/src/shapes.mjs";
 import { compileSpec } from "../create-clockify-addon/src/compile.mjs";
 import { project, skillFiles } from "../create-clockify-addon/src/project.mjs";
 import { generateFromSpec } from "../create-clockify-addon/src/spec.mjs";
@@ -913,6 +913,7 @@ function references(types, scripts, projects) {
         "| --- | --- |",
         "| `localPeriod(day, { timeZone, period, weekStart })` | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the first day's start and of the next day's start. A week starts on `weekStart` (default `MONDAY`), so a date on that day starts its own week. |",
         "| `dayIn(instant, timeZone)` | The local day of an instant, such as today: `dayIn(ctx.now(), timeZone)`. |",
+        "| `parseTime(text, timeZone)` | The instant of a date and time that a person or a file wrote, such as `2026-12-05 09:00`, as `{ time, skipped }`. |",
         "| `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each time entry of the user that starts in the period, or of every user without `userId`. It needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`. |",
         "| `viewerCalendar(ctx.clockify, ctx.claims)` | The viewer's `{ timeZone, weekStart, assumed }`. It needs `users.getCurrentUser` in `uses`. |",
         "| `hoursToMilliseconds(hours)` | A limit in hours as whole milliseconds, to compare with `entryMilliseconds(entry)`. |",
@@ -928,6 +929,8 @@ function references(types, scripts, projects) {
       'Clockify has four types of time entry: `REGULAR`, `BREAK`, `HOLIDAY` and `TIME_OFF`. All are in the same list, so a total of all counts breaks and days off as work. `timeEntriesIn` asks for `types`: `["REGULAR"]` is working time, a list names several, and `"all"` is every entry. The decision `period.entryTypes` in the spec holds the answer of the requester, and `npm run spec:check` compares it with the code. In a webhook handler, look at the `type` of the entry that you read. The recorded rows of a detailed report have no type, so read the entries where the type matters.',
       "## A limit in hours",
       "A setting can hold 8.2 hours, and `8.2 * 3_600_000` is 29519999.999999996. An entry of exactly 8 h 12 min then looks too long. Compare `entryMilliseconds(entry)` with `hoursToMilliseconds(limit)`. `npm run verify` rejects the product with `E_HOURS_FRACTION`. When the other side is in seconds, write `Math.round(limit * 3600)`. A `// hours-fraction: <reason>` comment above the line accepts a number that is always whole or is no number of hours.",
+      "## A time that a person or a file wrote",
+      "`Date.parse` reads 30 February as 2 March, and a text without an offset in the zone of the server. `parseTime` answers `undefined` for a time that does not exist, and reads a text without an offset in the zone that you give: for the time of a user, `settings.timeZone` from `users.list`. When a clock change skips the time, `skipped` is true. Leave out such a row of a file and name it, as `examples/csv-time-import` does.",
       "## Work over midnight, and rest",
       "A shift from 22:00 to 06:00 has two right answers, and the rule that you check decides. For the time worked on a day, `workedDays` splits it at local midnight: 2 hours and 6 hours. For a whole shift, such as pay for a night shift, the shift belongs to the day of its start: `workShifts` keeps it in one piece, and `dayIn(shift.start, timeZone)` names the day. Both count overlapping entries once and join entries that touch. Both count the hours that passed, so a night shift has 9 hours when the clocks go back and 7 when they go forward.",
       "`restBefore` is the rest between the end of one shift and the start of the next. `longestPause` tells a pause from a rest. Choose it well below the rest that the rule asks for, so that a short rest does not pass as a long pause. Read the entries of one person, from some days before the first day that you show: the read finds an entry by its start.",
@@ -952,7 +955,7 @@ function references(types, scripts, projects) {
       "Tests and local runs send nothing to the internet. `OUTSIDE_LOCAL_ORIGIN` holds one loopback origin that gets every call to an outside service, with the path and query of the real address. The generated tests set it. `twin.outside.calls` lists what the add-on sent, and `twin.outside.answer = () => new Response(null, { status: 503 })` changes the answer. In `workflow/invariants.ts` the same receiver is `world.outside`. The local host and `npm run ready` start one too.",
     ]),
     "import-in-step.md": recipe("Import from outside and keep in step", [
-      "Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`).",
+      "Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).",
       "Give each event an `occurrence`. It must stay the same in every read of the source, also after the event moves:",
       [
         "- For an event that does not repeat, take its ID alone. Its start changes when it moves.",
@@ -1147,7 +1150,7 @@ assert.equal(entry.description, "General work");`,
       [
         "| Step | Command | Done when |",
         "| --- | --- | --- |",
-        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. |',
+        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. You read the list of shapes that it prints, and started from the one that fits, or without one. |',
         "| propose | `create-clockify-addon <dir> --workflow propose` | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. After an approval it also lists what changed since then. |",
         '| approve | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed. |',
         "| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install` | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist. |",
@@ -1234,9 +1237,7 @@ The recipes are in the installed creator package, in \`${recipesPath}\`. Read on
 
 Five kinds of add-ons have a working start. \`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes the spec, the handlers, the page, the invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no row fits the request, start with the workflow below.
 
-| Shape | Take it for | Do not take it |
-| --- | --- | --- |
-${shapes.map(({ name, take, leave }) => `| \`${name}\` | ${take} | ${leave} |`).join("\n")}
+${shapeTable}
 
 The spec holds each question that a request must answer with \`"by": "open"\`, its options and what the code does now. Ask the requester. Change the code where the answer differs, then set \`by\` to \`answered\`. The approval is refused while a question is open.
 
@@ -1272,6 +1273,15 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 `;
 }
 
+const creatorReadme = "create-clockify-addon/README.md";
+/** The one table of the shapes, for the skill and the creator's README. */
+const shapeTable = [
+  "| Shape | Take it for | Do not take it |",
+  "| --- | --- | --- |",
+  ...shapeRows.map(
+    ({ name, take, leave }) => `| \`${name}\` | ${take} | ${leave} |`,
+  ),
+].join("\n");
 const verifySkill = ".claude/skills/verify-clockify-addon-invariants/SKILL.md";
 const verifySkillCopy =
   ".agents/skills/verify-clockify-addon-invariants/SKILL.md";
@@ -1317,7 +1327,7 @@ const llmsReference = [
   ],
   [
     "Creator reference",
-    "create-clockify-addon/README.md",
+    creatorReadme,
     "every command, spec field, readiness check and refusal code",
   ],
   [
@@ -1389,13 +1399,10 @@ export async function renderLlms(
   const exports = Object.keys(
     JSON.parse(read("addon-sdk/package.json")).exports,
   ).filter((entry) => entry !== "." && !entry.endsWith(".json"));
-  // Hidden folders are scratch copies (tests make them beside the examples), not examples.
   const examples = readdirSync(join(repository, "examples"))
     .sort()
-    .filter(
-      (dir) =>
-        !dir.startsWith(".") &&
-        existsSync(join(repository, "examples", dir, "addon.spec.json")),
+    .filter((dir) =>
+      existsSync(join(repository, "examples", dir, "addon.spec.json")),
     )
     .map((dir) => ({
       dir,
@@ -1504,6 +1511,14 @@ export function recipeProjects() {
   return projects;
 }
 
+/** The creator's README with the rows of the shapes in its table. */
+function readmeWithShapes() {
+  const readme = readFileSync(join(repository, creatorReadme), "utf8");
+  const table = /^\| Shape .*?(?=\n\n)/ms;
+  if (!table.test(readme)) fail(`${creatorReadme} has no table of the shapes.`);
+  return readme.replace(table, () => shapeTable);
+}
+
 /** Render the skill, its references, the repository copies of the skill and llms.txt. */
 export async function renderAgentDocs() {
   const projects = recipeProjects();
@@ -1518,6 +1533,7 @@ export async function renderAgentDocs() {
     ),
   };
   for (const copy of skillFiles) files[copy] = files[`${skill}/SKILL.md`];
+  files[creatorReadme] = readmeWithShapes();
   for (const [name, text] of Object.entries(files))
     files[name] = await format(text, { filepath: name });
   files["llms.txt"] = await renderLlms(files);
@@ -1568,7 +1584,6 @@ if (
     writeFileSync(join(repository, name), text);
   }
   const examples = readdirSync(join(repository, "examples"))
-    .filter((name) => !name.startsWith("."))
     .map((name) => join(repository, "examples", name))
     .filter((directory) => existsSync(join(directory, "addon.spec.json")));
   for (const directory of examples) {

@@ -18,7 +18,11 @@ const handler: ActionHandler<"components.alerts.actions.limit"> = async (
     await ctx.storage.delete(LIMITS, project);
     return { message: `${name} has no limit.` };
   }
-  await ctx.storage.put(LIMITS, project, { projectId: project, hours });
+  await ctx.storage.put(LIMITS, project, {
+    projectId: project,
+    hours,
+    savedAt: ctx.now(),
+  });
   return { message: `${name} has a limit of ${hours} hours for each month.` };
 };
 export default handler;

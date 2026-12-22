@@ -44,13 +44,7 @@ import { blocked, checkAddonReadiness } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
 import { changeLines, reviewChanges } from "./spec-diff.mjs";
-import {
-  identityOf,
-  requestText,
-  requireEmpty,
-  shapeFor,
-  shapeOffer,
-} from "./shapes.mjs";
+import { identityOf, requestText, requireEmpty, shapeRows } from "./shapes.mjs";
 import { generateFromSpec } from "./spec.mjs";
 import {
   keyRule,
@@ -268,7 +262,7 @@ export async function startAddonRequest({ directory, request, key, name }) {
   return {
     directory: target,
     files: Object.values(workflowFiles).slice(0, 3),
-    ...shapeOffer(shapeFor(request)),
+    shapes: shapeRows,
   };
 }
 
@@ -809,18 +803,10 @@ export async function proposeAddon({ directory = "." } = {}) {
     );
   await requireNoFindings(target, result);
   await writeFile(join(target, workflowFiles.proposal), result.proposal);
-  // A project with code has its start already.
-  const shape = existsSync(join(target, "src"))
-    ? undefined
-    : shapeFor(
-        await read(target, workflowFiles.request),
-        result.effects.some(({ write }) => write),
-      );
   return {
     directory: target,
     proposal: join(target, workflowFiles.proposal),
     digest: result.digest,
-    ...shapeOffer(shape),
     ...(result.approval && {
       approval: {
         approvedBy: result.approval.approvedBy,
@@ -1202,12 +1188,10 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
       verify.code === 0
         ? [
             "npm run verify passed: types, spec, scope declarations, lint, format and the project's tests.",
-            // The spec check prints each direct time-window call and clock read that a comment accepts. A reviewer must see them.
+            // The spec check prints each finding that a comment in the code accepts. A reviewer must see them.
             ...verify.output
               .split("\n")
-              .filter((line) =>
-                /^accepted E_RAW_(?:TIME_WINDOW|CLOCK) /.test(line),
-              ),
+              .filter((line) => /^accepted E_\w+ /.test(line)),
           ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });

@@ -26,6 +26,14 @@ interface TwinEntry {
 interface Done {
   readonly chosen: Set<string>;
   readonly before: Map<string, string>;
+  /** The outcome that the page must show for each entry of the last fix. */
+  outcomes: Record<string, string>;
+  /** An entry that Clockify does not give to the add-on. */
+  unreadable?: string;
+  /** An entry that its owner deleted. */
+  deleted?: string;
+  /** Called when Clockify has taken an update. The add-on gets no answer: its process dies. */
+  dies?: () => void;
 }
 const runs = new WeakMap<object, Done>();
 function done(world: InvariantWorld): Done {
@@ -36,6 +44,7 @@ function done(world: InvariantWorld): Done {
       (state = {
         chosen: new Set(),
         before: new Map(entries(world).map((entry) => [entry.id, keep(entry)])),
+        outcomes: {},
       }),
     );
   return state;
@@ -59,6 +68,16 @@ const keep = (entry: TwinEntry) => {
     billable,
   });
 };
+
+async function ownerDeletes(world: InvariantWorld, { id }: TwinEntry) {
+  const response = await world.userFetch()(
+    new Request(
+      `${world.clock.url}/workspaces/${world.workspaceId}/time-entries/${id}`,
+      { method: "DELETE", headers: { "x-api-key": "local" } },
+    ),
+  );
+  if (!response.ok) throw new Error(`The delete returned ${response.status}.`);
+}
 
 async function ownerSaves(
   world: InvariantWorld,
@@ -89,6 +108,44 @@ async function ownerSaves(
   done(world).before.set(entry.id, keep(now));
 }
 
+/** The admin chooses entries, and the add-on starts to fix them. */
+async function startFix(world: InvariantWorld, picked: readonly TwinEntry[]) {
+  const state = done(world);
+  const response = await world.action("/actions/apply", {
+    entries: picked.map(({ id }) => id),
+    text: TEXT,
+  });
+  const { run } = (await response.json()) as { run?: string };
+  if (!run) throw new Error(`The fix answered ${response.status}.`);
+  state.outcomes = Object.fromEntries(
+    picked.map(({ id, description }) => {
+      if (id === state.unreadable) return [id, "not sent"];
+      if (id === state.deleted) return [id, "deleted"];
+      state.chosen.add(id);
+      return [id, description ? "already right" : "fixed"];
+    }),
+  );
+  return run;
+}
+
+/** The table of the last fix: its caption and the outcome of each entry. */
+async function lastFix(world: InvariantWorld) {
+  const page = await (
+    await world.clock.sendComponent("/components/fix")
+  ).text();
+  const table = /<caption[^>]*>The last fix(.*?)<\/table>/s.exec(page)?.[1];
+  return {
+    caption: table?.split("</caption>")[0] ?? "",
+    outcomes: Object.fromEntries(
+      [
+        ...(table ?? "").matchAll(
+          /<th[^>]*>(\w{24})<\/th>\s*<td[^>]*>(.*?)<\/td>/gs,
+        ),
+      ].map(([, id, outcome]) => [id!, outcome!]),
+    ),
+  };
+}
+
 export const invariants = defineInvariants({
   runs: 6,
   length: 6,
@@ -112,14 +169,41 @@ export const invariants = defineInvariants({
       }),
     },
   }),
+  async transport(request, next, world) {
+    const state = runs.get(world.clock);
+    const id = new URL(request.url).pathname.split("/").at(-1);
+    if (request.method === "GET" && id === state?.unreadable)
+      // The client reads again a few times. The header keeps these pauses short.
+      return Response.json(
+        { message: "Down" },
+        { status: 500, headers: { "retry-after": "0" } },
+      );
+    // The twin has a recording of how a person reads a deleted entry, not of how an add-on does. Use the first.
+    if (request.method === "GET" && id === state?.deleted)
+      return world.userFetch()(
+        new Request(request.url, { headers: { "x-api-key": "local" } }),
+      );
+    const answer = await next(request);
+    if (request.method !== "PUT" || !answer.ok || !state?.dies) return answer;
+    state.dies();
+    return new Promise<never>(() => undefined);
+  },
   invariants: [
     {
       name: "the page lists exactly the entries that break the rule",
+      description: "None of them is chosen when the page opens.",
       async check(world) {
-        const page = await world.clock.sendComponent("/components/fix");
-        const shown = [
-          ...(await page.text()).matchAll(/name="entries"[^>]* value="(\w+)"/g),
-        ].map(([, id]) => id);
+        const page = await (
+          await world.clock.sendComponent("/components/fix")
+        ).text();
+        const boxes = [
+          ...page.matchAll(
+            /<input[^>]*name="entries"[^>]* value="(\w+)"[^>]*>/g,
+          ),
+        ];
+        const shown = boxes.map(([, id]) => id);
+        if (boxes.some(([box]) => /\schecked\b/.test(box)))
+          return "An entry is chosen before the admin chooses it.";
         const wanted = entries(world)
           .filter(
             ({ description, timeInterval }) =>
@@ -149,24 +233,60 @@ export const invariants = defineInvariants({
         }
       },
     },
+    {
+      name: "the page gives the outcome of each entry of the last fix",
+      description:
+        "An entry is fixed, already right, deleted or not sent, as Clockify has it. One entry that Clockify does not give does not stop the others. A fix that stopped says so, and goes on within an hour.",
+      async check(world) {
+        const { outcomes } = done(world);
+        const shown = (await lastFix(world)).outcomes;
+        const text = (map: Record<string, string>) =>
+          Object.entries(map)
+            .map((pair) => pair.join(" "))
+            .sort()
+            .join(", ");
+        if (text(shown) !== text(outcomes))
+          return `The page shows [${text(shown)}], not [${text(outcomes)}].`;
+      },
+    },
   ],
   steps: [
     {
       name: "an admin fixes the entries that they chose",
       weight: 2,
       async run(world) {
-        // Also entries that a person described since the admin opened the page.
+        // Also entries that a person described or deleted since the admin opened the page.
         const picked = entries(world).filter(() => world.random.chance(0.4));
-        if (!picked.length) return;
-        done(world);
-        const response = await world.action("/actions/apply", {
-          entries: picked.map(({ id }) => id),
-          text: TEXT,
-        });
-        const { run } = (await response.json()) as { run?: string };
-        if (!run) throw new Error(`The fix answered ${response.status}.`);
+        const [first, second] = picked;
+        if (!first) return;
+        const state = done(world);
+        if (world.random.chance(0.3)) {
+          await ownerDeletes(world, first);
+          state.deleted = first.id;
+        } else if (second && world.random.chance(0.4))
+          state.unreadable = first.id;
+        await world.finished(await startFix(world, picked));
+        state.unreadable = undefined;
+      },
+    },
+    {
+      name: "the process dies while a fix runs",
+      async run(world) {
+        const open = entries(world).filter(({ description }) => !description);
+        if (open.length < 2) return;
+        const state = done(world);
+        const dead = new Promise<void>((resolve) => (state.dies = resolve));
+        const run = await startFix(world, open);
+        await dead;
+        state.dies = undefined;
+        await world.restart({ crash: true, laterMs: HOUR });
+        const { caption } = await lastFix(world);
+        if (!caption.includes("stopped"))
+          throw new Error(`The page says "The last fix${caption}".`);
+        await world.runSchedules();
         await world.finished(run);
-        for (const { id } of picked) done(world).chosen.add(id);
+        // Clockify took the first update, so the second run finds nothing to do there.
+        state.outcomes[open[0]!.id] = "already right";
       },
     },
     {

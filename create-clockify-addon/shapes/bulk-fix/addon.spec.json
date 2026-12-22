@@ -27,6 +27,10 @@
     "fix": {
       "concurrency": "one-per-workspace",
       "uses": ["timeEntries.get", "timeEntries.update"]
+    },
+    "resume": {
+      "every": "hour",
+      "uses": []
     }
   },
   "decisions": {

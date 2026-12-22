@@ -15,10 +15,16 @@
       "actions": {
         "start": {
           "accessLevel": "ADMINS",
+          "body": {
+            "importId": "string"
+          },
           "uses": []
         },
         "cancel": {
           "accessLevel": "ADMINS",
+          "body": {
+            "importId": "string"
+          },
           "uses": []
         }
       }
@@ -51,7 +57,7 @@
     {
       "version": 1,
       "statements": [
-        "CREATE TABLE csv_imports (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, import_id TEXT NOT NULL, created_at BIGINT NOT NULL, status TEXT NOT NULL CHECK (status IN ('previewed', 'importing', 'completed', 'cancelled', 'failed')), message TEXT, PRIMARY KEY (workspace_id, addon_id, import_id), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
+        "CREATE TABLE csv_imports (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, import_id TEXT NOT NULL, created_at BIGINT NOT NULL, previewed_by TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('previewed', 'importing', 'completed', 'cancelled', 'failed')), message TEXT, PRIMARY KEY (workspace_id, addon_id, import_id), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
         "CREATE TABLE csv_import_rows (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, import_id TEXT NOT NULL, row_number INTEGER NOT NULL, entry TEXT, mapping TEXT, outcome TEXT NOT NULL CHECK (outcome IN ('invalid', 'exists', 'pending', 'created', 'rejected', 'uncertain')), attempt INTEGER NOT NULL, entry_id TEXT, problem TEXT, PRIMARY KEY (workspace_id, addon_id, import_id, row_number), FOREIGN KEY (workspace_id, addon_id, import_id) REFERENCES csv_imports (workspace_id, addon_id, import_id) ON DELETE CASCADE)"
       ]
     }

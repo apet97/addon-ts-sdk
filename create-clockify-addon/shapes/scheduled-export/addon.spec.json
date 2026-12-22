@@ -99,6 +99,16 @@
       "choice": "entries",
       "by": "open",
       "reason": "src/lib/rows.ts has the columns."
+    },
+    "overnight": {
+      "question": "To which day belongs an entry that ends after midnight?",
+      "options": {
+        "start": "The file has one line for the entry, on the day on which it starts, with all its hours.",
+        "split": "The file has a line for each day, with the hours of that day."
+      },
+      "choice": "start",
+      "by": "open",
+      "reason": "src/lib/rows.ts writes each entry that starts in the days of the file, as a whole."
     }
   }
 }
