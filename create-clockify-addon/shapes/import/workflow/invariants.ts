@@ -133,6 +133,7 @@ export const invariants = defineInvariants({
           )
           .sort()
           .join("; ");
+        world.compared(done(world).wanted.size, "a row of a started import");
         const wanted = [...done(world).wanted]
           .map(([description, start]) => `${description} at ${start}`)
           .sort()
@@ -146,6 +147,7 @@ export const invariants = defineInvariants({
       async check(world) {
         const page = await world.clock.sendComponent("/components/import");
         const text = await page.text();
+        world.compared(1, "a file with wrong rows");
         if (!text.includes("No user has this email or name."))
           return "The page does not say that a user is unknown.";
         if (!text.includes("This row repeats row 2."))

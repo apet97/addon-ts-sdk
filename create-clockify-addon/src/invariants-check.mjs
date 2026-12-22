@@ -18,6 +18,7 @@ import { any, sourceReader } from "./invariants-source.mjs";
 import { eslintConfig, lintRules, project, tsconfig } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 import { settingFields } from "./setting-advice.mjs";
+import { wraps } from "./syntax.mjs";
 import { sameText } from "./text.mjs";
 
 /**
@@ -470,6 +471,94 @@ function unknownCalls(ts, program, source, plan) {
   return found;
 }
 
+/** Packages whose functions never call world.compared: Node's own, the SDK and the emulator. */
+const silentPackages = /^(?:node:|@apet97\/clockify)/;
+const ruleLists = ["invariants", "settled", "removed"];
+
+/**
+ * The rules of the file that never call world.compared, so the harness could not count them as proved. The search
+ * follows each name that a rule uses to its code in this file.
+ */
+function silentRules(ts, program, source) {
+  const checker = program.getTypeChecker();
+  const known = new Map();
+  const symbolOf = (name) =>
+    ts.isShorthandPropertyAssignment(name.parent)
+      ? checker.getShorthandAssignmentValueSymbol(name.parent)
+      : checker.getSymbolAtLocation(name);
+  /** What a name stands for: its code in this file, or true when the code cannot be read and may make the call. */
+  const codeOf = (name) =>
+    (symbolOf(name)?.declarations ?? []).flatMap((declaration) => {
+      if (ts.isBindingElement(declaration))
+        return (declaration.propertyName ?? declaration.name).text ===
+          "compared"
+          ? [true]
+          : [];
+      const imported = ts.findAncestor(declaration, ts.isImportDeclaration);
+      if (imported)
+        return silentPackages.test(imported.moduleSpecifier.text) ? [] : [true];
+      return declaration.getSourceFile() === source &&
+        (ts.isVariableDeclaration(declaration) ||
+          ts.isFunctionDeclaration(declaration) ||
+          ts.isClassDeclaration(declaration))
+        ? [declaration]
+        : [];
+    });
+  /** Whether this code, or the code of a name in it, calls world.compared. */
+  function calls(node) {
+    if (known.has(node)) return known.get(node);
+    // A function that calls itself says no more than the rest of its code.
+    known.set(node, false);
+    const found = (part) =>
+      !ts.isTypeNode(part) &&
+      ((ts.isPropertyAccessExpression(part) && part.name.text === "compared") ||
+        (ts.isIdentifier(part) &&
+          codeOf(part).some((code) => code === true || calls(code))) ||
+        Boolean(ts.forEachChild(part, (child) => found(child) || undefined)));
+    const result = Boolean(
+      ts.forEachChild(node, (child) => found(child) || undefined),
+    );
+    known.set(node, result);
+    return result;
+  }
+  /** The value of an expression, through a name that this file declares. */
+  function valueOf(node) {
+    if (wraps(ts, node)) return valueOf(node.expression);
+    const [code] = ts.isIdentifier(node) ? codeOf(node) : [];
+    return code?.initializer ? valueOf(code.initializer) : node;
+  }
+  /** Each rule of a list: in place, by its name, or spread into it from another list. */
+  const rulesOf = (node) => {
+    const list = valueOf(node);
+    return ts.isArrayLiteralExpression(list)
+      ? list.elements.flatMap((item) =>
+          ts.isSpreadElement(item) ? rulesOf(item.expression) : [valueOf(item)],
+        )
+      : [];
+  };
+  const rules = new Set();
+  source.forEachChild(function visit(node) {
+    if (node.name && ruleLists.includes(node.name.text)) {
+      if (ts.isPropertyAssignment(node))
+        rulesOf(node.initializer).forEach((rule) => rules.add(rule));
+      else if (ts.isShorthandPropertyAssignment(node))
+        rulesOf(node.name).forEach((rule) => rules.add(rule));
+    }
+    node.forEachChild(visit);
+  });
+  return [...rules]
+    .filter((rule) => !calls(rule))
+    .map((rule) => {
+      const { line } = source.getLineAndCharacterOfPosition(rule.getStart());
+      const given = ts.isObjectLiteralExpression(rule)
+        ? rule.properties.find((item) => item.name?.text === "name")
+            ?.initializer
+        : ts.isCallExpression(rule) && rule.arguments[0];
+      const name = given && ts.isStringLiteralLike(given) ? given.text : "";
+      return `${file}:${line + 1} the rule ${JSON.stringify(name || rule.getText().split("\n")[0])}`;
+    });
+}
+
 /**
  * Load the invariants in a process of their own: their rules, steps and faults (`suite`, absent when they do not load).
  * With the `known` options of a suite, that process also builds each run's emulator, injects each fault and runs the
@@ -559,6 +648,10 @@ export async function invariantFindings(ts, directory, plan) {
     ...unknownCalls(ts, program, source, plan).map((message) => ({
       code: "E_INVARIANTS_UNKNOWN_PART",
       message: `${message} Correct the name, or add the part to addon.spec.json.`,
+    })),
+    ...silentRules(ts, program, source).map((rule) => ({
+      code: "E_INVARIANTS_NOT_COMPARED",
+      message: `${rule} never says what it compared, so a run without a matching record would count as proved. Call world.compared(records.length, "the record that the rule needs") in its check.`,
     })),
     ...(await trial(directory, plan.spec, generated, known)).findings,
   ];

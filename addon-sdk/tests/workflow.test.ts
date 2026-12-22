@@ -49,7 +49,7 @@ const spec = {
 
 const invariants = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "a short entry is tagged once", description: "No entry gets two tags.", check: () => undefined }],
+  invariants: [{ name: "a short entry is tagged once", description: "No entry gets two tags.", check: (world) => world.compared(1, "an entry") }],
   steps: [{ name: "a user saves an entry", run: () => undefined }],
   faults: [{ kind: "clockify-429", operation: "tags.create" }],
 });
@@ -580,7 +580,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         "The approved invariants in workflow/invariants.ts",
       );
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
-        "run by the workflow itself across seeded runs with removal and faults",
+        "run by the workflow itself across seeded runs with removal.",
       );
 
       // A preview needs a passing audit after the last verify.

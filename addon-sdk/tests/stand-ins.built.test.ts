@@ -37,7 +37,7 @@ test("the rules hold", async () => {
   const report = await checkInvariants({
     addon,
     env: { codec: tokenCodec(Buffer.alloc(32, 1).toString("base64")) },
-    invariants: [{ name: "nothing breaks", check: () => true }],
+    invariants: [{ name: "nothing breaks", check: (world) => world.compared(1, "a workspace") }],
     steps: [{ name: "the job runs", run: (world) => world.runSchedules() }],
     transport: async (request, next) =>
       request.method === "POST" ? Response.json({ id: "made" }, { status: 201 }) : next(request),

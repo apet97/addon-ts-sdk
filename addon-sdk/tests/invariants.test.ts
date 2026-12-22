@@ -1,3 +1,4 @@
+import { Server } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
   dayWindow,
@@ -9,6 +10,7 @@ import {
   webhook,
 } from "../src/define";
 import { sql } from "../src/stores/sql";
+import { createSqliteDatabase } from "../src/stores/sqlite";
 import {
   checkInvariants,
   defineInvariants,
@@ -18,6 +20,7 @@ import {
   type CheckInvariantsOptions,
   type InvariantWorld,
 } from "../src/testing";
+import { bareWorld } from "./bare-world";
 
 const OTHER = "0000000000000000000000c7";
 const base = {
@@ -116,6 +119,7 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
           async check(world) {
             instances.add(world.app);
             const people = await seen(world);
+            world.compared(people.length, "a person who acted");
             if (people.some((id) => id !== world.clock.userId && id !== OTHER))
               return `Unknown actor in ${people.join(", ")}.`;
             return undefined;
@@ -126,6 +130,7 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
         {
           name: "removal is checked once per run",
           check(world) {
+            world.compared(1, "a removal");
             removed.push(world.seed);
           },
         },
@@ -155,7 +160,11 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
       runs: 2,
       length: 1,
     });
-    const report = await checkInvariants({ addon, ...suite });
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon,
+      ...suite,
+    });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     expect(setups).toEqual([1, 2]);
     expect(removed).toEqual([1, 2]);
@@ -238,6 +247,7 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
 
   it("reports a rule checked after removal by name", async () => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon,
       ...defineInvariants({
         invariants: [],
@@ -266,6 +276,7 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
       }),
     });
     const report = await checkInvariants({
+      ...bareWorld,
       addon: keeper,
       invariants: [],
       steps: [
@@ -302,9 +313,13 @@ const schedules = defineInvariants({
   invariants: [
     {
       name: "every scheduled run succeeds",
-      check: (world) =>
-        statuses(world).find((status) => status !== "succeeded") &&
-        `A run ended ${statuses(world).join(", ")}.`,
+      check(world) {
+        const ended = statuses(world);
+        world.compared(ended.length, "a scheduled run");
+        return (
+          ended.every((status) => status === "succeeded") || `The runs ended ${ended.join(", ")}.`
+        );
+      },
     },
   ],
   steps: [
@@ -343,6 +358,7 @@ describe("checkInvariants and the add-on's clock", { timeout: 60_000 }, () => {
 
   it("gives every handler Clockify's clock: the seed's start, the hour a scheduled run takes and the time that passes", async () => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon: timed,
       invariants: [],
       steps: [
@@ -396,6 +412,7 @@ describe("checkInvariants and the add-on's clock", { timeout: 60_000 }, () => {
   it("keeps a clock the caller gives in env.now", async () => {
     const fixed = Date.parse("2031-05-06T07:08:09Z");
     const report = await checkInvariants({
+      ...bareWorld,
       addon: timed,
       env: { now: () => fixed },
       invariants: [
@@ -403,6 +420,7 @@ describe("checkInvariants and the add-on's clock", { timeout: 60_000 }, () => {
           name: "a handler reads the given clock",
           async check(world) {
             const { now } = (await (await world.action("/actions/now")).json()) as { now: number };
+            world.compared(1, "an answer of the add-on");
             return now === fixed ? undefined : `The handler read ${now}.`;
           },
         },
@@ -433,7 +451,11 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
         }),
       },
     });
-    const report = await checkInvariants({ addon, ...schedules });
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon,
+      ...schedules,
+    });
     expect(report.failures).toEqual([]);
   });
 
@@ -459,6 +481,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
   it("answers a write no recording covers from the behaviour model by default", async () => {
     const saved: number[] = [];
     const report = await checkInvariants({
+      ...bareWorld,
       addon: untitled,
       ...schedules,
       invariants: [
@@ -470,6 +493,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
               world.clock.state.entries as { timeInterval?: { start?: string } }[]
             ).filter(({ timeInterval }) => timeInterval?.start === "2026-12-14T08:00:00Z");
             saved.push(entries.length);
+            world.compared(entries.length, "an entry");
             return entries.length === statuses(world).length ? undefined : "The entry is missing.";
           },
         },
@@ -518,17 +542,33 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
 
   it("aims a twin fault at the add-on's own requests unless the fault names a caller", async () => {
     const aimed = rateLimited({});
-    const report = await checkInvariants({ addon, ...aimed.suite });
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon,
+      ...aimed.suite,
+    });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     expect(aimed.addonStatuses).toContain(429);
 
     const anyone = rateLimited({ caller: "any" });
-    const failed = await checkInvariants({ addon, ...anyone.suite });
+    const failed = await checkInvariants({
+      ...bareWorld,
+      addon,
+      ...anyone.suite,
+    });
     expect(failed.ok).toBe(false);
     expect(formatInvariantReport(failed)).toContain("GET /tags returned 429.");
 
     const people = rateLimited({ caller: "user" });
-    expect((await checkInvariants({ addon, ...people.suite })).ok).toBe(false);
+    expect(
+      (
+        await checkInvariants({
+          ...bareWorld,
+          addon,
+          ...people.suite,
+        })
+      ).ok,
+    ).toBe(false);
     expect(people.addonStatuses).not.toContain(429);
   });
 
@@ -536,6 +576,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     const answers: string[] = [];
     let asking = "step";
     const report = await checkInvariants({
+      ...bareWorld,
       addon,
       invariants: [
         {
@@ -544,6 +585,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
             asking = "rule";
             const { status } = await world.action("/actions/tags");
             asking = "step";
+            world.compared(1, "a list of tags");
             return status === 200 || `The action answered ${status}.`;
           },
         },
@@ -573,6 +615,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
 
   it('names the operation the twin has no recording for in the failure trace with decisions: "recorded"', async () => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon: untitled,
       ...schedules,
       emulator: { decisions: "recorded" },
@@ -643,7 +686,10 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
         invariants: [
           {
             name: "the page answers",
-            check: async (world) => (await world.action("/actions/peek")).ok,
+            async check(world) {
+              world.compared(1, "an answer of the add-on");
+              return (await world.action("/actions/peek")).ok;
+            },
           },
         ],
         steps: [{ name: "a minute passes", run: (world) => world.advance(60_000) }],
@@ -651,7 +697,11 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
         runs: 2,
         length: 1,
       });
-      const report = await checkInvariants({ addon: careless, ...suite });
+      const report = await checkInvariants({
+        ...bareWorld,
+        addon: careless,
+        ...suite,
+      });
       expect(report.ok, formatInvariantReport(report)).toBe(true);
       expect(report.refusals).toEqual([
         {
@@ -685,6 +735,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
       // A request that a step sends as a person is not the add-on's. It fails the run: the step changed nothing.
       warn.mockClear();
       const person = await checkInvariants({
+        ...bareWorld,
         addon,
         invariants: [],
         steps: [
@@ -766,7 +817,9 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
               ),
             );
             const keys = new Set(rows.map((row) => String(row.item_key)));
-            const missing = (created.get(world.clock) ?? []).filter((id) => !keys.has(id));
+            const saved = created.get(world.clock) ?? [];
+            world.compared(saved.length, "an entry that a user saved");
+            const missing = saved.filter((id) => !keys.has(id));
             return missing.length ? `Entries ${missing.join(", ")} are not recorded.` : undefined;
           },
         },
@@ -800,10 +853,18 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     });
 
   it("checks rules after Clockify redelivers a refused webhook, and catches a handler that drops it", async () => {
-    const report = await checkInvariants({ addon: recorder(false), ...recorded(false) });
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: recorder(false),
+      ...recorded(false),
+    });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
 
-    const dropped = await checkInvariants({ addon: recorder(true), ...recorded(false) });
+    const dropped = await checkInvariants({
+      ...bareWorld,
+      addon: recorder(true),
+      ...recorded(false),
+    });
     expect(dropped.ok).toBe(false);
     expect(dropped.failures[0]).toMatchObject({
       invariant: "the add-on records every new entry",
@@ -811,7 +872,11 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     });
 
     // A rule that opts in to `immediate` sees the state before the redelivery.
-    const early = await checkInvariants({ addon: recorder(false), ...recorded(true) });
+    const early = await checkInvariants({
+      ...bareWorld,
+      addon: recorder(false),
+      ...recorded(true),
+    });
     expect(early.ok).toBe(false);
     expect(early.failures[0]?.trace).not.toContain(
       "Clockify redelivered NEW_TIME_ENTRY (attempt 2, succeeded)",
@@ -820,6 +885,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
 
   it("ends a queued rate limit before the redelivery, but reports a delivery Clockify gave up on", async () => {
     const limited = await checkInvariants({
+      ...bareWorld,
       addon: recorder(false),
       ...recorded(false),
       faults: [{ kind: "clockify-429", operation: "timeEntries.get", remaining: 2 }],
@@ -829,6 +895,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(limited.ok, formatInvariantReport(limited)).toBe(true);
 
     const report = await checkInvariants({
+      ...bareWorld,
       addon: recorder(false),
       ...recorded(false),
       // A sustained outage outlasts the redeliveries, unlike a rate limit. On the measured schedule
@@ -933,6 +1000,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
   async function settings(options: Partial<CheckInvariantsOptions> = {}) {
     const seen: (ReturnType<typeof settingOf> & { seed: number })[] = [];
     const report = await checkInvariants({
+      ...bareWorld,
       addon,
       invariants: [],
       steps: [{ name: "nothing happens", run() {} }],
@@ -1060,6 +1128,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
             const response = await world.action("/actions/hours", { userId, day });
             if (!response.ok) return `The hours of ${day} answered ${response.status}.`;
             const { hours } = (await response.json()) as { hours: number };
+            world.compared(1, "a day");
             if (hours !== expected)
               return `The add-on counts ${hours} h on ${day}, but the entries that start then have ${expected} h.`;
           }
@@ -1093,7 +1162,11 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
   });
 
   it("fails an add-on that sends a UTC day's bounds to the time-entry list, and names the zone and the start", async () => {
-    const report = await checkInvariants({ addon: dayHours(true), ...logged });
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: dayHours(true),
+      ...logged,
+    });
     expect(report.ok).toBe(false);
     const [failure] = report.failures;
     expect(failure).toMatchObject({
@@ -1109,6 +1182,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
 
     // The seed alone replays the run, zone and start included.
     const replayed = await checkInvariants({
+      ...bareWorld,
       addon: dayHours(true),
       ...logged,
       seed: failure!.seed,
@@ -1117,6 +1191,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
     expect(replayed.failures).toEqual(report.failures);
     // The same steps with the installing user in UTC hide the mistake.
     const inUtc = await checkInvariants({
+      ...bareWorld,
       addon: dayHours(true),
       ...logged,
       seed: failure!.seed,
@@ -1127,7 +1202,11 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
   });
 
   it("passes the same add-on once it reads through timeEntriesIn", async () => {
-    const report = await checkInvariants({ addon: dayHours(false), ...logged });
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: dayHours(false),
+      ...logged,
+    });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 });
@@ -1168,6 +1247,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
   async function worlds(target = addon, options: Partial<CheckInvariantsOptions> = {}) {
     const seen: ReturnType<typeof held>[] = [];
     const report = await checkInvariants({
+      ...bareWorld,
       addon: target,
       invariants: [],
       steps: [{ name: "nothing happens", run() {} }],
@@ -1217,6 +1297,33 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
     // Every value of a dimension comes within as many runs as it has values, wherever the seeds start.
     expect(values(await worlds(addon, { seed: 4711, runs: 11 }), "plan").size).toBe(6);
   });
+
+  it.each(["database", "receiver of the outside calls"])(
+    "gives the process its own time zone back when the %s does not open",
+    async (part) => {
+      const before = [process.env.TZ, zoneName()];
+      const closed = vi.fn();
+      const fails = () => {
+        throw new Error("It does not open.");
+      };
+      const report = checkInvariants({
+        ...bareWorld,
+        addon,
+        invariants: [],
+        steps: [{ name: "nothing happens", run() {} }],
+        setting: { processTimeZone: "Asia/Kolkata" },
+        async database() {
+          if (part === "database") fails();
+          const db = createSqliteDatabase(":memory:");
+          vi.spyOn(Server.prototype, "listen").mockImplementationOnce(fails);
+          return { db, close: closed };
+        },
+      });
+      await expect(report).rejects.toThrow("It does not open.");
+      expect([process.env.TZ, zoneName()]).toEqual(before);
+      expect(closed).toHaveBeenCalledTimes(part === "database" ? 0 : 1);
+    },
+  );
 
   it("chooses only plans at or above the plan the manifest names", async () => {
     const pro = defineAddon({ ...base, minimalSubscriptionPlan: "PRO" });
@@ -1332,6 +1439,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
       const answer = await told(world);
       // The minute or the week changed while the add-on answered: the next check compares it.
       if (Math.floor(before / 60_000) !== Math.floor(world.now() / 60_000)) return undefined;
+      world.compared(1, "an answer of the add-on");
       return check(answer, held(world), world);
     },
   });
@@ -1377,7 +1485,11 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
   });
 
   it("passes an add-on that reads each of them from Clockify", async () => {
-    const report = await checkInvariants({ addon: teller(), ...suite });
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: teller(),
+      ...suite,
+    });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
@@ -1398,7 +1510,10 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
       invariants: [
         {
           name: "the world does not match",
-          check: ({ setting }) => (matches(setting) ? message() : undefined),
+          check(world) {
+            world.compared(1, "a world");
+            return matches(world.setting) ? message() : undefined;
+          },
         },
       ],
       steps: [{ name: "nothing happens", run() {} }],
@@ -1408,6 +1523,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
   it("reports the simplest world that still fails, and each part of the world that the failure needs", async () => {
     // A mistake that needs two parts together.
     const both = await checkInvariants({
+      ...bareWorld,
       addon,
       ...failsIn(({ role, plan }) => role === "admin" && ["FREE", "BASIC"].includes(plan)),
       runs: 60,
@@ -1424,7 +1540,11 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
     );
 
     // A mistake that shows in every world.
-    const always = await checkInvariants({ addon, ...failsIn(() => true) });
+    const always = await checkInvariants({
+      ...bareWorld,
+      addon,
+      ...failsIn(() => true),
+    });
     expect(always.failures[0]).toMatchObject({ seed: 1, setting: PLAINEST, needs: [] });
     expect(formatInvariantReport(always)).toContain(
       "The failure needs no special part of the world.",
@@ -1432,6 +1552,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
 
     // A part that the suite holds stays, and is not a finding.
     const held = await checkInvariants({
+      ...bareWorld,
       addon,
       ...failsIn(() => true),
       setting: { plan: "FREE" },
@@ -1441,6 +1562,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
 
   it("does not take another error in a simpler world for the same failure", async () => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon,
       invariants: [],
       steps: [
@@ -1464,6 +1586,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
   it("takes the same error at another step of a simpler world for the same failure", async () => {
     let opened = 0;
     const report = await checkInvariants({
+      ...bareWorld,
       addon,
       invariants: [],
       setup() {
@@ -1502,7 +1625,12 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
     const [failure] = report.failures;
     // A later seed than the first, which is the only one that gets the upgrade.
     expect(failure!.seed).toBeGreaterThan(1);
-    const replayed = await checkInvariants({ ...suite, seed: failure!.seed, runs: 1 });
+    const replayed = await checkInvariants({
+      ...bareWorld,
+      ...suite,
+      seed: failure!.seed,
+      runs: 1,
+    });
     expect(replayed.failures).toEqual(report.failures);
   });
 
@@ -1526,7 +1654,11 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
   for (const dimension of Object.keys(PLANTED) as Dimension[])
     it(`finds a mistake that shows for one ${dimension} only, names that world, and passes when the ${dimension} is held at another`, async () => {
       const { shows, words, hides } = PLANTED[dimension];
-      const report = await checkInvariants({ addon: teller(dimension), ...suite });
+      const report = await checkInvariants({
+        ...bareWorld,
+        addon: teller(dimension),
+        ...suite,
+      });
       expect(report.ok).toBe(false);
       const [failure] = report.failures;
       expect(failure!.invariant).toBe(RULES[dimension].name);
@@ -1544,6 +1676,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
 
       // The seed alone replays the run, world included.
       const replayed = await checkInvariants({
+        ...bareWorld,
         addon: teller(dimension),
         ...suite,
         seed: failure!.seed,
@@ -1552,6 +1685,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
       expect(replayed.failures).toEqual(report.failures);
       // With the dimension held at another value, no run shows the mistake.
       const held = await checkInvariants({
+        ...bareWorld,
         addon: teller(dimension),
         ...suite,
         setting: { [dimension]: hides },

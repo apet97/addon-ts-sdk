@@ -29,9 +29,10 @@ export interface RefusalLog {
   readonly refusals: readonly TwinRefusal[];
   /**
    * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
-   * log is added and written as a warning. A request without an add-on token is a person's and is not logged.
+   * log is added and written as a warning. A request without an add-on token is a person's and is not logged, and
+   * neither is one that comes while `quiet` says so.
    */
-  watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch;
+  watch(fetch: typeof globalThis.fetch, quiet?: () => boolean): typeof globalThis.fetch;
   /**
    * Put the result in the place of a test's `transport`. It answers the same. When the transport itself answers a write
    * of the add-on with a success, the twin never gets the write, so no refusal can say that its answer is not measured.
@@ -55,7 +56,7 @@ export function refusalLog(): RefusalLog {
     get refusals() {
       return [...refusals.values()];
     },
-    watch: (fetch) => async (input, init) => {
+    watch: (fetch, quiet) => async (input, init) => {
       const request = new Request(input, init);
       if (!request.headers.has(TOKEN)) return fetch(request);
       const { method } = request;
@@ -63,8 +64,9 @@ export function refusalLog(): RefusalLog {
       const path = pathname.replace(ID, "{id}");
       const place = `${method} ${pathname}`;
       arrived.set(place, (arrived.get(place) ?? 0) + 1);
+      const isQuiet = quiet?.();
       const response = await fetch(request);
-      if (!isRefusal(response)) return response;
+      if (isQuiet || !isRefusal(response)) return response;
       const body = (await response.clone().json()) as {
         operation: string | null;
         parameter: string | null;

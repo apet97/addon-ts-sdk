@@ -30,7 +30,7 @@ const refusal = (directory: string) =>
   );
 const withoutSteps = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "hours add up", check: () => undefined }],
+  invariants: [{ name: "hours add up", check: (world) => world.compared(1, "an entry") }],
   steps: [],
 });
 `;

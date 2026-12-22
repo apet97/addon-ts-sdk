@@ -27,15 +27,18 @@ const overLimit = (response: Response) =>
 
 const limitOf = (clock: Emulator) => clock.rateLimit || DEFAULT_LIMIT;
 
-/** Why the emulator has no measured answer to a request, or undefined when it answered. */
-async function unanswered(response: Response): Promise<string | undefined> {
-  if (!isRefusal(response)) return undefined;
+/** What a refusal of the emulator says it cannot answer. */
+export async function reasonOf(response: Response): Promise<string> {
   const body = (await response
     .clone()
     .json()
     .catch(() => undefined)) as { message?: unknown } | undefined;
-  return `The emulator cannot answer ${String(body?.message ?? "this request")}`;
+  return `emulator cannot answer ${String(body?.message ?? "this request")}`;
 }
+
+/** Why the emulator has no measured answer to a request, or undefined when it answered. */
+const unanswered = async (response: Response): Promise<string | undefined> =>
+  isRefusal(response) ? `The ${await reasonOf(response)}` : undefined;
 
 /**
  * A person's fetch that throws when the emulator has no measured answer. Such a request changes nothing, so a step that

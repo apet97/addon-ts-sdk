@@ -113,7 +113,13 @@ const rulesOf = (list = []) =>
   list.map(({ name, description }) => ({ name, description }));
 
 /** What the proposal shows of the suite, whether its file holds a rule or a step as text or makes it with code. */
-const shownOf = ({ steps = [], faults = [], upgrade, ...suite }) => ({
+const shownOf = ({
+  steps = [],
+  faults = [],
+  defaults = {},
+  upgrade,
+  ...suite
+}) => ({
   invariants: rulesOf(suite.invariants),
   settled: rulesOf(suite.settled),
   upgrade: rulesOf(upgrade?.invariants),
@@ -121,6 +127,10 @@ const shownOf = ({ steps = [], faults = [], upgrade, ...suite }) => ({
   steps: steps.map(({ name }) => name),
   faults: faults.map(({ kind, operation }) =>
     operation ? `${kind} on ${operation}` : kind,
+  ),
+  /** What the author says about the steps, faults and records that the harness adds. */
+  defaults: Object.entries(defaults).map(
+    ([name, { leaveOut, weight } = {}]) => ({ name, leaveOut, weight }),
   ),
 });
 
@@ -212,6 +222,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
     cleanup: false,
     database: async () => ({ db: without({}) }),
     setting: suite.setting,
+    defaults: suite.defaults,
     emulator(seed, drawn) {
       last = seed;
       const options = each ? suite.emulator(seed, drawn) : suite.emulator;

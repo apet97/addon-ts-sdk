@@ -204,14 +204,14 @@ describe("what changed since the approval", { timeout: 120_000 }, () => {
   describe("names a changed invariants file beside another change", () => {
     const invariants = (
       body: string,
-    ) => `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+    ) => `import { defineInvariants, type InvariantWorld } from "@apet97/clockify-addon-sdk/testing";
 ${body}`;
     const suite = `export const LIMITS = [1, 5];
 export const TITLE = "a b";
 /** Comment one. */
-const first = { name: "from a variable", check: () => undefined };
+const first = { name: "from a variable", check: (world: InvariantWorld) => world.compared(1, "a record") };
 export const invariants = defineInvariants({
-  invariants: [first, { name: "the total is right", description: "Zero is fine.", check: () => undefined }],
+  invariants: [first, { name: "the total is right", description: "Zero is fine.", check: (world) => world.compared(1, "a record") }],
   steps: [
     { name: "a user saves", run: () => undefined },
     { name: "a user deletes", run: () => undefined },
@@ -234,7 +234,10 @@ export const invariants = defineInvariants({
       [
         "an item outside the list",
         (text) =>
-          text.replace('variable", check: () => undefined', 'variable", check: () => false'),
+          text.replace(
+            "(world: InvariantWorld) => world.compared(1",
+            "(world: InvariantWorld) => world.compared(2",
+          ),
         [outside],
       ],
       [
@@ -307,12 +310,12 @@ export const invariants = defineInvariants({
       `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
   invariants: [
-    { name: "the total is right", check: () => undefined },
-    { name: "no total is negative", description: "Zero is fine.", check: () => undefined },
+    { name: "the total is right", check: (world) => world.compared(1, "a total") },
+    { name: "no total is negative", description: "Zero is fine.", check: (world) => world.compared(1, "a record") },
   ],
   removed: [
-    { name: "the export is gone", description: "The file store is empty.", check: () => undefined },
-    { name: "the calendar is gone", check: () => undefined },
+    { name: "the export is gone", description: "The file store is empty.", check: (world) => world.compared(1, "a file") },
+    { name: "the calendar is gone", check: (world) => world.compared(1, "a calendar") },
   ],
   steps: [{ name: "a user saves an entry", run: () => undefined }],
   faults: [{ kind: "clockify-429" }],
@@ -334,9 +337,9 @@ export const invariants = defineInvariants({
     await edit("workflow/request.md", (text) => text.replace("the time", "the billable time"));
     await edit("workflow/invariants.ts", (text) =>
       text
-        .replace('right", check: () => undefined', 'right", check: () => false')
+        .replace('"a total"', '"another total"')
         .replace("no total is negative", "a total exists")
-        .replace('{ name: "the calendar is gone", check: () => undefined },', "")
+        .replace(/\{\s*name: "the calendar is gone",[^}]*\},/, "")
         .replace(
           '{ kind: "clockify-429" }',
           '{ kind: "clockify-429" }, { kind: "webhook-repeat" }',
