@@ -483,15 +483,13 @@ test("the view asks Clockify for the role of the viewer", async (t) => {
         `${imports}
 test("the new link opens the same page after the old one ended", async (t) => {
   const day = 86_400_000;
-  const { call, anonymous, now, advance } = await startTwin(t);
+  const { call, open, now, advance } = await startTwin(t);
   const began = now();
   const renew = async () => {
     const { status, body } = await call("/actions/renew", { method: "POST", body: { client: "client-42" } });
     assert.equal(status, 200, JSON.stringify(body));
     const [, until, link] = /works until ([-0-9]{10}): (https:.+)$/.exec(body.message)!;
-    const url = new URL(link!);
-    const credential = decodeURIComponent(url.hash.slice("#link=".length));
-    return { until, open: () => anonymous(url.pathname, { headers: { "x-addon-link": credential } }) };
+    return { until, open: () => open(link!), decide: () => open(link!, {}) };
   };
   const first = await renew();
   assert.equal(first.until, new Date(began + 30 * day).toISOString().slice(0, 10));
@@ -503,6 +501,7 @@ test("the new link opens the same page after the old one ended", async (t) => {
   const page = await second.open();
   assert.equal(page.status, 200);
   assert.match(page.body, /client-42/);
+  assert.deepEqual(await second.decide(), { status: 200, body: { message: "Thank you." } });
 });`,
         {
           "links.decide.ts": `import { html } from "@apet97/clockify-addon-sdk/ui/blocks";

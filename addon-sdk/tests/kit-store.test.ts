@@ -1,3 +1,4 @@
+import { KIT_COLLECTIONS } from "../src/define/kit-collections";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { InstallationRemoved } from "../src/define/context";
 import {
@@ -99,6 +100,21 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
     expect(await data.delete("rows", "b", { expectedRevision: 3 })).toBe(true);
     expect(await data.delete("rows", "b")).toBe(false);
     expect(await data.delete("rows", "a")).toBe(true);
+  });
+
+  it("keeps the kit's own collections out of the storage of an add-on", async () => {
+    const { kit } = await fixture(kind);
+    const storage = kit.data(W, A);
+    for (const collection of Object.values(KIT_COLLECTIONS)) {
+      expect(await kit.own(W, A).put(collection, "k", 1)).toEqual({ ok: true, revision: 1 });
+      for (const call of [
+        () => storage.get(collection, "k"),
+        () => storage.put(collection, "k", 2),
+        () => storage.delete(collection, "k"),
+        () => storage.list(collection),
+      ])
+        await expect(call()).rejects.toThrow("Name a collection");
+    }
   });
 
   it("rejects bad names, revisions, values and page sizes", async () => {

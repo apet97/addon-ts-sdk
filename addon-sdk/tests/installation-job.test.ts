@@ -88,11 +88,8 @@ async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv }
     (await db.run(sql("SELECT status FROM clockify_job_receipts"))).map((row) => row.status);
   /** The installations whose set-up has not finished. */
   const marks = async () =>
-    (
-      await db.run(
-        sql("SELECT item_key FROM clockify_addon_data WHERE collection = 'clockify:setup'"),
-      )
-    ).length;
+    (await db.run(sql("SELECT item_key FROM clockify_addon_data WHERE collection = 'kit/setup'")))
+      .length;
   return { app, db, emulator, clockify, ids, state, send, ended, receipts, marks };
 }
 

@@ -6,6 +6,7 @@ import {
   currentRecord,
   defineAddon,
   deliveredEntry,
+  entryFingerprint,
   isWorkspaceAdmin,
   planImport,
   projectManagers,
@@ -378,6 +379,84 @@ describe("people", () => {
     expect(after("shop")).toMatchObject({ people: [{ id: userId }], standIn: true });
     await emulator.close();
   }, 30_000);
+});
+
+describe("the fingerprint of an entry", () => {
+  const [project, task, tag, other, field, second] = Array.from({ length: 6 }, (_, index) =>
+    String(index + 1).repeat(24),
+  ) as [string, string, string, string, string, string];
+  const seen = {
+    id: "a",
+    description: "Work",
+    billable: true,
+    projectId: project,
+    taskId: task,
+    tagIds: [tag, other],
+    type: "REGULAR",
+    timeInterval: { start: at("09:00"), end: at("10:00") as string | null, duration: "PT1H" },
+    customFieldValues: [
+      { customFieldId: field, timeEntryId: "a", value: "AB-1" as unknown, name: "Ticket" },
+      { customFieldId: second, timeEntryId: "a", value: null as unknown, name: "Note" },
+    ],
+  };
+
+  it("changes with every field that a person can edit", async () => {
+    const { timeInterval, customFieldValues } = seen;
+    const valued = (value: unknown) => [{ ...customFieldValues[0]!, value }, customFieldValues[1]!];
+    const changes: object[] = [
+      { description: "Work " },
+      { billable: false },
+      { projectId: other, taskId: null },
+      { taskId: null },
+      { tagIds: [tag] },
+      { type: "BREAK" },
+      { timeInterval: { ...timeInterval, start: at("09:01") } },
+      { timeInterval: { ...timeInterval, end: at("10:01") } },
+      { timeInterval: { ...timeInterval, end: null } },
+      { customFieldValues: valued("AB-2") },
+      { customFieldValues: valued(null) },
+      { customFieldValues: valued(["AB-1"]) },
+    ];
+    const texts = await Promise.all(
+      [{}, ...changes].map((change) => entryFingerprint({ ...seen, ...change })),
+    );
+    expect(new Set(texts).size).toBe(texts.length);
+  });
+
+  it("stays the same when another answer writes the same entry in another way", async () => {
+    const same = {
+      ...seen,
+      isLocked: true,
+      tagIds: seen.tagIds.toReversed(),
+      timeInterval: { start: `${DAY}T10:00:00.000+01:00`, end: `${DAY}T11:00:00+01:00` },
+      customFieldValues: [{ customFieldId: field, sourceType: "WORKSPACE", value: "AB-1" }],
+    };
+    expect(await entryFingerprint(same)).toBe(await entryFingerprint(seen));
+    const [empty, none] = ["", null].map((description) =>
+      entryFingerprint({ ...seen, description }),
+    );
+    expect(await empty).toBe(await none);
+  });
+
+  it("refuses an entry that lacks a field, because nobody can compare it", async () => {
+    const { customFieldValues: _, ...without } = seen;
+    await expect(entryFingerprint(without)).rejects.toMatchObject({ name: "UnsafeUpdateError" });
+  });
+
+  it("is the same for an entry of the list and of a single read", async () => {
+    const emulator = emulateAddon({
+      manifest: { key: "records", baseUrl: "https://records.example" },
+    } as never);
+    onTestFinished(() => emulator.close());
+    const workspace = `${emulator.backendUrl}/workspaces/${emulator.workspaceId}`;
+    const read = async (path: string) => (await emulator.fetch(workspace + path)).json();
+    const listed = (await read(`/user/${emulator.userId}/time-entries`)) as { id: string }[];
+    expect(listed.length).toBeGreaterThan(0);
+    for (const entry of listed)
+      expect(await entryFingerprint((await read(`/time-entries/${entry.id}`)) as object)).toBe(
+        await entryFingerprint(entry),
+      );
+  });
 });
 
 describe("the plan of an import", () => {

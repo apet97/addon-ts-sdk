@@ -66,17 +66,17 @@ export default handler;
 
 `projectManagers` reads the projects in `entities` of the role. Clockify gives the people of a team manager in this form (measured). No recording shows the projects of a project manager, so check one in a developer workspace first. The helper throws when a project manager comes without this list.
 
-The emulator starts without a manager. In a test, give people their roles before the add-on reads them:
+The emulator starts with two people, the owner and a member, and without a manager. In a test, add the people that the rule needs:
 
 ```ts
-const { clock } = await startTwin(t);
-const other = clock.state.users.find((user) => user.id !== clock.userId);
-Object.assign(other!, {
-  roles: [
-    { role: "PROJECT_MANAGER", entities: [{ id: projectId, name: "Website" }] },
-    { role: "TEAM_MANAGER", entities: [{ id: userId, name: "Ivan" }] },
-  ],
-});
+const twin = await startTwin(t);
+const [project] = (await twin.user("GET", "/projects")).body;
+const ivan = twin.addPerson({ name: "Ivan" });
+const lea = twin.addPerson({ name: "Lea", manages: [ivan, project.id] });
+twin.addPerson({ name: "Former lead", manages: [ivan], left: true });
+twin.addPerson({ name: "Ada", role: "admin" });
+// Each call returns the ID. Call the add-on as this person:
+const page = await twin.call("/api/team", { user: lea });
 ```
 
 Test a project with two managers, a project without a manager and a project whose manager is deactivated.

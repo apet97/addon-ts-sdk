@@ -74,10 +74,12 @@ const SHARED_SLACK_MS = 50;
  * dispatches, and waiting requests go out in arrival order. A 429 pauses the whole workspace for
  * the wait it asks for. A call that has no time for the pause is not sent: it gets the same refusal at
  * once. With `shared`, each dispatch also reserves a slot in the database, at
- * least 1001/`perSecond` ms after the workspace's previous one from any process; the pause after a
- * 429 stays per process. The run of a job checks that it owns its job after the wait in line, before
- * each dispatch: in the reservation itself, or by a query of its own without `shared`. When it lost its
- * job, all its waiting requests end at once, and none of them was sent.
+ * least 1051/`perSecond` ms after the workspace's previous one from any process. A process that is
+ * held up sends the request of its slot late, and it has one slot at a time. So a window can hold one
+ * more for each process that is held up. The pause after a 429 stays per process. The run of a job
+ * checks that it owns its job after the wait in line, before each dispatch: in the reservation itself,
+ * or by a query of its own without `shared`. When it lost its job, all its waiting requests end at
+ * once, and none of them was sent.
  */
 export function createRequestBudget(
   options: RequestBudgetOptions = {},

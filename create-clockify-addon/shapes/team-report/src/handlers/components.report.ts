@@ -1,4 +1,4 @@
-import { dayWindow, viewerCalendar } from "@apet97/clockify-addon-sdk/define";
+import { viewerCalendar } from "@apet97/clockify-addon-sdk/define";
 import {
   date,
   form,
@@ -12,9 +12,11 @@ import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { teamReport, type Line } from "../lib/report.js";
-import { label } from "../lib/subjects.js";
+import { label, mostTimeFirst } from "../lib/subjects.js";
 
-const MAX_DAYS = 366;
+// Clockify refuses a report over 31 days on the plan FREE. To allow more, raise this limit and set
+// "minimalSubscriptionPlan": "BASIC" in addon.spec.json.
+const MAX_DAYS = 31;
 const DAY_MS = 86_400_000;
 
 const hours = (seconds: number) => (seconds / 3600).toFixed(2);
@@ -24,6 +26,7 @@ const linesTable = (caption: string, rows: readonly Line[]) =>
     caption,
     rows,
     key: ({ subject }) => (subject.kind === "none" ? "" : subject.id),
+    order: mostTimeFirst,
     empty: "There is no time in this range.",
     columns: [
       {
@@ -53,7 +56,7 @@ const handler: ComponentHandler<"components.report"> = async (ctx) => {
   if (to < from) throw new FormError({ to: "Choose a day after From." });
   if (Date.parse(to) - Date.parse(from) >= MAX_DAYS * DAY_MS)
     throw new FormError({ to: `Choose at most ${MAX_DAYS} days.` });
-  const report = await teamReport(ctx.clockify, dayWindow(from, to, timeZone));
+  const report = await teamReport(ctx.clockify, { from, to, timeZone });
   return defineComponent({
     ...page("components.report"),
     body: [

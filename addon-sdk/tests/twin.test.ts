@@ -6,7 +6,15 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { emulateAddon, type EmulateAddonOptions } from "@apet97/clockify115-testkit/addon";
 import { noWorker } from "./node-needs";
 import { generateFromSpec } from "../../create-clockify-addon/src/spec.mjs";
-import { defineAddon, job, json } from "../src/define";
+import {
+  defineAddon,
+  isAdmin,
+  job,
+  json,
+  projectManagers,
+  teamManagers,
+  type Managers,
+} from "../src/define";
 import type { OutsideService } from "../src/define/outside";
 import { sql } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
@@ -56,6 +64,23 @@ const addon = defineAddon({
         const { hours } = ctx.body as { hours: number | "never" };
         const { status } = await ctx.jobs.start("long", { subjectId: String(hours) });
         return json({ status });
+      },
+    }),
+    who: action({
+      uses: ["users.list", "users.findUserTeamManagers"],
+      accessLevel: "EVERYONE",
+      handler: async (ctx) => {
+        const { person, project } = ctx.body as { person: string; project: string };
+        const [managersOf, managersIn] = await Promise.all([
+          teamManagers(ctx.clockify),
+          projectManagers(ctx.clockify),
+        ]);
+        const names = ({ people }: Managers) => people.map(({ name }) => name).sort();
+        return json({
+          viewer: [ctx.userId, isAdmin(ctx)],
+          person: names(await managersOf(person)),
+          project: names(managersIn(project)),
+        });
       },
     }),
     move: action({
@@ -169,6 +194,55 @@ describe("openTwin", { timeout: 60_000 }, () => {
     expect(await start("never")).toEqual({ status: "started" });
     await expect(twin.finished("never")).rejects.toThrow(
       "Job subject never did not end in 2 hours of the add-on's clock.",
+    );
+  });
+
+  it("names the subject IDs that jobs have when a test waits for another one", async () => {
+    const twin = await twinOf();
+    await expect(twin.finished("1")).rejects.toThrow(
+      'No job has the subject ID "1". No job has started.',
+    );
+    const begin = (hours: number) =>
+      twin.call("/actions/begin", { method: "POST", body: { hours } });
+    await begin(1);
+    await twin.finished("1");
+    await begin(2);
+    await expect(twin.finished("one")).rejects.toThrow(
+      'No job has the subject ID "one". The jobs have "1", "2".',
+    );
+  });
+
+  it("adds a person with a team, a project or a role, and one who left", async () => {
+    const twin = await twinOf();
+    const project = (await twin.user("GET", "/projects")).body[0].id as string;
+    const ana = twin.addPerson({ name: "Ana" });
+    const former = twin.addPerson({ name: "Former lead", manages: [ana, project], left: true });
+    const who = async (user: string, person = ana) => {
+      const { status, body } = await twin.call("/actions/who", {
+        method: "POST",
+        body: { person, project },
+        user,
+      });
+      expect(status, JSON.stringify(body)).toBe(200);
+      return body as unknown;
+    };
+    const [owner] = twin.clock.state.users;
+    // Nobody who still works here manages Ana or the project, so the owner and the admins stand in.
+    expect(await who(ana)).toEqual({
+      viewer: [ana, false],
+      person: [owner!.name],
+      project: [owner!.name],
+    });
+    const lead = twin.addPerson({ name: "Lea", manages: [ana, former] });
+    twin.addPerson({ name: "Paul", manages: [project] });
+    const admin = twin.addPerson({ name: "Ada", role: "admin" });
+    expect(await who(lead)).toEqual({ viewer: [lead, false], person: ["Lea"], project: ["Paul"] });
+    expect(await who(admin, lead)).toMatchObject({
+      viewer: [admin, true],
+      person: ["Ada", owner!.name].sort(),
+    });
+    expect(() => twin.addPerson({ manages: ["nobody"] })).toThrow(
+      'no person and no project of this workspace has the ID "nobody"',
     );
   });
 
