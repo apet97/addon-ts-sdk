@@ -595,6 +595,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   such a call failed the run. Every other 401 fails the call at once. A removed or disabled add-on ends the job. The wait
   takes no place among the running jobs. When Clockify sends `INSTALLED` again with another token, the run goes on with
   that token.
+- The owner of an add-on now hears of a signed webhook whose body the kit refuses, because the SDK does not know its form
+  or because it names another workspace. `onError` gets the error, and without `onError` it is a line in the log:
+  `A signed NEW_TIME_ENTRY webhook was refused, and no handler ran: Invalid payload for NEW_TIME_ENTRY.`
+  Clockify still gets 400 or 401 and sends the same body again for up to 24 hours. Before, nobody heard of it.
 - When Clockify refuses a call because the installation lacks a scope, the error that the kit reports names the scope.
 - In a SQL store, `ctx.storage.put` with an `expectedRevision` above 0 no longer writes a key that does not exist, so a
   value that another request deleted does not come back. It returns `{ ok: false }`, as the memory store did.

@@ -77,7 +77,7 @@ instead of their own measure's, a feed that ignores its project, client or user 
 JSON envelope, the default format, the columns, the units and the reasons, and eight to the page and the action answers.
 [`tests/feeds.test.ts`](tests/feeds.test.ts) checks the page and the action answers.
 [`tests/independent.test.ts`](tests/independent.test.ts) checks the promises above from the outside, with expected
-numbers worked out by hand. No recording shows how a summary report counts a running timer, so no test covers one.
+numbers worked out by hand. It also starts a timer: a feed leaves it out, as Clockify's summary report does (recorded).
 
 ## Output coverage
 

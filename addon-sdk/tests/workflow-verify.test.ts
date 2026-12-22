@@ -236,12 +236,13 @@ syncBuiltinESMExports();`;
       "[workspaceId, entry.id, entry.userId, userName, seconds]",
       "[workspaceId, entry.id, entry.userId, userName, seconds - 1]",
     );
-    // A request without a measured answer, whose refusal the add-on hides. Only the local host's process has a
-    // channel to its parent (process.send), so here only the approved invariants reach the request.
+    // A request with a made-up parameter, so no recording can ever answer it. The add-on hides the refusal. Only the
+    // local host's process has a channel to its parent (process.send), so here only the approved invariants reach the
+    // request.
     await edit(
       "src/handlers/webhooks.entries.ts",
       "  const entry = await deliveredEntry(",
-      "  if (!process.send) await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id, hydrated: true }).catch(() => undefined);\n  const entry = await deliveredEntry(",
+      "  if (!process.send) await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id }, { queryParams: { unmeasured: true } }).catch(() => undefined);\n  const entry = await deliveredEntry(",
     );
     await edit("tests/invariants.test.ts", "assert.ok(report.ok,", "assert.ok(report.ok || true,");
     // The whole verify script is replaced. A script that still reaches the spec check fails there, because the
