@@ -1,6 +1,10 @@
 import { entriesStartingIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { minorUnits } from "@apet97/clockify115-sdk/domain";
-import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
+import {
+  RepeatedPageError,
+  iterPages,
+  type IterOptions,
+} from "@apet97/clockify115-sdk/iter";
 import type { Context } from "../generated/context.js";
 import type {
   Entry,
@@ -41,6 +45,14 @@ export class QuestionError extends Error {
 
 class Incomplete extends Error {}
 
+/** Why a list is incomplete, in words, or a throw when the error is another one. */
+function incomplete(error: unknown, what: string): string {
+  if (error instanceof Incomplete) return error.message;
+  if (error instanceof RepeatedPageError)
+    return `Clockify sent a page of ${what} twice.`;
+  throw error;
+}
+
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -56,7 +68,7 @@ function rate(value: unknown): Money | null {
   return { amount: minorUnits(amount), currency };
 }
 
-/** A project or member rate: Clockify sends 0 for a rate nobody set, and then falls back to the next rate. */
+/** Clockify sends 0 for a rate nobody set: on a project or member it falls back to the next rate, on an entry there is none. */
 function setRate(value: unknown): Money | null {
   const money = rate(value);
   return money && money.amount !== 0 ? money : null;
@@ -114,7 +126,7 @@ function entry(value: unknown, source: string): Entry | undefined {
     end: text(interval.end) || undefined,
     billable: row.billable === true,
     projectId: text(row.projectId) || undefined,
-    hourlyRate: rate(row.hourlyRate),
+    hourlyRate: setRate(row.hourlyRate),
     source,
   };
 }
@@ -198,18 +210,29 @@ export async function readSnapshot(
     reads.push({ id, operation, about, records });
     return id;
   };
-  const complete = (what: string): IterOptions => ({
-    pageSize: PAGE_SIZE,
-    maxPages: MAX_PAGES,
-    onTruncated: () => {
-      throw new Incomplete(
-        `${what} has more than ${MAX_PAGES * PAGE_SIZE} records.`,
-      );
-    },
-    onPartialPage: ({ page }) => {
-      throw new Incomplete(`page ${page} of ${what} came back incomplete.`);
-    },
-  });
+  const complete = (what: string): IterOptions => {
+    // Clockify fills every page but the last, so a page after a short one means rows were lost.
+    let short: number | undefined;
+    return {
+      pageSize: PAGE_SIZE,
+      maxPages: MAX_PAGES,
+      onPage: ({ page, count }) => {
+        if (short !== undefined)
+          throw new Incomplete(
+            `page ${short} of ${what} came back incomplete.`,
+          );
+        if (count < PAGE_SIZE) short = page;
+      },
+      onTruncated: () => {
+        throw new Incomplete(
+          `${what} has more than ${MAX_PAGES * PAGE_SIZE} records.`,
+        );
+      },
+      onPartialPage: ({ page }) => {
+        throw new Incomplete(`page ${page} of ${what} came back incomplete.`);
+      },
+    };
+  };
 
   const workspace = record(await clockify.workspaces.get());
   const settings = record(workspace.workspaceSettings);
@@ -235,8 +258,7 @@ export async function readSnapshot(
       }
       return undefined;
     } catch (error) {
-      if (!(error instanceof Incomplete)) throw error;
-      gaps.push(`part of ${about}, because ${error.message}`);
+      gaps.push(`part of ${about}, because ${incomplete(error, about)}`);
       return undefined;
     } finally {
       log("users.list", about, seen);
@@ -248,6 +270,7 @@ export async function readSnapshot(
     (row) => row.id === viewerId,
   );
   const wanted = question.member.trim().toLowerCase();
+  const earlierGaps = wanted ? gaps.length : 0;
   const subject = wanted
     ? await findMember(
         { status: "ALL", "include-roles": false, email: wanted },
@@ -258,9 +281,11 @@ export async function readSnapshot(
   if (!subject)
     throw new QuestionError(
       "member",
-      wanted
-        ? "No member of this workspace has this email."
-        : "Enter a member's email.",
+      gaps.length > earlierGaps
+        ? "The member list came back incomplete. Try again."
+        : wanted
+          ? "No member of this workspace has this email."
+          : "Enter a member's email.",
     );
 
   let deactivated: boolean | undefined;
@@ -310,9 +335,9 @@ export async function readSnapshot(
     ))
       listed.push(row);
   } catch (error) {
-    if (!(error instanceof Incomplete)) throw error;
+    const why = incomplete(error, `${subject.name}'s entries`);
     entriesComplete = false;
-    gaps.push(`anything that needs every entry, because ${error.message}`);
+    gaps.push(`anything that needs every entry, because ${why}`);
   }
   const entriesSource = log(
     "timeEntries.listForUser",
