@@ -45,7 +45,7 @@ describe("a lazy add-on that shows nothing", { timeout: runTimeoutMs }, () => {
   return json({ users: [], through: new Date(Date.parse(week.end) - 7 * DAY - 1).toISOString() });`,
     );
     expect(stored).toContain("ctx.storage.put");
-    await writeFile(join(directory, "src/handlers/components.hours.views.lastWeek.ts"), stored);
+    await writeFile(join(directory, "src/handlers/views.lastWeek.ts"), stored);
     await writeFile(join(directory, "src/handlers/jobs.hourly.ts"), idleJob);
     await writeFile(
       join(directory, "src/handlers/webhooks.entries.ts"),

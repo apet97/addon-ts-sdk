@@ -2,15 +2,11 @@
 import {
   handlersFor,
   type HandlerResult,
-  type HandlerResponse,
 } from "@apet97/clockify-addon-sdk/define";
 import type { Context } from "./context.js";
 import { settings } from "./settings.js";
 
 export const handlers = handlersFor(settings);
-export type ViewHandler<K extends "components.under.views.underHours"> = (
+export type ViewHandler<K extends "views.underHours"> = (
   ctx: Context[K],
 ) => HandlerResult | Promise<HandlerResult>;
-export type ComponentHandler<K extends "components.under"> = (
-  ctx: Context[K],
-) => HandlerResponse | Promise<HandlerResponse>;

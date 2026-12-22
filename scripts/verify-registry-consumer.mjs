@@ -437,6 +437,8 @@ async function startProject(project, servers, served) {
       );
     manifest = await probe(`${url}/manifest`).then(
       (response) => {
+        // A server of the kit answers 503 until its database is open.
+        if (response.status === 503) return sleep(PROBE_INTERVAL_MS);
         if (!response.ok)
           throw new Error(
             `${url}/manifest answered ${response.status} in ${project}.`,

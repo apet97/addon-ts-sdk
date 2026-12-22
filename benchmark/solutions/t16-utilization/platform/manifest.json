@@ -11,14 +11,7 @@
     { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
     { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
   ],
-  "components": [
-    {
-      "type": "sidebar",
-      "label": "Utilization",
-      "path": "/utilization",
-      "accessLevel": "ADMINS"
-    }
-  ],
+  "components": [],
   "webhooks": [],
   "description": "Compares each active person's logged hours in a date range with a capacity."
 }

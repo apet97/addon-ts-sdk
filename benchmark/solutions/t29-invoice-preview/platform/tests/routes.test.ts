@@ -7,6 +7,10 @@ const OWNER = "000000000000000000000002";
 // A project the emulator already has, and its client.
 const JOINED = "000000000000000000000a01";
 const MOCK_CLIENT = "000000000000000000000d01";
+// A client with two projects, for the test of the page.
+const NORTHWIND = "00000000000000000000d0d1";
+const WEBSITE = "00000000000000000000a0a1";
+const APP = "00000000000000000000a0a2";
 
 let serial = 0;
 /** A finished entry to seed the emulator with. Rates are in minor units. */
@@ -40,22 +44,87 @@ function entry(
   };
 }
 
+/** The cells of each row of the page's table. */
+const rows = (html: string) =>
+  [...html.matchAll(/<tr>(.*?)<\/tr>/gs)]
+    .slice(1)
+    .map(([, row]) =>
+      [...row!.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(([, cell]) =>
+        cell!.replace(/\s+/g, " "),
+      ),
+    );
+
 // Each test starts the add-on against the local Clockify emulator and opens a page or calls a view or
 // action the way Clockify does, with a signed token. Run them with npm test. A failing handler prints a
 // [clockify-addon] line with the cause.
-test("page /preview", async (t) => {
-  const twin = await startTwin(t);
-  // Make the records that the page shows first, as a workspace user, for example:
-  //   await twin.user("POST", "/time-entries", {start, end, description:"Example"});
-  const page = await twin.clock.sendComponent("/preview");
-  assert.equal(page.status, 200);
-  // Then check what a person reads there, for example:
-  //   assert.match(await page.text(), /Example/);
-  // and what another person gets: sendComponent(path, {role:"member"}).
+test("the page bills the chosen client for this month, and refuses a member", async (t) => {
+  // Tokyo is UTC+9 all year. There it is 1:00 on November 1. In UTC it is still October.
+  const work = { projectId: JOINED, billable: true, rate: 10000 };
+  const northwind = {
+    clientId: NORTHWIND,
+    clientName: "Northwind",
+    billable: true,
+  };
+  const twin = await startTwin(t, {
+    timeZone: "Asia/Tokyo",
+    now: "2026-10-31T16:00:00Z",
+    seed: {
+      clients: [{ id: NORTHWIND, name: "Northwind" }],
+      projects: [
+        { ...northwind, id: WEBSITE, name: "Website" },
+        { ...northwind, id: APP, name: "App" },
+      ],
+      entries: [
+        entry("2026-10-31T14:59:00Z", 4, work), // Oct 31, 23:59
+        entry("2026-10-31T15:00:00Z", 31 / 60, work), // Nov 1, the first instant. Billed: 45 minutes
+        entry("2026-11-30T14:59:00Z", 0.5, work), // Nov 30, 23:59. Billed: 30 minutes
+        entry("2026-11-30T15:00:00Z", 8, work), // Dec 1, the first instant
+        entry("2026-11-12T03:00:00Z", 2, { ...work, projectId: WEBSITE }),
+        entry("2026-11-13T03:00:00Z", 1, { ...work, projectId: APP }),
+      ],
+    },
+  });
+  const open = async (address: string) => {
+    const page = await twin.clock.sendComponent(address);
+    assert.equal(page.status, 200);
+    return page.text();
+  };
+  const first = await open("/preview");
+  assert.deepEqual(rows(first), [["Joined Project", "1.25", "$125.00"]]);
+  assert.match(first, /Invoice for Mock Client/);
+  assert.match(first, /Total: \$125\.00</);
+  const path = `/preview?clientId=${NORTHWIND}`;
+  const second = await open(path);
+  assert.deepEqual(rows(second), [
+    ["App", "1.00", "$100.00"],
+    ["Website", "2.00", "$200.00"],
+  ]);
+  assert.match(second, /Invoice for Northwind/);
+  assert.match(second, /Total: \$300\.00</);
+  assert.deepEqual(rows(await open(`${path}&from=2026-11-13&to=2026-11-13`)), [
+    ["App", "1.00", "$100.00"],
+  ]);
+  const wrong = `${path}&from=2026-11-13&to=2026-11-12`;
+  assert.equal((await twin.clock.sendComponent(wrong)).status, 400);
   assert.equal(
     (await twin.clock.sendComponent("/preview", { role: "member" })).status,
     403,
   );
+});
+
+test("the page says that there is nothing to bill when no project has a client", async (t) => {
+  const twin = await startTwin(t, {
+    // Clockify answers the list without the projects that have a client.
+    transport: async (request, send) => {
+      const answer = await send(request);
+      if (!/\/projects(\?|$)/.test(request.url)) return answer;
+      const projects = (await answer.json()) as { clientId: string }[];
+      return Response.json(projects.filter((project) => !project.clientId));
+    },
+  });
+  const page = await twin.clock.sendComponent("/preview");
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /No project has a client/);
 });
 
 test("the dates are days in the time zone of the account manager, and a running timer is not billed", async (t) => {

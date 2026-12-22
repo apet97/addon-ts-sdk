@@ -18,5 +18,11 @@ export const operations = {
     "users.list",
     "timeEntries.listForUser",
   ],
-  "components.preview": [],
+  "components.preview": [
+    "users.getCurrentUser",
+    "workspaces.get",
+    "projects.list",
+    "users.list",
+    "timeEntries.listForUser",
+  ],
 } as const;

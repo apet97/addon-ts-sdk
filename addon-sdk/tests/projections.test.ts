@@ -18,6 +18,8 @@ import { JobFenceError } from "../src/jobs";
 import { initializeClockifyStores } from "../src/stores/schema";
 import { sql, type SqlDatabase, type SqlStatement } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
+import { countedD1 } from "./counted-d1";
+import { projectionRowTests } from "./projection-rows";
 
 const USER = "0000000000000000000000a1";
 const OTHER_USER = "0000000000000000000000a2";
@@ -1063,6 +1065,18 @@ describe("a projection keeps workspaces apart", () => {
       { workspace_id: "workspace-b", id: idOf(9), gone: 1 },
     ]);
   });
+});
+
+describe("reading a projection on SQLite", () => {
+  projectionRowTests(async () => {
+    const db = createSqliteDatabase(":memory:");
+    onTestFinished(() => db.close());
+    return db;
+  });
+});
+
+describe("reading a projection on D1", () => {
+  projectionRowTests(async () => countedD1().db);
 });
 
 describe("reading a projection", () => {

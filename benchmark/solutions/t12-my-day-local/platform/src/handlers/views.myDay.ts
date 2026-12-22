@@ -5,7 +5,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.day.views.myDay"> = async (ctx) => {
+const handler: ViewHandler<"views.myDay"> = async (ctx) => {
   const { date } = ctx.query;
   // Only the viewer's Clockify profile names their time zone. No token does.
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);

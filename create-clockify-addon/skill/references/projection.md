@@ -19,14 +19,9 @@ Declare the copy in `projections`. Its name is also its table name. See the [pro
       }
     }
   },
-  "components": {
-    "board": {
-      "type": "sidebar",
-      "views": {
-        "hours": {
-          "path": "/api/hours"
-        }
-      }
+  "views": {
+    "hours": {
+      "path": "/api/hours"
     }
   },
   "migrations": [
@@ -51,7 +46,7 @@ import { projections } from "../generated/projections.js";
 
 const WEEK_MS = 7 * 86_400_000;
 
-const handler: ViewHandler<"components.board.views.hours"> = async (ctx) => {
+const handler: ViewHandler<"views.hours"> = async (ctx) => {
   const hours: Record<string, number> = {};
   const rows = await projections.entries.rows(ctx, {
     startedFrom: ctx.now() - WEEK_MS,

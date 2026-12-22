@@ -12,6 +12,7 @@
       "label": "Overlaps",
       "accessLevel": "EVERYONE",
       "path": "/overlaps",
+      "uses": ["users.getCurrentUser", "users.list", "timeEntries.listForUser"],
       "views": {
         "overlaps": {
           "path": "/api/overlaps",

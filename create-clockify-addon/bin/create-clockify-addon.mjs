@@ -51,7 +51,7 @@ const HELP = `Usage: create-clockify-addon <directory> --request <text|@file> [-
        create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
        create-clockify-addon [directory] --ready [--plan PLAN] [--json]
        create-clockify-addon [directory] --impact <operation[,operation]|@drift-report.json> [--json]
-       create-clockify-addon [directory] --planted [--within <seconds>] [--json]
+       create-clockify-addon [directory] --planted [--within <seconds>] [--part <number>/<of>] [--json]
        create-clockify-addon [directory] --deploy [--force]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
@@ -84,6 +84,7 @@ ${shapes.map(({ name, take }) => `                               ${name}: ${take
                                against each copy and warn for each bug that no test notices. npm run verify uses it;
                                --ready and --workflow verify fail on such a bug. Exit code 0 with warnings.
   --within <seconds>           With --planted: end at this time and say how many of the bugs were tried.
+  --part <number>/<of>         With --planted: try one part of the bugs, such as 1/2. All parts try each bug once.
   --json                       With --ready, --impact, --planted or --workflow: print the report as JSON.
   --deploy                     Worker projects: run npm run verify, build, create the D1 database on the
                                first deploy, deploy with wrangler as the Worker named in wrangler.toml,
@@ -343,6 +344,7 @@ try {
       deploy: { type: "boolean" },
       planted: { type: "boolean" },
       within: { type: "string" },
+      part: { type: "string" },
       force: { type: "boolean" },
       json: { type: "boolean" },
       studio: { type: "boolean" },
@@ -536,19 +538,25 @@ try {
     if (
       positionals.length > 1 ||
       Object.keys(values).some(
-        (key) => !["planted", "within", "json"].includes(key),
+        (key) => !["planted", "within", "part", "json"].includes(key),
       )
     )
       throw new Error(
-        "Use --planted with at most one directory, --within and --json.",
+        "Use --planted with at most one directory, --within, --part and --json.",
       );
     const within = values.within && Number(values.within);
     if (within !== undefined && !(within > 0))
       throw new Error("Give --within a number of seconds above 0.");
+    const [, number, of] = /^(\d+)\/(\d+)$/.exec(values.part ?? "1/1") ?? [];
+    if (!(number >= 1 && Number(number) <= Number(of)))
+      throw new Error(
+        "Give --part a part and how many there are, such as 1/2.",
+      );
     const report = await checkPlantedBugs({
       directory: positionals[0],
       // The workflow would try every bug again after a run that the limit ended.
       within: workflowRunsInvariants in process.env ? undefined : within,
+      ...(values.part && { part: { number: Number(number), of: Number(of) } }),
     });
     console.log(
       values.json

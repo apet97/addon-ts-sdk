@@ -1,9 +1,7 @@
 import type { ViewHandler } from "../generated/handlers.js";
 import { projections } from "../generated/projections.js";
 
-const handler: ViewHandler<"components.board.views.teamHours"> = async (
-  ctx,
-) => {
+const handler: ViewHandler<"views.teamHours"> = async (ctx) => {
   const people = new Map<string, { entries: number; seconds: number }>();
   for (const { userId, startedAt, endedAt } of await projections.entries.rows(
     ctx,

@@ -129,6 +129,8 @@ export interface LabOptions {
   readonly addon?: Addon;
   readonly emulator?: Omit<EmulateAddonOptions, "manifest" | "handler">;
   readonly transport?: Transport;
+  /** By how many milliseconds the add-on's clock is ahead of Clockify's. */
+  readonly aheadMs?: number;
   /** Harvest responses by path, for the fake Harvest. */
   readonly harvest?: FakeHarvest;
 }
@@ -265,7 +267,7 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
       databasePath: file,
       codec: tokenCodec(key),
       schedule: "manual",
-      now: () => clock.now(),
+      now: () => clock.now() + (options.aheadMs ?? 0),
       jobOptions: JOB_OPTIONS,
     });
     const server = running;

@@ -6,16 +6,8 @@
   "schemaVersion": "1.3",
   "runtime": "node",
   "store": "sqlite",
-  "components": {
-    "counts": {
-      "type": "sidebar",
-      "label": "Entry counts",
-      "accessLevel": "ADMINS",
-      "path": "/counts",
-      "views": {
-        "entryCounts": { "path": "/api/entry-counts", "accessLevel": "ADMINS" }
-      }
-    }
+  "views": {
+    "entryCounts": { "path": "/api/entry-counts", "accessLevel": "ADMINS" }
   },
   "webhooks": {
     "entries": {

@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$billing$views$amount from "../handlers/components.billing.views.amount.js";
-import components$billing from "../handlers/components.billing.js";
+import views$amount from "../handlers/views.amount.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    billing: handlers.component.sidebar({
-      label: "Billable amount",
+  views: {
+    amount: handlers.view({
+      path: "/api/billable-amount",
       accessLevel: "ADMINS",
-      path: "/billing",
-      views: {
-        amount: handlers.view({
-          path: "/api/billable-amount",
-          accessLevel: "ADMINS",
-          query: { start: "date", end: "date" },
-          uses: operations["components.billing.views.amount"],
-          handler: components$billing$views$amount,
-        }),
-      },
-      handler: components$billing,
+      query: { start: "date", end: "date" },
+      uses: operations["views.amount"],
+      handler: views$amount,
     }),
   },
 });

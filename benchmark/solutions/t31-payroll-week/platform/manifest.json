@@ -11,14 +11,7 @@
     { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
     { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
   ],
-  "components": [
-    {
-      "type": "sidebar",
-      "label": "Payroll week",
-      "path": "/payroll",
-      "accessLevel": "ADMINS"
-    }
-  ],
+  "components": [],
   "webhooks": [],
   "description": "Lists every user's hours for one week."
 }

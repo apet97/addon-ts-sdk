@@ -12,6 +12,7 @@ import {
 } from "@apet97/clockify115-sdk/write-outcome";
 import type { Context } from "../generated/context.js";
 import { fold } from "./source.js";
+import type { MemberRates } from "./store.js";
 
 const PAGE_SIZE = 200;
 const MAX_PAGES = 50;
@@ -121,7 +122,13 @@ type ImportClient = {
   timeEntries: Pick<Full["timeEntries"], "createForUser" | "listForUser">;
   projects: Pick<
     Full["projects"],
-    "list" | "create" | "updateUserHourlyRate" | "updateUserCostRate"
+    "list" | "create" | "get" | "updateUserHourlyRate" | "updateUserCostRate"
+  >;
+};
+type RateClient = {
+  projects: Pick<
+    Full["projects"],
+    "get" | "updateUserHourlyRate" | "updateUserCostRate"
   >;
 };
 type EntryClient = {
@@ -223,6 +230,11 @@ export interface Destination {
   ): Promise<WriteOutcome<{ id: string }>>;
   findProject(name: string): Promise<{ id: string } | undefined>;
   projects(): Promise<DestProject[]>;
+  /** The rates that a member has in a project now, or undefined when the project or the member is gone. */
+  memberRates(
+    projectId: string,
+    userId: string,
+  ): Promise<ReadRates | undefined>;
   /** Set a project member's rates. A null leaves that rate as it is. Clockify's own 429 is sent again, as for a create. */
   setMemberRates(
     projectId: string,
@@ -231,9 +243,57 @@ export interface Destination {
   ): Promise<void>;
 }
 
-export interface MemberRateWrite {
-  readonly hourlyCents: number | null;
-  readonly costCents: number | null;
+export type ReadRates = MemberRates & {
+  /** When Clockify answered, by its own clock. The clock of the add-on may be ahead. */
+  readonly at?: number;
+};
+
+export type MemberRateWrite = MemberRates & {
+  /**
+   * From when the rates count. Clockify gives a new rate also to the entries of the member in the project that start
+   * then or later, and without this time to every entry of the present day in UTC.
+   */
+  readonly since: string;
+};
+
+/** Read and set the rates of a project member. */
+export function memberRateAccess(
+  clockify: RateClient,
+): Pick<Destination, "memberRates" | "setMemberRates"> {
+  return {
+    async memberRates(projectId, userId) {
+      const answer = await recordOrGone(() =>
+        clockify.projects.get({ projectId }).withRawResponse(),
+      );
+      const member = answer?.data.memberships?.find((m) => m.userId === userId);
+      const at = Date.parse(answer?.rawResponse.headers.get("date") ?? "");
+      return (
+        member && {
+          hourlyCents: amount(member.hourlyRate),
+          costCents: amount(member.costRate),
+          ...(!Number.isNaN(at) && { at }),
+        }
+      );
+    },
+    // Each rate is sent again only while Clockify refuses it for its own rate limit, which applied nothing.
+    async setMemberRates(projectId, userId, { hourlyCents, costCents, since }) {
+      const member = { projectId, userId, since };
+      if (hourlyCents !== null)
+        await resendRefusedWrite(() =>
+          clockify.projects.updateUserHourlyRate({
+            ...member,
+            amount: hourlyCents,
+          }),
+        );
+      if (costCents !== null)
+        await resendRefusedWrite(() =>
+          clockify.projects.updateUserCostRate({
+            ...member,
+            amount: costCents,
+          }),
+        );
+    },
+  };
 }
 
 /** The destination of the import job. */
@@ -284,21 +344,7 @@ export function clockifyDestination(clockify: ImportClient): Destination {
       return found && { id: found.id };
     },
     projects: () => readProjects(clockify),
-    // Each rate is sent again only while Clockify refuses it for its own rate limit, which applied nothing.
-    async setMemberRates(projectId, userId, rates) {
-      if (rates.hourlyCents !== null) {
-        const amount = rates.hourlyCents;
-        await resendRefusedWrite(() =>
-          clockify.projects.updateUserHourlyRate({ projectId, userId, amount }),
-        );
-      }
-      if (rates.costCents !== null) {
-        const amount = rates.costCents;
-        await resendRefusedWrite(() =>
-          clockify.projects.updateUserCostRate({ projectId, userId, amount }),
-        );
-      }
-    },
+    ...memberRateAccess(clockify),
   };
 }
 

@@ -11,10 +11,5 @@ export const metadata = {
   scopes: ["PROJECT_READ", "TIME_ENTRY_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "components.export.views.csv": [
-    "users.list",
-    "projects.list",
-    "timeEntries.listForUser",
-  ],
-  "components.export": [],
+  "views.csv": ["users.list", "projects.list", "timeEntries.listForUser"],
 } as const;

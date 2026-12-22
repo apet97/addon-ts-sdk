@@ -1,6 +1,7 @@
 /**
  * Acceptance tests written from the README, the page and the spec, before reading the add-on's code. The tests of a
- * deleted entry, of a check that cannot read Clockify and of the current preview were changed or added afterwards.
+ * deleted entry, of a check that cannot read Clockify, of the current preview and of a member's own rate were changed or
+ * added afterwards.
  * Expected instants, seconds and cents are worked out by hand in the comments.
  */
 import assert from "node:assert/strict";
@@ -39,7 +40,12 @@ const THREE = [
 ];
 
 /** Call the emulated Clockify API as the workspace owner. */
-async function owner(app: Lab, method: string, path: string, body?: object) {
+async function owner(
+  app: Pick<Lab, "clock">,
+  method: string,
+  path: string,
+  body?: object,
+) {
   const response = await app.clock.fetch(
     `${app.clock.backendUrl}/workspaces/${app.clock.workspaceId}${path}`,
     {
@@ -68,6 +74,50 @@ function written(app: Lab, name: string) {
   const { start, end } = entry.timeInterval as { start: string; end: string };
   return [entry.userId, project?.name ?? null, start, end];
 }
+
+/** The hourly or the cost rate of the owner in Joined Project, set by an admin in Clockify. */
+const setMyRate = (
+  app: Pick<Lab, "clock">,
+  amount: number,
+  kind: "hourly" | "cost" = "hourly",
+) =>
+  owner(app, "PUT", `/projects/${JOINED}/users/${OWNER.id}/${kind}-rate`, {
+    amount,
+  });
+
+/** No recording has the answers for the admin who presses Close and is in no project, so they come from the model. */
+const MODEL = { decisions: "model" } as const;
+
+const joinedAt = (app: Lab) =>
+  app.clock.state.projects.findIndex(({ id }) => id === JOINED);
+
+/** Joined Project, as Clockify has it. */
+const joined = (app: Lab) =>
+  app.clock.state.projects[joinedAt(app)] as unknown as {
+    memberships: { userId: string; costRate?: { amount: number } }[];
+  };
+
+/** The owner logs a billable hour in Joined Project, in Clockify and not through the import. */
+const logAnHour = (app: Lab, description: string, start: string) =>
+  owner(app, "POST", "/time-entries", {
+    description,
+    projectId: JOINED,
+    billable: true,
+    start,
+    end: new Date(Date.parse(start) + 3_600_000)
+      .toISOString()
+      .replace(".000Z", "Z"),
+  });
+
+/** The hourly rate that Clockify shows for each of these entries, in cents. */
+const ratesOf = (app: Lab, names: readonly string[]) =>
+  names.map(
+    (name) =>
+      (
+        entriesNamed(app.clock, name)[0]?.hourlyRate as
+          { amount: number } | null | undefined
+      )?.amount,
+  );
 
 const isCreate = (request: Request) =>
   request.method === "POST" && request.url.endsWith("/time-entries");
@@ -297,9 +347,7 @@ test("Each billable entry is written while the member has the row's own rate, an
     return response;
   };
   await using app = await lab({ transport: watching });
-  await owner(app, "PUT", `/projects/${JOINED}/users/${OWNER.id}/hourly-rate`, {
-    amount: 4000,
-  });
+  await setMyRate(app, 4000);
   await app.importAll(
     file([
       `1,${MINE},Joined Project,After the raise,2026-12-03 09:00,2026-12-03 10:20,,yes,70,`,
@@ -321,6 +369,236 @@ test("Each billable entry is written while the member has the row's own rate, an
     /Expected 16500 s and 27693 cents; found 16500 s and 27693 cents\./,
   );
 });
+
+test("An import changes the rate of no entry that is there, also of one from the same day", async () => {
+  await using app = await lab({ emulator: { now: "2026-12-03T20:00:00Z" } });
+  await setMyRate(app, 4000);
+  await logAnHour(app, "In Clockify", "2026-12-03T10:00:00Z");
+  await app.importAll(
+    file([
+      `1,${MINE},Joined Project,After the raise,2026-12-03 09:00,2026-12-03 10:20,,yes,70,`,
+      `2,${MINE},Joined Project,Before the raise,2026-12-03 07:00,2026-12-03 08:15,,yes,50,`,
+    ]),
+  );
+  assert.deepEqual(
+    ratesOf(app, ["In Clockify", "After the raise", "Before the raise"]),
+    [4000, 7000, 5000],
+  );
+  await app.check();
+  // 80 min at 70.00 = 93.33, 75 min at 50.00 = 62.50: 155.83. 4,800 + 4,500 = 9,300 s.
+  assert.match(
+    await page(app),
+    /Final check passed: 2 compared, 0 missing, 0 refused\. Expected 9300 s and 15583 cents; found 9300 s and 15583 cents\./,
+  );
+});
+
+test("A row that starts after the file was read waits for the next read, because every rate of the import would reach it", async () => {
+  await using app = await lab({ emulator: { now: "2026-12-03T20:00:00Z" } });
+  await setMyRate(app, 4000);
+  const rows = file([
+    `1,${MINE},Joined Project,Started,2026-12-03 14:58,2026-12-03 15:30,,yes,50,`,
+    `2,${MINE},Joined Project,Just now,2026-12-03 14:59,2026-12-03 15:30,,yes,60,`,
+    `3,${MINE},Joined Project,Tomorrow,2026-12-04 09:00,2026-12-04 10:00,,yes,70,`,
+  ]);
+  const names = ["Started", "Just now", "Tomorrow"];
+  await app.importAll(rows);
+  assert.deepEqual(ratesOf(app, names), [5000, undefined, undefined]);
+  const later =
+    "It starts after the source was read, so the import could not keep its rate. Read the source again later.";
+  assert.ok((await page(app)).includes(`2 ${later} 3 ${later}`));
+  await app.check();
+  assert.equal((await app.press("/actions/close")).reason, "COMPLETE");
+  await app.clock.advance(24 * 3_600_000);
+  await app.importAll(rows);
+  assert.deepEqual(ratesOf(app, names), [5000, 6000, 7000]);
+});
+
+test("An import on a machine whose clock is ahead sends no rate that counts from the future, which Clockify refuses", async () => {
+  const sent: number[] = [];
+  const dated: Transport = (clock) => async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.endsWith("/hourly-rate")) {
+      const { since } = (await request.clone().json()) as { since: string };
+      sent.push(Date.parse(since) - clock.now());
+    }
+    const response = await clock.fetch(request);
+    // The emulator sends no Date header.
+    const headers = new Headers(response.headers);
+    headers.set("date", new Date(clock.now()).toUTCString());
+    return new Response(response.body, { status: response.status, headers });
+  };
+  await using app = await lab({ transport: dated, aheadMs: 4 * 60_000 });
+  await app.importAll(
+    file([
+      `1,${MINE},Joined Project,Ahead,2026-12-01 09:00,2026-12-01 10:15,,yes,50,`,
+    ]),
+  );
+  assert.deepEqual(ratesOf(app, ["Ahead"]), [5000]);
+  assert.ok(sent.length > 0);
+  assert.ok(Math.max(...sent) <= 0, `${Math.max(...sent)} ms from now`);
+});
+
+test("A later start of a finished import leaves the rate that a member got in between", async () => {
+  await using app = await lab({ emulator: { now: "2026-12-10T12:00:00Z" } });
+  await setMyRate(app, 4000);
+  await app.importAll(
+    file([
+      `1,${MINE},Joined Project,Deleted,2026-12-01 09:00,2026-12-01 10:15,,yes,50,`,
+    ]),
+  );
+  const [deleted] = entriesNamed(app.clock, "Deleted");
+  await owner(app, "DELETE", `/time-entries/${String(deleted?.id)}`);
+  // The check does not find the entry, so the next start writes its row again.
+  await app.check();
+  await setMyRate(app, 6000);
+  const { digest } = await app.post("/actions/preview");
+  const { subjectId } = await app.post("/actions/start", { digest });
+  await app.settled(String(subjectId));
+  await logAnHour(app, "Logged afterwards", "2026-12-10T10:00:00Z");
+  assert.deepEqual(
+    ratesOf(app, ["Deleted", "Logged afterwards"]),
+    [5000, 6000],
+  );
+});
+
+test("A rate that an admin changes during an import stays, and the page names the member", async () => {
+  for (const name of ["First", "Second"]) {
+    const raising: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      const text = isCreate(request) ? await request.clone().text() : "";
+      const response = await clock.fetch(request);
+      if (text.includes(name)) await setMyRate({ clock }, 6000);
+      return response;
+    };
+    await using app = await lab({ transport: raising });
+    await setMyRate(app, 4000);
+    await app.importAll(
+      file([
+        `1,${MINE},Joined Project,First,2026-12-01 09:00,2026-12-01 10:15,,yes,50,`,
+        `2,${MINE},Joined Project,Second,2026-12-02 09:00,2026-12-02 10:15,,yes,70,`,
+      ]),
+    );
+    await logAnHour(app, "Logged afterwards", "2026-12-10T10:00:00Z");
+    assert.deepEqual(
+      ratesOf(app, ["First", "Second", "Logged afterwards"]),
+      [5000, 7000, 6000],
+      name,
+    );
+    assert.match(
+      await page(app),
+      /Somebody changed these rates in Clockify during the import, so they stay as they are: Mock User in Joined Project\./,
+    );
+  }
+});
+
+test("The own rate comes back also when Clockify still shows it while the rate of the import counts", async () => {
+  await using app = await lab();
+  await setMyRate(app, 4000);
+  app.clock.inject({ kind: "stale-rates", remaining: 1 });
+  await app.importAll(
+    file([
+      `1,${MINE},Joined Project,Written,2026-12-01 09:00,2026-12-01 10:15,,yes,50,`,
+    ]),
+  );
+  await logAnHour(app, "Logged afterwards", "2026-12-10T10:00:00Z");
+  assert.deepEqual(
+    ratesOf(app, ["Written", "Logged afterwards"]),
+    [5000, 4000],
+  );
+});
+
+const refusal = () =>
+  Response.json({ code: 501, message: "Entry is locked." }, { status: 400 });
+const noConnection = (): Response => {
+  const cause = Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
+  throw new TypeError("fetch failed", { cause });
+};
+for (const [what, part, answer] of [
+  ["refuses five rows", "Row", refusal],
+  ["cannot be reached", "Row", noConnection],
+  ["takes the hourly rate and not the cost rate", "/cost-rate", refusal],
+] as const)
+  test(`An import that stops gives the member the own rates back, also when it is closed and not continued: Clockify ${what}`, async () => {
+    const failing: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      const sent = request.url + (await request.clone().text());
+      return sent.includes(part) ? answer() : clock.fetch(request);
+    };
+    await using app = await lab({ transport: failing, emulator: MODEL });
+    await setMyRate(app, 4000);
+    await setMyRate(app, 1000, "cost");
+    const stopped = await app.importAll(
+      file(
+        [1, 2, 3, 4, 5].map(
+          (n) =>
+            `${n},${MINE},Joined Project,Row ${n},2026-12-02 0${n}:00,2026-12-02 0${n}:30,,yes,50,20`,
+        ),
+      ),
+    );
+    assert.equal(stopped.status, "stopped");
+    // Close gives the rates back too, so this hour shows what the stop alone did.
+    await logAnHour(app, "While stopped", "2026-12-10T09:00:00Z");
+    assert.equal((await app.press("/actions/close")).reason, "PARTIAL");
+    await logAnHour(app, "Logged afterwards", "2026-12-10T10:00:00Z");
+    assert.deepEqual(
+      ratesOf(app, ["While stopped", "Logged afterwards"]),
+      [4000, 4000],
+    );
+    const me = joined(app).memberships.find((m) => m.userId === OWNER.id);
+    assert.equal(me?.costRate?.amount, 1000);
+  });
+
+for (const then of [
+  "Clockify answers again",
+  "an admin has set it",
+  "the member is gone",
+  "the project is gone",
+])
+  test(`Close gives a member the own rate back when Clockify did not take it as the import stopped: ${then}`, async () => {
+    let down = false;
+    const failing: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      if (down && request.method !== "GET") throw new TypeError("fetch failed");
+      const response = await clock.fetch(request);
+      down ||= isCreate(request);
+      return response;
+    };
+    await using app = await lab({ transport: failing, emulator: MODEL });
+    await setMyRate(app, 4000);
+    const stopped = await app.importAll(
+      file([
+        `1,${MINE},Joined Project,Written,2026-12-01 09:00,2026-12-01 10:15,,yes,50,`,
+        `2,${MINE},Joined Project,Not sent,2026-12-02 09:00,2026-12-02 10:15,,yes,50,`,
+      ]),
+    );
+    assert.equal(stopped.status, "stopped");
+    const left = /Mock User in Joined Project still has a rate of the import/;
+    const seen = await app.page();
+    assert.match(await page(app), left);
+    const refused = await app.press("/actions/close");
+    assert.equal(refused.status, "failed");
+    assert.match(String(refused.message), left);
+    const project = joined(app);
+    if (then === "Clockify answers again") down = false;
+    else if (then === "an admin has set it") await setMyRate(app, 4000);
+    else if (then === "the member is gone")
+      project.memberships = project.memberships.filter(
+        ({ userId }) => userId !== OWNER.id,
+      );
+    else app.clock.state.projects.splice(joinedAt(app), 1);
+    // Two admins close it at once.
+    const closed = await Promise.all([
+      app.press("/actions/close", seen),
+      app.press("/actions/close", seen),
+    ]);
+    assert.equal(closed.filter(({ status }) => status === "closed").length, 1);
+    if (then.endsWith("gone")) return;
+    await logAnHour(app, "Logged afterwards", "2026-12-10T10:00:00Z");
+    assert.deepEqual(
+      ratesOf(app, ["Written", "Logged afterwards"]),
+      [5000, 4000],
+    );
+  });
 
 test("Only an admin can open the page or use its actions", async () => {
   await using app = await lab();

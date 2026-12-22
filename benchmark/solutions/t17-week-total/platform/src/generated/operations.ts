@@ -11,9 +11,5 @@ export const metadata = {
   scopes: ["TIME_ENTRY_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "components.week.views.weekTotal": [
-    "users.getCurrentUser",
-    "timeEntries.listForUser",
-  ],
-  "components.week": [],
+  "views.weekTotal": ["users.getCurrentUser", "timeEntries.listForUser"],
 } as const;

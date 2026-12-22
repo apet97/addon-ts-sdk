@@ -28,7 +28,7 @@ const REST = hoursToMilliseconds(11);
 /** Entries from this many days before the range, for a shift over midnight and the rest before the first shift. */
 const DAYS_BEFORE = 2;
 
-const handler: ViewHandler<"components.week.views.rest"> = async (ctx) => {
+const handler: ViewHandler<"views.rest"> = async (ctx) => {
   const { from, to } = ctx.query;
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
   const first = new Date(Date.parse(from) - DAYS_BEFORE * 86_400_000)

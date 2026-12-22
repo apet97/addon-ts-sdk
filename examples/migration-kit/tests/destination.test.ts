@@ -67,7 +67,8 @@ test("an aborted job signal ends the pause before a resend", async () => {
 
 test("a member rate Clockify refused for its own rate limit is sent again and lands once", async () => {
   const sent: string[] = [];
-  const answer = (kind: string) => async () => {
+  const answer = (kind: string) => async (request: { since?: string }) => {
+    assert.equal(request.since, "2026-12-01T09:00:00Z");
     sent.push(kind);
     if (sent.filter((name) => name === kind).length === 1)
       return refusal("Too many requests!")();
@@ -83,6 +84,7 @@ test("a member rate Clockify refused for its own rate limit is sent again and la
   await destination.setMemberRates("p1", "u1", {
     hourlyCents: 5000,
     costCents: 2000,
+    since: "2026-12-01T09:00:00Z",
   });
   assert.deepEqual(sent, ["hourly", "hourly", "cost", "cost"]);
 });

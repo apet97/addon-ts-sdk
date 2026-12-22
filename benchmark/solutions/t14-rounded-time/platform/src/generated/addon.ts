@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$rounded$views$rounded from "../handlers/components.rounded.views.rounded.js";
-import components$rounded from "../handlers/components.rounded.js";
+import views$rounded from "../handlers/views.rounded.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    rounded: handlers.component.sidebar({
-      label: "Rounded time",
+  views: {
+    rounded: handlers.view({
+      path: "/api/rounded",
       accessLevel: "EVERYONE",
-      path: "/rounded",
-      views: {
-        rounded: handlers.view({
-          path: "/api/rounded",
-          accessLevel: "EVERYONE",
-          query: { start: "date", end: "date" },
-          uses: operations["components.rounded.views.rounded"],
-          handler: components$rounded$views$rounded,
-        }),
-      },
-      handler: components$rounded,
+      query: { start: "date", end: "date" },
+      uses: operations["views.rounded"],
+      handler: views$rounded,
     }),
   },
 });

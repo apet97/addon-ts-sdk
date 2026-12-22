@@ -1326,10 +1326,11 @@ const conditions = {
     ...(spec.migrations?.length ? ["the add-on has tables of its own"] : []),
     ...kept.map(({ id }) => `${quoted(id)} is a table of the add-on`),
   ],
+  // A view answers whoever may call it, with or without a page.
   pages: (_, { spec }) =>
-    ["components", "links"]
-      .filter((kind) => Object.keys(spec[kind] ?? {}).length)
-      .map((kind) => `the add-on has ${kind === "links" ? "links" : "a page"}`),
+    Object.entries({ components: "a page", links: "links", views: "a view" })
+      .filter(([kind]) => Object.keys(spec[kind] ?? {}).length)
+      .map(([, name]) => `the add-on has ${name}`),
   jobs: (_, { spec, kept }) => [
     ...Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
     ...kept.map(({ id }) => `${quoted(id)} has an hourly job`),
@@ -1586,15 +1587,21 @@ export function renderDecisions(states) {
 
 /** Where the recorded viewers and the access levels of the same spec contradict each other. */
 function viewerRisks(choice, spec) {
-  const pages = Object.entries(spec.components ?? {}).flatMap(([id, page]) => [
-    { id: `components.${id}`, ...page },
-    ...Object.entries(page.views ?? {}).map(([view, route]) => ({
-      id: `components.${id}.views.${view}`,
-      ...route,
-      // A view of a page for admins is for admins too.
-      ...(page.accessLevel === "ADMINS" && { accessLevel: "ADMINS" }),
+  const pages = [
+    ...Object.entries(spec.components ?? {}).flatMap(([id, page]) => [
+      { id: `components.${id}`, ...page },
+      ...Object.entries(page.views ?? {}).map(([view, route]) => ({
+        id: `components.${id}.views.${view}`,
+        ...route,
+        // A view of a page for admins is for admins too.
+        ...(page.accessLevel === "ADMINS" && { accessLevel: "ADMINS" }),
+      })),
+    ]),
+    ...Object.entries(spec.views ?? {}).map(([id, view]) => ({
+      id: `views.${id}`,
+      ...view,
     })),
-  ]);
+  ];
   const links = Object.keys(spec.links ?? {});
   const forEveryone = pages.filter((page) => page.accessLevel !== "ADMINS");
   const recorded = `${quoted("people.viewers")} is ${quoted(choice)}`;
@@ -1617,7 +1624,7 @@ function viewerRisks(choice, spec) {
   }
   return pages.length && !forEveryone.length && !links.length
     ? [
-        `${recorded}, but only admins can open the pages of the add-on. The other people see a result only if the add-on sends it to them.`,
+        `${recorded}, but only admins can open the pages and views of the add-on. The other people see a result only if the add-on sends it to them.`,
       ]
     : [];
 }

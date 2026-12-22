@@ -5,8 +5,8 @@ import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
 export interface Context {
-  "components.utilization.views.utilization": SDK.ComponentContext<
-    Uses<"components.utilization.views.utilization">,
+  "views.utilization": SDK.ComponentContext<
+    Uses<"views.utilization">,
     Settings
   > & {
     readonly query: SDK.InputValues<{
@@ -15,8 +15,4 @@ export interface Context {
       capacityHours: "number";
     }>;
   };
-  "components.utilization": SDK.ComponentContext<
-    Uses<"components.utilization">,
-    Settings
-  >;
 }

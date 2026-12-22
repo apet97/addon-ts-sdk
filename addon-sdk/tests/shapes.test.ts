@@ -14,6 +14,7 @@ import {
   startAddonRequest,
   type ShapeName,
 } from "create-clockify-addon";
+import { workflowRunsInvariants } from "../../create-clockify-addon/src/approval.mjs";
 import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -27,11 +28,11 @@ async function empty() {
   return directory;
 }
 
-function run(directory: string, command: string) {
+function run(directory: string, command: string, variables: Readonly<Record<string, string>>) {
   return new Promise<{ code: number | null; output: string }>((done) => {
     // The variables of this test run make a nested node --test report to its parent.
     const { NODE_TEST_CONTEXT: _context, NODE_OPTIONS: _options, ...env } = process.env;
-    const child = spawn(command, { cwd: directory, env, shell: true });
+    const child = spawn(command, { cwd: directory, env: { ...env, ...variables }, shell: true });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
@@ -69,7 +70,8 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
         const { scripts } = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
         const steps: string[] = scripts.verify.split(" && ");
         expect(steps.pop()).toMatch(/^npm run planted /);
-        const verify = await run(directory, steps.join(" && "));
+        // The rules run once: --ready runs the same test of them below, and also names each refusal that they reach.
+        const verify = await run(directory, steps.join(" && "), { [workflowRunsInvariants]: "1" });
         expect(verify.code, verify.output).toBe(0);
         expect(verify.output).toContain(`open ${open.length} questions`);
         await answerAll(directory);

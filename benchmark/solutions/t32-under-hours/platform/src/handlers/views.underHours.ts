@@ -14,9 +14,7 @@ const lastDay = (weekStart: string) =>
     .toISOString()
     .slice(0, 10);
 
-const handler: ViewHandler<"components.under.views.underHours"> = async (
-  ctx,
-) => {
+const handler: ViewHandler<"views.underHours"> = async (ctx) => {
   const { weekStart } = ctx.query;
   const minimumHours = ctx.settings.minimumHours;
   const week = ctx.days(weekStart, lastDay(weekStart), "UTC");
