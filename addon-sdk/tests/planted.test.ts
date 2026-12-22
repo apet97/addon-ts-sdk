@@ -191,6 +191,10 @@ describe("whether a bug has an effect", () => {
     const last = Date.parse("2026-12-20T23:59:59.999Z");
     expect(at(last)).not.toBe(at(last - 7 * 86_400_000));
     expect(steady(`${last}`, now)).not.toBe(steady(`${last - 7 * 86_400_000}`, now));
+    // The kit stores when Clockify signed a delivery, in seconds.
+    const signed = (ms: number) => steady(`{"at":${Math.floor(ms / 1000)}}`, now);
+    expect(signed(now)).toBe(signed(now - 130_000));
+    expect(signed(now - 900_000)).not.toBe(signed(now + 900_000));
   });
 
   it("hides a random secret whatever it starts with", () => {

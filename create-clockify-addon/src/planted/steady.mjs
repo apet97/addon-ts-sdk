@@ -10,13 +10,15 @@ const words =
 const MINUTE = 60_000;
 const DRIFT = 8 * MINUTE;
 const STEP = 10 * MINUTE;
-const fromNow = (now) => (text) => {
-  const instant = /^\d+$/.test(text) ? Number(text) : Date.parse(text);
-  const distance = instant - now;
-  if (instant % MINUTE === 0 && Math.abs(distance) > DRIFT) return text;
-  const steps = Math.floor((distance + DRIFT) / STEP);
-  return steps ? `~now${steps > 0 ? "+" : ""}${steps * 10}min` : "~now";
-};
+const fromNow =
+  (now, unit = 1) =>
+  (text) => {
+    const instant = /^\d+$/.test(text) ? Number(text) * unit : Date.parse(text);
+    const distance = instant - now;
+    if (instant % MINUTE === 0 && Math.abs(distance) > DRIFT) return text;
+    const steps = Math.floor((distance + DRIFT) / STEP);
+    return steps ? `~now${steps > 0 ? "+" : ""}${steps * 10}min` : "~now";
+  };
 /** Text without tokens, random values and ports, and with each reading of the clock as its distance from now. */
 export const steady = (text, now) =>
   text
@@ -24,4 +26,6 @@ export const steady = (text, now) =>
     .replace(words, "~")
     .replace(/\b(127\.0\.0\.1|localhost):\d+/g, "$1:~")
     .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z/g, fromNow(now))
-    .replace(/\b1[6-9]\d{11}\b/g, fromNow(now));
+    .replace(/\b1[6-9]\d{11}\b/g, fromNow(now))
+    // Seconds, as the signature of a delivery holds them and the kit stores them.
+    .replace(/\b1[6-9]\d{8}\b/g, fromNow(now, 1_000));
