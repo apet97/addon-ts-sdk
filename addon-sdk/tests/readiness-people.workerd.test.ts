@@ -72,9 +72,10 @@ it(
 );
 
 it(
-  "passes a job that goes on where the kit stopped it, and fails one that starts over",
+  "passes a job when its next runs do the rest, and fails one that starts over each time",
   async () => {
     const [rows, again] = await Promise.all([
+      // The handler catches the error of the stop, so it ends as if it had done all.
       peopleCheck(`for (const { sql, params } of statements) {
     const rowKey = params[1];
     await ctx.processRow({
@@ -84,20 +85,30 @@ it(
         await ctx.db.run({ sql, params });
         return { status: "created", value: { id: marker } };
       },
-    });
+    }).catch(() => undefined);
   }`),
-      // The handler catches the error of the stop, and says that it succeeded.
-      peopleCheck(
-        "for (const statement of statements)\n    for (let turn = 0; turn < 4; turn++) await ctx.fencedAtomic([statement]).catch(() => undefined);",
-      ),
+      // It does something for each person when somebody is new, and stores only at its end who is not new any more.
+      peopleCheck(`const known = await ctx.db.run({
+    sql: "SELECT user_id FROM people WHERE workspace_id = ?",
+    params: [ctx.workspaceId],
+  });
+  if (known.length === people.length) return;
+  for (const { id } of people)
+    for (let turn = 0; turn < 4; turn++)
+      await ctx.fencedAtomic([
+        { sql: "DELETE FROM people WHERE workspace_id = ? AND user_id = ?", params: [ctx.workspaceId, id] },
+      ]);
+  await ctx.db.atomic(statements);`),
     ]);
     expect(rows).toMatchObject({
       status: "pass",
-      message: expect.stringMatching(/ their next run did the rest: store\.$/),
+      message: expect.stringMatching(/ their next runs did the rest: store\.$/),
     });
     expect(again).toMatchObject({
       status: "fail",
-      message: expect.stringMatching(/to D1: store \(1,2\d\d queries .*the next run starts over/),
+      message: expect.stringMatching(
+        /to D1: store \(1,2\d\d queries .*the next runs do not do the rest/,
+      ),
     });
   },
   readinessTimeoutMs,

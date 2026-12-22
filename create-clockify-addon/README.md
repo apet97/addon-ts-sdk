@@ -601,9 +601,9 @@ that a tool can read. The checks are:
 - `jobs.people`, for a Worker only: the check runs the jobs once more in that
   workspace with 300 people. A run that sends more than 1,000 queries to D1
   fails, because Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts
-  as one query. The kit stops a job after 850 queries. That is fine when the next
-  run goes on from there, as with `ctx.processRow`, `ctx.deliver` or a projection.
-  A job whose next run starts over fails. A job that worked with a few people and
+  as one query. The kit stops a job after 850 queries. That is fine when its next
+  runs do the rest, as with `ctx.processRow`, `ctx.deliver` or a projection. A job
+  that is not done after six runs fails. A job that worked with a few people and
   breaks with 300 fails too: D1 takes at most 100 parameters in one query.
 - `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
   job that did its work. The other checks then say only that nothing broke.

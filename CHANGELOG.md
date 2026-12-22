@@ -390,7 +390,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   plan FREE. Its tables begin with the most hours.
 - `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
   that sends more than 1,000 queries to D1 in one run or that breaks only there. A job that the kit stops before that
-  limit passes when its next run goes on from there, and fails when it starts over.
+  limit passes when its next runs do the rest, and fails when it is not done after six runs.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
