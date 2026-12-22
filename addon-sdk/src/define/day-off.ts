@@ -66,8 +66,8 @@ function milliseconds(duration: string): number {
   const parts = /^PT(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(duration);
   if (!parts)
     throw new RangeError(`${JSON.stringify(duration)} is not a working time such as PT7H30M`);
-  const [hours, minutes, seconds] = parts.slice(1).map((part) => Number(part ?? 0));
-  return ((hours! * 60 + minutes!) * 60 + seconds!) * 1000;
+  const [, hours = 0, minutes = 0, seconds = 0] = parts;
+  return ((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000;
 }
 
 /** The hours that a request takes on a day, in milliseconds since midnight on the person's clock. */
