@@ -1,63 +1,23 @@
+import { onSchedule, visitHandler } from "./job-starts.mjs";
+
 const decision = "delivery.lostAnswer";
-const handler = (id) => `src/handlers/${id}.ts`;
 
 /**
- * What the code that a handler reaches does with messages: where it holds `ctx.deliver`, and the jobs that it starts
- * (`undefined` in the set when the code does not show the name). The type decides, so an alias, a helper and
+ * Where the code that a handler reaches holds `ctx.deliver`. The type decides, so an alias, a helper and
  * `ctx["deliver"]` count too.
  */
-function messagesOf({ ts, checker, reach }, id) {
-  const delivers = [];
-  const starts = new Set();
-  const seen = new Set();
-  const typeName = (node) => checker.getTypeAtLocation(node).symbol?.name;
-  const visit = (node) => {
-    if (seen.has(node) || ts.isTypeNode(node) || ts.isImportDeclaration(node))
-      return;
-    seen.add(node);
+function deliversIn({ ts, checker, reach }, id) {
+  const found = [];
+  visitHandler({ ts, reach }, id, (node) => {
     if (
       (ts.isIdentifier(node) ||
         ts.isPropertyAccessExpression(node) ||
         ts.isElementAccessExpression(node)) &&
-      typeName(node) === "Deliver"
+      checker.getTypeAtLocation(node).symbol?.name === "Deliver"
     )
-      delivers.push(node);
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "start" &&
-      typeName(node.expression.expression) === "AddonJobs" &&
-      node.arguments[0]
-    ) {
-      const name = checker.getTypeAtLocation(node.arguments[0]);
-      for (const type of name.isUnion() ? name.types : [name])
-        starts.add(type.isStringLiteral() ? type.value : undefined);
-    }
-    ts.forEachChild(node, visit);
-  };
-  for (const node of reach(handler(id))?.nodes ?? []) visit(node);
-  return { delivers, starts };
-}
-
-/**
- * Whether a handler that runs on a schedule holds `ctx.deliver`, or starts a job that does, at once or through other
- * jobs. These are the jobs with `every`, and `reconciled` of a projection, which the kit's hourly job calls.
- */
-function scheduled(jobs, slots, messages) {
-  const due = slots.filter(
-    ({ id, type }) =>
-      type === "ProjectionReconciled" ||
-      (type === "Job" && jobs[id.slice("jobs.".length)].every),
-  );
-  const run = new Set(due.map(({ id }) => id));
-  for (const id of run) {
-    const { delivers, starts } = messages.get(id) ?? {};
-    if (delivers?.length) return true;
-    for (const next of starts ?? [])
-      for (const job of next === undefined ? Object.keys(jobs) : [next])
-        run.add(`jobs.${job}`);
-  }
-  return false;
+      found.push(node);
+  });
+  return found;
 }
 
 /**
@@ -67,21 +27,24 @@ function scheduled(jobs, slots, messages) {
  * have a handler.
  */
 export function deliveryFindings({ spec, slots, ...analysis }) {
-  const messages = new Map(
-    slots.map(({ id }) => [id, messagesOf(analysis, id)]),
+  const delivers = new Map(
+    slots.map(({ id }) => [id, deliversIn(analysis, id)]),
   );
-  const first = [...messages.values()].find(({ delivers }) => delivers.length);
+  const first = [...delivers.values()].find((places) => places.length);
   if (!first) return [];
-  const at = analysis.where(first.delivers[0]);
+  const at = analysis.where(first[0]);
   const findings = [];
-  if (!spec.decisions?.[decision])
+  const answer = spec.decisions?.[decision];
+  if (!answer || answer.by === "open")
     findings.push({
       code: "E_DELIVERY_UNDECIDED",
       item: `decisions.${decision}`,
       at,
-      message: `The code sends messages with ctx.deliver at ${at}, but the spec does not say what happens after a lost answer. Ask the requester whether the receiver may get a message twice (\`send-again\`) or whether a message may be lost (\`leave\`). Record the answer with its reason as decisions["${decision}"] in addon.spec.json, then run npm run regenerate.`,
+      ...(answer && { open: true }),
+      message: `The code sends messages with ctx.deliver at ${at}, but nobody has decided what happens after a lost answer. Ask the requester whether the receiver may get a message twice (\`send-again\`) or whether a message may be lost (\`leave\`). Record the answer with its reason as decisions["${decision}"] in addon.spec.json, then run npm run regenerate.`,
     });
-  if (!scheduled(spec.jobs ?? {}, slots, messages))
+  const scheduled = [...onSchedule({ ...analysis, jobs: spec.jobs, slots })];
+  if (!scheduled.some((id) => delivers.get(id)?.length))
     findings.push({
       code: "E_DELIVERY_UNSCHEDULED",
       item: "jobs",

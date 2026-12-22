@@ -1,6 +1,26 @@
 import { client, peer, sdk } from "./compile.mjs";
+import { betweenReadAndSave } from "./read-last.mjs";
+import { settingFields } from "./setting-advice.mjs";
+import { wholeColumns } from "./stored-tables.mjs";
 import { bare, wraps } from "./syntax.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
+
+/** A name of the code as a migration writes it: `quickTries` is the column `quick_tries`. */
+const columnName = (name) =>
+  name.replace(/[A-Z]/g, (letter) => "_" + letter.toLowerCase());
+
+/** The columns that hold whole numbers, without those that share a name with an input or a setting for a fraction. */
+function wholeNames({ spec, slots }) {
+  const names = wholeColumns(spec);
+  for (const { descriptor } of slots)
+    for (const fields of [descriptor?.query, descriptor?.body])
+      for (const [name, type] of Object.entries(fields ?? {}))
+        if (/^number\??$/.test(type)) names.delete(columnName(name));
+  if (spec.settings?.kind === "managed")
+    for (const { field } of settingFields(spec.settings))
+      if (field.fractions) names.delete(columnName(field.id));
+  return names;
+}
 
 /** The seconds and the milliseconds of an hour. */
 const hourUnits = [3_600, 3_600_000];
@@ -110,23 +130,31 @@ export function timeChecks({
       (binary(step, plusEquals) && whole(step.right))
     );
   };
-  /** Whether a number is whole by its form: one that the code writes out, a count or a rounded value. */
-  const whole = (input) => {
+  /**
+   * Whether a number is whole by its form: one that the code writes out, a count or a rounded value. `columns` has the
+   * names of the columns that hold whole numbers.
+   */
+  const whole = (input, columns) => {
     const node = inner(input);
     if (Number.isInteger(constant(node))) return true;
     if (binary(node, plus, minus) || times(node))
-      return whole(node.left) && whole(node.right);
+      return whole(node.left, columns) && whole(node.right, columns);
     const declaration = variable(node);
     if (declaration)
       return (
         (isConst(declaration) || counts(declaration)) &&
-        whole(declaration.initializer)
+        whole(declaration.initializer, columns)
       );
+    if (ts.isCallExpression(node) && node.expression.getText() === "Number")
+      return node.arguments.length === 1 && whole(node.arguments[0], columns);
+    const name = ts.isPropertyAccessExpression(node) ? node.name : node;
     return (
       mathCall(node, ["round", "floor", "ceil", "trunc"]) ||
       (ts.isCallExpression(node) &&
         ["parseInt", "Number.parseInt"].includes(node.expression.getText())) ||
-      (ts.isPropertyAccessExpression(node) && node.name.text === "length")
+      (ts.isIdentifier(name) &&
+        ((name !== node && name.text === "length") ||
+          Boolean(columns?.has(columnName(name.text)))))
     );
   };
   /** Whether a number is a moment by its form. A moment minus a moment is a length of time. */
@@ -210,8 +238,12 @@ export function timeChecks({
     )
       return;
     const hours = factors.filter((_, i) => !Number.isInteger(values[i]));
+    const allWhole = (columns) =>
+      hours.every(
+        (factor, i) => !(assigns && i === 0) && whole(factor, columns),
+      );
     if (
-      hours.every((factor, i) => !(assigns && i === 0) && whole(factor)) ||
+      allWhole() ||
       Number.isInteger(constant(node)) ||
       (!assigns && settled(node))
     )
@@ -227,6 +259,7 @@ export function timeChecks({
     return {
       code: "E_HOURS_FRACTION",
       escape: "hours-fraction",
+      applies: (_, addon) => !allWhole(wholeNames(addon)),
       says: (id, at) =>
         `${id} multiplies hours by the length of an hour at ${at}.`,
       advice: `The hours can have a fraction, and 8.2 * 3600000 is 29519999.999999996, so an entry of exactly 8 h 12 min compares wrong. ${advice} If the number is always whole or is no number of hours, write a // hours-fraction: <reason> comment above the line.`,
@@ -308,6 +341,44 @@ export function timeChecks({
     });
   }
 
+  /** The functions of the project that `read` in the options of writeOnce can be. */
+  function readFunctions(options) {
+    const declared = checker
+      .getTypeAtLocation(options)
+      .getProperty("read")?.valueDeclaration;
+    if (!declared || !own(declared)) return [];
+    if (ts.isMethodDeclaration(declared)) return [declared];
+    if (ts.isPropertyAssignment(declared))
+      return functionsOf(declared.initializer);
+    const held =
+      ts.isShorthandPropertyAssignment(declared) &&
+      checker.getShorthandAssignmentValueSymbol(declared)?.valueDeclaration;
+    if (!held) return [];
+    return ts.isFunctionDeclaration(held)
+      ? [held]
+      : functionsOf(held.initializer);
+  }
+  /** A Clockify call that runs between the last read of the record and its update. */
+  function callBetween(read, write, operation) {
+    const { path } = rows.get(operation);
+    const list = path.replace(/\/\{\w+\}$/, "");
+    const [service] = operation.split(".");
+    return betweenReadAndSave(
+      { ts, checker, own, callsOf },
+      {
+        read,
+        write,
+        save: operation,
+        reads(name) {
+          const row = rows.get(name);
+          if (row?.method !== "GET") return false;
+          if ([path, list].includes(row.path)) return true;
+          return name.startsWith(`${service}.`) ? undefined : false;
+        },
+      },
+    );
+  }
+
   /** An update that replaces a record, sent again after a pause with the body from before the pause. */
   function staleResend(node, declaration) {
     if (!ts.isCallExpression(node) || !node.arguments.length) return;
@@ -333,9 +404,20 @@ export function timeChecks({
           says: (id, at) =>
             `${id} gives ${name} a write at ${at} that the check cannot follow, so an update could be sent again with an old body. Write the function where ${name} is called, or give it by the name of a function of the project.`,
         };
+      if (!operation) continue;
       // A write function that reads the record itself does so before every send.
-      if (!operation || readsRecord(sent, operation)) continue;
-      if (read && usesRecord(write)) continue;
+      if (readsRecord(sent, operation) || (read && usesRecord(write))) {
+        const between = (read ? readFunctions(options) : [undefined])
+          .map((from) => callBetween(from, write, operation))
+          .find(Boolean);
+        if (!between) continue;
+        return {
+          code: "E_STALE_RESEND",
+          operation,
+          says: (id, at) =>
+            `${id} calls ${between.operation} at ${between.at} after it read the record that ${name} saves at ${at}. That call can wait most of a minute after a 429, and ${operation} then puts back every field as it was before a change that a person made meanwhile. Read the record last, after every other call that the save needs. When such a call needs a value of the record, read the record once more after it.`,
+        };
+      }
       return {
         code: "E_STALE_RESEND",
         operation,

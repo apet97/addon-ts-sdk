@@ -15,6 +15,7 @@ import { compilerHost } from "./compiler-host.mjs";
 import { decisionReadings } from "./decision-readings.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { deliveryFindings } from "./delivery-check.mjs";
+import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
@@ -22,7 +23,7 @@ import { givesReason, refuse } from "./schema.mjs";
 import { handlerStubs } from "./stubs.mjs";
 import { bare, elementName, memberName, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
-import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
+import { decisionAdvice, wideWindow, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
 
 const handlers = "src/handlers/";
@@ -112,7 +113,15 @@ const timeReports = ["reports.detailed", "reports.summary", "reports.weekly"];
 /** The events that bring a time entry or a timer to the add-on. */
 const entryEvent = /^(?:NEW_)?TIME(?:R|_ENTRY)_?/;
 
-/** The finding for code, or a part of the spec, that shows another reading than the recorded choice. */
+/** What a finding adds when the comment that could accept it has no reason. */
+const noReason = (escape) =>
+  ` The ${escape} comment above gives no reason. Write one after the colon.`;
+
+/** What code, or a part of the spec, shows about a decision. */
+const shows = (id, decision, reading, how, at) =>
+  `${id} ${readings[decision][reading]}${at ? ` at ${at}` : ""} (${how})`;
+
+/** The finding for another reading than the recorded choice. */
 function contradicted(id, decision, reading, how, choice, at) {
   const { label } = decisionPoints
     .find((point) => point.id === decision)
@@ -122,7 +131,7 @@ function contradicted(id, decision, reading, how, choice, at) {
     item: id,
     decision,
     ...(at && { at }),
-    message: `${id} ${readings[decision][reading]}${at ? ` at ${at}` : ""} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
+    message: `${shows(id, decision, reading, how, at)}, but decisions.${decision} in addon.spec.json is \`${choice}\`: ${label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
   };
 }
 
@@ -758,6 +767,7 @@ function analyse(ts, directory, catalog, library = false) {
       );
     }
     if (!Object.hasOwn(zoneArgument, name ?? "")) return;
+    if (name === "localPeriod" && zones.takesOnlyDates(call)) return;
     const decision = "period.timeZone";
     const argument = call.arguments[zoneArgument[name]];
     const given =
@@ -1093,12 +1103,21 @@ function analyse(ts, directory, catalog, library = false) {
         for (const read of [readingOf, finishedOnly]) {
           const reading =
             declaration && !own(declaration) && read(node, declaration);
-          if (reading) shown.push({ ...reading, at: where(node) });
+          if (reading)
+            shown.push({
+              ...reading,
+              at: where(node),
+              ...(reading.decision === "period.timeZone" && {
+                wide: true,
+                reason: escapeReason(node, wideWindow.escape),
+              }),
+            });
         }
         if (time) {
           note(time.staleResend(node, declaration), node);
           note(time.otherStopped(declaration), node);
         }
+        if (!library) note(droppedStart({ ts, checker }, node), node);
       }
       if (ts.isIdentifier(node)) follow(node);
       ts.forEachChild(node, visit);
@@ -1139,6 +1158,7 @@ function analyse(ts, directory, catalog, library = false) {
     returnsOf,
     zoneSource: zones.zoneSource,
     isReportRow,
+    escapeReason,
   });
   return {
     program,
@@ -1207,9 +1227,10 @@ export async function analyseAddon(directory) {
  * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
  * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), a
- * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), and a `stopTimer` in a project
- * that never looks for the answer that another timer ended (`// other-stopped: <reason>`). The result lists the
- * accepted ones as escapes.
+ * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that
+ * never looks for the answer that another timer ended (`// other-stopped: <reason>`), and a start of a job whose answer
+ * nobody reads although an open run can refuse it (`// start-unread: <reason>`). The result lists the accepted ones as
+ * escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
@@ -1253,6 +1274,21 @@ export async function checkAddonScopes(options = {}) {
     groups.set(id, group);
   }
   const stubs = await handlerStubs(directory, plan);
+  const written = plan.slots.filter(({ start }) => !start);
+  let due;
+  /** What a finding in the code of one handler can need of the whole add-on. */
+  const addon = {
+    spec,
+    slots: plan.slots,
+    /** The handlers that run on a schedule. Few findings need the list, so it is made when one asks for it. */
+    scheduled: () =>
+      (due ??= onSchedule({
+        ...analysis,
+        ts,
+        jobs: spec.jobs,
+        slots: written,
+      })),
+  };
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
     const stub = group.files.every((file) => stubs.untouched.has(file));
@@ -1312,6 +1348,7 @@ export async function checkAddonScopes(options = {}) {
         (finding.reason ? escapes : findings).push(finding);
       }
       for (const item of found?.timing ?? []) {
+        if (item.applies && !item.applies(id, addon)) continue;
         const place = `${item.code} ${item.at} ${item.what ?? ""}`;
         if (reported.has(place)) continue;
         reported.add(place);
@@ -1419,13 +1456,27 @@ export async function checkAddonScopes(options = {}) {
               : " If the call sends no start or end, write its argument as an object literal without them."),
       });
     }
-    for (const { decision, reading, how, at } of shown) {
+    for (const { decision, reading, how, at, wide, reason } of shown) {
       const choice = spec.decisions?.[decision]?.choice;
       // A list of types can also be sorted out in the code, after a read of all. A rule of the add-on's own is in words.
       if (!choice || [reading, "chosen", "custom"].includes(choice)) continue;
       // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
       if (reading === "viewer" && choice === "user") continue;
-      findings.push(contradicted(id, decision, reading, how, choice, at));
+      const finding = contradicted(id, decision, reading, how, choice, at);
+      if (reason)
+        escapes.push({
+          ...finding,
+          reason,
+          message: `${shows(id, decision, reading, how, at)}. Reason given: ${reason}`,
+        });
+      else
+        findings.push({
+          ...finding,
+          message:
+            finding.message +
+            (wide ? ` ${wideWindow.advice}` : "") +
+            (reason === "" ? noReason(wideWindow.escape) : ""),
+        });
     }
     for (const item of timing) {
       const { code, operation, at, says, advice, escape, reason } = item;
@@ -1443,9 +1494,7 @@ export async function checkAddonScopes(options = {}) {
           message:
             message +
             (advice ? ` ${advice}` : "") +
-            (reason === ""
-              ? ` The ${escape} comment above gives no reason. Write one after the colon.`
-              : ""),
+            (reason === "" ? noReason(escape) : ""),
         });
     }
     if (stub) for (const operation of declared) pending.add(operation);
@@ -1493,7 +1542,7 @@ export async function checkAddonScopes(options = {}) {
       ...analysis,
       ts,
       spec,
-      slots: plan.slots.filter(({ start }) => !start),
+      slots: written,
     }),
     ...pageFindings({
       ...analysis,

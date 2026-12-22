@@ -6,9 +6,13 @@ import {
   type TypedOutsideService,
 } from "@apet97/clockify-addon-sdk/define";
 import type { Context } from "../generated/context.js";
-import type { People } from "./people.js";
+import { nameOf, type People } from "./people.js";
 
-type Roster = readonly { readonly id: string; readonly name: string }[];
+type Roster = readonly {
+  readonly id: string;
+  readonly name: string;
+  readonly active: boolean;
+}[];
 
 /**
  * The people on the settings page: everyone who is active in the workspace, and everyone else who has a duty, so that a
@@ -16,34 +20,40 @@ type Roster = readonly { readonly id: string; readonly name: string }[];
  */
 export async function rosterOf(
   { users }: Pick<Context["settings"]["clockify"], "users">,
-  { managers, payroll }: People,
+  config: People,
 ): Promise<Roster> {
   const [names, active] = await Promise.all([
     userNames({ users }),
     listAll(users.list, { status: "ACTIVE", "include-roles": false }),
   ]);
   const here = new Set(active.map(({ id }) => id));
-  return [...new Set([...here, ...managers, ...payroll])].map((id) => ({
-    id,
-    name: `${names.get(id) ?? id}${here.has(id) ? "" : " (not active)"}`,
-  }));
+  return [...new Set([...here, ...config.managers, ...config.payroll])].map(
+    (id) => ({
+      id,
+      name: names.get(id) ?? nameOf(config, id),
+      active: here.has(id),
+    }),
+  );
 }
 
 /** A checkbox per person for each duty, and the export address. */
 export function settingsFields(roster: Roster) {
   return [
-    ...roster.flatMap(({ id, name }) => [
-      checkbox({
-        id: `manager-${id}`,
-        name: `${name}: manager`,
-        value: false,
-      }),
-      checkbox({
-        id: `payroll-${id}`,
-        name: `${name}: payroll`,
-        value: false,
-      }),
-    ]),
+    ...roster.flatMap(({ id, name, active }) => {
+      const person = active ? name : `${name} (not active)`;
+      return [
+        checkbox({
+          id: `manager-${id}`,
+          name: `${person}: manager`,
+          value: false,
+        }),
+        checkbox({
+          id: `payroll-${id}`,
+          name: `${person}: payroll`,
+          value: false,
+        }),
+      ];
+    }),
     text({
       id: "destination",
       name: "Payroll system address",

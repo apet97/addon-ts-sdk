@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import {
-  defineAddon,
+  redefineAddon,
   type AddonInstance,
   type CompiledAddon,
   type EntryType,
@@ -406,10 +406,7 @@ async function assemble(stack: AsyncDisposableStack, options: LabOptions) {
   stack.defer(() => storage.close());
   const addon =
     options.addon ??
-    (store === "sqlite"
-      ? shipped
-      : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-        defineAddon({ ...shipped.definition, store }));
+    (store === "sqlite" ? shipped : redefineAddon(shipped, { store }));
   const errors: string[] = [];
   let app: AddonInstance | undefined;
   const clock = emulateAddon({

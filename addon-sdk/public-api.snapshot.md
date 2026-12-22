@@ -10174,6 +10174,7 @@ export interface JobRunnerOptions<T extends JobStateTableSpec = typeof STANDARD_
     readonly maxConcurrentJobs?: number;
     readonly maxConcurrentRows?: number;
     readonly maxQueuedRows?: number;
+    /** Renew the lease every `renewIntervalMs` while the run goes on, so that a run can last longer than its lease. Defaults to true. */
     readonly autoRenew?: boolean;
     readonly renewIntervalMs?: number;
     readonly shutdownWaitMs?: number;
@@ -10237,7 +10238,7 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
     readonly lifecycle: JobLifecycle;
     /** Wait for admission. The started result contains the completion promise. */
     start<R>(job: StartJob<T, R>): Promise<JobStart<R>>;
-    /** Wait for the result in this invocation. D1 uses no renewal timer by default. */
+    /** Wait for the result in this invocation. */
     executeOnce<R>(job: StartJob<T, R>): Promise<JobCompletion<R> | JobRefusal>;
     repairInterrupted(): Promise<number>;
     shutdown(): Promise<void>;
@@ -10565,8 +10566,8 @@ export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
 export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
-export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
-export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
+export { billableAmount, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
+export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
@@ -10808,7 +10809,11 @@ export interface EntryOptions {
     readonly userId?: string;
     /** Only these users' entries. */
     readonly userIds?: readonly string[];
-    /** Include running timers (their `timeInterval.end` is null). Off by default. */
+    /**
+     * Include the running timers that started in the window (their `timeInterval.end` is null). Off by default. A timer that
+     * started earlier is not among them, however long it has run: `listAll(ctx.clockify.timeEntries.listInProgress)` reads
+     * every timer that runs now, for all users at once.
+     */
     readonly running?: boolean;
 }
 /** Entry options that name the users, so that `timeEntriesIn` does not list them. */
@@ -10819,11 +10824,16 @@ type NamedUsers = EntryOptions & ({
 });
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
- * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
+ * the bounds in, each once. An entry that began before the window is not among them, also when it ended in it: for work
+ * over midnight, begin the window some days earlier. `types` says which entries: breaks, holidays and time off are entries
+ * too. It skips running timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
  * every user's entries, which also needs `users.list`. That includes people who were deactivated, whose entries still
  * count. Clockify documents that its list leaves out limited and deleted accounts: pass their `userIds` to read their
- * entries. A list that comes back incomplete throws.
+ * entries. A list that comes back incomplete throws, and so does an entry of a type that the kit does not know when `types`
+ * names some.
+ *
+ * The entries come user by user. It reads 8 users at the same time. Each one costs a request at least, and a workspace has
+ * 40 a second, so 300 users take about 8 seconds: a page for more people belongs on a projection or on what a job stored.
  */
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options: EntryOptions): AsyncGenerator<E, void, void>;
@@ -10956,22 +10966,36 @@ export interface ViewerCalendar {
     readonly timeZone: string;
     /** The first day of the viewer's week. */
     readonly weekStart: WeekStart;
-    /** What nobody told the add-on, so that the usual value stands in: UTC, or Monday. Name these on the page. */
-    readonly assumed: readonly ("timeZone" | "weekStart")[];
 }
+/** The calendar for a page that opens with a guess rather than not at all. */
+export interface AssumedCalendar extends ViewerCalendar {
+    /** Whether nobody told the time zone or the week start, so that UTC or Monday stands in. Say so on the page. */
+    readonly assumed: boolean;
+}
+type ProfileReader = {
+    readonly users: {
+        getCurrentUser(): PromiseLike<unknown>;
+    };
+};
+type ZoneClaim = {
+    readonly timezone?: unknown;
+};
 /**
  * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
  * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
  * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only
- * in the profile. When Clockify does not answer the profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ * in the profile.
+ *
+ * When Clockify does not give the profile, it throws, as every read does. So a page asks the person to try again, and
+ * an action writes nothing for the wrong days. In a profile without a time zone or a week start, UTC and Monday count.
+ *
+ * A page that shows something rather than nothing passes `{ assumeUtc: true }`. UTC and Monday then stand in for what
+ * nobody told, and `assumed` is true. Never write from such a calendar.
  */
-export declare function viewerCalendar(clockify: {
-    readonly users: {
-        getCurrentUser(): PromiseLike<unknown>;
-    };
-}, claims: {
-    readonly timezone?: unknown;
-}): Promise<ViewerCalendar>;
+export declare function viewerCalendar(clockify: ProfileReader, claims: ZoneClaim): Promise<ViewerCalendar>;
+export declare function viewerCalendar(clockify: ProfileReader, claims: ZoneClaim, options: {
+    readonly assumeUtc: true;
+}): Promise<AssumedCalendar>;
 export {};
 ```
 
@@ -11009,6 +11033,14 @@ type ManagerReader = UserLister & {
     };
 };
 /**
+ * Whether a person of `users.list` is the owner or an admin of the workspace. The list calls the owner WORKSPACE_OWN,
+ * while the claims of a viewer say OWNER: for the person who uses the page, ask `isAdmin(ctx)`. Read the list with
+ * `"include-roles": true`. A person without `roles` throws, because "no admin" would be a guess.
+ */
+export declare const isWorkspaceAdmin: (user: {
+    readonly roles?: unknown;
+}) => boolean;
+/**
  * Who manages each project (`users.list` in `uses`): `const managersOf = await projectManagers(ctx.clockify)`, then
  * `managersOf(projectId)`. It reads the people once, so ask for as many projects as you like. The managers are the
  * active people whose role "project manager" names the project. For a project without one, and for a project ID that
@@ -11019,11 +11051,15 @@ type ManagerReader = UserLister & {
  */
 export declare function projectManagers(clockify: UserLister): Promise<(projectId: string) => Managers>;
 /**
- * Who manages a person (`users.findUserTeamManagers` and `users.list` in `uses`). Clockify answers who the team managers
- * are. A person can have several. For a person without an active team manager the owner and the admins stand in and
- * `standIn` is true.
+ * Who manages a person (`users.list` and `users.findUserTeamManagers` in `uses`):
+ * `const managersOf = await teamManagers(ctx.clockify)`, then `await managersOf(userId)`. It reads the people once, so ask
+ * for as many people as you like. The managers are the active people whose role "team manager" names the person; a person
+ * can have several. For a person without one the owner and the admins stand in and `standIn` is true.
+ *
+ * The list names the people of each team manager (measured). No recording shows it after somebody got the role for a user
+ * group: when a team comes in another form, each call asks Clockify who manages this person.
  */
-export declare function teamManagers(clockify: ManagerReader, userId: string): Promise<Managers>;
+export declare function teamManagers(clockify: ManagerReader): Promise<(userId: string) => Promise<Managers>>;
 /**
  * A name for each person that no other person of the list has. Two people called Ana Lee become
  * "Ana Lee (ana@a.example)" and "Ana Lee (ana@b.example)", so a table grouped by name never adds up two people.

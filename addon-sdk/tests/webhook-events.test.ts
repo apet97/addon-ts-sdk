@@ -551,9 +551,9 @@ it("--check --strict refuses a project whose spec misses an event or drops a cha
   const forgotten = await check({ events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] });
   expect(forgotten.status).toBe(1);
   expect(forgotten.stderr).toMatch(
-    /^E_WEBHOOK_EVENTS webhooks\.entries\.events — Add TIMER_STOPPED and TIME_ENTRY_DELETED\./,
+    /^E_WEBHOOK_EVENTS webhooks\.entries\.events — Add TIMER_STOPPED and TIME_ENTRY_DELETED\./m,
   );
   const once = await check({ events: wholeStory, mode: "once" });
   expect(once.status).toBe(1);
-  expect(once.stderr).toMatch(/^E_WEBHOOK_MODE webhooks\.entries\.mode — .*Use reconcile/);
+  expect(once.stderr).toMatch(/^E_WEBHOOK_MODE webhooks\.entries\.mode — .*Use reconcile/m);
 }, 60_000);

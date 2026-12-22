@@ -1,6 +1,7 @@
 import { client, sdk } from "./compile.mjs";
 import { isChoice } from "./resource-flow.mjs";
 import { bare, elementName, memberName } from "./syntax.mjs";
+import { wideWindow } from "./viewer-zone.mjs";
 
 /** The helpers of the client that give a person's entries, running timers too. */
 const withTimers = ["entriesStartingIn", "entriesInPeriod"];
@@ -33,6 +34,7 @@ export function decisionReadings({
   returnsOf,
   zoneSource,
   isReportRow,
+  escapeReason,
 }) {
   const typesOf = (node) => {
     const type = checker.getTypeAtLocation(node);
@@ -262,7 +264,14 @@ export function decisionReadings({
     const source = zone && zoneSource(zone);
     const from = valueOf(literal, "dateRangeStart");
     if (source && (source.text !== "UTC" || (from && isDay(from))))
-      add("period.timeZone", source.reading, `timeZone: ${source.how}`, zone);
+      found.push({
+        decision: "period.timeZone",
+        reading: source.reading,
+        how: `a report request with timeZone: ${source.how}`,
+        node: zone,
+        wide: true,
+        reason: escapeReason(zone, wideWindow.escape),
+      });
     const archived = valueOf(literal, "archived");
     if (written(archived) !== undefined)
       add(

@@ -78,10 +78,11 @@ budget is shared through the database by default (`requestBudget: { shared }`). 
 one atomic upsert on the `clockify_addon_request_budget` row of the workspace reserves the next
 slot, at least 1001/`perSecond` ms after the previous one from any isolate or process, so
 together they stay at `perSecond`. Each Clockify call costs one database write more, and the
-servers' clocks must agree to within a few milliseconds. On SQLite and the memory store the
-budget is per process: set `shared: true` when several processes use one SQLite file, and give
-each memory-store process a share of `perSecond`. The pause after a 429 stays per process. Uninstall
-deletes the workspace's row with its other rows.
+servers' clocks must agree to within a few milliseconds: a server that is more than a second behind
+does not wait for the slots of the others. On SQLite and the memory store the budget is per process:
+set `shared: true` when several processes use one SQLite file, and give each memory-store process a
+share of `perSecond`. The pause after a 429 stays per process. Uninstall deletes the workspace's row
+with its other rows.
 
 A write is never sent again after Clockify answered it (AM-4), with one exception: Clockify's own
 rate-limit refusal, a 429 whose `message` is "Too many requests!" or "Too many requests", is answered
@@ -133,8 +134,11 @@ if (result.status !== "applied" && result.status !== "not-needed")
 resend can come most of a minute after the first send, and a person can change the record in that
 time: a body from before the wait would overwrite the change. When `read` returns `undefined`, the
 record no longer needs the write, nothing is sent, and the status is `not-needed`.
-`create-clockify-addon --check` reports `E_STALE_RESEND` for an update that `writeOnce` or the Clockify
-SDK's `runWrite` or `resendRefusedWrite` sends again with an old body. A create needs no `read`.
+Let `read` read the record last. Another call after it, such as a look for a tag, can wait most of a
+minute too. When such a call needs a value of the record, read the record once more after the call.
+`create-clockify-addon --check` reports `E_STALE_RESEND` for both: an update that `writeOnce` or the
+Clockify SDK's `runWrite` or `resendRefusedWrite` sends again with an old body, and another call
+between the read and the update. A create needs no `read`.
 
 `beforeResend` runs before each resend too, ahead of `read`, and what it throws ends the helper. A
 write through a job's `ctx.clockify` checks the job's fence by itself; for a write sent another way,

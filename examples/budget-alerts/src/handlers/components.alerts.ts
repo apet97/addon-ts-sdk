@@ -8,7 +8,8 @@ import { acknowledgeField, alertColumns, budgetColumns } from "../lib/views.js";
 const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
   const db = database(ctx.db);
   const raised = await alerts(db, ctx.workspaceId);
-  const open = raised.filter(({ acknowledgedAt }) => acknowledgedAt === null);
+  // Also those that so many newer ones follow that the table does not show them.
+  const open = await alerts(db, ctx.workspaceId, { unacknowledged: true });
   return defineComponent({
     ...page("components.alerts"),
     body: [

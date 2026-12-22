@@ -1,3 +1,4 @@
+import { once } from "../shared/once";
 import type { SqlDatabase } from "../stores/sql";
 
 /**
@@ -570,8 +571,8 @@ class Clock implements VirtualTime {
  * Load what the kit imports on first use. An import runs outside the clock's sight, so a deadline could pass before
  * the module is there.
  */
-async function preload() {
-  await Promise.allSettled([
+const preload = once(() =>
+  Promise.allSettled([
     import("jose"),
     import("@apet97/clockify115-sdk/addon-scopes"),
     import("@apet97/clockify115-sdk/create-client"),
@@ -583,8 +584,8 @@ async function preload() {
     import("@apet97/clockify115-sdk/updates"),
     import("@apet97/clockify115-sdk/webhook-codecs"),
     import("@apet97/clockify115-sdk/write-outcome"),
-  ]);
-}
+  ]),
+);
 
 /** A clock that starts at the emulator's time and moves the emulator's clock with it. Close it after the run. */
 export async function virtualTime(emulator: DrivenClock): Promise<VirtualTime> {

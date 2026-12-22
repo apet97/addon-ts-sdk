@@ -4,8 +4,8 @@ Each section records a constraint whose cause is outside this repository. Remove
 
 ## workerd tests are a separate Vitest project
 
-- **Decision:** Tests that start workerd live in `addon-sdk/tests/*.workerd.test.ts`, the Vitest project `workerd`. The Node 22.13 CI job runs `npm run test:minimum`, which leaves this project out. The Node 24 jobs run every project.
-- **Cause:** `miniflare` 5 and its `undici` 8 need Node 22.19 or later. `undici` calls `zlib.createZstdDecompress` when it loads, and Node 22.13 does not have it.
+- **Decision:** Tests that start workerd live in `addon-sdk/tests/*.workerd.test.ts`, the Vitest project `workerd`. The Node 22.13 CI job runs `npm run test:minimum`, which leaves this project out. A creator test that runs the tests of a Worker project skips on a Node that is too old, and its reason names the version from the `package.json` of `miniflare`. The Node 24 jobs run every project and all of these tests.
+- **Cause:** `miniflare` 5 and its `undici` 8 need Node 22.19 or later. `undici` calls `zlib.createZstdDecompress` when it loads, and Node 22.13 does not have it. The tests of a Worker project run in `miniflare`, so they need Node 22.19 too. A generated project asks for a newer Node anyway.
 - **Revisit when:** the SDK needs Node 22.19 or later, or `miniflare` supports Node 22.13.
 
 ## A short job lease is at least 1 s

@@ -240,6 +240,9 @@ export const request = (day: string) => ({
       ...written,
       ...viewer,
       saved: report("timeZone,", saved),
+      // The code gives each row its day later, so the window only has to hold every row.
+      wide: report(`// wide-window: each row gets its day in the zone of its person
+    timeZone: "UTC",`),
       // Two instants mean the same in UTC, whatever the zone of the days between them.
       instants: report(
         'timeZone: "UTC",',
