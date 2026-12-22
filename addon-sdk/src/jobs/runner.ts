@@ -35,6 +35,7 @@ export interface JobRunnerOptions<
   readonly maxConcurrentJobs?: number;
   readonly maxConcurrentRows?: number;
   readonly maxQueuedRows?: number;
+  /** Renew the lease every `renewIntervalMs` while the run goes on, so that a run can last longer than its lease. Defaults to true. */
   readonly autoRenew?: boolean;
   readonly renewIntervalMs?: number;
   readonly shutdownWaitMs?: number;
@@ -116,7 +117,7 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
   readonly lifecycle: JobLifecycle;
   /** Wait for admission. The started result contains the completion promise. */
   start<R>(job: StartJob<T, R>): Promise<JobStart<R>>;
-  /** Wait for the result in this invocation. D1 uses no renewal timer by default. */
+  /** Wait for the result in this invocation. */
   executeOnce<R>(job: StartJob<T, R>): Promise<JobCompletion<R> | JobRefusal>;
   repairInterrupted(): Promise<number>;
   shutdown(): Promise<void>;
@@ -177,7 +178,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
     1,
     MAX_TIMER_MS,
   );
-  const autoRenew = options.autoRenew ?? db.dialect !== "d1";
+  const autoRenew = options.autoRenew ?? true;
   async function release(subject: { id: string; generation: string }, owner: string) {
     try {
       await store.leaseRelease(subject, owner).catch(() => undefined);

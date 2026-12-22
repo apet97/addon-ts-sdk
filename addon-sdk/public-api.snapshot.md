@@ -156,7 +156,7 @@ import { Addon, type AddonOptions, type AddonErrorReporter } from "../shared/add
 import { RequestHandler } from "../shared/handler.js";
 import { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest.js";
 import { ClockifyWebhook, ClockifyLifecycleEvent, ClockifyComponent } from "./clockify-models.js";
-import type { ClockifySignatureParser } from "./clockify-signature-parser.js";
+import type { ClockifySignatureParser, ClockifyWorkspaceRole } from "./clockify-signature-parser.js";
 import { type ClockifyInstallationStore } from "./clockify-installation-store.js";
 import type { ClockifyInstalledLifecycleRequestHandler, ClockifyVerifiedComponentRequestHandler, ClockifyVerifiedWebhookRequestHandler, ClockifyTokenVerificationOptions, ClockifyWebhookVerificationOptions, ClockifyWebhookAuthTokenLookup } from "./clockify-request-types.js";
 import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyStatusChangedLifecyclePayload, ClockifySettingsUpdatedLifecyclePayload, ClockifyLifecycleMatchedClaims } from "./clockify-lifecycle.js";
@@ -165,7 +165,8 @@ export interface ClockifyVerifiedEndpointOptions extends ClockifyTokenVerificati
     readonly parser?: ClockifySignatureParser;
 }
 export interface ClockifyVerifiedComponentRequestOptions extends ClockifyVerifiedEndpointOptions {
-    readonly requiredRoles?: readonly string[];
+    /** Only a viewer whose token names one of these roles opens the page. Another one gets 403. */
+    readonly requiredRoles?: readonly ClockifyWorkspaceRole[];
 }
 export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions & Omit<ClockifyWebhookVerificationOptions, "expectedEventType" | "expectedWebhookAuthToken"> & ({
     expectedWebhookAuthToken: string;
@@ -277,6 +278,11 @@ export declare const ClockifySignatureClaims: {
 };
 export declare const CLOCKIFY_JWT_ISSUER = "clockify";
 export declare const CLOCKIFY_JWT_ADDON_TYPE = "addon";
+/**
+ * The roles that a page's token names. A team manager's token says `REGULAR_USER`, like a plain member's (measured).
+ * `users.list` with `include-roles` names the team managers.
+ */
+export type ClockifyWorkspaceRole = "OWNER" | "ADMIN" | "REGULAR_USER";
 export interface ClockifyAddonClaims {
     type: "addon";
     iss: "clockify";
@@ -291,7 +297,7 @@ export interface ClockifyAddonClaims {
     workspaceId?: string;
     addonId?: string;
     user?: string;
-    workspaceRole?: string;
+    workspaceRole?: ClockifyWorkspaceRole;
     language?: string;
     theme?: string;
     /**
@@ -518,7 +524,7 @@ export declare const verifyWebhookToken: typeof verifyClockifyWebhookRequest;
 
 ```ts
 import type { AddonRequest } from "../shared/request.js";
-import type { ClockifyAddonClaims } from "./clockify-signature-parser.js";
+import type { ClockifyAddonClaims, ClockifyWorkspaceRole } from "./clockify-signature-parser.js";
 export declare const ClockifyHeaders: {
     readonly SIGNATURE: "clockify-signature";
     readonly WEBHOOK_EVENT_TYPE: "clockify-webhook-event-type";
@@ -537,7 +543,7 @@ export interface ClockifyEnvironmentContext {
     workspaceId?: string;
     addonId?: string;
     user?: string;
-    workspaceRole?: string;
+    workspaceRole?: ClockifyWorkspaceRole;
     language?: string;
     theme?: string;
 }
@@ -4116,6 +4122,7 @@ export declare class ClockifyAddonClient {
 ```ts
 import type { ClockifyCryptoKey, ClockifyPrivateKeyInput } from "../clockify/clockify-crypto-key.js";
 import type { ClockifyInstalledLifecyclePayload } from "../clockify/clockify-lifecycle.js";
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser.js";
 import type { AddonRequest } from "../shared/request.js";
 export interface ClockifyTestKeys {
     publicKey: ClockifyCryptoKey;
@@ -4127,7 +4134,7 @@ export declare function createTestComponentRequest(token: string, overrides?: Pa
 export declare function createTestLifecycleRequest(token: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
 export declare function createTestWebhookRequest(token: string, eventType: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
 export declare function buildInstalledPayload(overrides?: Partial<ClockifyInstalledLifecyclePayload>): ClockifyInstalledLifecyclePayload;
-export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Record<string, unknown>, expiresIn?: string | {
+export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Pick<ClockifyAddonClaims, "workspaceRole"> & Record<string, unknown>, expiresIn?: string | {
     readonly includeExpiration?: boolean;
     readonly expiresIn?: string;
 }, options?: boolean | {
@@ -4166,7 +4173,7 @@ import { Addon, type AddonOptions, type AddonErrorReporter } from "../shared/add
 import { RequestHandler } from "../shared/handler.js";
 import { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest.js";
 import { ClockifyWebhook, ClockifyLifecycleEvent, ClockifyComponent } from "./clockify-models.js";
-import type { ClockifySignatureParser } from "./clockify-signature-parser.js";
+import type { ClockifySignatureParser, ClockifyWorkspaceRole } from "./clockify-signature-parser.js";
 import { type ClockifyInstallationStore } from "./clockify-installation-store.js";
 import type { ClockifyInstalledLifecycleRequestHandler, ClockifyVerifiedComponentRequestHandler, ClockifyVerifiedWebhookRequestHandler, ClockifyTokenVerificationOptions, ClockifyWebhookVerificationOptions, ClockifyWebhookAuthTokenLookup } from "./clockify-request-types.js";
 import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyStatusChangedLifecyclePayload, ClockifySettingsUpdatedLifecyclePayload, ClockifyLifecycleMatchedClaims } from "./clockify-lifecycle.js";
@@ -4175,7 +4182,8 @@ export interface ClockifyVerifiedEndpointOptions extends ClockifyTokenVerificati
     readonly parser?: ClockifySignatureParser;
 }
 export interface ClockifyVerifiedComponentRequestOptions extends ClockifyVerifiedEndpointOptions {
-    readonly requiredRoles?: readonly string[];
+    /** Only a viewer whose token names one of these roles opens the page. Another one gets 403. */
+    readonly requiredRoles?: readonly ClockifyWorkspaceRole[];
 }
 export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions & Omit<ClockifyWebhookVerificationOptions, "expectedEventType" | "expectedWebhookAuthToken"> & ({
     expectedWebhookAuthToken: string;
@@ -4287,6 +4295,11 @@ export declare const ClockifySignatureClaims: {
 };
 export declare const CLOCKIFY_JWT_ISSUER = "clockify";
 export declare const CLOCKIFY_JWT_ADDON_TYPE = "addon";
+/**
+ * The roles that a page's token names. A team manager's token says `REGULAR_USER`, like a plain member's (measured).
+ * `users.list` with `include-roles` names the team managers.
+ */
+export type ClockifyWorkspaceRole = "OWNER" | "ADMIN" | "REGULAR_USER";
 export interface ClockifyAddonClaims {
     type: "addon";
     iss: "clockify";
@@ -4301,7 +4314,7 @@ export interface ClockifyAddonClaims {
     workspaceId?: string;
     addonId?: string;
     user?: string;
-    workspaceRole?: string;
+    workspaceRole?: ClockifyWorkspaceRole;
     language?: string;
     theme?: string;
     /**
@@ -4528,7 +4541,7 @@ export declare const verifyWebhookToken: typeof verifyClockifyWebhookRequest;
 
 ```ts
 import type { AddonRequest } from "../shared/request.js";
-import type { ClockifyAddonClaims } from "./clockify-signature-parser.js";
+import type { ClockifyAddonClaims, ClockifyWorkspaceRole } from "./clockify-signature-parser.js";
 export declare const ClockifyHeaders: {
     readonly SIGNATURE: "clockify-signature";
     readonly WEBHOOK_EVENT_TYPE: "clockify-webhook-event-type";
@@ -4547,7 +4560,7 @@ export interface ClockifyEnvironmentContext {
     workspaceId?: string;
     addonId?: string;
     user?: string;
-    workspaceRole?: string;
+    workspaceRole?: ClockifyWorkspaceRole;
     language?: string;
     theme?: string;
 }
@@ -8376,6 +8389,7 @@ export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWo
 ```ts
 import type { ClockifyCryptoKey, ClockifyPrivateKeyInput } from "../clockify/clockify-crypto-key.js";
 import type { ClockifyInstalledLifecyclePayload } from "../clockify/clockify-lifecycle.js";
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser.js";
 import type { AddonRequest } from "../shared/request.js";
 export interface ClockifyTestKeys {
     publicKey: ClockifyCryptoKey;
@@ -8387,7 +8401,7 @@ export declare function createTestComponentRequest(token: string, overrides?: Pa
 export declare function createTestLifecycleRequest(token: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
 export declare function createTestWebhookRequest(token: string, eventType: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
 export declare function buildInstalledPayload(overrides?: Partial<ClockifyInstalledLifecyclePayload>): ClockifyInstalledLifecyclePayload;
-export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Record<string, unknown>, expiresIn?: string | {
+export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Pick<ClockifyAddonClaims, "workspaceRole"> & Record<string, unknown>, expiresIn?: string | {
     readonly includeExpiration?: boolean;
     readonly expiresIn?: string;
 }, options?: boolean | {
@@ -9059,7 +9073,8 @@ export interface FillableWorkspace {
  * Give an add-on that calls `uses` something to do in the testkit's emulator. Each list operation in `uses` that
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
- * younger; an add-on that reads reports gets no timer. The entries lie in the days before the emulator's clock.
+ * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
+ * clock.
  */
 export declare function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void;
 /** One example delivery of a webhook event, and what it is about. */
@@ -10159,6 +10174,7 @@ export interface JobRunnerOptions<T extends JobStateTableSpec = typeof STANDARD_
     readonly maxConcurrentJobs?: number;
     readonly maxConcurrentRows?: number;
     readonly maxQueuedRows?: number;
+    /** Renew the lease every `renewIntervalMs` while the run goes on, so that a run can last longer than its lease. Defaults to true. */
     readonly autoRenew?: boolean;
     readonly renewIntervalMs?: number;
     readonly shutdownWaitMs?: number;
@@ -10222,7 +10238,7 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
     readonly lifecycle: JobLifecycle;
     /** Wait for admission. The started result contains the completion promise. */
     start<R>(job: StartJob<T, R>): Promise<JobStart<R>>;
-    /** Wait for the result in this invocation. D1 uses no renewal timer by default. */
+    /** Wait for the result in this invocation. */
     executeOnce<R>(job: StartJob<T, R>): Promise<JobCompletion<R> | JobRefusal>;
     repairInterrupted(): Promise<number>;
     shutdown(): Promise<void>;
@@ -10551,7 +10567,7 @@ export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMi
 export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
-export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
+export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
@@ -10793,7 +10809,11 @@ export interface EntryOptions {
     readonly userId?: string;
     /** Only these users' entries. */
     readonly userIds?: readonly string[];
-    /** Include running timers (their `timeInterval.end` is null). Off by default. */
+    /**
+     * Include the running timers that started in the window (their `timeInterval.end` is null). Off by default. A timer that
+     * started earlier is not among them, however long it has run: `listAll(ctx.clockify.timeEntries.listInProgress)` reads
+     * every timer that runs now, for all users at once.
+     */
     readonly running?: boolean;
 }
 /** Entry options that name the users, so that `timeEntriesIn` does not list them. */
@@ -10804,11 +10824,16 @@ type NamedUsers = EntryOptions & ({
 });
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
- * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
+ * the bounds in, each once. An entry that began before the window is not among them, also when it ended in it: for work
+ * over midnight, begin the window some days earlier. `types` says which entries: breaks, holidays and time off are entries
+ * too. It skips running timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
  * every user's entries, which also needs `users.list`. That includes people who were deactivated, whose entries still
  * count. Clockify documents that its list leaves out limited and deleted accounts: pass their `userIds` to read their
- * entries. A list that comes back incomplete throws.
+ * entries. A list that comes back incomplete throws, and so does an entry of a type that the kit does not know when `types`
+ * names some.
+ *
+ * The entries come user by user. It reads 8 users at the same time. Each one costs a request at least, and a workspace has
+ * 40 a second, so 300 users take about 8 seconds: a page for more people belongs on a projection or on what a job stored.
  */
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options: EntryOptions): AsyncGenerator<E, void, void>;
@@ -10898,6 +10923,7 @@ export declare function inputRefusalOf(error: unknown): string | undefined;
 ### define/helpers.d.ts
 
 ```ts
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser.js";
 type Billable = {
     readonly billable?: boolean | null;
     readonly hourlyRate?: {
@@ -10931,9 +10957,7 @@ export declare function userNames(clockify: {
 }): Promise<Map<string, string>>;
 /** Whether the viewer is a workspace owner or admin, from the verified token: `isAdmin(ctx)` in a page or view. */
 export declare function isAdmin(ctx: {
-    readonly claims: {
-        readonly workspaceRole?: unknown;
-    };
+    readonly claims: Pick<ClockifyAddonClaims, "workspaceRole">;
 }): boolean;
 /** The day on which a week starts in a Clockify profile. */
 type WeekStart = "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
@@ -10995,6 +11019,14 @@ type ManagerReader = UserLister & {
     };
 };
 /**
+ * Whether a person of `users.list` is the owner or an admin of the workspace. The list calls the owner WORKSPACE_OWN,
+ * while the claims of a viewer say OWNER: for the person who uses the page, ask `isAdmin(ctx)`. Read the list with
+ * `"include-roles": true`. A person without `roles` throws, because "no admin" would be a guess.
+ */
+export declare const isWorkspaceAdmin: (user: {
+    readonly roles?: unknown;
+}) => boolean;
+/**
  * Who manages each project (`users.list` in `uses`): `const managersOf = await projectManagers(ctx.clockify)`, then
  * `managersOf(projectId)`. It reads the people once, so ask for as many projects as you like. The managers are the
  * active people whose role "project manager" names the project. For a project without one, and for a project ID that
@@ -11005,10 +11037,15 @@ type ManagerReader = UserLister & {
  */
 export declare function projectManagers(clockify: UserLister): Promise<(projectId: string) => Managers>;
 /**
- * Who manages a person (`users.findUserTeamManagers` and `users.list` in `uses`). Clockify answers who the team managers
- * are, and needs the STANDARD plan for it. A person can have several. For a person without an active team manager the owner and the admins stand in and `standIn` is true.
+ * Who manages a person (`users.list` and `users.findUserTeamManagers` in `uses`):
+ * `const managersOf = await teamManagers(ctx.clockify)`, then `await managersOf(userId)`. It reads the people once, so ask
+ * for as many people as you like. The managers are the active people whose role "team manager" names the person; a person
+ * can have several. For a person without one the owner and the admins stand in and `standIn` is true.
+ *
+ * The list names the people of each team manager (measured). No recording shows it after somebody got the role for a user
+ * group: when a team comes in another form, each call asks Clockify who manages this person.
  */
-export declare function teamManagers(clockify: ManagerReader, userId: string): Promise<Managers>;
+export declare function teamManagers(clockify: ManagerReader): Promise<(userId: string) => Promise<Managers>>;
 /**
  * A name for each person that no other person of the list has. Two people called Ana Lee become
  * "Ana Lee (ana@a.example)" and "Ana Lee (ana@b.example)", so a table grouped by name never adds up two people.

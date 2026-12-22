@@ -41,7 +41,7 @@ async function exercise({
   event = "TAG_UPDATED",
   files = {},
 }: {
-  slots?: object[];
+  slots?: { id: string }[];
   answer?: Answer;
   page?: Answer;
   buttons?: string[];
@@ -51,7 +51,11 @@ async function exercise({
 }) {
   const directory = await mkdtemp(join(tmpdir(), "exercise-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) {
+  // A project has a handler file for each action.
+  const handlers = slots.map(
+    ({ id }) => [`src/handlers/${id}.ts`, "export default () => ({});"] as const,
+  );
+  for (const [name, text] of [...handlers, ...Object.entries(files)]) {
     await mkdir(join(directory, name, ".."), { recursive: true });
     await writeFile(join(directory, name), text);
   }
@@ -59,7 +63,14 @@ async function exercise({
   const clock = {
     workspaceId: "00000000000000000000aa00",
     now: () => Date.parse("2026-12-22T00:00:00Z"),
-    state: { projects: [{ id: project }], tags: [{ id: "00000000000000000000aa02" }] },
+    userId: "00000000000000000000aa03",
+    state: {
+      projects: [{ id: project }],
+      tags: [{ id: "00000000000000000000aa02" }],
+      users: [{ id: "00000000000000000000aa04", roles: [] }],
+      entries: [],
+      approvals: [],
+    },
     sendComponent: async (path: string) => {
       visited.push(path);
       return page!({ path }, clockify);
@@ -79,6 +90,7 @@ async function exercise({
     storage: {},
     plan: {
       slots,
+      kept: [],
       ...(buttons.length && {
         actions: { "/components/panel": buttons.map((path) => ["Example", path]) },
       }),
@@ -91,6 +103,7 @@ async function exercise({
       webhookExamples: webhook ? [{ event, path: "/webhooks/tags", payload: { id: "gone" } }] : [],
     },
     exampleDeliveries,
+    isWrite: () => false,
     sendRoute: async (path: string, { body, raw }: { body?: unknown; raw?: string }) =>
       answer({ path, body, raw }, clockify),
   }).run();

@@ -14,6 +14,7 @@ import {
 import { compilerHost } from "./compiler-host.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { deliveryFindings } from "./delivery-check.mjs";
+import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
@@ -21,7 +22,7 @@ import { givesReason, refuse } from "./schema.mjs";
 import { handlerStubs } from "./stubs.mjs";
 import { bare, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
-import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
+import { decisionAdvice, wideWindow, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
 
 const handlers = "src/handlers/";
@@ -84,7 +85,37 @@ const readings = {
     all: "reads entries of every type",
     chosen: "reads a list of entry types",
   },
+  "period.runningTimers": { skipped: "reads finished entries only" },
 };
+/** The helpers of the kit that read a person's entries and still give no running timer to the code. */
+const withoutTimers = [kitEntryReader, "stopTimer"];
+const timerReads = ["timeEntries.listForUser", "timeEntries.listInProgress"];
+/** The reports of time. No running timer is in one: the recorded reports beside a timer are empty. */
+const timeReports = ["reports.detailed", "reports.summary", "reports.weekly"];
+/** The events that bring a time entry or a timer to the add-on. */
+const entryEvent = /^(?:NEW_)?TIME(?:R|_ENTRY)_?/;
+
+/** What a finding adds when the comment that could accept it has no reason. */
+const noReason = (escape) =>
+  ` The ${escape} comment above gives no reason. Write one after the colon.`;
+
+/** What code, or a part of the spec, shows about a decision. */
+const shows = (id, decision, reading, how, at) =>
+  `${id} ${readings[decision][reading]}${at ? ` at ${at}` : ""} (${how})`;
+
+/** The finding for another reading than the recorded choice. */
+function contradicted(id, decision, reading, how, choice, at) {
+  const { label } = decisionPoints
+    .find((point) => point.id === decision)
+    .options.find((option) => option.id === choice);
+  return {
+    code: "E_DECISION_CONTRADICTED",
+    item: id,
+    decision,
+    ...(at && { at }),
+    message: `${shows(id, decision, reading, how, at)}, but decisions.${decision} in addon.spec.json is \`${choice}\`: ${label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
+  };
+}
 
 /** The text of a name that the source shows, or undefined for a computed one. */
 function nameText(ts, name) {
@@ -736,6 +767,7 @@ function analyse(ts, directory, catalog, library = false) {
       );
     }
     if (!Object.hasOwn(zoneArgument, name ?? "")) return;
+    if (name === "localPeriod" && zones.takesOnlyDates(call)) return;
     const decision = "period.timeZone";
     const argument = call.arguments[zoneArgument[name]];
     const given =
@@ -763,6 +795,26 @@ function analyse(ts, directory, catalog, library = false) {
         how: `${name} with ${source.how}`,
       }
     );
+  }
+
+  /** The reading of a `timeEntriesIn` that leaves out running timers, as it does unless `running` is true. */
+  function finishedOnly(call, declaration) {
+    if (
+      declaration.name?.getText?.() !== kitEntryReader ||
+      packageOf(declaration.getSourceFile().fileName) !== sdk ||
+      !call.arguments[2]
+    )
+      return;
+    const options = checker.getTypeAtLocation(call.arguments[2]);
+    if (options.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
+    const running = member(options, "running", call.arguments[2]);
+    // `running` that the code decides later has the type boolean.
+    if (running && checker.typeToString(running) !== "false") return;
+    return {
+      decision: "period.runningTimers",
+      reading: "skipped",
+      how: `${kitEntryReader} ${running ? "with running: false" : "without running: true"}`,
+    };
   }
 
   const readOutside = outsideReader({
@@ -1048,10 +1100,24 @@ function analyse(ts, directory, catalog, library = false) {
           );
           addHelper(called, node);
         }
-        const reading =
-          declaration && !own(declaration) && readingOf(node, declaration);
-        if (reading) shown.push({ ...reading, at: where(node) });
-        if (time) note(time.staleResend(node, declaration), node);
+        for (const read of [readingOf, finishedOnly]) {
+          const reading =
+            declaration && !own(declaration) && read(node, declaration);
+          if (reading)
+            shown.push({
+              ...reading,
+              at: where(node),
+              ...(reading.decision === "period.timeZone" && {
+                wide: true,
+                reason: escapeReason(node, wideWindow.escape),
+              }),
+            });
+        }
+        if (time) {
+          note(time.staleResend(node, declaration), node);
+          note(time.otherStopped(declaration), node);
+        }
+        if (!library) note(droppedStart({ ts, checker }, node), node);
       }
       if (ts.isIdentifier(node)) follow(node);
       ts.forEachChild(node, visit);
@@ -1145,9 +1211,11 @@ export async function analyseAddon(directory) {
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
- * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), and
- * a send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`). The result lists the accepted
- * ones as escapes.
+ * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), a
+ * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that
+ * never looks for the answer that another timer ended (`// other-stopped: <reason>`), and a start of a job whose answer
+ * nobody reads although an open run can refuse it (`// start-unread: <reason>`). The result lists the accepted ones as
+ * escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
@@ -1179,6 +1247,8 @@ export async function checkAddonScopes(options = {}) {
   const services = new Set();
   /** The npm packages whose code a handler runs. Nothing here looks inside them. */
   const external = new Set();
+  /** The first report of time that each handler reads. */
+  const reportReads = [];
   let unwritten = false;
   for (const slot of plan.slots) {
     if (slot.start) continue;
@@ -1189,6 +1259,11 @@ export async function checkAddonScopes(options = {}) {
     groups.set(id, group);
   }
   const stubs = await handlerStubs(directory, plan);
+  const written = plan.slots.filter(({ start }) => !start);
+  let due;
+  /** The handlers that run on a schedule. Few add-ons need the list, so it is made once and only when asked for. */
+  const scheduled = () =>
+    (due ??= onSchedule({ ...analysis, ts, jobs: spec.jobs, slots: written }));
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
     const stub = group.files.every((file) => stubs.untouched.has(file));
@@ -1204,6 +1279,14 @@ export async function checkAddonScopes(options = {}) {
     const raw = [];
     const shown = [];
     const timing = [];
+    const timersToo = group.files.some((file) =>
+      analysis
+        .reach(file)
+        ?.calls.some(
+          ({ operation, via }) =>
+            timerReads.includes(operation) && !withoutTimers.includes(via),
+        ),
+    );
     for (const file of group.files) {
       const found = analysis.reach(file);
       for (const { operation, at, may } of found?.calls ?? []) {
@@ -1223,6 +1306,7 @@ export async function checkAddonScopes(options = {}) {
       for (const call of found?.shown ?? []) {
         const choice = spec.decisions?.[call.decision]?.choice;
         if (call.against && call.against !== choice) continue;
+        if (timersToo && call.decision === "period.runningTimers") continue;
         const place = `${call.decision} ${call.at}`;
         if (reported.has(place)) continue;
         reported.add(place);
@@ -1239,6 +1323,7 @@ export async function checkAddonScopes(options = {}) {
         (finding.reason ? escapes : findings).push(finding);
       }
       for (const item of found?.timing ?? []) {
+        if (item.applies && !item.applies(id, spec, scheduled())) continue;
         const place = `${item.code} ${item.at} ${item.what ?? ""}`;
         if (reported.has(place)) continue;
         reported.add(place);
@@ -1249,6 +1334,13 @@ export async function checkAddonScopes(options = {}) {
     for (const [operation, at] of optional)
       if (declared.includes(operation) && !called.has(operation))
         called.set(operation, at);
+    const report = timeReports.find((operation) => called.has(operation));
+    if (report)
+      reportReads.push({
+        id,
+        how: `${report}, which lists no running timer`,
+        at: called.get(report),
+      });
     for (const [operation, at] of called) {
       if (!used.has(operation)) used.set(operation, at);
       if (!declared.includes(operation))
@@ -1339,22 +1431,27 @@ export async function checkAddonScopes(options = {}) {
               : " If the call sends no start or end, write its argument as an object literal without them."),
       });
     }
-    for (const { decision, reading, how, at } of shown) {
+    for (const { decision, reading, how, at, wide, reason } of shown) {
       const choice = spec.decisions?.[decision]?.choice;
       // A list of types can also be sorted out in the code, after a read of all.
       if (!choice || choice === reading || choice === "chosen") continue;
       // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
       if (reading === "viewer" && choice === "user") continue;
-      const option = decisionPoints
-        .find((point) => point.id === decision)
-        .options.find((item) => item.id === choice);
-      findings.push({
-        code: "E_DECISION_CONTRADICTED",
-        item: id,
-        decision,
-        at,
-        message: `${id} ${readings[decision][reading]} at ${at} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${option.label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
-      });
+      const finding = contradicted(id, decision, reading, how, choice, at);
+      if (reason)
+        escapes.push({
+          ...finding,
+          reason,
+          message: `${shows(id, decision, reading, how, at)}. Reason given: ${reason}`,
+        });
+      else
+        findings.push({
+          ...finding,
+          message:
+            finding.message +
+            (wide ? ` ${wideWindow.advice}` : "") +
+            (reason === "" ? noReason(wideWindow.escape) : ""),
+        });
     }
     for (const item of timing) {
       const { code, operation, at, says, advice, escape, reason } = item;
@@ -1372,9 +1469,7 @@ export async function checkAddonScopes(options = {}) {
           message:
             message +
             (advice ? ` ${advice}` : "") +
-            (reason === ""
-              ? ` The ${escape} comment above gives no reason. Write one after the colon.`
-              : ""),
+            (reason === "" ? noReason(escape) : ""),
         });
     }
     if (stub) for (const operation of declared) pending.add(operation);
@@ -1383,6 +1478,30 @@ export async function checkAddonScopes(options = {}) {
       declared,
       calls: [...called.keys()].sort(),
     };
+  }
+  // An add-on that knows time only from reports, or from a copy of finished entries, has no timer to count.
+  if (
+    spec.decisions?.["period.runningTimers"]?.choice === "counted" &&
+    !Object.values(slots).some(({ calls }) =>
+      timerReads.some((operation) => calls.includes(operation)),
+    ) &&
+    !Object.values(spec.webhooks ?? {}).some(({ events }) =>
+      [events].flat().some((event) => entryEvent.test(event)),
+    )
+  ) {
+    const copies = Object.entries(spec.projections ?? {});
+    const reads = copies.length
+      ? copies
+          .filter(([, { running }]) => !running)
+          .map(([name]) => ({
+            id: `projections.${name}`,
+            how: "running: false",
+          }))
+      : reportReads;
+    for (const { id, how, at } of reads)
+      findings.push(
+        contradicted(id, "period.runningTimers", "skipped", how, "counted", at),
+      );
   }
   for (const service of Object.keys(spec.outside ?? {}))
     if (!services.has(service))
@@ -1398,7 +1517,7 @@ export async function checkAddonScopes(options = {}) {
       ...analysis,
       ts,
       spec,
-      slots: plan.slots.filter(({ start }) => !start),
+      slots: written,
     }),
     ...pageFindings({
       ...analysis,

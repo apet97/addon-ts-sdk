@@ -65,7 +65,20 @@ export const recordSpecs = {
         uses: ["timeEntries.get", "users.list", "users.findUserTeamManagers"],
       },
     },
-    minimalSubscriptionPlan: "STANDARD",
+  },
+  team: {
+    components: {
+      team: {
+        type: "sidebar",
+        views: {
+          people: {
+            path: "/api/team",
+            accessLevel: "EVERYONE",
+            uses: ["users.list"],
+          },
+        },
+      },
+    },
   },
 };
 
@@ -407,16 +420,41 @@ import type { WebhookHandler } from "../generated/handlers.js";
 const handler: WebhookHandler<"webhooks.timers"> = async (ctx) => {
   const entry = await deliveredEntry(ctx.clockify, ctx);
   if (!entry) return;
-  const managersOf = await projectManagers(ctx.clockify);
-  const { people, standIn } = entry.projectId
-    ? managersOf(entry.projectId)
-    : await teamManagers(ctx.clockify, ctx.payload.userId);
+  // Both read the people once. Then ask managersOf for as many projects or people as you like.
+  const managersOf = entry.projectId
+    ? await projectManagers(ctx.clockify)
+    : await teamManagers(ctx.clockify);
+  const { people, standIn } = await managersOf(entry.projectId ?? ctx.payload.userId);
   // Send the message to each person here. A project can have several managers.
   await ctx.storage.put("told", ctx.payload.id, {
     people: people.map(({ id }) => id),
     // The owner and the admins got it, because nobody manages this project or person. Say so in the message.
     standIn,
   });
+};
+export default handler;
+`,
+  },
+  team: {
+    "src/handlers/components.team.views.people.ts": `import {
+  HttpError,
+  isAdmin,
+  json,
+  listAll,
+} from "@apet97/clockify-addon-sdk/define";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"components.team.views.people"> = async (ctx) => {
+  const users = await listAll(ctx.clockify.users.list, {
+    status: "ACTIVE",
+    "include-roles": true,
+  });
+  if (isAdmin(ctx))
+    return json({ people: users.map(({ id, name }) => ({ id, name })) });
+  const viewer = users.find(({ id }) => id === ctx.userId);
+  const team = viewer?.roles?.find(({ role }) => role === "TEAM_MANAGER");
+  if (!team) throw new HttpError(403, "This list is for team managers.");
+  return json({ people: team.entities });
 };
 export default handler;
 `,

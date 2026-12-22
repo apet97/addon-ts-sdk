@@ -37,6 +37,13 @@ export const invariants = defineInvariants({
 });
 `;
 const wholeStory = ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"];
+const timeOff = [
+  "TIME_OFF_REQUESTED",
+  "TIME_OFF_REQUEST_UPDATED",
+  "TIME_OFF_REQUEST_APPROVED",
+  "TIME_OFF_REQUEST_REJECTED",
+  "TIME_OFF_REQUEST_WITHDRAWN",
+];
 /**
  * Clockify sends these beside the events of the story, as recorded on its page: a split also sends TIME_ENTRY_UPDATED
  * for the first part and NEW_TIME_ENTRY for the second, and an undone deletion also sends NEW_TIME_ENTRY.
@@ -89,10 +96,14 @@ describe("the events that a spec must receive", () => {
     [["NEW_PROJECT"], []],
     [["EXPENSE_CREATED"], ["EXPENSE_UPDATED", "EXPENSE_DELETED", "EXPENSE_RESTORED"]],
     [["USER_DEACTIVATED_ON_WORKSPACE"], ["USER_ACTIVATED_ON_WORKSPACE"]],
-    // The recordings show no event that completes these.
+    // An add-on that keeps who is away must also learn of a change, a rejection and a withdrawal.
+    [["TIME_OFF_REQUEST_APPROVED"], timeOff.filter((name) => !name.endsWith("APPROVED"))],
+    [["TIME_OFF_REQUESTED"], []],
+    [timeOff, []],
+    // The recordings show no event that completes this one.
     [["NEW_INVOICE"], []],
+    // It brings each later state of a request, so nothing goes stale without NEW_APPROVAL_REQUEST.
     [["APPROVAL_REQUEST_STATUS_UPDATED"], []],
-    [["TIME_OFF_REQUEST_APPROVED"], []],
   ])("asks an add-on with tables that receives %j for %j", (events, missing) => {
     expect(asked(events, tables)).toEqual(missing);
   });
@@ -384,7 +395,7 @@ describe("the events that an add-on with tables needs are those that the emulato
   /** The rule for each event of a record must ask for exactly the others. */
   function follows(events: string[], record: string) {
     // A creation alone can be all that an add-on needs, except for a time entry and an expense.
-    const creation = /^NEW_|_CREATED$/;
+    const creation = /^NEW_|_CREATED$|^TIME_OFF_REQUESTED$/;
     for (const event of events.filter((name) => !creation.test(name)))
       expect(asked(event, tables).sort(), `${record}: ${event}`).toEqual(
         events.filter((name) => name !== event).sort(),
@@ -484,6 +495,29 @@ describe("the events that an add-on with tables needs are those that the emulato
     follows(events, "assignment");
   });
 
+  it("time-off requests", async () => {
+    const { clock, sent, change } = await workspace(/TIME_OFF_REQUEST/);
+    const { id: policyId } = (clock.state.policies as { id: string }[])[0]!;
+    const path = `/time-off/policies/${policyId}/requests`;
+    const request = async (day: string) => {
+      const period = { start: day, end: day, days: 1 };
+      return (await change("POST", path, { note: "Away", timeOffPeriod: { period } })).id!;
+    };
+    const decide = "timeOff.changeTimeOffRequestStatus";
+    const [first, second, third] = [
+      await request("2099-06-15"),
+      await request("2099-06-16"),
+      await request("2099-06-17"),
+    ];
+    await clock.act("timeOff.update", { requestId: first, note: "Away the whole day" });
+    await clock.act(decide, { requestId: first, status: "APPROVED" });
+    await clock.act(decide, { requestId: second, status: "REJECTED" });
+    await change("DELETE", `${path}/${third}`);
+    const events = story(sent);
+    expect(events).toHaveLength(5);
+    follows(events, "time-off request");
+  });
+
   it("the status of a user", async () => {
     const { clock, sent } = await workspace(/USER_(DE)?ACTIVATED/);
     const { id: userId } = (clock.state.users as { id: string }[]).find(
@@ -517,9 +551,9 @@ it("--check --strict refuses a project whose spec misses an event or drops a cha
   const forgotten = await check({ events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] });
   expect(forgotten.status).toBe(1);
   expect(forgotten.stderr).toMatch(
-    /^E_WEBHOOK_EVENTS webhooks\.entries\.events — Add TIMER_STOPPED and TIME_ENTRY_DELETED\./,
+    /^E_WEBHOOK_EVENTS webhooks\.entries\.events — Add TIMER_STOPPED and TIME_ENTRY_DELETED\./m,
   );
   const once = await check({ events: wholeStory, mode: "once" });
   expect(once.status).toBe(1);
-  expect(once.stderr).toMatch(/^E_WEBHOOK_MODE webhooks\.entries\.mode — .*Use reconcile/);
+  expect(once.stderr).toMatch(/^E_WEBHOOK_MODE webhooks\.entries\.mode — .*Use reconcile/m);
 }, 60_000);

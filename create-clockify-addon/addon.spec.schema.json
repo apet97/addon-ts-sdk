@@ -358,7 +358,7 @@
     "access": { "enum": ["ADMINS", "EVERYONE"] },
     "inputs": {
       "type": "object",
-      "description": "Field name to type. date is a real YYYY-MM-DD day; string[] takes repeated values or one comma-separated value. Add ? for an optional field.",
+      "description": "Field name to type. date is a real YYYY-MM-DD day; string[] takes repeated values or one comma-separated value. Add ? for a field that may be empty: string refuses an empty text, string? gives undefined.",
       "additionalProperties": false,
       "patternProperties": {
         "^[A-Za-z_][A-Za-z0-9_-]{0,63}$": {
@@ -409,13 +409,19 @@
               "maxLength": 500,
               "description": "Who calls the action when no page of the add-on does, in one sentence. The proposal shows it. Without it, --check reports an action that no page can call."
             },
+            "forOthers": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "description": "Why every member may change what belongs to another person with the action although Clockify does not check it, in one sentence. The proposal shows it. Without it, --ready refuses an action that does so."
+            },
             "query": {
               "$ref": "#/definitions/inputs",
               "description": "Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400."
             },
             "body": {
               "$ref": "#/definitions/inputs",
-              "description": "JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400."
+              "description": "JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400. string refuses an empty text, so declare string? for a field that a person may leave empty."
             }
           }
         }

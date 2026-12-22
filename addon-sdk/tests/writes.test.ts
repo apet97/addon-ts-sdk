@@ -181,6 +181,6 @@ describe("entry helpers", () => {
     );
     expect(list.mock.calls[0]?.[0]).toMatchObject({ status: "ALL" });
     expect(isAdmin({ claims: { workspaceRole: "OWNER" } })).toBe(true);
-    expect(isAdmin({ claims: { workspaceRole: "MEMBER" } })).toBe(false);
+    expect(isAdmin({ claims: { workspaceRole: "REGULAR_USER" } })).toBe(false);
   });
 });
