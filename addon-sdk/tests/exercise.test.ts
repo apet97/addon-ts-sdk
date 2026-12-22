@@ -353,15 +353,18 @@ it("does not call it a mistake when an action needs more than the empty answer o
 
 it("ends a list where Clockify says so: by its header, its total or a page that is not full", async () => {
   const row = { id: project };
-  const read = async (answer: Response) => {
-    const tags = { method: "GET", status: 200, path: "/tags", action: "tags.list" };
+  const read = async (
+    answer: Response,
+    request = new Request("https://api.example/v1/tags?page=1"),
+  ) => {
+    const { method } = request;
+    const { pathname } = new URL(request.url);
     const traffic = watchTraffic(
-      () => [tags],
+      () => [{ method, status: 200, path: pathname, action: "tags.list" }],
       () => true,
     );
-    await traffic.transport(new Request("https://api.example/v1/tags?page=1"), () =>
-      Promise.resolve(answer),
-    );
+    await traffic.transport(request, () => Promise.resolve(answer));
+    expect(traffic.unopenedLists(["tags.list", "users.list"])).toEqual(["users.list"]);
     return [traffic.openLists().length, traffic.shortLists().length];
   };
   const rows = (count: number) => Array.from({ length: count }, () => row);
@@ -372,6 +375,19 @@ it("ends a list where Clockify says so: by its header, its total or a page that 
   expect(await read(Response.json({ total: 50, invoices: rows(50) }))).toEqual([0, 1]);
   expect(await read(Response.json(rows(50)))).toEqual([1, 0]);
   expect(await read(Response.json(rows(49)))).toEqual([0, 1]);
+  // A report has its page in a filter, and it always names its days. Without a second page nothing shows how it goes on.
+  const report = (pageSize: number) =>
+    new Request("https://reports.example/v1/reports/detailed", {
+      method: "POST",
+      body: JSON.stringify({
+        dateRangeStart: "2026-12-01T00:00:00Z",
+        dateRangeEnd: "2026-12-31T23:59:59Z",
+        detailedFilter: { page: 1, pageSize },
+      }),
+    });
+  const entries = () => Response.json({ totals: [row], timeentries: rows(60) });
+  expect(await read(entries(), report(60))).toEqual([1, 0]);
+  expect(await read(entries(), report(200))).toEqual([0, 1]);
 });
 
 it("tells the work of the add-on from the answers of the emulator, also when these overlap", async () => {

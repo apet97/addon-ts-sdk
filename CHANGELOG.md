@@ -111,6 +111,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   The open run may be past the data that the handler changed, and the page said that the add-on checks it now. A handler
   that no person waits for may leave the answer when the started job runs on a schedule, because its next run does the
   work. Migration: read `status` of the answer, or give the reason in a `// start-unread: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_PARTIAL_UPDATE` for an update whose body leaves out a field that Clockify
+  then resets. `projects.update` with a name and a rate made a project private and not billable, `projects.updateMemberships`
+  with one member removed all others, and every check passed. `checkInvariants`, the generated end-to-end test and the new
+  readiness check `updates.kept` find the same loss at run time, whatever the code looks like: they compare each record
+  before and after an update of the add-on. Migration: build the body with the helper that the message names, such as
+  `projectUpdate.body(current, …)`, or give the reason in a `// partial-update: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_FIRST_PAGE` for a direct call that reads the first page of a list when no code
+  asks for the next one. Clockify's rows do not say that there are more, so such an add-on missed every row after the
+  first 50. Migration: read the list with `listAll`, ask for the next pages, or give the reason in a
+  `// first-page: <reason>` comment above the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
@@ -325,6 +335,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
   reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can
   call.
+- `lists.complete` of `--ready` also names each list of `uses` that the run never called, and a detailed report of which
+  the add-on saw only one page. It skips an add-on that uses no list with pages. Before, all of these passed. Clockify's
+  recordings say which lists have pages: the holidays come all at once.
+- `fillWorkspace` gives every second record values in the fields that Clockify resets when an update leaves them out, such
+  as the note of a client. Without them a run could not show the loss.
+- The handler stubs of the four PATCHes that replace a list or a group of fields, such as `projects.updateMemberships`,
+  build the body from the record, as those of a PUT do. `E_STALE_RESEND` covers these PATCHes too.
 - `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
   and still count against the 2 seconds of `performance`. The time that the emulator takes to answer does not count, so
   a busy computer fails no page that is right.
@@ -1013,6 +1030,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   writes `src/generated/projections.ts`, the handler files of `changed` and `reconciled`, and
   `tests/projections.test.ts`. An action with `start: "projection.<name>"` starts the hourly job now. The
   recipe is `projection.md` in the skill.
+- `@apet97/clockify-addon-sdk/testing` exports `watchUpdates(clock)`, which compares each update of an add-on with what
+  it does to the record in the emulator, and `updateBody(operation, updates)`, the code that builds the body of an update
+  from the record. `openTwin` returns the result of the first as `twin.updates`.
 - `redefineAddon(addon, changes)` in `/define` gives the same add-on with other parts: the migrations of an earlier
   release, another store, or jobs that a tool watches. `checkInvariants` uses it for `upgrade`, which refused an add-on
   with a projection.

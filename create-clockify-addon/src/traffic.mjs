@@ -34,16 +34,15 @@ function paging(url, text) {
     body = undefined;
   }
   const query = Object.fromEntries(url.searchParams);
+  const hasPage = (part) =>
+    isObject(part) && Object.keys(part).some((name) => pagingFields.has(name));
   // A report takes its page in a filter inside the body.
+  const report = isObject(body) && Object.values(body).find(hasPage);
   const {
     page,
     "page-size": size,
     pageSize = size,
-  } = [query, body, ...Object.values(isObject(body) ? body : {})].find(
-    (part) =>
-      isObject(part) &&
-      Object.keys(part).some((name) => pagingFields.has(name)),
-  ) ?? {};
+  } = [query, body, report].find(hasPage) ?? {};
   const rest = [query, body].map((part) =>
     JSON.stringify(part ?? {}, (name, value) =>
       pagingFields.has(name) ? undefined : value,
@@ -53,7 +52,8 @@ function paging(url, text) {
     page: Number(page ?? 1),
     size: pageSize === undefined ? undefined : Number(pageSize),
     list: [url.pathname, ...rest].join(" "),
-    everything: rest.every((part) => part === "{}"),
+    everything: Boolean(report) || rest.every((part) => part === "{}"),
+    report: Boolean(report),
   };
 }
 
@@ -77,10 +77,12 @@ function rowsOf(answer) {
  * cannot answer, or the time that the add-on takes, then says nothing about the add-on. `workMs()` is how long this
  * machine has worked on everything but the answers of the emulator. `openLists()` names the lists of
  * which the add-on read a page and not the next one, and `shortLists()` the operations that never had a second page.
- * `requests()` is the emulator's log, and `isPaged` tells whether an operation takes a page.
+ * `openedLists` holds the operations of which it read a page, and `unopenedLists(uses)` gives those of `uses` of which it
+ * read none. `requests()` is the emulator's log, and `isPaged` tells whether an operation answers page by page.
  */
 export function watchTraffic(requests, isPaged) {
   const lists = new Map();
+  const opened = new Set();
   const jobs = [];
   const left = { refusals: 0, time: 0 };
   /** The emulator's work. Requests that it answers at the same time count once. */
@@ -98,7 +100,11 @@ export function watchTraffic(requests, isPaged) {
 
   async function follow(request, text, response, operation, label) {
     if (!isPaged(operation)) return;
-    const { page, size, list, everything } = paging(new URL(request.url), text);
+    opened.add(operation);
+    const { page, size, list, everything, report } = paging(
+      new URL(request.url),
+      text,
+    );
     const { rows, total } = rowsOf(
       await response
         .clone()
@@ -118,7 +124,8 @@ export function watchTraffic(requests, isPaged) {
     const key = `${label} ${list}`;
     const seen = lists.get(key) ?? { operation, label, pages: new Map() };
     seen.pages.set(page, more);
-    seen.long ||= more || page > 1 || rows.length > usual;
+    // No helper reads the pages of a report, so only a second page shows that the add-on's own loop goes on.
+    seen.long ||= more || page > 1 || (!report && rows.length > usual);
     seen.everything = everything;
     lists.set(key, seen);
   }
@@ -203,6 +210,11 @@ export function watchTraffic(requests, isPaged) {
     openLists: () =>
       [...lists.values()].filter(({ pages }) =>
         [...pages].some(([page, more]) => more && !pages.has(page + 1)),
+      ),
+    openedLists: opened,
+    unopenedLists: (uses) =>
+      [...new Set(uses)].filter(
+        (operation) => isPaged(operation) && !opened.has(operation),
       ),
     shortLists() {
       const read = [...lists.values()];

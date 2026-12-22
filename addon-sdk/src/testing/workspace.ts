@@ -30,6 +30,30 @@ const rows = (count: number, row: (index: number) => Row) =>
   Array.from({ length: count }, (_, index) => row(index));
 const iso = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
 const rate = (amount: number) => ({ amount, currency: "USD" });
+/**
+ * Values for the fields that Clockify resets when an update leaves them out. A record without them has nothing to lose,
+ * so a run with it could not show such an update.
+ */
+const LOSABLE: Readonly<Record<string, Row>> = {
+  clients: {
+    email: "office@example.invalid",
+    address: "1 Main Street",
+    note: "Pays after 30 days",
+  },
+  projects: {
+    billable: true,
+    note: "Ask the client first",
+    timeEstimate: {
+      estimate: "PT100H",
+      type: "MANUAL",
+      active: true,
+      resetOption: "MONTHLY",
+      includeNonBillable: true,
+    },
+  },
+  expenseCategories: { hasUnitPrice: true, priceInCents: 50, unit: "km" },
+  invoices: { subject: "Work of the month", note: "Thank you" },
+};
 
 function table(state: object, name: string): Row[] {
   const found: unknown = Reflect.get(state, name);
@@ -258,6 +282,16 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
         return { ...request, id: id("c9", i), timeOffPeriod };
       }),
     );
+  // The other half keeps its empty fields, for an add-on that looks for what a record lacks.
+  const half = (name: string) => table(state, name).filter((_, i) => i % 2 === 0);
+  for (const [name, fields] of Object.entries(LOSABLE))
+    for (const row of half(name)) Object.assign(row, structuredClone(fields));
+  for (const row of projects)
+    for (const member of row.memberships as Row[]) member.hourlyRate ??= rate(5_000);
+  for (const row of half("tasks")) row.assigneeIds = [owner];
+  const tags = table(state, "tags");
+  for (const row of half("entries")) row.tagIds = tags.slice(0, 1).map((tag) => tag.id);
+  if (lists("tags.list")) tags.at(-1)!.archived = true;
 }
 
 /** Which records of the emulator's state an event is about. The first match counts. */

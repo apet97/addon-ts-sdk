@@ -326,6 +326,8 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.                                                                                                                                                            |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.                                                                                                                                                    |
 | `E_STALE_RESEND`                                   | Give `writeOnce` a `read` that reads the record last, and build the body from what it returns. An update that waits after a 429, or after another call, would overwrite what a person changed meanwhile.                                                                                |
+| `E_PARTIAL_UPDATE`                                 | Build the body with the helper that the message names, such as `projectUpdate.body(current, …)`. Clockify resets what the body leaves out. A `// partial-update: <reason>` comment accepts a body that the check misjudges.                                                             |
+| `E_FIRST_PAGE`                                     | Read the whole list with `listAll`, or ask for the next pages of a report. Clockify's rows do not say that there are more. A `// first-page: <reason>` comment accepts a list of which one page is enough.                                                                              |
 | `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.                                                                                          |
 | `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                                                                             |
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                                                                                       |
@@ -404,6 +406,10 @@ that a tool can read. The checks are:
   update with an old body, because it is sent again or because another Clockify
   call runs between the read and the save (`E_STALE_RESEND`), and a stop of
   whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
+  An update whose body leaves out a field that Clockify then resets fails with
+  `E_PARTIAL_UPDATE` (`// partial-update: <reason>`), and a call that reads the
+  first page of a list and never the next one with `E_FIRST_PAGE`
+  (`// first-page: <reason>`).
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or
   is no number of hours. A value with the name of an `INTEGER` column is whole,
@@ -497,7 +503,12 @@ that a tool can read. The checks are:
 - `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
   job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page
-  and not the next one, and each list that has one page or less in the emulator.
+  and not the next one, each list that has one page or less in the emulator, and
+  each list of `uses` that the run never called. A detailed report is a list too.
+  An add-on that uses no list with pages skips it.
+- `updates.kept`: no update of the add-on changed a field that its body does not
+  name. Clockify resets such a field, and its answer does not say so. The check
+  compares the record before and after each update, and names the values.
 - `input.wrong`: no page, view or action answers HTTP 500 to a missing field, a
   wrong type, a very long text, a body that is no JSON object or a wrong query.
   Another answer, such as 503 with a reason, passes.

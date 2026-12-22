@@ -15,14 +15,17 @@ import { compilerHost } from "./compiler-host.mjs";
 import { decisionReadings } from "./decision-readings.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { deliveryFindings } from "./delivery-check.mjs";
+import { pageChecks } from "./first-pages.mjs";
 import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
+import { replacingOperations, updateChecks } from "./partial-updates.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
 import { clientless, givesReason, refuse } from "./schema.mjs";
 import { handlerStubs } from "./stubs.mjs";
-import { bare, elementName, memberName, wraps } from "./syntax.mjs";
+import { bare, elementName, memberName, returned, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
+import { valueReader } from "./values.mjs";
 import { decisionAdvice, wideWindow, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
 
@@ -551,7 +554,9 @@ function analyse(ts, directory, catalog, library = false) {
     // `lib.weekOf` of `import * as lib` is a name too.
     if (ts.isPropertyAccessExpression(target)) target = target.name;
     if (!ts.isIdentifier(target)) return [];
-    let symbol = checker.getSymbolAtLocation(target);
+    let symbol = ts.isShorthandPropertyAssignment(target.parent)
+      ? checker.getShorthandAssignmentValueSymbol(target.parent)
+      : checker.getSymbolAtLocation(target);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias)
       symbol = checker.getAliasedSymbol(symbol);
     const declaration = symbol?.valueDeclaration;
@@ -563,20 +568,7 @@ function analyse(ts, directory, catalog, library = false) {
       return ts.isVariableDeclaration(declaration)
         ? [...(value ? [value] : []), ...assignedTo(declaration)]
         : [];
-    return value && ts.isFunctionLike(value) ? returnsOf(value) : [];
-  }
-  /** The expressions that a function returns. */
-  function returnsOf({ body }) {
-    if (!body) return [];
-    if (!ts.isBlock(body)) return [body];
-    const returned = [];
-    const collect = (item) => {
-      if (ts.isReturnStatement(item)) {
-        if (item.expression) returned.push(item.expression);
-      } else if (!ts.isFunctionLike(item)) ts.forEachChild(item, collect);
-    };
-    collect(body);
-    return returned;
+    return value && ts.isFunctionLike(value) ? returned(ts, value) : [];
   }
   /** The day helper of the kit or the client that an expression calls, or undefined. */
   function dayHelper(node) {
@@ -888,13 +880,15 @@ function analyse(ts, directory, catalog, library = false) {
   const memo = new Map();
   /** The functions whose calls are being listed, so that one that sends itself again ends. */
   const listing = new Set();
+  const replacing = !library && replacingOperations(directory);
   const time =
-    !library &&
+    replacing &&
     timeChecks({
       ts,
       checker,
       directory,
       catalog,
+      replacing,
       packageOf,
       program,
       own,
@@ -910,6 +904,11 @@ function analyse(ts, directory, catalog, library = false) {
         }
       },
     });
+  const values =
+    time && valueReader({ ts, checker, sourcesOf, callsTo: time.callsTo });
+  const updates =
+    time && updateChecks({ ts, checker, replacing, packageOf, values });
+  const lists = time && pageChecks({ ts, checker, directory, values });
   /**
    * What the code reached from a node does. With `repeated`, only what runs each time that the root function runs: a
    * variable from outside the function got its value once, before.
@@ -951,7 +950,13 @@ function analyse(ts, directory, catalog, library = false) {
     /** A call that project code makes itself, which sends a time window unless its request shows none. */
     const direct = (operation, node) => {
       add(operation, node);
-      if (time) note(time.unnamedCall(operation), node);
+      if (time)
+        for (const finding of [
+          time.unnamedCall(operation),
+          updates.partialUpdate(operation, node),
+          lists.firstPage(operation, node),
+        ])
+          note(finding, node);
       if (!Object.hasOwn(windows, operation)) return;
       const keys = requestKeys(node);
       const window = keys?.includes("start") || keys?.includes("end");
@@ -1171,7 +1176,6 @@ function analyse(ts, directory, catalog, library = false) {
     where,
     packageOf,
     sourcesOf,
-    returnsOf,
     zoneSource: zones.zoneSource,
     isReportRow,
     escapeReason,
@@ -1244,9 +1248,10 @@ export async function analyseAddon(directory) {
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
  * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), a
  * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that
- * never looks for the answer that another timer ended (`// other-stopped: <reason>`), and a start of a job whose answer
- * nobody reads although an open run can refuse it (`// start-unread: <reason>`). The result lists the accepted ones as
- * escapes.
+ * never looks for the answer that another timer ended (`// other-stopped: <reason>`), a start of a job whose answer
+ * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
+ * leaves out (`// partial-update: <reason>`), and a list of which the code reads only the first page
+ * (`// first-page: <reason>`). The result lists the accepted ones as escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
