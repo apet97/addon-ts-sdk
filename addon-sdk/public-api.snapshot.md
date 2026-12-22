@@ -8644,9 +8644,8 @@ export interface CheckInvariantsOptions {
      * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
      * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
      * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's.
-     * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
-     * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
-     * allow only recorded answers.
+     * `decisions` defaults to `"model"`: a request no recording covers is answered from the behaviour model's observed
+     * outcomes instead of a local 501. Set `decisions: "recorded"` to allow only recorded answers.
      */
     readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
     /**

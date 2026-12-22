@@ -325,7 +325,10 @@ describe("the check of what the code does outside Clockify", () => {
       expect(found).toEqual(
         Object.fromEntries(Object.entries(forms).map(([id, [, codes]]) => [id, codes])),
       );
-      expect(findings.filter(({ item }) => !item.startsWith("actions."))).toEqual([]);
+      // Nobody wrote the page's own action, so it is still the generated stub.
+      expect(findings.filter(({ item, stub }) => !stub && !item.startsWith("actions."))).toEqual(
+        [],
+      );
       const of = (id: string) => findings.find(({ item }) => item === `actions.${id}`)?.message;
       expect(of("joined")).toContain("a person types the address");
       expect(of("body")).toContain("outside.people.sends");
@@ -610,8 +613,11 @@ export default handler;
     const stub = await folder();
     await generateFromSpec({ directory: stub, spec: { ...base, ...fields } as AddonSpec });
     await link(stub);
-    expect((await checkAddonScopes({ directory: stub })).findings).toEqual([
-      expect.objectContaining({ code: "E_OUTSIDE_UNUSED", stub: true }),
+    const { findings } = await checkAddonScopes({ directory: stub });
+    expect(findings.every((finding) => finding.stub)).toBe(true);
+    expect(findings.map(({ code, item }) => [code, item])).toEqual([
+      ["E_OUTSIDE_UNUSED", "outside.mail"],
+      ["E_HANDLER_STUB", "components.panel.actions.share"],
     ]);
   },
   timeoutMs,
