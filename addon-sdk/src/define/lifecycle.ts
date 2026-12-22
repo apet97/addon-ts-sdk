@@ -12,9 +12,10 @@ import type { Result } from "./handlers";
 import type { Passed } from "./outside";
 import type { OperationList, Uses } from "./policy";
 import { assertNever } from "../shared/assert-never";
-import { fractionProblem, settingValues, type Values } from "./settings";
+import { settingsChange, settingValues, UNFIT_SETTINGS_COLLECTION, type Values } from "./settings";
 import { upgradeInstallation } from "./kit";
 import { reportAddonError } from "../shared/addon";
+import { AddonStorageError } from "../shared/errors";
 
 export type Router = ClockifyAddon<AddonPlan["manifest"]>;
 
@@ -165,7 +166,7 @@ export function registerLifecycle(router: Router, services: Services) {
                 addonId,
                 expectedGeneration: current.generation,
                 expectedRevision: 0,
-                values: settingValues(managed)!,
+                values: settingValues(managed).values,
               });
               if (!saved.ok && saved.reason === "missing-installation") return { status: 401 };
             }
@@ -229,28 +230,30 @@ export function registerLifecycle(router: Router, services: Services) {
             return invoke(type, definition.onSettingsUpdated, request, claims, payload, {
               generation: current.generation,
             });
-          const patch = Object.fromEntries(payload.settings.map(({ id, value }) => [id, value]));
-          const problem =
-            definition.settings?.kind === "managed" && fractionProblem(definition.settings, patch);
-          if (problem)
-            return response(
-              json({ error: `${problem} The add-on keeps its earlier settings.` }, 400),
-            );
-          const values = settingValues(managed, current.values, patch);
-          if (
-            !values ||
-            payload.settings.length !== Object.keys(patch).length ||
-            payload.settings.some((field) => !Object.hasOwn(values, field.id))
-          )
-            return { status: 400 };
+          const { changed, refused, problem, values, stored } = settingsChange(
+            managed,
+            current.values,
+            payload.settings,
+          );
+          if (refused.length) {
+            const message = `Workspace ${workspaceId} sent settings that the add-on refused, so none of them changed. ${refused.join(" ")}`;
+            const error = new AddonStorageError(message);
+            reportAddonError(services.onError, error, { source: "router", request });
+            return problem
+              ? response(json({ error: `${problem} The add-on keeps its earlier settings.` }, 400))
+              : { status: 400 };
+          }
           const result = await settings.save({
             workspaceId,
             addonId,
-            values,
+            values: stored,
             expectedGeneration: current.generation,
             expectedRevision: current.revision,
           });
           if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
+          // The owner has heard of the old value only. A later update may not take the new one either.
+          const heard = kit.data(workspaceId, addonId);
+          for (const id of changed) await heard.delete(UNFIT_SETTINGS_COLLECTION, id);
           return invoke(type, definition.onSettingsUpdated, request, claims, payload, {
             values,
             generation: current.generation,
