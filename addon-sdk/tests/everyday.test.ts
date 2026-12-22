@@ -318,8 +318,8 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
             const { description, timeInterval } = ctx.payload as unknown as Entry;
             const { start, end } = timeInterval;
             if (!end || description === "Copy") return;
-            // No recording shows what Clockify does with an empty text in place of a project.
-            const body = { start, end, description: "Copy", projectId: "" };
+            // No recording shows what Clockify does with an empty text in place of the type.
+            const body = { start, end, description: "Copy", type: "" as "REGULAR" };
             await ctx.clockify.timeEntries.create({ body });
           },
         }),

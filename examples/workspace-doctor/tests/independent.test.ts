@@ -529,7 +529,7 @@ test("only an owner or admin gets an answer", async (t) => {
   assert.equal((await as({ user: ANA })).status, 200);
 });
 
-test("when a page of entries is empty or comes twice, or a read fails, the doctor says so and concludes nothing from missing records", async (t) => {
+test("when a page of entries is empty, too short or comes twice, or a read fails, the doctor says so and concludes nothing from missing records", async (t) => {
   const hour = 3_600_000;
   const first = Date.parse("2026-10-05T10:00:00Z");
   const iso = (at: number) => new Date(at).toISOString().replace(".000", "");
@@ -566,10 +566,12 @@ test("when a page of entries is empty or comes twice, or a read fails, the docto
   assert.match(await page(twin), /450 entries \(450 h 00 min\)/);
   twin.clock.clearFaults();
 
-  // The first page comes empty, or comes again as the second: the answer counts only what arrived and says what it lacks.
+  // The first page comes empty, or comes again as the second, or the second one has half of its rows although a third
+  // follows: the answer counts only the pages that arrived whole, and says what it lacks.
   for (const [kind, page, counted] of [
     ["skip-page", 1, undefined],
     ["repeat-page", 2, "200 entries (200 h 00 min)"],
+    ["partial-page", 2, "200 entries (200 h 00 min)"],
   ] as const) {
     twin.clock.inject({
       kind,
@@ -654,48 +656,6 @@ test("a search by email that reaches the 2,000 limit does not say that the email
     { field: "member", message: "Enter a member's email." },
   );
   assert.equal(page, 10);
-});
-
-test("a short page in the middle of a list does not end the read", async (t) => {
-  const first = Date.parse("2026-10-05T10:00:00Z");
-  const iso = (at: number) => new Date(at).toISOString().replace(".000", "");
-  const hour = 3_600_000;
-  const twin = await start(t, {
-    seed: {
-      users: [mira],
-      entries: Array.from({ length: 450 }, (_, index) =>
-        entry(
-          index + 1,
-          MIRA,
-          iso(first + index * hour),
-          iso(first + (index + 1) * hour),
-          { billable: false },
-        ),
-      ),
-    },
-  });
-  // The first page has 199 rows and says that more follow. The emulator drops the row that is missing from the page, so
-  // 199, 200 and 50 rows arrive.
-  twin.clock.inject({
-    kind: "partial-page",
-    page: 1,
-    rows: 199,
-    remaining: 1,
-    caller: "addon",
-    operation: "timeEntries.listForUser",
-  });
-  const answer = await ask(
-    twin,
-    "Wrong amounts",
-    mira,
-    "2026-10-05",
-    "2026-10-31",
-  );
-  assert.match(
-    answer.finding("not-billable").explanation,
-    /449 entries \(449 h 00 min\)/,
-  );
-  assert.doesNotMatch(answer.message, /Not checked/);
 });
 
 test("the doctor changes nothing in Clockify, looks at no more than 31 days, and leaves no data after uninstall", async (t) => {

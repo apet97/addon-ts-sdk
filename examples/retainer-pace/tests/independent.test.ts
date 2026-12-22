@@ -89,8 +89,6 @@ async function workspace(
   const twin = await startTwin(t, {
     now,
     rateLimit: false,
-    // Clockify's webhook tokens do not expire. The emulator's do, after 30 minutes by default.
-    tokenTtlSeconds: 86_400,
     seed: {
       clients: [{ id: ACME, name: "Acme" }],
       projects: [

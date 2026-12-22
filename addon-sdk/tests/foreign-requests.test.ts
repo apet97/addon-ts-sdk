@@ -35,34 +35,26 @@ async function accepted(
   trusts: (claims: Claims, request: Request) => boolean | Promise<boolean>,
   { checksSignature = true } = {},
 ) {
-  // Clockify signs the tokens of all add-ons with one key. The emulators of a process can have a pair each.
-  const clockify = new Set<string>();
+  // As with Clockify, one key signs the tokens of all add-ons: the emulators of a process share it.
   const clockifySigned = (token: string) => {
     const end = token.lastIndexOf(".");
     const signature = Buffer.from(token.slice(end + 1), "base64url");
-    return [...clockify].some((publicKeyPem) =>
-      verify("RSA-SHA256", Buffer.from(token.slice(0, end)), publicKeyPem, signature),
-    );
+    return verify("RSA-SHA256", Buffer.from(token.slice(0, end)), clock.publicKeyPem, signature);
   };
-  const handler = async (request: Request) => {
+  const handler = async (request: Request): Promise<Response> => {
     const token = tokenOf(request)!;
     const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()) as Claims;
     const signed = !checksSignature || clockifySigned(token);
     return new Response(null, { status: signed && (await trusts(claims, request)) ? 204 : 401 });
   };
   const clock = emulateAddon({ manifest, handler });
-  clockify.add(clock.publicKeyPem);
   onTestFinished(() => clock.close());
   return acceptedForeign({
+    emulateAddon,
     clock,
     manifest,
     handler,
     now: undefined,
-    emulateAddon(options: Parameters<typeof emulateAddon>[0]) {
-      const sender = emulateAddon(options);
-      if (options.manifest.key !== key) clockify.add(sender.publicKeyPem);
-      return sender;
-    },
     pages: manifest.components,
     routes: [
       { method: "GET", path: "/api/goals" },

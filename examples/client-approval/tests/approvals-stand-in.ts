@@ -32,14 +32,15 @@ export interface ApprovalsStandIn {
   cut?: "/approval-requests" | "/clients";
 }
 
-function refuse(status: number, message: string) {
-  return Response.json({ code: status, message }, { status });
+function refuse(status: number, message: string, code = status) {
+  return Response.json({ code, message }, { status });
 }
 
 /**
  * Test-only stand-in between the add-on and the emulator. It keeps the status changes, lets a test act as another person
- * before one, and answers what no recording shows and the emulator therefore answers with 501: a rejection keeps its
- * note, and a request that is not pending gets 400.
+ * before one, and refuses the decisions that nobody can measure and the emulator therefore answers with 501: a second
+ * approval, a rejection after an approval, and an approval after the person withdrew the request. The refusal has the
+ * form of the recorded ones for a request that is not pending.
  */
 export function approvalsStandIn(
   clock: Pick<AddonEmulator, "backendUrl" | "workspaceId" | "state" | "fetch">,
@@ -68,26 +69,19 @@ export function approvalsStandIn(
         : undefined;
       if (request.method !== "PATCH" || id === undefined)
         return clock.fetch(request);
-      const body = (await request.clone().json()) as {
-        state?: unknown;
-        note?: unknown;
-      };
+      const body = (await request.clone().json()) as { state?: unknown };
       standIn.patches.push({ path: url.pathname, body });
       const approval = state.approvals.find((item) => item.id === id);
       const forced = approval && standIn.interrupt?.(approval);
       if (forced) return refuse(forced, "Refused by the test.");
       const answer = await clock.fetch(request);
-      if (answer.status !== 501 || !approval) return answer;
-      if (approval.status.state !== "PENDING")
-        return refuse(400, "The approval request is not pending.");
-      if (body.state !== "REJECTED") return answer;
-      approval.status = {
-        ...approval.status,
-        state: body.state,
-        note: typeof body.note === "string" ? body.note : "",
-        updatedAt: new Date().toISOString(),
-      };
-      return Response.json(approval);
+      const from = approval?.status.state;
+      if (answer.status !== 501 || !from || from === "PENDING") return answer;
+      return refuse(
+        400,
+        `Can't update status from ${from} to ${String(body.state)}.`,
+        4006,
+      );
     },
   };
   return standIn;

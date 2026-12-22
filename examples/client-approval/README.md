@@ -129,9 +129,9 @@ CLOCKIFY_TEST_POSTGRES_URL=postgres://localhost:5432/test npm run verify -w clie
 
 The tests in `approval.test.ts` run each case on SQLite and on PostgreSQL. In them,
 [`tests/approvals-stand-in.ts`](tests/approvals-stand-in.ts) stands between the add-on and the Clockify emulator. It
-keeps each status change that the add-on sends, and it lets a test act as another person just before one. It also adds
-what no recording of Clockify shows: the answer to a rejection, and the refusal for a request that is no longer pending.
-The emulator does not answer such a status change, so `npm run verify` prints
-`warning E_TWIN_REFUSAL approvals.updateStatus`. [`tests/independent.test.ts`](tests/independent.test.ts) runs on SQLite
-only. It has its own answers for the list and the status change, which check the token but not the scopes. A check
-against live Clockify is pending.
+keeps each status change that the add-on sends, and it lets a test act as another person just before one. It also
+refuses three decisions that nobody can measure in Clockify: a second approval, a rejection after an approval, and an
+approval after the user withdrew the request. The emulator does not answer them, so `npm run verify` prints
+`warning E_TWIN_REFUSAL approvals.updateStatus`. It answers every other status change as Clockify did in the recordings
+of the SDK. [`tests/independent.test.ts`](tests/independent.test.ts) runs on SQLite only. It has its own answers for the
+list and the status change, which check the token but not the scopes. This add-on has not run in the real Clockify.

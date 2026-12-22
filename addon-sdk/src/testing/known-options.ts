@@ -52,6 +52,7 @@ export const EMULATOR_OPTIONS = [
   "serviceOrigin",
   "issuer",
   "tokenTtlSeconds",
+  "ownKeyPair",
 ] as const;
 
 /** The runtime options that a test may give the add-on. The harness sets the public key, the origin, `fetch` and `db`. */

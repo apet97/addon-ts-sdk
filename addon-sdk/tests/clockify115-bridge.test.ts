@@ -27,7 +27,7 @@ import {
   type ClockifyBridgeOptions,
   type TokenSource,
 } from "../src/clockify115";
-import { inputRefusalOf, writeOnce } from "../src/define";
+import { inputRefusalOf, listAll, writeOnce } from "../src/define";
 import { JobFenceError, jobFenceErrorOf } from "../src/jobs";
 import { generateTestKeys, signTestToken } from "../src/testing";
 import { collectGarbage } from "./garbage";
@@ -813,6 +813,60 @@ describe("signed bridge client", () => {
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 
+  it("reads assignments in the order of their ID, so that no page repeats one and leaves another out", async () => {
+    const period = { start: "2026-11-02T00:00:00Z", end: "2026-11-09T00:00:00Z" };
+    const alone = { start: "2026-11-16T09:00:00Z", end: "2026-11-16T17:00:00Z" };
+    const emulator = emulateAddon({
+      manifest: { key, scopes: ["SCHEDULING_READ"] },
+      handler: () => new Response(),
+    });
+    // Two pages of one person's assignments, of which ten or more start at the same hour, and one in a later week.
+    const ids = Array.from({ length: 250 }, (_, index) =>
+      (index + 1).toString(16).padStart(24, "0"),
+    );
+    const row = (id: string, start: string, end: string) => ({
+      id,
+      userId: emulator.userId,
+      projectId: entityId,
+      period: { start, end },
+      hoursPerDay: 1,
+      billable: false,
+      published: true,
+    });
+    const hour = (index: number) => String(index % 24).padStart(2, "0");
+    emulator.state.assignments.push(
+      row("f".repeat(24), alone.start, alone.end),
+      ...ids
+        .map((id, index) => row(id, `2026-11-02T${hour(index)}:00:00Z`, period.end))
+        .toReversed(),
+    );
+    const sorts: (string | null)[] = [];
+    const { workspace } = await createClockifyBridgeClient({
+      parser: new ClockifySignatureParser(key, emulator.publicKeyPem),
+      tokenSource: {
+        kind: "installation",
+        record: {
+          ...installation(emulator.authToken),
+          workspaceId: emulator.workspaceId,
+          addonId: emulator.addonId,
+          addonUserId: emulator.addonUserId,
+        },
+      },
+      parentOrigin,
+      scopes: ["SCHEDULING_READ"],
+      allowedOperations: ["scheduling.list"],
+      fetch: (input, init) => {
+        const request = new Request(input, init);
+        sorts.push(new URL(request.url).searchParams.get("sort-column"));
+        return emulator.fetch(request);
+      },
+    });
+    expect((await listAll(workspace.scheduling.list, period)).map(({ id }) => id)).toEqual(ids);
+    // A column that the author names stays.
+    expect(await workspace.scheduling.list({ ...alone, "sort-column": "USER" })).toHaveLength(1);
+    expect(sorts).toEqual(["ID", "ID", "USER"]);
+  });
+
   it("waits for the write fence and does not retry or dispatch a refused write", async () => {
     const steps: string[] = [];
     const fetch = vi.fn<typeof globalThis.fetch>(async () => {
@@ -1146,6 +1200,17 @@ describe("sanitized SDK failures", () => {
     for (const [status, body, expected] of [
       [401, { message: "Wrong subscription plan" }, { kind: "forbidden", reason: "plan" }],
       [403, { message: "Wrong subscription plan" }, { kind: "forbidden", reason: "plan" }],
+      // What a workspace on the plan FREE gets for a report over 31 days (plan-free-20261222.json, row 39 of the SDK's recordings).
+      [
+        400,
+        {
+          code: 501,
+          message: "Your workspace's subscription plan doesn't support the selected date range.",
+        },
+        { kind: "forbidden", reason: "plan" },
+      ],
+      // A setting of the workspace turned this off, not its plan.
+      [400, { code: 501, message: "Break feature is not enabled" }, { kind: "unavailable" }],
       [
         401,
         { code: 401, message: "Addon with id <id> does not have permission USER_READ." },

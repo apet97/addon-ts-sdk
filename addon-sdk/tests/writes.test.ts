@@ -115,7 +115,13 @@ describe("writeOnce", () => {
       PartialOperationError.wrap(
         answered(400, { message: "Name is required" }),
         "One of two calls was applied.",
-        {} as never,
+        {
+          entity: "project",
+          id: "p1",
+          applied: ["archive"],
+          failed: "delete",
+          failedOutcome: "not-applied",
+        },
       ),
     ],
   ])("does not call it a refusal: %s", async (_label, error) => {
