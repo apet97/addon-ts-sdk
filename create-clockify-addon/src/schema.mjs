@@ -123,6 +123,9 @@ function issue(rule, value, path) {
         return invalid("Missing required field.", path + "." + key);
     for (const [key, field] of Object.entries(value)) {
       const item = path + "." + key;
+      const misnamed =
+        rule.propertyNames && issue(rule.propertyNames, key, item);
+      if (misnamed) return misnamed;
       const shape =
         rule.properties && Object.hasOwn(rule.properties, key)
           ? rule.properties[key]

@@ -8727,7 +8727,8 @@ export interface InvariantSetting {
      */
     readonly processTimeZone: string;
 }
-export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
+/** Where in a run a failure happened. `setup` and `settle` are the options of that name; `settled` is the check of the rules after them. */
+export type InvariantPhase = "install" | "setup" | "step" | "settle" | "settled" | "upgrade" | "uninstall";
 export interface InvariantFailure {
     readonly invariant: string;
     readonly phase: InvariantPhase;
@@ -9309,6 +9310,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9334,6 +9340,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9457,6 +9468,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9482,6 +9498,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9610,6 +9631,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9635,6 +9661,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9766,6 +9797,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9791,6 +9827,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9887,6 +9928,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9912,6 +9958,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -10174,6 +10225,7 @@ export interface JobRunnerOptions<T extends JobStateTableSpec = typeof STANDARD_
     readonly maxConcurrentJobs?: number;
     readonly maxConcurrentRows?: number;
     readonly maxQueuedRows?: number;
+    /** Renew the lease every `renewIntervalMs` while the run goes on, so that a run can last longer than its lease. Defaults to true. */
     readonly autoRenew?: boolean;
     readonly renewIntervalMs?: number;
     readonly shutdownWaitMs?: number;
@@ -10237,7 +10289,7 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
     readonly lifecycle: JobLifecycle;
     /** Wait for admission. The started result contains the completion promise. */
     start<R>(job: StartJob<T, R>): Promise<JobStart<R>>;
-    /** Wait for the result in this invocation. D1 uses no renewal timer by default. */
+    /** Wait for the result in this invocation. */
     executeOnce<R>(job: StartJob<T, R>): Promise<JobCompletion<R> | JobRefusal>;
     repairInterrupted(): Promise<number>;
     shutdown(): Promise<void>;
@@ -10566,7 +10618,7 @@ export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMi
 export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
-export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
+export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
@@ -10808,7 +10860,11 @@ export interface EntryOptions {
     readonly userId?: string;
     /** Only these users' entries. */
     readonly userIds?: readonly string[];
-    /** Include running timers (their `timeInterval.end` is null). Off by default. */
+    /**
+     * Include the running timers that started in the window (their `timeInterval.end` is null). Off by default. A timer that
+     * started earlier is not among them, however long it has run: `listAll(ctx.clockify.timeEntries.listInProgress)` reads
+     * every timer that runs now, for all users at once.
+     */
     readonly running?: boolean;
 }
 /** Entry options that name the users, so that `timeEntriesIn` does not list them. */
@@ -10819,11 +10875,16 @@ type NamedUsers = EntryOptions & ({
 });
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
- * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
+ * the bounds in, each once. An entry that began before the window is not among them, also when it ended in it: for work
+ * over midnight, begin the window some days earlier. `types` says which entries: breaks, holidays and time off are entries
+ * too. It skips running timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
  * every user's entries, which also needs `users.list`. That includes people who were deactivated, whose entries still
  * count. Clockify documents that its list leaves out limited and deleted accounts: pass their `userIds` to read their
- * entries. A list that comes back incomplete throws.
+ * entries. A list that comes back incomplete throws, and so does an entry of a type that the kit does not know when `types`
+ * names some.
+ *
+ * The entries come user by user. It reads 8 users at the same time. Each one costs a request at least, and a workspace has
+ * 40 a second, so 300 users take about 8 seconds: a page for more people belongs on a projection or on what a job stored.
  */
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options: EntryOptions): AsyncGenerator<E, void, void>;
@@ -11009,6 +11070,14 @@ type ManagerReader = UserLister & {
     };
 };
 /**
+ * Whether a person of `users.list` is the owner or an admin of the workspace. The list calls the owner WORKSPACE_OWN,
+ * while the claims of a viewer say OWNER: for the person who uses the page, ask `isAdmin(ctx)`. Read the list with
+ * `"include-roles": true`. A person without `roles` throws, because "no admin" would be a guess.
+ */
+export declare const isWorkspaceAdmin: (user: {
+    readonly roles?: unknown;
+}) => boolean;
+/**
  * Who manages each project (`users.list` in `uses`): `const managersOf = await projectManagers(ctx.clockify)`, then
  * `managersOf(projectId)`. It reads the people once, so ask for as many projects as you like. The managers are the
  * active people whose role "project manager" names the project. For a project without one, and for a project ID that
@@ -11019,11 +11088,15 @@ type ManagerReader = UserLister & {
  */
 export declare function projectManagers(clockify: UserLister): Promise<(projectId: string) => Managers>;
 /**
- * Who manages a person (`users.findUserTeamManagers` and `users.list` in `uses`). Clockify answers who the team managers
- * are. A person can have several. For a person without an active team manager the owner and the admins stand in and
- * `standIn` is true.
+ * Who manages a person (`users.list` and `users.findUserTeamManagers` in `uses`):
+ * `const managersOf = await teamManagers(ctx.clockify)`, then `await managersOf(userId)`. It reads the people once, so ask
+ * for as many people as you like. The managers are the active people whose role "team manager" names the person; a person
+ * can have several. For a person without one the owner and the admins stand in and `standIn` is true.
+ *
+ * The list names the people of each team manager (measured). No recording shows it after somebody got the role for a user
+ * group: when a team comes in another form, each call asks Clockify who manages this person.
  */
-export declare function teamManagers(clockify: ManagerReader, userId: string): Promise<Managers>;
+export declare function teamManagers(clockify: ManagerReader): Promise<(userId: string) => Promise<Managers>>;
 /**
  * A name for each person that no other person of the list has. Two people called Ana Lee become
  * "Ana Lee (ana@a.example)" and "Ana Lee (ana@b.example)", so a table grouped by name never adds up two people.
@@ -11261,7 +11334,10 @@ export interface ImportPlanInput<T> {
     readonly source: readonly ImportPiece<T>[];
     /** Every piece that the add-on stored, of all days. */
     readonly stored: readonly ImportedPiece[];
-    /** The entries that Clockify has now in the window, by entry ID. An ID that is missing was deleted in Clockify. */
+    /**
+     * The entries that Clockify has now, by entry ID: those in the window, and each stored one that a person moved out of
+     * it. Read a stored entry that the list of the window lacks by its ID: one that is missing here counts as deleted.
+     */
     readonly current: ReadonlyMap<string, T>;
     /** A text that is equal for two entries exactly when the fields that the add-on writes are equal. */
     fingerprint(entry: T): string;
@@ -12408,7 +12484,10 @@ export interface Projection<F extends ProjectionField = never> extends DeclaredP
     /** The same projection with add-on code that runs after a delivery or after a reconcile. */
     with<const C extends Uses = never, const R extends Uses = never>(hooks: ProjectionHooks<F, C, R>): Projection<F>;
 }
-/** Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. */
+/**
+ * Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. After a
+ * change of `fields` the statements differ, and a migration of the add-on adds the column.
+ */
 export declare function migrateProjections(db: SqlDatabase | undefined, key: string, projections?: readonly DeclaredProjection[], now?: () => number): Promise<void>;
 interface EntryReader {
     readonly timeEntries: {

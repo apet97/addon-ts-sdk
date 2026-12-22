@@ -60,7 +60,7 @@
     "audit:prod": "npm audit --omit=dev --json",
     "audit:all": "npm audit --json",
     "ci:verify": "npm run ci:sdk && npm run test:creator:1 && npm run test:creator:2 && npm run test:creator:3 && npm run ci:packages && npm run verify:examples:1 && npm run verify:examples:2 && npm run verify:formal",
-    "ci:sdk": "npm run proofs:check && npm run ship:test && npm run bench:agents:test && npm run verify:deps && npm run type-check && npm run verify:generated && npm run verify:marketplace-docs && npm run verify:docs && npm run build && npm run test:coverage && npm run lint && npm run format:check && npm run verify:public-api && npm run verify:dist && npm run audit:prod && npm run audit:all",
+    "ci:sdk": "npm run proofs:check && npm run ship:test && npm run pair:test && npm run bench:agents:test && npm run verify:deps && npm run type-check && npm run verify:generated && npm run verify:marketplace-docs && npm run verify:docs && npm run build && npm run harness:test && npm run test:coverage && npm run lint && npm run format:check && npm run verify:public-api && npm run verify:dist && npm run audit:prod && npm run audit:all",
     "ci:packages": "npm run pack:dry-run && npm run verify:package-lint && npm run verify:package-consumer && npm run verify:scaffolds && npm run verify:quick-start",
     "ci:minimum": "npm run type-check && npm run test:minimum",
     "proofs": "node scripts/proofs.mjs",

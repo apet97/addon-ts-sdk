@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { emulateAddon, type EmulateAddonOptions } from "@apet97/clockify115-testkit/addon";
+import { older, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { generateFromSpec } from "../../create-clockify-addon/src/spec.mjs";
 import { defineAddon, job, json } from "../src/define";
 import type { OutsideService } from "../src/define/outside";
@@ -447,9 +448,14 @@ describe("the generated tests/twin.ts", { timeout: 180_000 }, () => {
     ["worker", "d1"],
     ["worker", "memory"],
   ] as const;
-  it.concurrent.each(
-    stores.filter(([, store]) => store !== "postgres" || process.env.CLOCKIFY_TEST_POSTGRES_URL),
-  )(
+  // D1 runs in miniflare, which does not load on the oldest Node of the packages.
+  const runs = {
+    postgres: Boolean(process.env.CLOCKIFY_TEST_POSTGRES_URL),
+    d1: !older(process.versions.node, projectNode),
+    sqlite: true,
+    memory: true,
+  };
+  it.concurrent.each(stores.filter(([, store]) => runs[store]))(
     "has the clock, the hook and the jobs on %s with %s, and passes the project's checks",
     async (runtime, store) => {
       const directory = await mkdtemp(join(tmpdir(), "generated-twin-"));

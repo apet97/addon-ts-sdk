@@ -1,11 +1,7 @@
 import { httpResponse } from "@apet97/clockify-addon-sdk/define";
 import type { LinkHandler } from "../generated/handlers.js";
-import {
-  FEEDS,
-  ownerHasAccess,
-  queryOf,
-  type FeedDefinition,
-} from "../lib/feeds.js";
+import { ownerHasAccess } from "../lib/access.js";
+import { FEEDS, queryOf, type FeedDefinition } from "../lib/feeds.js";
 import { measureReport } from "../lib/measure.js";
 import { serialize, type Format } from "../lib/serialize.js";
 

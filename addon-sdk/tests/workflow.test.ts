@@ -9,6 +9,7 @@ import {
   AddonSpecError,
   approveAddon,
   buildPreview,
+  checkAddonReadiness,
   generateApprovedAddon,
   proposeAddon,
   runWorkflow,
@@ -267,7 +268,10 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
           },
         }),
       );
-      await writeFile(at("workflow/invariants.ts"), invariants);
+      await writeFile(
+        at("workflow/invariants.ts"),
+        invariants.replace(', operation: "tags.create"', ""),
+      );
       await proposeAddon({ directory });
       await approveAddon({ directory, by: "Reviewer", unattended: true });
       const generated = await generateApprovedAddon({ directory });
@@ -322,6 +326,32 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     const run = await runWorkflow({ directory });
     expect(run).toMatchObject({ ok: false, stoppedAt: "complete" });
     expect(run.steps.at(-1)?.message).toContain("src/handlers/webhooks.entries.ts");
+    // The lint of the project reads the invariants too.
+    const lint = () => spawnSync("npm", ["run", "lint"], { cwd: directory, encoding: "utf8" });
+    const check = () =>
+      spawnSync(process.execPath, [creatorBin, directory, "--check"], { encoding: "utf8" });
+    const approval = async () =>
+      (await checkAddonReadiness({ directory, audit: false })).checks.find(
+        ({ id }) => id === "approval",
+      );
+    expect(lint()).toMatchObject({ status: 0 });
+    expect(check()).toMatchObject({ status: 0, stdout: expect.not.stringContaining("E_APPROVAL") });
+    expect(await approval()).toBeUndefined();
+    await writeFile(at("workflow/invariants.ts"), invariants + "const unused = 1;\n");
+    // The approval no longer covers the file. The check says so, and passes, because only a person can approve.
+    const uncovered =
+      "E_APPROVAL_STALE The approval in workflow/approval.json is out of date. It does not cover workflow/invariants.ts, which changed since. Run create-clockify-addon --workflow propose.";
+    expect(check()).toMatchObject({
+      status: 0,
+      stdout: expect.stringContaining("pending " + uncovered),
+    });
+    expect(await approval()).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining(uncovered),
+    });
+    const failed = lint();
+    expect(failed.status).not.toBe(0);
+    expect(failed.stdout).toMatch(/workflow\/invariants\.ts[^]*'unused' is assigned a value/);
   });
 
   it("names a reformatted stub, and each edited file that the generator now writes differently", async () => {

@@ -66,7 +66,7 @@ Measured on developer.clockify.me on 2026-12-20, with an add-on that the workspa
 - The component token's `user` equals the `userId` query parameter of the iframe. The iframe URL carries `auth_token`, `userId` and `initialUrl`.
 - Neither token carried `timezone`, a plan or `apiUrl`. Without `timezone`, `ctx.timeZone` is `UTC`. When a handler needs the viewer's zone, `viewerCalendar(ctx.clockify, ctx.claims)` reads it from the profile.
 - The developer host signs `backendUrl` as `https://developer.clockify.me/api` and `reportsUrl` as `https://developer.clockify.me/report`, without `/v1`. `serviceOrigins` accepts both forms.
-- Uninstall revokes the installation token at once: calls answer 401 with code 4017 (`Token is not valid`). A reinstall sends a new token with a new `addonId` and the same `user`. Store the new token from `INSTALLED`, and never key data by `addonId`.
+- Uninstall revokes the installation token at once: calls answer 401 with code 4017 (`Token is not valid`). A reinstall sends a new token with a new `addonId` and the same `user`. Store the new token from `INSTALLED`, and never key data by `addonId` alone: after a reinstall nothing finds it. A key of `workspace_id` and `addon_id` is right for rows that belong to one installation: the `/define` runtime deletes them at uninstall.
 - `workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER` (`ClockifyWorkspaceRole`). A team manager and a plain member both get `REGULAR_USER`. This was measured on the user tokens that the installation token gets for one person (clockify-ts-sdk `spec/evidence/recordings/addon-user-tokens.json`).
 
 ## Documented token locations

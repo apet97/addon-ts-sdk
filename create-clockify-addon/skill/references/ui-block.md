@@ -122,7 +122,13 @@ const handler: ComponentHandler<"components.rules"> = async (ctx) => {
         action: "/actions/save",
         fields: [
           text({ id: "name", name: "Name", value: "", required: true }),
-          number({ id: "hours", name: "Hours", value: 8, fractions: true }),
+          number({
+            id: "hours",
+            name: "Hours",
+            value: 8,
+            fractions: true,
+            required: true,
+          }),
         ],
         submit: "Add rule",
         values: {},
@@ -148,7 +154,7 @@ const handler: ActionHandler<"components.rules.actions.save"> = async (ctx) => {
 export default handler;
 ```
 
-`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. `npm run ready` calls each action as a plain member with the ID of another person's record, and refuses one that changes such a record (`actions.access`). Clockify checks the calls of `ctx.clockify` in an action, but not what a job does or what you write into your own tables: compare the person with `ctx.userId`, use `isAdmin(ctx)`, or set `accessLevel` to `ADMINS`. When every member may do it, say why in `forOthers` of the action. `verify` also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`).
+`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. `npm run ready` calls each action as a plain member with the ID of another person's record, and refuses one that changes such a record (`actions.access`). Clockify checks the calls of `ctx.clockify` in an action, but not what a job does or what you write into your own tables: compare the person with `ctx.userId`, use `isAdmin(ctx)`, or set `accessLevel` to `ADMINS`. When every member may do it, say why in `forOthers` of the action. `verify` also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`), and a field without `required: true` that the `body` of the action declares without `?` (`E_FIELD_EMPTY`).
 
 The handler type is `ComponentHandler<"components.<id>">`. An action handler has the type `ActionHandler<"components.<id>.actions.<action>">` and gets the same context. It returns `{ ok: true }` or `{ message }`.
 
@@ -177,7 +183,7 @@ The handler type is `ComponentHandler<"components.<id>">`. An action handler has
 
 Let the SDK check the request instead of parsing it in the handler:
 
-- `"query": { "start": "date", "end": "date", "top": "integer?" }` on a view or action, and `"body": { "from": "date", "userIds": "string[]" }` on an action, check and convert each field before the handler runs. An action of a page that declares no required field gets a generated button, and a button sends no fields: declare each field that the handler needs. A missing or malformed field answers 400 with `{ errors: { <field>: <message> } }`; `ctx.query` and `ctx.body` hold the typed values. Types: `string`, `date` (a real YYYY-MM-DD day), `number`, `integer`, `boolean`, `string[]`; add `?` for optional.
+- `"query": { "start": "date", "end": "date", "top": "integer?" }` on a view or action, and `"body": { "from": "date", "userIds": "string[]" }` on an action, check and convert each field before the handler runs. An action of a page that declares no required field gets a generated button, and a button sends no fields: declare each field that the handler needs. A missing or malformed field answers 400 with `{ errors: { <field>: <message> } }`; `ctx.query` and `ctx.body` hold the typed values. Types: `string`, `date` (a real YYYY-MM-DD day), `number`, `integer`, `boolean`, `string[]`. Add `?` for a field that a person may leave empty: `string` refuses an empty text, and `string?` gives `undefined`.
 - A view or action path can name segments, such as `"/api/sweeps/:jobId"`. `ctx.params.jobId` holds the decoded segment. A component, settings or webhook path cannot, since Clockify calls it at its exact path.
 - `ctx.days(from, to)` gives `{ start, end }` instants for calendar days `from` through `to` in the time zone of the viewer's token (`ctx.timeZone`). The token of a workspace owner names no zone, and both are then UTC. For the viewer's own days write `const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims)` and `ctx.days(from, to, timeZone)`, with `users.getCurrentUser` in `uses`: it asks the profile when the token names no zone. For a fixed zone pass its name, such as `"UTC"`. `npm run spec:check` refuses `ctx.days(from, to)` when `period.timeZone` in the spec has an answer. A bad day or a reversed range answers 400.
 - `throw new HttpError(404, "No such sweep.")` answers `{ "error": "No such sweep." }` with that status.
