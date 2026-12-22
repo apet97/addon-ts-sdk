@@ -237,10 +237,12 @@ describe(
       return { twin, check, logged, starts };
     }
 
-    it("goes on at the next checks of the schedules until it is complete", async () => {
+    it("goes on at the next checks of the schedules until it is complete, however many rows it has", async () => {
+      // One query for each row that has ended would already be too many for one run.
+      const rows = D1_QUERIES;
       const sent: string[] = [];
       const { twin, check, logged } = await installed(async (ctx) => {
-        for (let row = 0; row < 200; row++)
+        for (let row = 0; row < rows; row++)
           await ctx.processRow({
             rowKey: `row-${row}`,
             marker: `row-${row}`,
@@ -253,10 +255,12 @@ describe(
       });
       expect(await twin.finished("setup")).toBe("interrupted");
       expect(sent.length).toBeGreaterThan(100);
-      expect(await check()).toEqual(["succeeded"]);
+      const runs = [];
+      while (runs.length < 10 && !runs.includes("succeeded")) runs.push(...(await check()));
+      expect(runs.at(-1)).toBe("succeeded");
       // Each row once.
-      expect(new Set(sent).size).toBe(200);
-      expect(sent).toHaveLength(200);
+      expect(new Set(sent).size).toBe(rows);
+      expect(sent).toHaveLength(rows);
       expect(await check()).toEqual([]);
       expect(logged).toEqual([]);
     });

@@ -723,6 +723,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   middle of the work, the run stayed open until its lease ended, and the installations behind it got nothing.
   `JobFenceReason` and `JobRefusal` have the new reason.
   [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) says how many installations one run serves.
+- A job with `ctx.processRow` for more than about 210 rows never ended in a Worker. Each row that had ended cost four D1
+  queries again, so after some checks a run used all its queries for them. A run now reads the ended rows of its subject
+  with one query, the latest 5,000.
 - `ctx.deliver` needs three D1 queries for a message that it sends, not four, and none for one that was delivered, was
   refused or waits for a person. So an hourly job whose 300 messages are all delivered costs 13 queries, not 311. A job
   with more messages than one run of a Worker can send goes on at the next check: 1,000 people get one message each in
