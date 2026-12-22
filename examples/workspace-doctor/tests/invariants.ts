@@ -689,9 +689,7 @@ export function doctorInvariants(
           // The page shows the latest diagnosis, field by field.
           const latest = asked.at(-1)?.asked.diagnosis;
           if (!latest) return undefined;
-          const page = await twin.sendComponent("/components/doctor", {
-            role: "owner",
-          });
+          const page = await twin.sendComponent("/components/doctor");
           if (page.status !== 200) return `the page answered ${page.status}`;
           const text = pageText(await page.text());
           const cited = new Map(
