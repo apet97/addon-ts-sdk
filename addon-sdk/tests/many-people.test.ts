@@ -302,6 +302,8 @@ describe("messages to many people", { timeout: 120_000 }, () => {
                   id: `digest-${person}`,
                   to: `https://hooks.example.com${path(person)}`,
                   body: { person, hours: 7.5 },
+                  // After one answer of 404 a message waits for a person.
+                  maxSends: 1,
                 });
                 results[status] = (results[status] ?? 0) + 1;
               }
