@@ -199,7 +199,9 @@ async function exerciseHandlers(at, spec) {
           ? `if (!ctx.db) throw Error("Missing database.");
       await ctx.db.run({sql:"SELECT id FROM audit",params:[]});
       const run=await ctx.jobs.start("backfill");
-      if (run.status!=="started" || (await run.completion).status!=="succeeded") throw Error("Backfill failed.");`
+      // The installation starts the same job, and a person can open the page before that run has ended.
+      const done=run.status==="started" ? (await run.completion).status==="succeeded" : run.reason==="open-subject-exists";
+      if (!done) throw Error("Backfill failed.");`
           : ""
       }
       return defineComponent({...page("components.audit"), body: workspace.name})(ctx);
