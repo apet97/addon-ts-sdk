@@ -684,7 +684,10 @@ export const decisionPoints = Object.freeze([
     group: "delivery",
     question:
       "The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again?",
-    raisedBy: [{ jobs: true, words: true }],
+    raisedBy: [
+      { jobs: true, sends: true },
+      { jobs: true, words: true },
+    ],
     // The strict check finds each ctx.deliver without an answer, so the proposal does not list it as not asked.
     checkedInCode: true,
     words:
@@ -864,6 +867,11 @@ const conditions = {
     ...Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
     ...kept.map(({ id }) => `${quoted(id)} has an hourly job`),
   ],
+  // A service that the add-on also reads can get no more than the request of that read. There a word decides.
+  sends: (_, { spec }) =>
+    Object.entries(spec.outside ?? {})
+      .filter(([, { sends, reads }]) => sends?.length && !reads?.length)
+      .map(([id]) => `the add-on sends data to ${quoted("outside." + id)}`),
   numberFields: (_, { spec }) => {
     const fields =
       spec.settings?.kind === "managed" ? settingFields(spec.settings) : [];
