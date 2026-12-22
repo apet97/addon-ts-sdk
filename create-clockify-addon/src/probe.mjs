@@ -149,14 +149,10 @@ function takesPage(schema) {
 }
 
 /** The same add-on with each run of a job in its own trace, so that no job counts the calls of another one. */
-function tracedJobs(defineAddon, addon, traffic) {
-  const { definition } = addon;
-  const jobs = Object.entries(definition.jobs ?? {});
+export function tracedJobs(redefineAddon, addon, traffic) {
+  const jobs = Object.entries(addon.definition.jobs ?? {});
   if (!jobs.length) return addon;
-  return defineAddon({
-    ...definition,
-    // The definition holds the webhooks and the job of a projection already.
-    projections: undefined,
+  return redefineAddon(addon, {
     jobs: Object.fromEntries(
       jobs.map(([name, job]) => [
         name,
@@ -218,7 +214,7 @@ export async function main(load, output) {
   const [
     { emulateAddon },
     { exampleDeliveries, fillWorkspace, openTwin },
-    { defineAddon },
+    { redefineAddon },
     { findOperation },
     { addon },
     fixtures,
@@ -511,7 +507,7 @@ export async function main(load, output) {
     let refused;
     const { value, calls } = await traffic.during("INSTALLED", () =>
       openTwin({
-        addon: tracedJobs(defineAddon, addon, traffic),
+        addon: tracedJobs(redefineAddon, addon, traffic),
         emulate,
         emulator: { now },
         // The probe closes the store itself, after it has looked at the tables.

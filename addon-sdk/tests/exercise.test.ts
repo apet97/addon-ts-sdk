@@ -1,10 +1,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { expect, it, onTestFinished } from "vitest";
 import { createExercise } from "../../create-clockify-addon/src/exercise.mjs";
+import { tracedJobs } from "../../create-clockify-addon/src/probe.mjs";
 import { keepLocal, watchTraffic } from "../../create-clockify-addon/src/traffic.mjs";
-import { exampleDeliveries, outsideReceiver } from "../src/testing";
+import { defineAddon, defineProjection, redefineAddon } from "../src/define";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+import { exampleDeliveries, openTwin, outsideReceiver } from "../src/testing";
 
 interface Sent {
   readonly path: string;
@@ -355,4 +359,29 @@ it("ends a list where Clockify says so: by its header, its total or a page that 
   expect(await read(Response.json({ total: 50, invoices: rows(50) }))).toEqual([0, 1]);
   expect(await read(Response.json(rows(50)))).toEqual([1, 0]);
   expect(await read(Response.json(rows(49)))).toEqual([0, 1]);
+});
+
+it("watches the jobs of an add-on and keeps the table of its projection", async () => {
+  const projection = defineProjection({ name: "entries", source: "timeEntries", running: false });
+  const addon = defineAddon({
+    key: "watched-projection",
+    name: "Watched projection",
+    baseUrl: "https://watched.example",
+    store: "sqlite",
+    projections: [projection],
+  });
+  const traffic = watchTraffic(
+    () => [],
+    () => true,
+  );
+  const twin = await openTwin({
+    addon: tracedJobs(redefineAddon, addon, traffic),
+    emulate: emulateAddon,
+    database: async () => ({ db: createSqliteDatabase(":memory:") }),
+  });
+  onTestFinished(() => twin.close());
+  await twin.runSchedules();
+  expect(traffic.jobs.map(({ name, status }) => [name, status])).toEqual([
+    [projection.job, "succeeded"],
+  ]);
 });
