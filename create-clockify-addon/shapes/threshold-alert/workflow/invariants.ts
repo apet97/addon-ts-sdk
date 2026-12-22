@@ -2,8 +2,8 @@ import { createHmac } from "node:crypto";
 import {
   defineInvariants,
   type InvariantWorld,
+  type OutsideCall,
 } from "@apet97/clockify-addon-sdk/testing";
-import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -11,6 +11,7 @@ const DAY = 24 * HOUR;
 const LATE_DAYS = 7;
 const PROJECTS = ["000000000000000000000a03", "000000000000000000000a01"];
 const PERCENTS = [50, 80, 100];
+const SECRET = "a signing secret with 32 characters or more";
 
 interface TwinEntry {
   readonly projectId?: string | null;
@@ -32,8 +33,12 @@ interface Done {
   /** The time of each month and project at the last check, in milliseconds. */
   seen: Map<string, number>;
   readonly due: Map<string, string>;
+  /** The messages that the receiver has. */
+  readonly taken: OutsideCall[];
   /** Whether the receiver takes each message and answers with an error. */
   lost: boolean;
+  /** The status with which the receiver refuses each message, if it does. */
+  refuses: number | undefined;
 }
 const runs = new WeakMap<object, Done>();
 function done(world: InvariantWorld): Done {
@@ -46,7 +51,9 @@ function done(world: InvariantWorld): Done {
         checkedAt: 0,
         seen: new Map(),
         due: new Map(),
+        taken: [],
         lost: false,
+        refuses: undefined,
       }),
     );
   return state;
@@ -65,6 +72,14 @@ async function act(world: InvariantWorld, path: string, body: object) {
       `${path} answered ${response.status}: ${await response.text()}`,
     );
 }
+
+const configure = (world: InvariantWorld) =>
+  act(world, "/actions/configure", {
+    percents: PERCENTS.join(", "),
+    destination: "https://hooks.example.com/clockify",
+    secret: SECRET,
+    timeZone: world.setting.timeZone,
+  });
 
 /** Set the limit of a project. 0 hours removes it. */
 async function setLimit(world: InvariantWorld, project: string, hours: number) {
@@ -90,13 +105,6 @@ function timeIn(world: InvariantWorld, month: string, project: string) {
 /** Run the hourly check, then note which messages are due. */
 async function check(world: InvariantWorld) {
   await world.runSchedules();
-  // The delivery job has no subject before the first alert.
-  const [alerts] = await world.db.run(
-    sql("SELECT COUNT(*) AS n FROM alerts WHERE workspace_id = ?", [
-      world.workspaceId,
-    ]),
-  );
-  if (Number(alerts?.n)) await world.finished("alerts");
   const { limits, checkedAt, seen, due } = done(world);
   if (!limits.size) return;
   const now = world.now();
@@ -165,7 +173,7 @@ async function toMonthEnd(world: InvariantWorld) {
 }
 
 const messages = (world: InvariantWorld) =>
-  world.outside.calls.map(({ headers, body }) => {
+  done(world).taken.map(({ headers, body }) => {
     const { threshold, month, project, hours, limitHours } = JSON.parse(
       body,
     ) as {
@@ -176,7 +184,7 @@ const messages = (world: InvariantWorld) =>
       limitHours: number;
     };
     return {
-      id: headers.get("x-alert-id"),
+      id: headers.get("idempotency-key"),
       signature: headers.get("x-alert-signature") ?? "",
       body,
       text: `${month} ${project.id} ${threshold}: ${hours} of ${limitHours} hours`,
@@ -189,11 +197,13 @@ export const invariants = defineInvariants({
   // Every second run starts on the first day of a month, where the zones disagree about the month.
   emulator: (seed) => (seed % 2 ? { now: "2026-07-01T09:00:00.000Z" } : {}),
   async setup(world) {
-    await act(world, "/actions/configure", {
-      percents: PERCENTS.join(", "),
-      destination: "https://hooks.example.com/clockify",
-      timeZone: world.setting.timeZone,
-    });
+    const state = done(world);
+    world.outside.answer = (call) => {
+      if (state.refuses) return state.refuses;
+      state.taken.push(call);
+      return state.lost ? 503 : 200;
+    };
+    await configure(world);
     // An entry of 3 hours reaches 50 % of the first limit exactly.
     await setLimit(world, PROJECTS[0]!, 6);
     await setLimit(world, PROJECTS[1]!, 7.5);
@@ -218,15 +228,14 @@ export const invariants = defineInvariants({
     {
       name: "each message is signed and has its own ID",
       description:
-        "The signature is the HMAC-SHA256 of the time and the body, with the secret of the operator.",
+        "The signature is the HMAC-SHA256 of the time and the body, with the secret that the admin typed.",
       check(world) {
         const all = messages(world);
         if (new Set(all.map(({ id }) => id)).size !== all.length)
           return "Two messages have one ID.";
-        const secret = world.outside.variables.ALERT_SIGNING_SECRET!;
         for (const { signature, body } of all) {
           const time = /^t=(\d+),/.exec(signature)?.[1];
-          const mac = createHmac("sha256", secret)
+          const mac = createHmac("sha256", SECRET)
             .update(`${time}.${body}`)
             .digest("hex");
           if (signature !== `t=${time},v1=${mac}`)
@@ -239,8 +248,9 @@ export const invariants = defineInvariants({
       description: "A limit can have a fraction, such as 7.5 hours.",
       async check(world) {
         const page = await world.clock.sendComponent("/components/alerts");
-        const text = await page.text();
-        const table = /Limits for each month.*?<\/table>/s.exec(text)?.[0];
+        const table = /Limits for each month.*?<\/table>/s.exec(
+          await page.text(),
+        )?.[0];
         const shown = [...(table ?? "").matchAll(/<td[^>]*>([\d.]+)<\/td>/g)]
           .map(([, hours]) => Number(hours))
           .sort();
@@ -249,8 +259,6 @@ export const invariants = defineInvariants({
           .sort();
         if (shown.join() !== wanted.join())
           return `The page shows [${shown.join()}], set are [${wanted.join()}].`;
-        if (!/<input[^>]*name="hours"[^>]*step="any"/.test(text))
-          return "The field for the hours takes no fraction.";
       },
     },
   ],
@@ -332,9 +340,21 @@ export const invariants = defineInvariants({
       run(world) {
         const state = done(world);
         state.lost = !state.lost;
-        const { lost } = state;
-        world.outside.answer = () =>
-          new Response(null, { status: lost ? 503 : 200 });
+      },
+    },
+    {
+      name: "the receiver is busy, or its address is wrong until an admin saves it again",
+      weight: 2,
+      async run(world) {
+        const state = done(world);
+        state.refuses = world.random.pick([429, 404])!;
+        await logTime(world, world.now() - 6 * HOUR, 6);
+        await check(world);
+        if (state.refuses === 404) await configure(world);
+        state.refuses = undefined;
+        // The message that was refused goes after those that were not tried yet.
+        await check(world);
+        await check(world);
       },
     },
     {

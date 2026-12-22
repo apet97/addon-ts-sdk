@@ -11,25 +11,16 @@
       "type": "sidebar",
       "label": "Alerts",
       "accessLevel": "ADMINS",
-      "uses": ["users.getCurrentUser", "projects.list"],
-      "actions": {
-        "limit": {
-          "accessLevel": "ADMINS",
-          "body": {
-            "project": "string",
-            "hours": "number"
-          },
-          "uses": ["projects.list"]
-        },
-        "configure": {
-          "accessLevel": "ADMINS",
-          "body": {
-            "percents": "string",
-            "destination": "string?",
-            "timeZone": "string"
-          }
-        }
-      }
+      "uses": ["users.getCurrentUser", "projects.list"]
+    }
+  },
+  "actions": {
+    "limit": {
+      "accessLevel": "ADMINS",
+      "uses": ["projects.list"]
+    },
+    "configure": {
+      "accessLevel": "ADMINS"
     }
   },
   "jobs": {
@@ -37,16 +28,13 @@
       "concurrency": "one-per-workspace",
       "every": "hour",
       "uses": ["users.list", "projects.list", "timeEntries.listForUser"]
-    },
-    "deliver": {
-      "concurrency": "one-per-job"
     }
   },
   "migrations": [
     {
       "version": 1,
       "statements": [
-        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, percent INTEGER NOT NULL, period TEXT NOT NULL, used_ms BIGINT NOT NULL, limit_ms BIGINT NOT NULL, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, project_id, period, percent))"
+        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, percent INTEGER NOT NULL, period TEXT NOT NULL, used_ms BIGINT NOT NULL, limit_ms BIGINT NOT NULL, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('waiting', 'delivered', 'refused', 'unknown', 'unsent')), reason TEXT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, project_id, period, percent))"
       ]
     }
   ],
@@ -58,13 +46,7 @@
       "sends": [
         "the name and ID of a project that reached a share of its limit",
         "its limit and its hours in the month"
-      ],
-      "variables": {
-        "ALERT_SIGNING_SECRET": {
-          "type": "secret",
-          "description": "Signs each message, so that the receiver can check who sent it."
-        }
-      }
+      ]
     }
   },
   "decisions": {
@@ -107,6 +89,11 @@
       "choice": "included",
       "by": "open",
       "reason": "An archived project keeps its limit until an admin sets it to 0."
+    },
+    "delivery.lostAnswer": {
+      "choice": "leave",
+      "by": "open",
+      "reason": "A second copy looks like a second alert. The page shows a message without a confirmation."
     }
   },
   "questions": {
