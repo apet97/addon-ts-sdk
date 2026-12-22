@@ -100,7 +100,7 @@
     "verify:marketplace-docs": "Verify the captured Marketplace documentation.",
     "verify:formal": "Run bounded checks including the job and webhook models.",
     "verify:examples": "Test the example applications with the linked client and testkit.",
-    "verify:planted": "Try every planted bug of the example applications, and fail when no test notices one.",
+    "verify:planted": "Try every planted bug of the example applications and of the shapes, and fail when no test notices one.",
     "test:minimum": "Build, then run the tests that need neither workerd nor the creator.",
     "ci:verify": "Run every check of the CI jobs in one command, including the package checks, the formal checks and the online dependency audits.",
     "model:single-source": "Change the paired SDK model in memory and show the generated add-on policy and the job bridge follow.",
