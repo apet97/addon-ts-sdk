@@ -1,5 +1,6 @@
 import {
   defineInvariants,
+  type InvariantUser,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
 
@@ -9,24 +10,6 @@ const DAYS = 3;
 const MEMBER = "0000000000000000000000b2";
 /** Text that a spreadsheet would run, and text that needs quotes. */
 const TEXTS = ["=1+1", 'Say "hi", twice', "Work"];
-
-interface TwinEntry {
-  readonly id: string;
-  readonly userId: string;
-  readonly projectId?: string | null;
-  readonly description?: string | null;
-  readonly type?: string | null;
-  readonly timeInterval: {
-    readonly start: string;
-    readonly end?: string | null;
-  };
-}
-
-interface Person {
-  readonly id: string;
-  readonly name: string;
-  readonly email: string;
-}
 
 /** What a run did: the export with its address, the old ones, and what the admin who made the export is now. */
 interface Done {
@@ -85,7 +68,7 @@ function startOf(world: InvariantWorld, daysAgo: number) {
 }
 
 /** The label of a person. Two people with one name have their email address beside it. */
-function personName(users: readonly Person[], id: string) {
+function personName(users: readonly InvariantUser[], id: string) {
   const user = users.find((item) => item.id === id);
   if (!user) return id;
   const namesakes = users.filter(({ name }) => name === user.name);
@@ -94,11 +77,8 @@ function personName(users: readonly Person[], id: string) {
 
 /** The lines that the file must have, from the twin's own entries. */
 function expected(world: InvariantWorld) {
-  const { users, projects, entries } = world.clock.state as unknown as {
-    users: Person[];
-    projects: { id: string; name: string }[];
-    entries: TwinEntry[];
-  };
+  const { users, entries } = world.clock.state;
+  const projects = world.clock.state.projects as { id: string; name: string }[];
   const today = dayOf(world, world.now());
   const first = new Date(Date.parse(today) - DAYS * DAY)
     .toISOString()
@@ -269,9 +249,7 @@ export const invariants = defineInvariants({
         world.compared(1, "an export");
         const response = await world.clock.sendComponent("/components/exports");
         const page = await response.text();
-        const { users } = world.clock.state as unknown as {
-          users: { id: string; name: string }[];
-        };
+        const { users } = world.clock.state;
         const name =
           maker === "gone"
             ? "Someone who left the workspace"

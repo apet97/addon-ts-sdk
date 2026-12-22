@@ -1,5 +1,7 @@
 import {
   defineInvariants,
+  type InvariantEntry,
+  type InvariantUser,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
 
@@ -10,23 +12,6 @@ const MEMBER = "0000000000000000000000b2";
 // no project, and of another person's entry without a project.
 const PROJECT = "000000000000000000000a03";
 const TEXT = "Client work";
-
-interface TwinEntry {
-  readonly id: string;
-  readonly userId: string;
-  readonly description?: string | null;
-  readonly type?: string | null;
-  readonly timeInterval: {
-    readonly start: string;
-    readonly end?: string | null;
-  };
-}
-
-interface Person {
-  readonly id: string;
-  readonly name: string;
-  readonly email: string;
-}
 
 /** What a run did: the entries that the admin chose, and what each entry was before or a person made of it. */
 interface Done {
@@ -59,8 +44,7 @@ function done(world: InvariantWorld): Done {
   return state;
 }
 
-const entries = (world: InvariantWorld) =>
-  world.clock.state.entries as TwinEntry[];
+const entries = (world: InvariantWorld) => world.clock.state.entries;
 /** The entries that the steps of this file may change. */
 const own = (world: InvariantWorld) =>
   entries(world).filter(({ id }) => !world.everyday(id));
@@ -73,7 +57,7 @@ const work = (world: InvariantWorld) =>
   );
 
 /** The label of a person. Two people with one name have their email address beside it. */
-function personName(users: readonly Person[], id: string) {
+function personName(users: readonly InvariantUser[], id: string) {
   const user = users.find((item) => item.id === id);
   if (!user) return id;
   const namesakes = users.filter(({ name }) => name === user.name);
@@ -138,9 +122,9 @@ const iso = (at: number) =>
   new Date(Math.floor(at / 1000) * 1000).toISOString();
 
 /** Every field of an entry as text. The fix may change only the description of a chosen entry without one. */
-const keep = (entry: TwinEntry) => {
-  const { id, userId, description, timeInterval, ...rest } = entry;
-  const { projectId, tagIds, billable } = rest as Record<string, unknown>;
+const keep = (entry: InvariantEntry) => {
+  const { id, userId, description, timeInterval, projectId, tagIds, billable } =
+    entry;
   return JSON.stringify({
     id,
     userId,
@@ -160,7 +144,7 @@ function named(world: InvariantWorld, kept: string) {
     start: number;
     end: number;
   };
-  const users = world.clock.state.users as unknown as Person[];
+  const { users } = world.clock.state;
   const time = new Intl.DateTimeFormat("en-GB", {
     dateStyle: "medium",
     timeStyle: "short",
@@ -169,7 +153,7 @@ function named(world: InvariantWorld, kept: string) {
   return `${personName(users, userId)}, ${time.format(start)}, ${((end - start) / HOUR).toFixed(2)} h`;
 }
 
-async function ownerDeletes(world: InvariantWorld, { id }: TwinEntry) {
+async function ownerDeletes(world: InvariantWorld, { id }: InvariantEntry) {
   const response = await world.userFetch()(
     new Request(
       `${world.clock.url}/workspaces/${world.workspaceId}/time-entries/${id}`,
@@ -181,11 +165,10 @@ async function ownerDeletes(world: InvariantWorld, { id }: TwinEntry) {
 
 async function ownerSaves(
   world: InvariantWorld,
-  entry: TwinEntry,
+  entry: InvariantEntry,
   text: string,
 ) {
-  const { projectId, tagIds, billable, timeInterval } = entry as TwinEntry &
-    Record<string, unknown>;
+  const { projectId, tagIds, billable, timeInterval } = entry;
   const response = await world.userFetch()(
     new Request(
       `${world.clock.url}/workspaces/${world.workspaceId}/time-entries/${entry.id}`,
@@ -212,7 +195,10 @@ async function ownerSaves(
  * The admin chooses entries, and the add-on starts to fix them. The request names the first entry twice, with its start
  * in other words, as only a changed request does. The add-on takes it once.
  */
-async function startFix(world: InvariantWorld, picked: readonly TwinEntry[]) {
+async function startFix(
+  world: InvariantWorld,
+  picked: readonly InvariantEntry[],
+) {
   const state = done(world);
   const values = picked.map(({ id }) => state.offered.get(id)!);
   const response = await world.action("/actions/apply", {
@@ -348,7 +334,7 @@ export const invariants = defineInvariants({
         const { chosen, before } = done(world);
         world.compared(chosen.size, "an entry that the admin chose");
         for (const entry of own(world)) {
-          const old = JSON.parse(before.get(entry.id)!) as TwinEntry;
+          const old = JSON.parse(before.get(entry.id)!) as InvariantEntry;
           const fixed = chosen.has(entry.id) && !old.description;
           const wanted = JSON.stringify({
             ...old,

@@ -181,9 +181,7 @@ export const invariants = defineInvariants({
     await saveEntry(world, undefined, first);
     const start = last.start + policy.addon.csvWindow;
     await saveEntry(world, undefined, { ...last, start }, start + HOUR);
-    done(world).others = new Set(
-      (world.clock.state.entries as { id: string }[]).map(({ id }) => id),
-    );
+    done(world).others = new Set(world.clock.state.entries.map(({ id }) => id));
     const project = { name: ARCHIVED };
     const { id } = await inClockify(world, "POST", "/projects", project);
     await inClockify(world, "PUT", `/projects/${id}`, {
@@ -208,13 +206,7 @@ export const invariants = defineInvariants({
       description:
         "Before the admin presses Start, a file changes nothing. After it, each valid row has one entry at its time in the zone of its user, also when a person added the entry first, when the file is imported again or when Clockify's answer is lost.",
       check(world) {
-        const saved = (
-          world.clock.state.entries as {
-            id: string;
-            description?: string | null;
-            timeInterval: { start: string; end: string };
-          }[]
-        )
+        const saved = world.clock.state.entries
           .filter(
             ({ id, description }) =>
               !done(world).others.has(id) &&
@@ -222,7 +214,7 @@ export const invariants = defineInvariants({
           )
           .map(
             ({ description, timeInterval }) =>
-              `${description} from ${utc(timeInterval.start)} to ${utc(timeInterval.end)}`,
+              `${description} from ${utc(timeInterval.start)} to ${utc(timeInterval.end!)}`,
           )
           .sort()
           .join("; ");

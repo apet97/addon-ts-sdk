@@ -1309,6 +1309,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `defaults` of `checkInvariants` gives a default step or fault a weight, or leaves it out with a reason. The
   report and `workflow/PROPOSAL.md` show the reason. A step in which the emulator refuses a request of the
   add-on is left out too, and the report names the operation.
+- `world.clock.state` has types for the lists that rules read most: `InvariantEntry`, `InvariantUser` and
+  `InvariantExpense`. A suite with its own types for them compiles as before.
 - The report of `checkInvariants` says how often each step ran (`steps`), how often a request or a delivery met
   each fault (`faults`) and what did not run (`leftOut`). The generated `tests/invariants.test.ts` prints it.
 - `checkInvariants` has four new built-in rules: every page answers, a record whose requests fail stops no

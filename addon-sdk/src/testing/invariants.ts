@@ -44,6 +44,7 @@ import {
 import { watchWrites } from "./writes";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { openLink } from "./open-link";
+import type { InvariantRecords } from "./records";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { checkShowsIds, INVARIANT_NAMES, pageWithIds } from "./shown-ids";
 import {
@@ -142,7 +143,7 @@ export interface InvariantEmulator {
   readonly settings: unknown;
   readonly scope: unknown;
   /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
-  readonly state: Readonly<Record<string, unknown>>;
+  readonly state: InvariantRecords;
   readonly fetch: typeof globalThis.fetch;
   /** What the twin holds now: the caller's role and zone, the plan and the currencies. */
   environment(): {
@@ -1210,7 +1211,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       },
       people() {
         const timers = new Set(
-          (clock.state.entries as { userId: string; timeInterval: { end?: string | null } }[])
+          clock.state.entries
             .filter(({ timeInterval }) => !timeInterval.end)
             .map(({ userId }) => userId),
         );

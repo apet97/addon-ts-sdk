@@ -133,21 +133,10 @@ const starterInvariants = `import {
 
 const HOUR = 3_600_000;
 
-/** A time entry as the twin stores it. */
-interface TwinEntry {
-  readonly id: string;
-  readonly userId: string;
-  readonly workspaceId: string;
-  readonly projectId?: string | null;
-  readonly description?: string | null;
-  readonly tagIds?: readonly string[] | null;
-  readonly timeInterval: { readonly start: string; readonly end?: string | null };
-}
-
 /** The twin's entries in this workspace, by ID. Checks read Clockify's state from here. */
 const twinEntries = (world: InvariantWorld) =>
   new Map(
-    (world.clock.state.entries as TwinEntry[])
+    world.clock.state.entries
       .filter((entry) => entry.workspaceId === world.workspaceId)
       .map((entry) => [entry.id, entry]),
   );
@@ -212,7 +201,7 @@ export const invariants = defineInvariants({
           end: new Date(start + HOUR).toISOString(),
           description: "Support",
         });
-        const created = (await response.json()) as TwinEntry;
+        const created = (await response.json()) as { id: string };
         run(world).saved.add(created.id);
         world.note(\`\${userId} saved \${created.id}\`);
       },

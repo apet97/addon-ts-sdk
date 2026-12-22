@@ -1,6 +1,7 @@
 import type { EntryRow } from "../define/projection-rules";
 import { scopeNow, type DeclaredProjection } from "../define/projections";
 import type { InvariantWorld } from "./invariants";
+import type { InvariantEntry } from "./records";
 
 /**
  * The rule that `checkInvariants` adds for each projection the add-on declares: once the world is quiet and the
@@ -12,18 +13,6 @@ export const INVARIANT_PROJECTION = "a projection equals Clockify's time entries
 const RECONCILE_ATTEMPTS = 5;
 /** Differences that one failure message names. */
 const SHOWN = 3;
-
-/** A time entry as the twin holds it. */
-interface TwinEntry {
-  readonly id: string;
-  readonly workspaceId: string;
-  readonly userId: string;
-  readonly projectId?: string | null;
-  readonly taskId?: string | null;
-  readonly billable?: boolean;
-  readonly description?: string | null;
-  readonly timeInterval: { readonly start: string; readonly end?: string | null };
-}
 
 /**
  * Make the world quiet for the projections: drop the faults that are still queued, then let scheduled hours pass until
@@ -50,7 +39,7 @@ export async function reconcileProjections(
 }
 
 /** The row that a projection must hold for a twin entry. It does not use the projection's own parser. */
-function expectedRow(entry: TwinEntry, projection: DeclaredProjection): EntryRow {
+function expectedRow(entry: InvariantEntry, projection: DeclaredProjection): EntryRow {
   const { fields } = projection;
   const { start, end } = entry.timeInterval;
   return {
@@ -77,11 +66,11 @@ export async function projectionDifference(
   world: InvariantWorld,
   projection: DeclaredProjection,
 ): Promise<string | undefined> {
-  const members = new Set((world.clock.state.users as { id: string }[]).map(({ id }) => id));
+  const members = new Set(world.clock.state.users.map(({ id }) => id));
   const scope = scopeNow(projection, world.now());
   // Every entry that the projection may hold. With a window, an older row can stay until the next reconcile.
   const allowed = new Map(
-    (world.clock.state.entries as TwinEntry[])
+    world.clock.state.entries
       .filter(
         (entry) =>
           entry.workspaceId === world.workspaceId && (scope.running || entry.timeInterval.end),
