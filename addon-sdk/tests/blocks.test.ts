@@ -22,12 +22,16 @@ import {
   MAX_PAGE_SIZE,
   MAX_ROWS,
   MAX_TEXT_LENGTH,
+  date,
   form,
+  hidden,
   html,
   list,
   pageScript,
   pageStyle,
   parseForm,
+  parseQuery,
+  rowPart,
   secret,
   table,
   unsafeHtml,
@@ -95,6 +99,9 @@ const saved = 'whsec_<"saved">&1';
 const setState =
   "Status: set. The page does not show the saved secret. Leave the field empty to keep it.";
 
+/** The present values for the review form. */
+const present = { note: "", hours: 8, decision: "Approve", days: [], final: false };
+
 const voidTags = new Set(["INPUT", "META", "LINK"]);
 const decode = (value: string) =>
   value
@@ -105,16 +112,36 @@ const decode = (value: string) =>
     .replaceAll("&amp;", "&");
 
 function matcher(selector: string) {
-  const [, tag, names] = /^\s*([a-z]*)((?:\[[a-z-]+\])*)\s*$/.exec(selector)!;
-  const attributes = names!.match(/[a-z-]+/g) ?? [];
+  const [, tag, names] = /^\s*([a-z0-9]*)((?:\[[a-z-]+(?:=[a-z]+)?\])*)\s*$/.exec(selector)!;
+  const attributes = [...names!.matchAll(/\[([a-z-]+)(?:=([a-z]+))?\]/g)];
   return (node: FakeElement) =>
     (!tag || node.tagName === tag.toUpperCase()) &&
-    attributes.every((name) => node.hasAttribute(name));
+    attributes.every(([, name, value]) =>
+      (value as string | undefined) === undefined
+        ? node.hasAttribute(name!)
+        : node.getAttribute(name!) === value,
+    );
+}
+
+class FakeText {
+  parent: FakeElement | undefined;
+  constructor(readonly textContent: string) {}
+  contains() {
+    return false;
+  }
+  remove() {
+    detach(this);
+  }
+}
+
+function detach(node: FakeElement | FakeText) {
+  node.parent?.nodes.splice(node.parent.nodes.indexOf(node), 1);
+  node.parent = undefined;
 }
 
 class FakeElement {
   readonly attributes = new Map<string, string>();
-  readonly nodes: (FakeElement | string)[] = [];
+  readonly nodes: (FakeElement | FakeText)[] = [];
   readonly listeners = new Map<string, Listener[]>();
   readonly dataset: Record<string, string | undefined>;
   parent: FakeElement | undefined;
@@ -136,6 +163,22 @@ class FakeElement {
   }
   get children() {
     return this.nodes.filter((node) => node instanceof FakeElement);
+  }
+  get childNodes() {
+    return [...this.nodes];
+  }
+  get defaultValue() {
+    return this.attributes.get("value") ?? "";
+  }
+  get defaultChecked() {
+    return this.attributes.has("checked");
+  }
+  contains(node: FakeElement): boolean {
+    return node === this || this.descendants().includes(node);
+  }
+  closest(selector: string): FakeElement | null {
+    if (selector === "nav" && this.tagName === "NAV") return this;
+    return this.parent?.closest(selector) ?? null;
   }
   get lastElementChild() {
     return this.children.at(-1);
@@ -168,10 +211,10 @@ class FakeElement {
     return this.parent?.tagName === "FORM" ? this.parent : this.parent?.form;
   }
   get textContent(): string {
-    return this.nodes.map((node) => (typeof node === "string" ? node : node.textContent)).join("");
+    return this.nodes.map((node) => node.textContent).join("");
   }
   set textContent(value: string) {
-    this.nodes.splice(0, this.nodes.length, value);
+    this.nodes.splice(0, this.nodes.length, new FakeText(value));
   }
   set innerHTML(markup: string) {
     this.nodes.length = 0;
@@ -200,15 +243,17 @@ class FakeElement {
       this.nodes.push(node);
     }
   }
-  before(node: FakeElement) {
+  before(...nodes: (FakeElement | FakeText | string)[]) {
     const parent = this.parent!;
-    node.remove();
-    node.parent = parent;
-    parent.nodes.splice(parent.nodes.indexOf(this), 0, node);
+    for (const item of nodes) {
+      const node = typeof item === "string" ? new FakeText(item) : item;
+      node.remove();
+      node.parent = parent;
+      parent.nodes.splice(parent.nodes.indexOf(this), 0, node);
+    }
   }
   remove() {
-    this.parent?.nodes.splice(this.parent.nodes.indexOf(this), 1);
-    this.parent = undefined;
+    detach(this);
   }
   descendants(): FakeElement[] {
     return this.children.flatMap((child) => [child, ...child.descendants()]);
@@ -245,8 +290,11 @@ function parse(markup: string, root: FakeElement) {
       string?,
       string?,
     ];
-    if (text !== undefined) parent.nodes.push(decode(text));
-    else if (closing) {
+    if (text !== undefined) {
+      const node = new FakeText(decode(text));
+      node.parent = parent;
+      parent.nodes.push(node);
+    } else if (closing) {
       if (parent.tagName === "TEXTAREA") parent.value = parent.textContent.replace(/^\n/, "");
       parent = parent.parent ?? root;
     } else {
@@ -268,6 +316,9 @@ class FakePage {
   readonly root: FakeElement = new FakeElement("#ROOT", this);
   constructor(markup: string) {
     parse(markup, this.root);
+  }
+  get activeElement() {
+    return this.focused;
   }
   get documentElement() {
     return this.root.querySelector("html")!;
@@ -327,6 +378,12 @@ function browse(markup: string, href: string, send: Send, writeText = async (_: 
         replaceState: (_: unknown, __: string, url: string) => replaced.push(url),
       },
       document: page,
+      DOMParser: class {
+        parseFromString = (text: string) => new FakePage(text);
+      },
+      scrollX: 0,
+      scrollY: 0,
+      scrollTo: () => undefined,
       FormData: FakeFormData,
       navigator: { clipboard: { writeText } },
       fetch: (path: string, init: RequestInit) => {
@@ -342,6 +399,7 @@ function browse(markup: string, href: string, send: Send, writeText = async (_: 
 async function installed() {
   const saved: unknown[] = [];
   const decisions: unknown[] = [];
+  const requested: Request[] = [];
   const decision = dropdown({
     id: "decision",
     name: "Decision",
@@ -371,7 +429,7 @@ async function installed() {
               action: "/actions/save",
               fields,
               submit: "Save",
-              values: { share: base + "/share" },
+              values: { ...present, share: base + "/share" },
             }),
             table({ ...hours, pageSize: 2 }),
           ],
@@ -412,6 +470,7 @@ async function installed() {
               action: "/links/decide",
               fields: [decision, remark],
               submit: "Send",
+              values: {},
             })}`,
         parseBody: (input: unknown) => parseForm([decision, remark], input),
         submit(ctx) {
@@ -426,7 +485,13 @@ async function installed() {
     },
   });
   const { manifest } = await addon.compile();
-  const emulator = emulateAddon({ manifest, handler: (request) => app.fetchHandler(request) });
+  const emulator = emulateAddon({
+    manifest,
+    handler(request) {
+      requested.push(request);
+      return app.fetchHandler(request);
+    },
+  });
   const db = createSqliteDatabase(":memory:");
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
     "encrypt",
@@ -458,7 +523,7 @@ async function installed() {
         },
       }),
     );
-  return { app, emulator, ids, saved, decisions, fromPage };
+  return { app, emulator, ids, saved, decisions, fromPage, requested };
 }
 
 describe("UI blocks", () => {
@@ -512,7 +577,9 @@ describe("UI blocks", () => {
       user: "U",
       hours: 1,
     }));
-    expect(() => table({ ...hours, rows: many })).toThrow(RangeError);
+    const cut = table({ ...hours, rows: many }).value;
+    expect(cut).toContain("<p>Shown: 1,000 of 1,001 rows.</p>");
+    expect(cut.match(/<th scope="row">/g)).toHaveLength(MAX_ROWS);
     expect(table({ ...hours, rows: many.slice(0, DEFAULT_PAGE_SIZE + 1) }).value).toContain(
       `data-pages="${DEFAULT_PAGE_SIZE}"`,
     );
@@ -588,16 +655,28 @@ describe("UI blocks", () => {
         '<button type="submit">Save &lt;now&gt;</button><output aria-live="polite"></output></form>',
       ),
     ).toBe(true);
-    const plain = form({ id: "plain", action: "/links/decide", fields: [fields[0]], submit: "Go" });
+    const plain = form({
+      id: "plain",
+      action: "/links/decide",
+      fields: [fields[0]],
+      submit: "Go",
+      values: {},
+    });
     expect(plain.value).toContain('aria-invalid="false" aria-describedby="plain-note-hint">');
     for (const options of [
       { id: "plain", action: "javascript:alert(1)" },
       { id: "plain", action: "https://elsewhere.example/actions/save" },
       { id: "two words", action: "/actions/save" },
     ])
-      expect(() => form({ ...options, fields, submit: "Go" })).toThrow(TypeError);
+      expect(() => form({ ...options, fields, submit: "Go", values: {} })).toThrow(TypeError);
     expect(() =>
-      form({ id: "twice", action: "/actions/save", fields: [fields[0], fields[0]], submit: "Go" }),
+      form({
+        id: "twice",
+        action: "/actions/save",
+        fields: [fields[0], fields[0]],
+        submit: "Go",
+        values: {},
+      }),
     ).toThrow(TypeError);
     const a = text({ id: "a", name: "A", value: "" });
     for (const id of ["a-hint", "a-error", "a-state", "a-clear", "a-0", "a-12"]) {
@@ -607,7 +686,7 @@ describe("UI blocks", () => {
         [other, a],
       ])
         expect(() =>
-          form({ id: "pair", action: "/actions/save", fields: pair, submit: "Go" }),
+          form({ id: "pair", action: "/actions/save", fields: pair, submit: "Go", values: {} }),
         ).toThrow(`Fields a and ${id} make the same element ID. Change one of the field IDs.`);
     }
     const alone = text({ id: "a-hint", name: "B", value: "" });
@@ -617,12 +696,13 @@ describe("UI blocks", () => {
         action: "/actions/save",
         fields: [alone, { ...a, id: "b" }],
         submit: "Go",
+        values: {},
       }).value,
     ).toContain('<input id="pair-a-hint" name="a-hint"');
     const people = userDropdown({ id: "owner", name: "Owner", value: "" });
     expect(() =>
       // @ts-expect-error A form has no user list for user dropdowns.
-      form({ id: "people", action: "/actions/save", fields: [people], submit: "Go" }),
+      form({ id: "people", action: "/actions/save", fields: [people], submit: "Go", values: {} }),
     ).toThrow("Unexpected variant");
   });
 
@@ -807,7 +887,155 @@ describe("UI blocks", () => {
   });
 });
 
+describe("UI block fields for records and long lists", () => {
+  const clients = Array.from({ length: 200 }, (_, index) => `c${index}`);
+  const client = {
+    ...dropdown({ id: "client", name: "Client", value: "", allowedValues: clients }),
+    labels: { c1: "Acme <1>" },
+  };
+  const day = date({ id: "day", name: "Day", value: "2026-02-28", required: true });
+  const record = hidden({ id: "record", value: 'r"1' });
+  const limit = number({ id: "limit", name: "Limit", value: 8 });
+  const errors = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      if (error instanceof FormError) return error.errors;
+      throw error;
+    }
+    throw new Error("Expected a form error.");
+  };
+
+  it("renders a date, a hidden value, labels and a select list for many options", () => {
+    const markup = form({
+      id: "rule",
+      action: "/actions/save",
+      fields: [record, day, client],
+      submit: "Save",
+      values: { day: "2026-03-01", client: "c1" },
+    }).value;
+    expect(markup).toContain('<input name="record" type="hidden" value="r&quot;1">');
+    expect(markup).toContain('name="day" type="date" value="2026-03-01" required');
+    expect(markup).toContain('<select id="rule-client" name="client"');
+    expect(markup).toContain('<option value="c1" selected>Acme &lt;1&gt;</option>');
+    expect(markup.match(/<option/g)).toHaveLength(201);
+    expect(markup).not.toContain('type="radio"');
+    const few = form({
+      id: "few",
+      fields: [{ ...client, allowedValues: ["c1"] }],
+      submit: "Show",
+      values: {},
+    }).value;
+    expect(few).toContain('type="radio" value="c1"');
+    expect(few).toContain(">Acme &lt;1&gt;</label>");
+    expect(few).toContain('<form id="few" method="get"');
+    expect(() =>
+      form({ id: "leak", fields: [secret({ id: "key", name: "Key", set: true })], submit: "Go" }),
+    ).toThrow("no action");
+    expect(() => date({ id: "day", name: "Day", value: "2026-02-30" })).toThrow(TypeError);
+  });
+
+  it("needs the present values of a record that a form changes", () => {
+    const base = { id: "edit", action: "/actions/save", submit: "Save" };
+    // @ts-expect-error The form would show the default limit in place of the saved one.
+    form({ ...base, fields: [limit] });
+    // @ts-expect-error The hidden field names a record, so each field needs its present value.
+    form({ ...base, fields: [record, limit, day], values: { limit: 4 } });
+    form({ ...base, fields: [record] });
+    form({ ...base, fields: [limit], values: {} });
+    expect(form({ ...base, fields: [record, limit], values: { limit: 4 } }).value).toContain(
+      'value="4"',
+    );
+  });
+
+  it("checks a date, a hidden value and an option", () => {
+    const fields = [record, day, client];
+    const good = { record: ["r1"], day: ["2028-02-29"], client: [""] };
+    const values = parseForm(fields, good);
+    expect(values).toEqual({ record: "r1", day: "2028-02-29", client: "" });
+    expectTypeOf(values).toEqualTypeOf<{ record: string; day: string; client: string }>();
+    expect(errors(() => parseForm(fields, { day: "2026-13-01", client: "Acme <1>" }))).toEqual({
+      record: "The form did not send record. Open the page again.",
+      day: "Enter a date as YYYY-MM-DD.",
+      client: "Select one option.",
+    });
+  });
+
+  it("reads the query of a page: defaults at first, then the checked values", () => {
+    const days = dropdownMultiple({
+      id: "days",
+      name: "Days",
+      value: ["Mon"],
+      allowedValues: ["Mon", "Tue"],
+    });
+    const all = checkbox({ id: "all", name: "All", value: true });
+    const name = text({ id: "name", name: "Name", value: "", required: true });
+    const fields = [day, days, all, name];
+    const read = (query: string) => parseQuery(fields, new URLSearchParams(query));
+    const defaults = { day: "2026-02-28", days: ["Mon"], all: true, name: "" };
+    expect(parseQuery(fields, undefined)).toEqual(defaults);
+    expect(read("auth_token=x")).toEqual(defaults);
+    expect(read("day=2026-01-02&days=Mon&days=Tue&all=true&name=a")).toEqual({
+      day: "2026-01-02",
+      days: ["Mon", "Tue"],
+      all: true,
+      name: "a",
+    });
+    expect(read("days=&all=&name=a")).toMatchObject({ days: [], all: false });
+    expect(errors(() => read("day=soon&name="))).toEqual({
+      day: "Enter a date as YYYY-MM-DD.",
+      name: "Enter a value.",
+    });
+  });
+
+  it("says how many rows there are when it does not get them all", () => {
+    expect(table({ ...hours, total: 3412 }).value).toContain("<p>Shown: 3 of 3,412 rows.</p>");
+    expect(table({ ...hours, total: 3 }).value).toBe(table(hours).value);
+    expect(() => table({ ...hours, total: 2 })).toThrow(RangeError);
+    const part = (query: string) => rowPart(new URLSearchParams(query), { limit: 3 });
+    expect(part("page=3")).toEqual({ name: "page", page: 3, limit: 3, offset: 6 });
+    for (const query of ["", "page=0", "page=-1", "page=1.5", "page=x", "page=9999999999"])
+      expect(part(query).page).toBe(1);
+    expect(() => table({ ...hours, part: part("") })).toThrow("Give total with part");
+    const middle = table({ ...hours, total: 8, part: part("page=2") }).value;
+    expect(middle).toContain('<nav aria-label="Pages of Hours &amp; users" data-part="page">');
+    expect(middle).toContain('data-page="1" aria-disabled="false">Previous page');
+    expect(middle).toContain("Page 2 of 3, 8 rows");
+    // The rows keep the order of the query that read them.
+    expect(middle.indexOf("Bo")).toBeLessThan(middle.indexOf("Al"));
+    const gone = table({ ...hours, rows: [], total: 3, part: part("page=5") }).value;
+    expect(gone).toContain("This page has no rows.");
+    expect(gone).toContain('data-page="1" aria-disabled="false">Previous page');
+    expect(table({ ...hours, rows: [], total: 0, part: part("") }).value).toBe("<p>No hours.</p>");
+  });
+});
+
 describe("UI block requests", () => {
+  it("serves a page again to its own script only: the token in the header, from the same origin", async () => {
+    const { app, emulator, fromPage, requested } = await installed();
+    const again = await emulator.sendFromComponent("/components/review", { method: "GET" });
+    expect([again.status, again.headers.get("content-type")]).toEqual([
+      200,
+      "text/html; charset=utf-8",
+    ]);
+    expect(again.headers.get("content-security-policy")).toContain("frame-ancestors");
+    const token = requested.at(-1)!.headers.get("x-addon-token")!;
+    const read = async (query: string, headers: Record<string, string>) => {
+      const url = `${base}/components/review${query}`;
+      return (await app.fetchHandler(new Request(url, { headers }))).status;
+    };
+    const header = { "x-addon-token": token };
+    expect(await read("", { ...header, "sec-fetch-site": "same-origin" })).toBe(200);
+    expect(await read("", { ...header, "sec-fetch-site": "cross-site" })).toBe(403);
+    expect(await read("", header)).toBe(403);
+    expect(await read(`?auth_token=${token}`, { ...header, "sec-fetch-site": "same-origin" })).toBe(
+      401,
+    );
+    expect(await read(`?auth_token=${token}`, {})).toBe(200);
+    const none = await fromPage("/components/review", { method: "GET", headers: {} });
+    expect(none.status).toBe(401);
+  });
+
   it("submits a component form through the action path and marks the fields it rejects", async () => {
     const { emulator, saved } = await installed();
     const page = await emulator.sendComponent("/components/review");
@@ -821,8 +1049,8 @@ describe("UI block requests", () => {
       field,
     } = browse(markup, base + "/components/review?auth_token=viewer", (path, init) =>
       emulator.sendFromComponent(path, {
-        method: "POST",
-        body: JSON.parse(String(init.body)),
+        method: init.method as "GET" | "POST",
+        ...(init.body !== undefined && { body: JSON.parse(String(init.body)) }),
       }),
     );
     expect(replaced).toEqual([base + "/components/review"]);
@@ -865,7 +1093,11 @@ describe("UI block requests", () => {
     field("review-decision-1").checked = true;
     field("review-days-1").checked = true;
     await form.dispatch("submit");
-    expect([output.textContent, output.dataset.outcome]).toEqual(["Saved Reject.", "done"]);
+    const notice = dom.root.querySelector("output[data-notice]")!;
+    expect([notice.textContent, notice.dataset.outcome]).toEqual(["Saved Reject.", "done"]);
+    expect([sent.at(-1)![0], sent.at(-1)![1].method]).toEqual(["/components/review", "GET"]);
+    // The handler drew the page again, so the field shows what the handler gives.
+    expect(field("review-note").value).toBe("");
     expect(saved).toEqual([
       { note: "Checked", hours: 7.5, decision: "Reject", days: ["Tue"], final: false, share: "" },
     ]);
@@ -940,7 +1172,6 @@ describe("UI block requests", () => {
     const main = page.getElementById("app")!;
     expect(main.textContent).toContain("Week 2026-W51");
     const form = page.root.querySelector("form")!;
-    const output = form.querySelector("output")!;
     await form.dispatch("submit");
     expect(field("decide-decision-error").textContent).toBe("Error: Select one option.");
     expect(page.focused).toBe(field("decide-decision-0"));
@@ -948,14 +1179,15 @@ describe("UI block requests", () => {
     field("decide-decision-0").checked = true;
     field("decide-remark").value = "Thanks\nfor the week\n";
     await form.dispatch("submit");
-    expect(sent.at(-1)![1].headers).toEqual({
+    expect(sent.at(-2)![1].headers).toEqual({
       "x-addon-link": credential,
       "content-type": "application/json",
     });
-    expect(JSON.parse(String(sent.at(-1)![1].body))).toMatchObject({
+    expect(JSON.parse(String(sent.at(-2)![1].body))).toMatchObject({
       remark: ["Thanks\r\nfor the week\r\n"],
     });
-    expect(output.textContent).toBe("Decision saved.");
+    const notice = page.root.querySelector("output[data-notice]")!;
+    expect(notice.textContent).toBe("Decision saved.");
     expect(decisions).toEqual([{ decision: "Approve", remark: "Thanks\nfor the week\n" }]);
     const stale = browse(markup, base + "/links/decide#link=stale", fromPage);
     await vi.waitFor(() =>
@@ -984,8 +1216,11 @@ describe("UI block requests", () => {
     const { page, sent, field } = browse(
       `<html><body>${markup}</body></html>`,
       base + "/components/settings?auth_token=viewer",
-      async () => replies.shift()!,
+      // The page cannot be drawn again, so the form stays and must not keep the secret.
+      async (_path, init) =>
+        init.method === "GET" ? new Response(null, { status: 503 }) : replies.shift()!,
     );
+    const posted = () => sent.filter(([, init]) => init.method === "POST");
     const form_ = page.root.querySelector("form")!;
     const state = field("configure-signing-state");
     const box = page.root.querySelector("[data-clear]")!;
@@ -999,7 +1234,7 @@ describe("UI block requests", () => {
     reply(400, { errors: { signing: "Use at least 32 characters." } });
     field("configure-signing").value = "short";
     await form_.dispatch("submit");
-    expect(JSON.parse(String(sent[0]![1].body))).toEqual({ signing: ["short"] });
+    expect(JSON.parse(String(posted()[0]![1].body))).toEqual({ signing: ["short"] });
     expect([field("configure-signing").value, state.textContent, box.hidden]).toEqual([
       "short",
       "Status: not set.",
@@ -1008,7 +1243,7 @@ describe("UI block requests", () => {
     reply(200, { message: "Saved." });
     field("configure-signing").value = saved;
     await form_.dispatch("submit");
-    expect(JSON.parse(String(sent[1]![1].body))).toEqual({ signing: [saved] });
+    expect(JSON.parse(String(posted()[1]![1].body))).toEqual({ signing: [saved] });
     expect([field("configure-signing").value, state.textContent, box.hidden]).toEqual([
       "",
       setState,
@@ -1016,12 +1251,15 @@ describe("UI block requests", () => {
     ]);
     reply(200, { message: "Saved." });
     await form_.dispatch("submit");
-    expect(JSON.parse(String(sent[2]![1].body))).toEqual({ signing: [""] });
+    expect(JSON.parse(String(posted()[2]![1].body))).toEqual({ signing: [""] });
     expect(state.textContent).toBe(setState);
+    expect(page.root.querySelector("output[data-notice]")!.textContent).toBe(
+      "Saved. The page could not show the new state. Open the page again.",
+    );
     reply(200, { message: "Saved." });
     field("configure-signing-clear").checked = true;
     await form_.dispatch("submit");
-    expect(JSON.parse(String(sent[3]![1].body))).toEqual({
+    expect(JSON.parse(String(posted()[3]![1].body))).toEqual({
       signing: [""],
       "signing:clear": ["true"],
     });

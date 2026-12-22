@@ -74,7 +74,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
     ),
   );
   return {
-    message: `Saved the retainer of ${name}. Reload the page to see it.`,
+    message: `Saved the retainer of ${name}.`,
     saved: name,
     reconcile: await startJob("reconcile")(ctx),
   };

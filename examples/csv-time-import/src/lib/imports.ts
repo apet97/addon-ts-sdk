@@ -112,6 +112,20 @@ export function storePreview(
   ];
 }
 
+/** How many imports an installation has. */
+export async function importCount(
+  db: SqlDatabase,
+  installation: { readonly workspaceId: string; readonly addonId: string },
+): Promise<number> {
+  const [row] = await db.run(
+    sql(
+      "SELECT COUNT(*) AS n FROM csv_imports WHERE workspace_id = ? AND addon_id = ?",
+      [installation.workspaceId, installation.addonId],
+    ),
+  );
+  return sqlInt(row.n, "n");
+}
+
 /** The newest imports of an installation, or only those with these statuses. */
 export async function newest<const S extends ImportStatus = ImportStatus>(
   db: SqlDatabase,
@@ -189,16 +203,15 @@ export async function rowsWith(
   }));
 }
 
-/** The first rows of an import, in file order. */
+/** The rows of an import, in file order. */
 export async function shownRows(
   db: SqlDatabase,
   ref: ImportRef,
-  limit: number,
 ): Promise<ShownRow[]> {
   const rows = await db.run(
     sql(
-      `SELECT row_number, outcome, mapping, problem FROM csv_import_rows WHERE ${OF_IMPORT} ORDER BY row_number LIMIT ?`,
-      [...ids(ref), limit],
+      `SELECT row_number, outcome, mapping, problem FROM csv_import_rows WHERE ${OF_IMPORT} ORDER BY row_number`,
+      ids(ref),
     ),
   );
   return rows.map((row) => {

@@ -151,9 +151,12 @@ settings page its title, the default style `/assets/page.css` and the generated
 `@apet97/clockify-addon-sdk/ui/blocks`, so the page can also use the tables,
 lists and forms of that entry. The style follows the Clockify light and dark
 themes, and the page CSP still allows only same-origin styles. The script adds
-one button for each action that the page declares. A button posts to its action
-with the viewer's token and shows a readable result: the job start or its
-refusal reason, a returned string or `message` field, or the HTTP error. Nested
+one button for each action that the page declares and that needs no fields. A
+button posts to its action with the viewer's token and shows a readable result:
+the job start or its refusal reason, a returned string or `message` field, or
+the HTTP error. After a success it draws the page again, so the page handler
+shows the new state. The generated page draws a form for each other action.
+`--check` reports `E_ACTION_UNREACHABLE` for an action that no page can call. Nested
 actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
 `path` when two pages declare the same ID.
 

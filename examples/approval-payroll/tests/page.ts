@@ -54,23 +54,18 @@ export async function checkPage(world: Lab) {
     ),
   );
   assert.match(html, /<p>You are a manager\.<\/p>/);
-  // The confirm form posts the week and the digest that the manager approved: checked one-choice fields, since the
-  // page script leaves read-only and disabled fields out of the body.
+  // The confirm button posts the week and the digest that the manager approved.
   const confirm = html.match(
     new RegExp(`<form id="confirm${WEEK.replaceAll("-", "")}"[^]*?</form>`),
   )?.[0];
   assert.ok(confirm, "the confirm form is on the page");
   assert.match(
     confirm,
-    new RegExp(
-      `name="period" type="radio" value="${WEEK}" checked required[ >]`,
-    ),
+    new RegExp(`name="period" type="hidden" value="${WEEK}"`),
   );
   assert.match(
     confirm,
-    new RegExp(
-      `name="digest" type="radio" value="${open.digest}" checked required[ >]`,
-    ),
+    new RegExp(`name="digest" type="hidden" value="${open.digest}"`),
   );
   assert.doesNotMatch(confirm, /readonly|disabled/);
   assert.doesNotMatch(html, / readonly[ >]/);

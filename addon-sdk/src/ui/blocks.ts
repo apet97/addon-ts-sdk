@@ -2,16 +2,21 @@ import { escapeClockifyHtmlText as escape } from "../clockify/clockify-security"
 import { isHtml, unsafeHtml, type Html } from "../define/responses";
 import { assertNever } from "../shared/assert-never";
 import { isCanonicalRequestPath } from "../shared/path";
-import type { FormField, FormValues, SecretField } from "./forms";
+import type { FormField, FormValues, HiddenField, SecretField } from "./forms";
 
 export { unsafeHtml, type Html } from "../define/responses";
 export {
   FormError,
   MAX_TEXT_LENGTH,
+  date,
+  hidden,
   parseForm,
+  parseQuery,
   secret,
+  type DateField,
   type FormField,
   type FormValues,
+  type HiddenField,
   type SecretChange,
   type SecretField,
 } from "./forms";
@@ -20,7 +25,7 @@ export {
 export const DEFAULT_PAGE_SIZE = 25;
 /** The largest page size of a table or list. */
 export const MAX_PAGE_SIZE = 100;
-/** A table or list shows at most this many rows. Filter or page the data before you render it. */
+/** A table or list holds at most this many rows, and says how many there are when it gets more. */
 export const MAX_ROWS = 1000;
 
 /** A template value. Text and numbers are escaped, Html is used as it is, false, null and undefined show nothing. */
@@ -57,32 +62,109 @@ export interface RowOptions<Row> {
   readonly empty: string;
   /** Rows on each page, from 1 to MAX_PAGE_SIZE. */
   readonly pageSize?: number;
+  /** How many rows there are, when you give only some of them. The block then says so. */
+  readonly total?: number;
+  /** The page of a long list that you give, from rowPart. It needs total. The rows keep the order you give. */
+  readonly part?: RowPart;
 }
 
+/** One page of a list that is too long to read at once. */
+export interface RowPart {
+  /** The query parameter that holds the page number. */
+  readonly name: string;
+  /** The page number, from 1. */
+  readonly page: number;
+  /** How many rows to read. */
+  readonly limit: number;
+  /** How many rows to skip. */
+  readonly offset: number;
+}
+
+/**
+ * The page of a long list that the viewer asks for, from the page's `ctx.request.query`. Read `limit` rows from
+ * `offset`, count them all, and give both to table or list: `{ rows, total, part }`. The block shows the buttons.
+ * Give each such list on one page its own `name`.
+ */
+export function rowPart(
+  query: URLSearchParams | undefined,
+  { name = "page", limit = DEFAULT_PAGE_SIZE }: Partial<Pick<RowPart, "name" | "limit">> = {},
+): RowPart {
+  if (!token.test(name)) throw new TypeError("Use letters, digits, - and _ in the part name.");
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE)
+    throw new RangeError(`Use a whole limit from 1 to ${MAX_PAGE_SIZE}.`);
+  const asked = query?.get(name) ?? "";
+  const page = /^[1-9]\d{0,8}$/.test(asked) ? Number(asked) : 1;
+  return { name, page, limit, offset: (page - 1) * limit };
+}
+
+const count = (value: number) => value.toLocaleString("en-US");
+
 function arrange<Row>(items: readonly Row[], options: RowOptions<Row>) {
-  const { key, order, pageSize = DEFAULT_PAGE_SIZE } = options;
-  if (items.length > MAX_ROWS)
-    throw new RangeError(`Show at most ${MAX_ROWS} rows. Filter or page the data first.`);
+  const { key, order, pageSize = DEFAULT_PAGE_SIZE, part, total = items.length } = options;
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE)
     throw new RangeError(`Use a whole page size from 1 to ${MAX_PAGE_SIZE}.`);
+  if (!Number.isInteger(total) || total < items.length)
+    throw new RangeError("Give total as the number of all rows, the rows you give included.");
+  if (part && options.total === undefined)
+    throw new TypeError("Give total with part, so that the page says how many rows there are.");
+  if (part && items.length > part.limit)
+    throw new RangeError(`Give at most the ${part.limit} rows of this part.`);
   const keyed = items.map((item) => [key(item), item] as const);
   if (new Set(keyed.map(([id]) => id)).size !== keyed.length)
     throw new TypeError("Give each row a unique key.");
-  keyed.sort(([a, x], [b, y]) => order?.(x, y) || (a < b ? -1 : a > b ? 1 : 0));
-  return { rows: keyed.map(([, item]) => item), pageSize };
+  if (!part) keyed.sort(([a, x], [b, y]) => order?.(x, y) || (a < b ? -1 : a > b ? 1 : 0));
+  return {
+    rows: keyed.slice(0, MAX_ROWS).map(([, item]) => item),
+    pageSize: part ? MAX_PAGE_SIZE : pageSize,
+    total,
+  };
 }
 
-function pages(label: string, pageSize: number, count: number, markup: string) {
-  if (count <= pageSize) return unsafeHtml(markup);
+const pager = (label: string, position: string, back: string, next: string, data = "") =>
+  `<nav aria-label="Pages of ${escape(label)}"${data}><button type="button"${back}>Previous page</button>` +
+  `<output aria-live="polite">${position}</output><button type="button"${next}>Next page</button></nav>`;
+
+/** Add the buttons of a paged block, and say how many rows there are when the block does not hold them all. */
+function pages<Row>(
+  label: string,
+  { rows, pageSize, total }: { rows: readonly Row[]; pageSize: number; total: number },
+  { part, empty }: RowOptions<Row>,
+  markup: string,
+) {
+  if (part) {
+    const last = Math.max(1, Math.ceil(total / part.limit));
+    if (last === 1 && part.page === 1) return unsafeHtml(rows.length ? markup : emptyText(empty));
+    const step = (page: number, on: boolean) =>
+      attributes({ "data-page": String(page), "aria-disabled": String(!on) });
+    return unsafeHtml(
+      (rows.length ? markup : "<p>This page has no rows.</p>") +
+        pager(
+          label,
+          `Page ${count(part.page)} of ${count(last)}, ${count(total)} rows`,
+          step(Math.min(part.page - 1, last), part.page > 1),
+          step(part.page + 1, part.page < last),
+          attributes({ "data-part": part.name }),
+        ),
+    );
+  }
+  if (!rows.length && !total) return unsafeHtml(emptyText(empty));
+  const cut =
+    total > rows.length ? `<p>Shown: ${count(rows.length)} of ${count(total)} rows.</p>` : "";
+  if (rows.length <= pageSize) return unsafeHtml(cut + markup);
   return unsafeHtml(
-    `<div data-pages="${pageSize}">${markup}<nav aria-label="Pages of ${escape(label)}">` +
-      '<button type="button" aria-disabled="true">Previous page</button>' +
-      `<output aria-live="polite">Page 1 of ${Math.ceil(count / pageSize)}</output>` +
-      '<button type="button" aria-disabled="false">Next page</button></nav></div>',
+    `${cut}<div data-pages="${pageSize}">${markup}` +
+      pager(
+        label,
+        `Page 1 of ${Math.ceil(rows.length / pageSize)}`,
+        ' aria-disabled="true"',
+        ' aria-disabled="false"',
+      ) +
+      "</div>",
   );
 }
 
-const hidden = (index: number, pageSize: number) => (index < pageSize ? "" : " hidden");
+const emptyText = (text: string) => `<p>${escape(text)}</p>`;
+const hide = (index: number, pageSize: number) => (index < pageSize ? "" : " hidden");
 
 /** One table column. */
 export interface Column<Row> {
@@ -101,8 +183,8 @@ export interface TableOptions<Row> extends RowOptions<Row> {
 /** A captioned table with scoped headers in a scrollable region, an empty state and pages. */
 export function table<Row>(options: TableOptions<Row>): Html {
   const { caption, columns } = options;
-  const { rows, pageSize } = arrange(options.rows, options);
-  if (!rows.length) return html`<p>${options.empty}</p>`;
+  const arranged = arrange(options.rows, options);
+  const { rows, pageSize } = arranged;
   const cells = (row: Row) =>
     columns
       .map(({ value, rowHeader }) =>
@@ -111,13 +193,13 @@ export function table<Row>(options: TableOptions<Row>): Html {
       .join("");
   return pages(
     caption,
-    pageSize,
-    rows.length,
+    arranged,
+    options,
     `<div role="region" aria-label="${escape(caption)}" tabindex="0"><table>` +
       `<caption>${escape(caption)}</caption><thead><tr>` +
       columns.map(({ label }) => `<th scope="col">${escape(label)}</th>`).join("") +
       "</tr></thead><tbody>" +
-      rows.map((row, index) => `<tr${hidden(index, pageSize)}>${cells(row)}</tr>`).join("") +
+      rows.map((row, index) => `<tr${hide(index, pageSize)}>${cells(row)}</tr>`).join("") +
       "</tbody></table></div>",
   );
 }
@@ -132,15 +214,15 @@ export interface ListOptions<Item> extends RowOptions<Item> {
 /** A labelled list with an empty state and pages. */
 export function list<Item>(options: ListOptions<Item>): Html {
   const { label, value } = options;
-  const { rows, pageSize } = arrange(options.items, options);
-  if (!rows.length) return html`<p>${options.empty}</p>`;
+  const arranged = arrange(options.items, options);
+  const { rows, pageSize } = arranged;
   const items = rows.map(
-    (item, index) => `<li${hidden(index, pageSize)}>${render(value(item))}</li>`,
+    (item, index) => `<li${hide(index, pageSize)}>${render(value(item))}</li>`,
   );
   return pages(
     label,
-    pageSize,
-    rows.length,
+    arranged,
+    options,
     `<ul aria-label="${escape(label)}">${items.join("")}</ul>`,
   );
 }
@@ -151,22 +233,42 @@ const secretStates = {
   unset: "Status: not set.",
 };
 
-export interface FormOptions<F extends FormField> {
+/** A dropdown with more options than this shows as a select list instead of radio buttons. */
+const MAX_RADIOS = 7;
+
+type Filled<F> = Exclude<F, SecretField | HiddenField>;
+type Present<F extends FormField> = [Filled<F>] extends [never]
+  ? { readonly values?: Record<never, never> }
+  : [Extract<F, HiddenField>] extends [never]
+    ? { readonly values: Partial<FormValues<Filled<F>>> }
+    : { readonly values: FormValues<Filled<F>> };
+
+/**
+ * `values` holds what the fields show: the saved values of the record or setting that the form changes. A field that
+ * `values` leaves out shows its declared value, which a person would then save over the saved one. So a form with
+ * fields to fill in needs `values`: give `{}` only when nothing is saved yet. A form with a hidden field changes the
+ * record that the field names, and needs the value of each field. A secret field takes no value.
+ */
+export type FormOptions<F extends FormField> = Present<F> & {
   /** Unique on the page. The IDs of the field elements start with it. */
   readonly id: string;
-  /** The same-origin path of the action or link page that gets the submission. */
-  readonly action: string;
-  /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple and secret. */
+  /**
+   * The same-origin path of the action or link page that gets the submission. After a success the page is drawn again.
+   * Without an action the form chooses what its own page shows: the page is drawn again with the fields in its query,
+   * which parseQuery reads.
+   */
+  readonly action?: string;
+  /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden and secret. */
   readonly fields: readonly F[];
   /** The text of the submit button. */
   readonly submit: string;
-  /** Values to show in place of the field defaults. A secret field takes no value. */
-  readonly values?: Partial<FormValues<Exclude<F, SecretField>>>;
   /** A message to show next to each invalid field, keyed by field ID. */
   readonly errors?: Readonly<Partial<Record<F["id"], string>>>;
-}
+};
 
 function control(form: string, field: FormField, value: unknown, error: string | undefined) {
+  if (field.type === "HIDDEN")
+    return `<input${attributes({ name: field.id, type: "hidden", value: field.value })}>`;
   const id = `${form}-${field.id}`;
   const label = escape(
     field.name + (field.type !== "SECRET" && field.required ? " (required)" : ""),
@@ -181,6 +283,7 @@ function control(form: string, field: FormField, value: unknown, error: string |
   switch (field.type) {
     case "TXT":
     case "LINK":
+    case "DATE":
     case "NUMBER": {
       const area = field.type === "TXT" && field.multiline;
       return (
@@ -189,18 +292,22 @@ function control(form: string, field: FormField, value: unknown, error: string |
         attributes({
           id,
           name: field.id,
-          type: area ? undefined : { TXT: "text", LINK: "url", NUMBER: "number" }[field.type],
+          type: area
+            ? undefined
+            : { TXT: "text", LINK: "url", DATE: "date", NUMBER: "number" }[field.type],
           rows: area && "8",
           step: field.type === "NUMBER" && "any",
           value: area ? undefined : String(value),
-          placeholder: field.placeholder,
+          placeholder: field.type === "DATE" ? undefined : field.placeholder,
           required: field.required,
           readonly: field.readOnly,
           "aria-invalid": invalid,
           "aria-describedby": described,
         }) +
         (area ? `>\n${escape(String(value))}</textarea>` : ">") +
-        (field.copyable ? `<button type="button" data-copy="${id}">Copy</button>` : "") +
+        (field.type !== "DATE" && field.copyable
+          ? `<button type="button" data-copy="${id}">Copy</button>`
+          : "") +
         "</div>"
       );
     }
@@ -224,6 +331,34 @@ function control(form: string, field: FormField, value: unknown, error: string |
     case "DROPDOWN_MULTIPLE": {
       const type = field.type === "DROPDOWN_SINGLE" ? "radio" : "checkbox";
       const chosen: unknown[] = [value].flat();
+      const shown = (option: string) =>
+        escape(
+          field.labels && Object.hasOwn(field.labels, option) ? field.labels[option]! : option,
+        );
+      const long = field.allowedValues.length > MAX_RADIOS;
+      if (long && type === "radio") {
+        const known = field.allowedValues.includes(String(value));
+        const blank = !field.allowedValues.includes("") && (!field.required || !known);
+        return (
+          `<div data-field="${field.id}"><label for="${id}">${label}</label>${notes}<select` +
+          attributes({
+            id,
+            name: field.id,
+            required: field.required,
+            disabled: field.readOnly,
+            "aria-invalid": invalid,
+            "aria-describedby": described,
+          }) +
+          `>${blank ? '<option value="">Select one option</option>' : ""}` +
+          field.allowedValues
+            .map(
+              (option) =>
+                `<option${attributes({ value: option, selected: option === value })}>${shown(option)}</option>`,
+            )
+            .join("") +
+          "</select></div>"
+        );
+      }
       const options = field.allowedValues.map(
         (option, index) =>
           "<div><input" +
@@ -237,11 +372,11 @@ function control(form: string, field: FormField, value: unknown, error: string |
             disabled: field.readOnly,
             "aria-invalid": invalid,
           }) +
-          `><label for="${id}-${index}">${escape(option)}</label></div>`,
+          `><label for="${id}-${index}">${shown(option)}</label></div>`,
       );
       return (
         `<fieldset data-field="${field.id}"${attributes({ "aria-describedby": described })}>` +
-        `<legend>${label}</legend>${notes}${options.join("")}</fieldset>`
+        `<legend>${label}</legend>${notes}${long ? `<div data-options>${options.join("")}</div>` : options.join("")}</fieldset>`
       );
     }
     case "SECRET":
@@ -271,15 +406,17 @@ function control(form: string, field: FormField, value: unknown, error: string |
   }
 }
 
-/** A form whose labels, hints and errors are bound to its fields. pageScript sends it as JSON. */
+/** A form whose labels, hints and errors are bound to its fields. pageScript sends it and draws the page again. */
 export function form<const F extends FormField>(options: FormOptions<F>): Html {
   const { id, action, fields, submit } = options;
-  const values: Readonly<Record<string, unknown>> = options.values ?? {};
+  const values = (options.values ?? {}) as Readonly<Record<string, unknown>>;
   const errors: Readonly<Record<string, string | undefined>> = options.errors ?? {};
-  if (!token.test(id) || !isCanonicalRequestPath(action))
+  if (!token.test(id) || (action !== undefined && !isCanonicalRequestPath(action)))
     throw new TypeError(
       "Use letters, digits, - and _ in the form ID and a same-origin action path.",
     );
+  if (action === undefined && fields.some(({ type }) => type === "SECRET"))
+    throw new TypeError(`Form ${id} has no action, so its secret would be in the page's query.`);
   const ids = new Set(fields.map(({ id }) => id));
   if (!fields.every(({ id }) => token.test(id)) || ids.size !== fields.length)
     throw new TypeError("Give each field a unique ID of letters, digits, - and _.");
@@ -291,13 +428,15 @@ export function form<const F extends FormField>(options: FormOptions<F>): Html {
       );
   }
   return unsafeHtml(
-    `<form${attributes({ id, action, method: "post", novalidate: true, "data-addon-form": true })}>` +
+    `<form${attributes({ id, action, method: action === undefined ? "get" : "post", novalidate: true, "data-addon-form": true })}>` +
       fields
         .map((field) =>
           control(
             id,
             field,
-            field.type === "SECRET" ? undefined : (values[field.id] ?? field.value),
+            field.type === "SECRET" || field.type === "HIDDEN"
+              ? undefined
+              : (values[field.id] ?? field.value),
             errors[field.id],
           ),
         )
@@ -315,7 +454,8 @@ export type PageActions = Readonly<
  * The browser module for component, settings and link pages. Serve it as a module asset.
  * It sends forms with the page credential, shows field errors and results in live regions,
  * empties secret fields after a save, pages tables and lists, copies read-only values,
- * loads link page content and adds the page actions.
+ * loads link page content and adds the page actions. After an action succeeds, it asks the page
+ * handler for the page again and shows the new content, so the handler alone draws the page.
  */
 export function pageScript(actions: PageActions = {}): string {
   return `const pages = ${JSON.stringify(actions)};
@@ -337,6 +477,7 @@ const failures = {
   429: "Too many requests. Try again in one minute.",
 };
 const offline = "The add-on did not answer. Check the connection and try again.";
+const lost = "The page could not show the new state. Open the page again.";
 const url = new URL(location.href);
 const linked = document.documentElement.hasAttribute("data-addon-link");
 const headers = {};
@@ -348,6 +489,7 @@ if (linked) {
   url.searchParams.delete("auth_token");
   history.replaceState(history.state, "", url.href);
 }
+const given = linked ? [] : [...url.searchParams];
 const root = document.getElementById("app") ?? document.body;
 function output() {
   const status = document.createElement("output");
@@ -391,24 +533,139 @@ function request(path, body) {
 function failure(status) {
   return failures[status] ?? "The request failed with HTTP " + status + ". Try again later.";
 }
-async function post(path, body, status) {
-  show(status, "pending", "Working…");
+async function refusal(reply) {
+  const text = await reply.text();
+  const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
+  const answer = json ? JSON.parse(text) : undefined;
+  const errors = reply.status === 400 ? answer?.errors : undefined;
+  const message = reply.status !== 401 && typeof answer?.message === "string" ? answer.message : undefined;
+  return { outcome: "failed", errors, text: errors ? "Correct the marked fields and try again." : (message ?? failure(reply.status)) };
+}
+async function post(path, body) {
   try {
     const reply = await request(path, JSON.stringify(body));
-    const text = await reply.text();
-    if (reply.ok) {
-      show(status, ...result(text));
-      return true;
-    }
-    const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
-    const answer = json ? JSON.parse(text) : undefined;
-    const errors = reply.status === 400 ? answer?.errors : undefined;
-    const message = reply.status !== 401 && typeof answer?.message === "string" ? answer.message : undefined;
-    show(status, "failed", errors ? "Correct the marked fields and try again." : (message ?? failure(reply.status)));
-    return errors;
+    if (!reply.ok) return await refusal(reply);
+    const [outcome, text] = result(await reply.text());
+    return { outcome, text };
   } catch {
-    show(status, "failed", offline);
+    return { outcome: "failed", text: offline };
   }
+}
+const same = (selector, name, value) =>
+  [...root.querySelectorAll(selector)].find((element) => element.getAttribute(name) === value);
+const label = (element) => element?.getAttribute("aria-label");
+const submitter = (form) => form?.querySelector("button[type=submit]");
+/** Name the focused element, so that its successor in the new content gets the focus. */
+function focused() {
+  const element = document.activeElement;
+  if (!element || !drawn.some((node) => node.contains(element))) return () => {};
+  const { id } = element;
+  const form = element === submitter(element.form) ? element.form.id : "";
+  const nav = element.closest("nav");
+  const step = nav ? [...nav.children].indexOf(element) : -1;
+  const region = label(element.closest("[role=region]"));
+  return () => {
+    const next =
+      (id && document.getElementById(id)) ||
+      (form && submitter(document.getElementById(form))) ||
+      (nav && same("nav", "aria-label", label(nav))?.children[step]) ||
+      (region && same("[role=region]", "aria-label", region)) ||
+      root.querySelector("h1") ||
+      root;
+    if (next === root || next.tagName === "H1") next.setAttribute("tabindex", "-1");
+    next.focus({ preventScroll: true });
+  };
+}
+/** Keep what a person typed in the other forms of the page. */
+function typed(except) {
+  const kept = [];
+  for (const form of root.querySelectorAll("form[data-addon-form]")) {
+    if (form === except) continue;
+    for (const field of form.querySelectorAll("input, select, textarea")) {
+      if (!field.id) continue;
+      const box = field.type === "checkbox" || field.type === "radio";
+      const initial = field.options
+        ? ([...field.options].find((option) => option.defaultSelected) ?? field.options[0])?.value
+        : field.defaultValue;
+      if (box ? field.checked !== field.defaultChecked : field.value !== initial)
+        kept.push([field.id, field.value, field.checked, box]);
+    }
+  }
+  return () => {
+    for (const [id, value, checked, box] of kept) {
+      const field = document.getElementById(id);
+      if (!field || field.readOnly || field.disabled) continue;
+      if (box) {
+        if (field.value === value) field.checked = checked;
+      } else if (!field.options || [...field.options].some((option) => option.value === value)) field.value = value;
+    }
+  };
+}
+let drawn = [];
+let turn = 0;
+/**
+ * Ask the page handler for the page and show it. The content changes only when the page answers, and the latest
+ * request wins. Returns what went wrong, or undefined.
+ */
+async function draw(search, { except, restart } = {}) {
+  const current = ++turn;
+  let fresh;
+  try {
+    const reply = await request(location.pathname + search);
+    if (!reply.ok) return await refusal(reply);
+    const text = await reply.text();
+    if (!/^text\\/html/i.test(reply.headers.get("content-type") ?? "")) fresh = [text];
+    else if (linked) {
+      const content = document.createElement("div");
+      content.innerHTML = text;
+      fresh = [content];
+    } else fresh = [...(new DOMParser().parseFromString(text, "text/html").getElementById("app")?.childNodes ?? [])];
+  } catch {
+    return { outcome: "failed", text: offline };
+  }
+  if (current !== turn) return;
+  const focus = focused();
+  const fill = typed(except);
+  const seen = new Map(
+    restart ? [] : [...root.querySelectorAll("[data-pages]")].map((block) => [label(block.lastElementChild), block.dataset.page]),
+  );
+  const [x, y] = [scrollX, scrollY];
+  for (const node of drawn) node.remove();
+  tools[0].before(...fresh);
+  drawn = contents();
+  enhance(root, seen);
+  fill();
+  focus();
+  scrollTo(x, y);
+}
+/** Draw the page for a new query, and keep the query in the address: the address never holds the credential. */
+async function go(search, options) {
+  const problem = await draw(search, options);
+  if (problem) return problem;
+  url.search = search;
+  history.replaceState(history.state, "", url.href);
+}
+/** Run an action, then draw the page again. A refusal changes nothing on the page. */
+async function act(path, body, status, form) {
+  show(notice, "done", "");
+  show(status, "pending", "Working…");
+  const answer = await post(path, body);
+  if (answer.outcome === "done") {
+    if (form) emptySecrets(form);
+    const problem = await draw(url.search, { except: form });
+    if (status !== notice) show(status, "done", "");
+    show(notice, "done", problem ? answer.text + " " + lost : answer.text);
+  } else show(status, "failed", answer.text);
+  return answer;
+}
+/** The query of a form that chooses what the page shows, with an empty value for a field without one. */
+function query(form, entries) {
+  const search = new URLSearchParams(given);
+  const names = new Set([...form.querySelectorAll("input, select, textarea")].map((field) => field.name));
+  for (const name of names) search.delete(name);
+  for (const [name, value] of entries) search.append(name, value);
+  for (const name of names) if (name && !search.has(name)) search.append(name, "");
+  return search.size ? "?" + search : "";
 }
 function mark(form, errors) {
   let first;
@@ -427,51 +684,79 @@ function mark(form, errors) {
     if (message) first ??= controls[0];
   }
   first?.focus();
+  const names = [...form.querySelectorAll("[data-field]")].map((field) => field.dataset.field);
+  return Object.keys(errors).filter((name) => !names.includes(name)).map((name) => errors[name]).join(" ");
 }
-function enhance(scope) {
+function emptySecrets(form) {
+  for (const field of form.querySelectorAll("[data-secret]")) {
+    const [input, clear] = field.querySelectorAll("input");
+    const state = clear.checked ? "unset" : input.value.trim() ? "set" : "";
+    if (state) {
+      field.querySelector("[data-state]").textContent = secrets[state];
+      field.querySelector("[data-clear]").hidden = state === "unset";
+    }
+    input.value = "";
+    clear.checked = false;
+  }
+}
+function enhance(scope, seen = new Map()) {
   for (const form of scope.querySelectorAll("form[data-addon-form]")) {
     const status = form.querySelector("output");
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (form.hasAttribute("aria-busy")) return;
       form.setAttribute("aria-busy", "true");
-      const body = Object.create(null);
       const data = new FormData(form);
       for (const field of form.querySelectorAll("[readonly]")) data.delete(field.name);
-      for (const [name, value] of data) (body[name] ??= []).push(value);
-      const outcome = await post(form.getAttribute("action"), body, status);
-      mark(form, outcome === true ? {} : (outcome ?? {}));
-      if (outcome === true)
-        for (const field of form.querySelectorAll("[data-secret]")) {
-          const [input, clear] = field.querySelectorAll("input");
-          const state = clear.checked ? "unset" : input.value.trim() ? "set" : "";
-          if (state) {
-            field.querySelector("[data-state]").textContent = secrets[state];
-            field.querySelector("[data-clear]").hidden = state === "unset";
-          }
-          input.value = "";
-          clear.checked = false;
-        }
+      const path = form.getAttribute("action");
+      let answer;
+      if (path === null) {
+        show(notice, "done", "");
+        show(status, "pending", "Working…");
+        answer = await go(query(form, data), { except: form, restart: true });
+        show(status, answer ? "failed" : "done", answer?.text ?? "");
+        if (!answer) show(notice, "done", "The page is up to date.");
+      } else {
+        const body = Object.create(null);
+        for (const [name, value] of data) (body[name] ??= []).push(value);
+        answer = await act(path, body, status, form);
+      }
+      const other = mark(form, answer?.errors ?? {});
+      if (other) show(status, "failed", other);
       form.removeAttribute("aria-busy");
     });
+  }
+  for (const nav of scope.querySelectorAll("nav[data-part]")) {
+    for (const button of nav.querySelectorAll("button")) {
+      button.addEventListener("click", async () => {
+        if (button.getAttribute("aria-disabled") === "true") return;
+        const search = new URLSearchParams(url.search);
+        search.set(nav.dataset.part, button.dataset.page);
+        const problem = await go("?" + search);
+        const shown = same("nav", "aria-label", label(nav))?.querySelector("output").textContent ?? "";
+        show(notice, problem ? "failed" : "done", problem?.text ?? shown);
+      });
+    }
   }
   for (const pager of scope.querySelectorAll("[data-pages]")) {
     const size = Number(pager.dataset.pages);
     const items = [...pager.querySelector("tbody, ul").children];
     const count = Math.ceil(items.length / size);
-    const [previous, label, next] = pager.lastElementChild.children;
-    let page = 0;
-    const go = (step) => {
+    const [previous, position, next] = pager.lastElementChild.children;
+    let page = Number(seen.get(label(pager.lastElementChild)) ?? 0);
+    const turnTo = (step) => {
       page = Math.min(Math.max(page + step, 0), count - 1);
+      pager.dataset.page = page;
       items.forEach((item, index) => {
         item.hidden = Math.floor(index / size) !== page;
       });
       previous.setAttribute("aria-disabled", String(page === 0));
       next.setAttribute("aria-disabled", String(page === count - 1));
-      label.textContent = "Page " + (page + 1) + " of " + count;
+      position.textContent = "Page " + (page + 1) + " of " + count;
     };
-    previous.addEventListener("click", () => go(-1));
-    next.addEventListener("click", () => go(1));
+    previous.addEventListener("click", () => turnTo(-1));
+    next.addEventListener("click", () => turnTo(1));
+    if (page) turnTo(0);
   }
   for (const button of scope.querySelectorAll("button[data-copy]")) {
     button.addEventListener("click", async () => {
@@ -488,38 +773,30 @@ function enhance(scope) {
     });
   }
 }
-async function load() {
-  const status = output();
-  root.append(status);
-  show(status, "pending", "Loading…");
-  try {
-    const reply = await request(location.pathname);
-    if (!reply.ok) return show(status, "failed", failure(reply.status));
-    const content = document.createElement("div");
-    const text = await reply.text();
-    if (/^text\\/html/i.test(reply.headers.get("content-type") ?? "")) content.innerHTML = text;
-    else content.textContent = text;
-    status.before(content);
-    show(status, "done", "");
-    enhance(content);
-  } catch {
-    show(status, "failed", offline);
-  }
-}
-if (linked) load();
-else {
-  const status = output();
-  for (const [label, path] of pages[location.pathname] ?? []) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.addEventListener("click", async () => {
-      button.disabled = true;
-      await post(path, {}, status);
-      button.disabled = false;
-    });
-    root.append(button, status);
-  }
+/** The buttons of the page and the live region stay in place when the content changes. */
+const notice = output();
+notice.setAttribute("data-notice", "");
+const tools = (linked ? [] : (pages[location.pathname] ?? [])).map(([name, path]) => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = name;
+  button.addEventListener("click", async () => {
+    if (button.getAttribute("aria-disabled") === "true") return;
+    button.setAttribute("aria-disabled", "true");
+    await act(path, {}, notice);
+    button.removeAttribute("aria-disabled");
+  });
+  return button;
+});
+tools.push(notice);
+const contents = () => [...root.childNodes].filter((node) => !tools.includes(node));
+if (linked) {
+  root.append(...tools);
+  show(notice, "pending", "Loading…");
+  draw(url.search).then((problem) => show(notice, problem ? "failed" : "done", problem?.text ?? ""));
+} else {
+  drawn = contents();
+  root.append(...tools);
   enhance(root);
 }
 `;
@@ -540,6 +817,11 @@ button:disabled,[aria-disabled="true"]{opacity:.6;cursor:default}
 output{display:block;margin-top:8px}
 output[data-outcome="failed"],[data-error]{color:light-dark(#c62828,#ef9a9a);font-weight:500}
 [data-error]:empty{display:none}
+output:empty{margin:0}
+[data-notice]{position:sticky;bottom:0;background:light-dark(#fff,#1e2226)}
+[data-notice]:not(:empty){padding:8px 0}
+[data-options]{max-height:16em;overflow:auto}
+td form,li form{display:inline-block}
 [data-field],fieldset{margin:0 0 12px}
 fieldset{padding:0;border:0}
 label,legend{display:block;margin:0 0 4px;padding:0}

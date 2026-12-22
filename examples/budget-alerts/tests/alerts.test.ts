@@ -409,7 +409,7 @@ for (const store of stores) {
     const acknowledge = (alerts: readonly string[]) =>
       it.action("/actions/acknowledge", { alerts });
     assert.deepEqual((await acknowledge([alertLabel(half)])).body, {
-      message: "Acknowledged 1 alert. Reload the page to see them.",
+      message: "Acknowledged 1 alert.",
       acknowledged: 1,
     });
     assert.equal(

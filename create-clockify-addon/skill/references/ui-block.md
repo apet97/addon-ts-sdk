@@ -16,7 +16,131 @@ A component is a page that Clockify shows in a frame: the sidebar, a widget, a t
 }
 ```
 
-`page(id)` from `src/generated/pages.js` gives the title, the default style and one button for each action of the page. `defineComponent` from `@apet97/clockify-addon-sdk/ui/component` returns the HTML with the frame policy. An action returns `{ message }` to show text below its button.
+`page(id)` from `src/generated/pages.js` gives the title, the default style and one button for each action of the page that needs no fields. `defineComponent` from `@apet97/clockify-addon-sdk/ui/component` returns the HTML with the frame policy. The handler of the page is the one place that draws it. After an action succeeds, the page script runs that handler again and shows the new content, so an action stores its result and returns `{ message }`. A refusal (`FormError`, `HttpError` or a `status` of `refused` or `failed`) leaves the page as it is, with what the person typed.
+
+| The page must                                | Write                                                                                                                                                                                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| show the result of an action                 | Store it in the action and read it in the page handler.                                                                                                                               |
+| show a period or a filter                    | A `form` without `action`. Read its fields with `parseQuery(fields, ctx.request.query)` and give the same values back in `values`.                                                    |
+| change one row of a table                    | A `form` in a column, with `hidden({ id, value })` for the record. The action checks that the record exists and that this person may change it.                                       |
+| change a saved record or setting             | `values` with the saved values. Without them a field shows its default, and the next save writes that default over the saved value. `values: {}` is right only when nothing is saved. |
+| show a list that is too long to read at once | `const part = rowPart(ctx.request.query)`, read `part.limit` rows from `part.offset`, count them all, and give `{ rows, total, part }` to `table` or `list`.                          |
+| show only the newest rows                    | Give `total`, so that the page says how many there are.                                                                                                                               |
+| offer names for IDs                          | `{ ...dropdown({ id, name, value, allowedValues: ids }), labels }`, with `labels` from ID to name. More than 7 options show as a select list.                                         |
+| show the progress of a job                   | A `form` without `action` and with `fields: []` and `submit: "Refresh"`.                                                                                                              |
+
+```json
+{
+  "components": {
+    "rules": {
+      "type": "sidebar",
+      "accessLevel": "ADMINS",
+      "actions": {
+        "save": {
+          "body": {
+            "name": "string",
+            "hours": "number"
+          }
+        },
+        "remove": {
+          "body": {
+            "rule": "string"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+```ts
+import { number, text } from "@apet97/clockify-addon-sdk/define";
+import {
+  date,
+  form,
+  FormError,
+  hidden,
+  html,
+  parseQuery,
+  table,
+} from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+
+const period = [
+  date({ id: "from", name: "From", value: "2026-12-01", required: true }),
+  date({ id: "to", name: "To", value: "2026-12-31", required: true }),
+];
+
+const handler: ComponentHandler<"components.rules"> = async (ctx) => {
+  const { from, to } = parseQuery(period, ctx.request.query);
+  if (to < from) throw new FormError({ to: "Choose a day after From." });
+  const rules = await ctx.storage.list<{ hours: number }>("rules");
+  return defineComponent({
+    ...page("components.rules"),
+    body: [
+      // No action: the form chooses what this page shows.
+      form({
+        id: "period",
+        fields: period,
+        submit: "Show",
+        values: { from, to },
+      }),
+      html`<p>Rules from ${from} to ${to}</p>`,
+      table({
+        caption: "Rules",
+        rows: rules.items,
+        key: ({ key }) => key,
+        empty: "No rules yet.",
+        columns: [
+          { label: "Name", value: ({ key }) => key, rowHeader: true },
+          { label: "Hours", value: ({ value }) => value.hours },
+          {
+            label: "Change",
+            // A button in each row: the hidden field names the record.
+            value: ({ key }) =>
+              form({
+                id: `remove-${key}`,
+                action: "/actions/remove",
+                fields: [hidden({ id: "rule", value: key })],
+                submit: "Remove",
+              }),
+          },
+        ],
+      }),
+      form({
+        id: "save",
+        action: "/actions/save",
+        fields: [
+          text({ id: "name", name: "Name", value: "", required: true }),
+          number({ id: "hours", name: "Hours", value: 8 }),
+        ],
+        submit: "Add rule",
+        values: {},
+      }),
+    ],
+  })(ctx);
+};
+export default handler;
+```
+
+```ts
+import { FormError } from "@apet97/clockify-addon-sdk/ui/blocks";
+import type { ActionHandler } from "../generated/handlers.js";
+
+const handler: ActionHandler<"components.rules.actions.save"> = async (ctx) => {
+  const { name, hours } = ctx.body;
+  // The name becomes part of a form ID on the page.
+  if (!/^[\w-]{1,40}$/.test(name))
+    throw new FormError({ name: "Use letters, digits, - and _." });
+  await ctx.storage.put("rules", name, { hours });
+  return { message: `Saved ${name}.` };
+};
+export default handler;
+```
+
+`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. It also refuses a `table` or `list` whose rows come from `.slice(0, …)` or an SQL `LIMIT` and that has no `total` (`E_ROWS_CUT`).
 
 The handler type is `ComponentHandler<"components.<id>">`. An action handler has the type `ActionHandler<"components.<id>.actions.<action>">` and gets the same context. It returns `{ ok: true }` or `{ message }`.
 

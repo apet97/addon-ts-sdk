@@ -138,11 +138,56 @@ ${lines.map((line) => `//   ${line}`).join("\n")}
 `;
 }
 
-function stub({ id, type, descriptor, uses }, calls) {
+/** The form field of the kit for each declared body type. A list arrives as one comma-separated text. */
+const bodyFields = {
+  string: "text",
+  date: "date",
+  number: "number",
+  integer: "number",
+  boolean: "checkbox",
+  "string[]": "text",
+};
+const emptyValues = { number: 0, checkbox: false };
+
+/** The words of an ID, for a label: `userIds` gives "User ids". */
+const words = (id) => {
+  const text = id
+    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+    .replace(/[-_]+/g, " ")
+    .toLowerCase();
+  return text[0].toUpperCase() + text.slice(1);
+};
+
+/** The stub of a page that draws a form for each action that no generated button calls. */
+function formsPage(id, forms) {
+  const used = new Set();
+  const drawn = forms.map((item) => {
+    const fields = Object.entries(item.body).map(([name, declared]) => {
+      const make = bodyFields[declared.replace("?", "")];
+      used.add(make);
+      const list = declared.startsWith("string[]");
+      const label = words(name) + (list ? ", separated by commas" : "");
+      return `${make}({id:${quote(name)}, name:${quote(label)}, value:${quote(emptyValues[make] ?? "")}${declared.endsWith("?") || make === "checkbox" ? "" : ", required:true"}})`;
+    });
+    return `form({id:${quote(item.id)}, action:${quote(item.path)}, fields:[${fields.join(",")}], submit:${quote(words(item.id))}${fields.length ? ", values:{}" : ""}})`;
+  });
+  const settings = [...used].filter((name) => name !== "date").sort();
+  return {
+    extra: `import {defineComponent} from "@apet97/clockify-addon-sdk/ui/component";
+      ${settings.length ? `import {${settings.join(",")}} from "${define}";` : ""}
+      import {${used.has("date") ? "date," : ""}form} from "${blocks}";
+      import {page} from "../generated/pages.js";
+      // Each form calls an action that has no generated button. After a success the page is drawn again.`,
+    body: `defineComponent({...page(${quote(id)}), body:[${drawn.join(",")}]})`,
+  };
+}
+
+function stub({ id, type, descriptor, uses, forms }, calls) {
   const signature = type + "Handler";
   let extra = "";
   let body = "() => undefined";
-  if (type === "Component") {
+  if (type === "Component" && forms) ({ extra, body } = formsPage(id, forms));
+  else if (type === "Component") {
     extra = `import {defineComponent} from "@apet97/clockify-addon-sdk/ui/component";
       import {page} from "../generated/pages.js";`;
     body = `defineComponent(page(${quote(id)}))`;

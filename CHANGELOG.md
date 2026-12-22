@@ -86,8 +86,29 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `drawn.now` is where the twin's clock starts. A read under a `// raw-clock: <reason>` comment passes, and the check prints
   it with the reason. `ScopeReport.escapes` entries gain `code`, and `operation` is now optional.
 
+- `form()` of `/ui/blocks` does not type-check without `values` when it has fields to fill in, and
+  needs the present value of each field when it also has a `hidden` field. A form that changes a saved
+  record or setting and leaves `values` out shows the defaults, and the next save writes them over the
+  saved values. Migration: give the saved values, or `values: {}` when nothing is saved yet.
+- The page script draws the page again after an action that succeeds, and shows the result in one live
+  region at the end of the page. A `table()` or `list()` with more than 1,000 rows shows the first 1,000
+  and says how many there are, where it threw an error.
+- `create-clockify-addon --check` reports `E_ACTION_UNREACHABLE` for an action that no page can call: one
+  without a generated button whose path no code names. An action that needs a `body` or `query` field
+  gets no generated button, because the button sends no fields. `--check` reports `E_ROWS_CUT` for a
+  `table` or `list` whose rows come from `.slice(0, …)` or an SQL `LIMIT` and that does not give `total`.
+
 ### Changed
 
+- The page handler is the one place that draws a page. After an action succeeds, the page script asks it
+  for the page again, with the token in a header, and shows the new content. It keeps the focus, the
+  scroll position, the page of each table and what a person typed in other forms. A refusal changes
+  nothing on the page. A component or settings path accepts `x-addon-token` from its own origin for this.
+- A `form()` without `action` chooses what its page shows, such as a period; `parseQuery` reads it.
+  `rowPart` shows a long list in parts. `date()`, `hidden()` and `labels` of a dropdown are new form
+  fields, and a dropdown with more than 7 options is a select list.
+- The generated page of a spec project draws a form for each action that gets no button, a top-level
+  action with `start` included.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
@@ -206,6 +227,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A `date` parameter with an impossible month, such as `2026-13-01`, answers 400. It answered with an
+  empty 400 or 500 because the check itself failed.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper

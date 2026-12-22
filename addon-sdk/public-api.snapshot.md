@@ -10259,6 +10259,7 @@ export {};
 ### define/inputs.d.ts
 
 ```ts
+export { isDay } from "../shared/day.js";
 /**
  * The type of one declared query parameter or body field. `date` is a real calendar day written
  * `YYYY-MM-DD`; `string[]` takes repeated parameters or one comma-separated value. Add `?` to make a
@@ -10283,8 +10284,6 @@ export type PathParams<P extends string> = string extends P ? Readonly<Record<st
 } & PathParams<`/${Rest}`> : P extends `${string}/:${infer Name}` ? {
     readonly [K in Name]: string;
 } : Record<never, never>;
-/** Whether `value` is a real calendar day written YYYY-MM-DD. */
-export declare function isDay(value: unknown): value is string;
 export declare function checkDeclaration(at: string, declaration: unknown): void;
 /** Check query parameters against a declaration. Throws FormError (HTTP 400) for a missing or malformed one. */
 export declare function readQuery<const D extends InputDeclaration>(declaration: D, query: URLSearchParams | undefined): InputValues<D>;
@@ -10302,7 +10301,13 @@ export interface TimeWindow {
  * Worker bundle without it still starts.
  */
 export declare function windowOfDays(startOfDay: (day: string, timeZone: string) => string, from: string, to?: string, timeZone?: string): TimeWindow;
-export {};
+```
+
+### shared/day.d.ts
+
+```ts
+/** Whether `value` is a real calendar day written YYYY-MM-DD. */
+export declare function isDay(value: unknown): value is string;
 ```
 
 ### define/reports.d.ts
@@ -12351,14 +12356,14 @@ export {};
 
 ```ts
 import { type Html } from "../define/responses.js";
-import type { FormField, FormValues, SecretField } from "./forms.js";
+import type { FormField, FormValues, HiddenField, SecretField } from "./forms.js";
 export { unsafeHtml, type Html } from "../define/responses.js";
-export { FormError, MAX_TEXT_LENGTH, parseForm, secret, type FormField, type FormValues, type SecretChange, type SecretField, } from "./forms.js";
+export { FormError, MAX_TEXT_LENGTH, date, hidden, parseForm, parseQuery, secret, type DateField, type FormField, type FormValues, type HiddenField, type SecretChange, type SecretField, } from "./forms.js";
 /** Tables and lists show this many rows on each page when pageSize is not set. */
 export declare const DEFAULT_PAGE_SIZE = 25;
 /** The largest page size of a table or list. */
 export declare const MAX_PAGE_SIZE = 100;
-/** A table or list shows at most this many rows. Filter or page the data before you render it. */
+/** A table or list holds at most this many rows, and says how many there are when it gets more. */
 export declare const MAX_ROWS = 1000;
 /** A template value. Text and numbers are escaped, Html is used as it is, false, null and undefined show nothing. */
 export type Content = Html | string | number | false | null | undefined | readonly Content[];
@@ -12374,7 +12379,28 @@ export interface RowOptions<Row> {
     readonly empty: string;
     /** Rows on each page, from 1 to MAX_PAGE_SIZE. */
     readonly pageSize?: number;
+    /** How many rows there are, when you give only some of them. The block then says so. */
+    readonly total?: number;
+    /** The page of a long list that you give, from rowPart. It needs total. The rows keep the order you give. */
+    readonly part?: RowPart;
 }
+/** One page of a list that is too long to read at once. */
+export interface RowPart {
+    /** The query parameter that holds the page number. */
+    readonly name: string;
+    /** The page number, from 1. */
+    readonly page: number;
+    /** How many rows to read. */
+    readonly limit: number;
+    /** How many rows to skip. */
+    readonly offset: number;
+}
+/**
+ * The page of a long list that the viewer asks for, from the page's `ctx.request.query`. Read `limit` rows from
+ * `offset`, count them all, and give both to table or list: `{ rows, total, part }`. The block shows the buttons.
+ * Give each such list on one page its own `name`.
+ */
+export declare function rowPart(query: URLSearchParams | undefined, { name, limit }?: Partial<Pick<RowPart, "name" | "limit">>): RowPart;
 /** One table column. */
 export interface Column<Row> {
     readonly label: string;
@@ -12397,21 +12423,37 @@ export interface ListOptions<Item> extends RowOptions<Item> {
 }
 /** A labelled list with an empty state and pages. */
 export declare function list<Item>(options: ListOptions<Item>): Html;
-export interface FormOptions<F extends FormField> {
+type Filled<F> = Exclude<F, SecretField | HiddenField>;
+type Present<F extends FormField> = [Filled<F>] extends [never] ? {
+    readonly values?: Record<never, never>;
+} : [Extract<F, HiddenField>] extends [never] ? {
+    readonly values: Partial<FormValues<Filled<F>>>;
+} : {
+    readonly values: FormValues<Filled<F>>;
+};
+/**
+ * `values` holds what the fields show: the saved values of the record or setting that the form changes. A field that
+ * `values` leaves out shows its declared value, which a person would then save over the saved one. So a form with
+ * fields to fill in needs `values`: give `{}` only when nothing is saved yet. A form with a hidden field changes the
+ * record that the field names, and needs the value of each field. A secret field takes no value.
+ */
+export type FormOptions<F extends FormField> = Present<F> & {
     /** Unique on the page. The IDs of the field elements start with it. */
     readonly id: string;
-    /** The same-origin path of the action or link page that gets the submission. */
-    readonly action: string;
-    /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple and secret. */
+    /**
+     * The same-origin path of the action or link page that gets the submission. After a success the page is drawn again.
+     * Without an action the form chooses what its own page shows: the page is drawn again with the fields in its query,
+     * which parseQuery reads.
+     */
+    readonly action?: string;
+    /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden and secret. */
     readonly fields: readonly F[];
     /** The text of the submit button. */
     readonly submit: string;
-    /** Values to show in place of the field defaults. A secret field takes no value. */
-    readonly values?: Partial<FormValues<Exclude<F, SecretField>>>;
     /** A message to show next to each invalid field, keyed by field ID. */
     readonly errors?: Readonly<Partial<Record<F["id"], string>>>;
-}
-/** A form whose labels, hints and errors are bound to its fields. pageScript sends it as JSON. */
+};
+/** A form whose labels, hints and errors are bound to its fields. pageScript sends it and draws the page again. */
 export declare function form<const F extends FormField>(options: FormOptions<F>): Html;
 /** For each page path, the label and action path of each button that pageScript adds. */
 export type PageActions = Readonly<Record<string, readonly (readonly [label: string, path: string])[]>>;
@@ -12419,7 +12461,8 @@ export type PageActions = Readonly<Record<string, readonly (readonly [label: str
  * The browser module for component, settings and link pages. Serve it as a module asset.
  * It sends forms with the page credential, shows field errors and results in live regions,
  * empties secret fields after a save, pages tables and lists, copies read-only values,
- * loads link page content and adds the page actions.
+ * loads link page content and adds the page actions. After an action succeeds, it asks the page
+ * handler for the page again and shows the new content, so the handler alone draws the page.
  */
 export declare function pageScript(actions?: PageActions): string;
 /** The stylesheet for pages that use the blocks. Serve it as a style asset. */
@@ -12505,18 +12548,58 @@ export declare function secret<const Id extends string>(options: Omit<SecretFiel
 }): SecretField & {
     readonly id: Id;
 };
+/** A form field for a calendar day. Make it with date. */
+export interface DateField {
+    readonly type: "DATE";
+    readonly id: string;
+    readonly name: string;
+    readonly description?: string;
+    /** The default day, YYYY-MM-DD, or "" for none. */
+    readonly value: string;
+    readonly required?: boolean;
+    readonly readOnly?: boolean;
+}
+/** A form field for a calendar day, YYYY-MM-DD. An empty field that is not required gives "". */
+export declare function date<const Id extends string>(options: Omit<DateField, "type" | "value"> & {
+    readonly id: Id;
+    readonly value?: string;
+}): DateField & {
+    readonly id: Id;
+};
+/** A value that a form sends and does not show, such as the ID of the record that it changes. Make it with hidden. */
+export interface HiddenField {
+    readonly type: "HIDDEN";
+    readonly id: string;
+    readonly value: string;
+}
 /**
- * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple or secret.
+ * A value that a form sends and does not show, such as the ID of the record that a button in a table row changes.
+ * A person can change it in the browser, so the action checks that the record exists and that this person may change it.
+ */
+export declare function hidden<const Id extends string>(options: {
+    readonly id: Id;
+    readonly value: string;
+}): HiddenField & {
+    readonly id: Id;
+};
+/** What a form adds to a dropdown. Clockify settings do not have it. */
+interface Labels {
+    /** The text to show for each allowed value, such as a client's name for its ID. A value without one shows itself. */
+    readonly labels?: Readonly<Record<string, string>>;
+}
+/**
+ * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden or
+ * secret.
  */
 export type FormField = SecretField | (ClockifyTypedSetting<"TXT", string> & {
     /** Show a text area that keeps line breaks. Only forms use this option. Clockify settings do not. */
     readonly multiline?: boolean;
-}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> | ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]>;
+}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | DateField | HiddenField | (ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> & Labels) | (ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> & Labels);
 /** The checked values of a form submission, keyed by field ID. A secret field gives a SecretChange. */
 export type FormValues<F extends FormField> = {
     -readonly [P in F as P["id"]]: P extends {
         readonly type: infer T extends ClockifySetting["type"];
-    } ? ValueFor<T> : SecretChange;
+    } ? ValueFor<T> : P extends SecretField ? SecretChange : string;
 };
 /** Throw from parseBody to reject fields. The action or link route answers HTTP 400 with { errors }. */
 export declare class FormError extends Error {
@@ -12531,8 +12614,15 @@ export declare class FormError extends Error {
  * Throws FormError with one message for each invalid field.
  */
 export declare function parseForm<const F extends FormField>(fields: readonly F[], input: unknown): FormValues<F>;
+/**
+ * The values of a form without an action, which chooses what its page shows, from the page's `ctx.request.query`.
+ * A field that the query does not name has its declared value, so the first opening of the page shows the defaults.
+ * Throws FormError for an invalid value: the page then keeps what it shows and marks the field.
+ */
+export declare function parseQuery<const F extends FormField>(fields: readonly F[], query: URLSearchParams | undefined): FormValues<F>;
 export declare function rejected(error: unknown): Result;
 export declare function checked(run: () => Result): Promise<HandlerResult>;
+export {};
 ```
 
 ## Inherited declarations

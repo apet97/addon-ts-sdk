@@ -622,6 +622,19 @@ function alertOf(row: SqlRow): Alert {
   };
 }
 
+/** How many alerts a workspace has. */
+export async function alertCount(
+  db: SqlDatabase,
+  workspaceId: string,
+): Promise<number> {
+  const [row] = await db.run(
+    sql("SELECT COUNT(*) AS n FROM alerts WHERE workspace_id = ?", [
+      workspaceId,
+    ]),
+  );
+  return sqlInt(row.n, "n");
+}
+
 /** The most recent alerts of a workspace, newest first, or the oldest of those that wait for their delivery. */
 export async function alerts(
   db: SqlDatabase,

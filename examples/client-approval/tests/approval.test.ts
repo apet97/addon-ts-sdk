@@ -428,7 +428,7 @@ for (const store of stores) {
       );
       const renewed = await it.action("/actions/renew");
       assert.deepEqual(renewed.body, {
-        message: "Made 1 new link. Reload the page to copy it.",
+        message: "Made 1 new link. Copy it from the page.",
       });
       t.mock.timers.reset();
       const second = await only(it.links());

@@ -187,6 +187,20 @@ function outcome(row: SqlRow): Outcome {
   }
 }
 
+/** How many weeks are stored. */
+export async function reportCount(
+  db: SqlDatabase,
+  installation: Installation,
+): Promise<number> {
+  const [row] = await db.run(
+    sql(
+      `SELECT COUNT(*) AS n FROM weekly_reports WHERE ${OF_INSTALLATION}`,
+      ids(installation),
+    ),
+  );
+  return sqlInt(row.n, "n");
+}
+
 /** The newest stored weeks, newest first. */
 export async function reports(
   db: SqlDatabase,

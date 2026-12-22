@@ -19,7 +19,7 @@ const handler: ActionHandler<"actions.remove"> = async (ctx) => {
   ]);
   return {
     message: removed.length
-      ? "Removed the retainer. Reload the page to see the list."
+      ? "Removed the retainer."
       : "No retainer has this project or client.",
     removed: removed.length,
   };

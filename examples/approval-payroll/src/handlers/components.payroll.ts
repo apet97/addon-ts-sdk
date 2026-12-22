@@ -1,5 +1,10 @@
-import { dropdown, text } from "@apet97/clockify-addon-sdk/define";
-import { form, list, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { text } from "@apet97/clockify-addon-sdk/define";
+import {
+  form,
+  hidden,
+  list,
+  table,
+} from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
@@ -43,26 +48,11 @@ function status(period: Period): string {
   }
 }
 
-/**
- * One small form for each step a person can take on a period. The server checks who sends it. The week and version
- * are one-choice fields, not read-only ones, because the page script leaves read-only fields out of what it posts.
- */
+/** One button for each step a person can take on a period. The server checks who sends it. */
 function steps(period: Period) {
   const fields = [
-    dropdown({
-      id: "period",
-      name: "Week",
-      value: period.start,
-      allowedValues: [period.start],
-      required: true,
-    }),
-    dropdown({
-      id: "digest",
-      name: "Version",
-      value: period.digest,
-      allowedValues: [period.digest],
-      required: true,
-    }),
+    hidden({ id: "period", value: period.start }),
+    hidden({ id: "digest", value: period.digest }),
   ];
   const id = period.start.replaceAll("-", "");
   switch (period.stage) {
@@ -154,6 +144,7 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
           }),
         ],
         submit: "Prepare week",
+        values: {},
       }),
       table({
         caption: "Weeks",

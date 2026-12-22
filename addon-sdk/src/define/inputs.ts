@@ -1,6 +1,9 @@
 import { FormError } from "../ui/forms";
 import { AddonDefinitionError } from "./common";
 import { HttpError } from "./responses";
+import { isDay } from "../shared/day";
+
+export { isDay } from "../shared/day";
 
 /**
  * The type of one declared query parameter or body field. `date` is a real calendar day written
@@ -39,17 +42,6 @@ export type PathParams<P extends string> = string extends P
       : Record<never, never>;
 
 const TYPES = new Set<string>(["string", "date", "number", "integer", "boolean", "string[]"]);
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-/** Whether `value` is a real calendar day written YYYY-MM-DD. */
-export function isDay(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    DAY.test(value) &&
-    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
-  );
-}
-
 export function checkDeclaration(at: string, declaration: unknown) {
   if (declaration === undefined) return;
   if (declaration === null || typeof declaration !== "object" || Array.isArray(declaration))

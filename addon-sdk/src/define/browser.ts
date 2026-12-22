@@ -20,11 +20,16 @@ function headers(request: AddonRequest, name: string) {
     .flatMap(([, value]) => value ?? []);
 }
 
-async function viewer(request: AddonRequest, subroute: boolean, { env }: Services) {
+async function viewer(
+  request: AddonRequest,
+  scripted: boolean,
+  subroute: boolean,
+  { env }: Services,
+) {
   const tokens = request.query?.getAll(ClockifyQueryParams.AUTH_TOKEN) ?? [];
-  if (subroute) {
+  if (scripted) {
     tokens.push(...headers(request, ClockifyHeaders.ADDON_TOKEN));
-    if (!tokens.length) return env.verifySession?.(request);
+    if (subroute && !tokens.length) return env.verifySession?.(request);
   }
   return tokens.length === 1 ? tokens[0] : undefined;
 }
@@ -86,9 +91,11 @@ export function registerPages(router: Router, services: Services) {
     router.registerHandler(path, method, async (request) => {
       // A request with no credential at all is unauthenticated (401) whatever its origin headers say;
       // one with a credential from another origin, or without same-origin metadata, is refused (403).
-      if (subroute && !sameOrigin(request, publicOrigin, method))
+      // The page script reads its own page again with the token in the header, as it calls a view.
+      const scripted = subroute || headers(request, ClockifyHeaders.ADDON_TOKEN).length > 0;
+      if (scripted && !sameOrigin(request, publicOrigin, method))
         return { status: credentials(request) ? 403 : 401 };
-      const token = await viewer(request, subroute, services);
+      const token = await viewer(request, scripted, subroute, services);
       if (!token) return { status: 401 };
       const result = await verifyClockifyToken(verification.parser, token, {
         ...verification,

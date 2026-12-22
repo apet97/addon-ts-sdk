@@ -59,6 +59,7 @@ const handler: LinkHandler<"links.review"> = async (ctx) => {
       action: ctx.request.path,
       fields: decisionFields,
       submit: "Send the decision",
+      values: {},
     })}`;
 };
 export default handler;

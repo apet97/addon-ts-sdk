@@ -8,7 +8,7 @@ import {
   type SqlRow,
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
-import { MAX_ROWS } from "@apet97/clockify-addon-sdk/ui/blocks";
+import type { RowPart } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { Context } from "../generated/context.js";
 import { approvers } from "./approvers.js";
 import {
@@ -233,8 +233,8 @@ export async function current(
 ): Promise<readonly Current[]> {
   const rows = await db.run(
     sql(
-      "SELECT * FROM reviews WHERE workspace_id = ? AND phase IN ('open', 'decided', 'changed') ORDER BY period_start DESC, review_id LIMIT ?",
-      [workspaceId, MAX_ROWS],
+      "SELECT * FROM reviews WHERE workspace_id = ? AND phase IN ('open', 'decided', 'changed') ORDER BY period_start DESC, review_id",
+      [workspaceId],
     ),
   );
   return rows
@@ -247,12 +247,26 @@ export async function current(
     );
 }
 
-/** The latest audit events. */
-export async function trail(db: SqlDatabase, workspaceId: string) {
+/** How many audit events a workspace has. */
+export async function trailLength(db: SqlDatabase, workspaceId: string) {
+  const [row] = await db.run(
+    sql("SELECT COUNT(*) AS n FROM audit WHERE workspace_id = ?", [
+      workspaceId,
+    ]),
+  );
+  return sqlInt(row.n, "n");
+}
+
+/** One part of the audit events, newest first. */
+export async function trail(
+  db: SqlDatabase,
+  workspaceId: string,
+  { limit, offset }: Pick<RowPart, "limit" | "offset">,
+) {
   const rows = await db.run(
     sql(
-      "SELECT a.audit_id, a.at, a.event, a.detail, r.* FROM audit a JOIN reviews r ON r.workspace_id = a.workspace_id AND r.review_id = a.review_id WHERE a.workspace_id = ? ORDER BY a.at DESC, a.audit_id LIMIT ?",
-      [workspaceId, MAX_ROWS],
+      "SELECT a.audit_id, a.at, a.event, a.detail, r.* FROM audit a JOIN reviews r ON r.workspace_id = a.workspace_id AND r.review_id = a.review_id WHERE a.workspace_id = ? ORDER BY a.at DESC, a.audit_id LIMIT ? OFFSET ?",
+      [workspaceId, limit, offset],
     ),
   );
   return rows.map((row) => {
