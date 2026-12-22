@@ -10,12 +10,13 @@
       "files": {
         "tsconfig.json": "606c1a47db404104",
         "eslint.config.mjs": "c23ee4da80c8118f",
-        "AGENTS.md": "78b97e13b43d85e7",
+        "AGENTS.md": "2378c3c5c2b9de80",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
-        "tests/addon.e2e.test.ts": "71d8a8605636e757",
-        "tests/twin.ts": "23d47e1cbba5c0a7",
+        "tests/addon.e2e.test.ts": "f770b8d558e6a892",
+        "tests/twin.ts": "b25e89758ac1c946",
+        "tests/routes.test.ts": "0c6536deb27aeb82",
         "src/handlers/components.review.ts": "91e4650049ea8136",
         "src/handlers/webhooks.entries.ts": "711aa8df9b6ad729"
       },

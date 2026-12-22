@@ -72,7 +72,7 @@ it(
       edit(
         at("src/lib/clockify.ts"),
         "readUsers(clockify: UserClient): Promise<DestUser[]> {\n",
-        "readUsers(clockify: UserClient): Promise<DestUser[]> {\n  await (clockify as any).tags.list({});\n",
+        'readUsers(clockify: UserClient): Promise<DestUser[]> {\n  await (clockify as any).tags.list({ "page-size": 1 });\n',
       ),
     );
     const report = await check(directory);
@@ -123,9 +123,9 @@ it(
 );
 
 it.each([
-  ["ctx.clockify", "await ctx.clockify.tags.list();"],
-  ["a cast", "await (ctx as any).clockify.tags.list();"],
-  ["a pattern", "const { clockify } = ctx as any; await clockify.tags.list();"],
+  ["ctx.clockify", 'await ctx.clockify.tags.list({ "page-size": 1 });'],
+  ["a cast", 'await (ctx as any).clockify.tags.list({ "page-size": 1 });'],
+  ["a pattern", 'const { clockify } = ctx as any; await clockify.tags.list({ "page-size": 1 });'],
   ["a helper", "await tagsOf(ctx as never);"],
 ])(
   "refuses a hook without a client that calls Clockify through %s, and names the way out",
@@ -136,7 +136,7 @@ it.each([
           at(`src/handlers/lifecycle.${hook}.ts`),
           `import type { LifecycleHandler } from "../generated/handlers.js";
 type Changed = Parameters<LifecycleHandler<"lifecycle.statusChanged">>[0];
-const tagsOf = (ctx: Changed) => (ctx.clockify as any).tags.list();
+const tagsOf = (ctx: Changed) => (ctx.clockify as any).tags.list({ "page-size": 1 });
 const handler: LifecycleHandler<"lifecycle.${hook}"> = async (ctx) => {
   void tagsOf;
   ${call}

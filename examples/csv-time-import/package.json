@@ -10,13 +10,13 @@
       "files": {
         "tsconfig.json": "cab4864c108cec9a",
         "eslint.config.mjs": "c23ee4da80c8118f",
-        "AGENTS.md": "78b97e13b43d85e7",
+        "AGENTS.md": "2378c3c5c2b9de80",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
         "tests/addon.e2e.test.ts": "10c2c060ceacd183",
-        "tests/twin.ts": "23d47e1cbba5c0a7",
-        "tests/routes.test.ts": "6f8719216975195a",
+        "tests/twin.ts": "b25e89758ac1c946",
+        "tests/routes.test.ts": "18a79ee459263e7e",
         "src/handlers/actions.preview.ts": "1af253c0221de5ed",
         "src/handlers/components.import.actions.start.ts": "072e4186fb407835",
         "src/handlers/components.import.actions.cancel.ts": "c0a144d7ba565a04",
@@ -77,7 +77,7 @@
         ]
       },
       "kept": {
-        "tests/addon.e2e.test.ts": "71d8a8605636e757"
+        "tests/addon.e2e.test.ts": "f770b8d558e6a892"
       }
     }
   },
