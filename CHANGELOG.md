@@ -1184,6 +1184,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `startLocalHost` returns `outside`, the stand-in for the services that the add-on declares. Without a `codec` it makes a
+  key, so `ctx.secrets` works, and `host.errors` holds the text of each error and of its causes in `message`.
 - `twin.open(link)` and `world.open(link)` open a link of `ctx.links.url` in a test, as a person without an account does.
   `open(link, form)` sends the form of the page.
 - `twin.addPerson({ name, manages, role, left })` adds a person to the workspace of a test and returns the ID. `manages`

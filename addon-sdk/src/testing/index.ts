@@ -47,6 +47,7 @@ export {
   type OutsideCall,
   type OutsideReceiver,
 } from "./outside";
+export { withErrorText } from "./error-text";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals";
 export { limitedSettings, type LimitedSettings } from "./limited-writes";
 export { updateBody, watchUpdates, type UpdateLog } from "./updates";
