@@ -319,6 +319,8 @@ export interface DecisionRule {
   readonly uses?: readonly string[];
   /** Only for `uses`: a webhook handler does not count. */
   readonly outsideWebhooks?: true;
+  /** Only for `uses`: the list of entries that a handler needs to stop a timer does not count. */
+  readonly outsideStops?: true;
   /** A webhook receives one of these events. */
   readonly events?: readonly string[];
   /** A view or an action takes a `date` input. */

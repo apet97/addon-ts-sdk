@@ -1014,8 +1014,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   amount, currency, archived projects and deleted entries. `settings.zero` asks what 0 does in a number
   field of the settings form, because Clockify stores a field that an admin empties as 0. `hosting.platform` asks
   where the add-on runs when the request names Cloudflare, Node.js, PostgreSQL or SQLite and the spec has another
-  runtime or store. Each question has an example and what each option does to it. The answers go into `decisions` in `addon.spec.json`, as `answered` or as
-  `defaulted` with a reason. `--workflow approve` refuses with `E_WORKFLOW_UNDECIDED` while a question
+  runtime or store. What the add-on reads raises the questions about running timers and breaks, and no word of the
+  request does. The list of entries that `stopTimer` needs raises the one about the time zone only when the request
+  speaks of a period. Each question has an example and what each option does to it. The answers go into `decisions` in
+  `addon.spec.json`, as `answered` or as `defaulted` with a reason. `--workflow approve` refuses with `E_WORKFLOW_UNDECIDED` while a question
   has no answer. The project gets the choices in `src/generated/decisions.ts`, and the spec check
   reports `E_DECISION_CONTRADICTED` when a handler uses another time zone than the recorded one. The
   viewer's time zone is accepted for `user`.
