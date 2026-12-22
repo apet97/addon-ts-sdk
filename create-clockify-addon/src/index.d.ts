@@ -427,11 +427,12 @@ export interface AddonImpact {
   readonly directory: string;
   /** False when a project could not be checked. Its `error` says why. */
   readonly ok: boolean;
-  /** The drift report that named the operations. `unjudged` lists the operations with an inconclusive check. */
+  /** The drift report that named the operations. `unjudged` lists the operations with an inconclusive check, `unknown` the drifted ones that the installed client does not know. */
   readonly report?: {
     readonly file: string;
     readonly verdict: string;
     readonly unjudged: readonly string[];
+    readonly unknown: readonly string[];
   };
   readonly operations: readonly {
     readonly operation: string;

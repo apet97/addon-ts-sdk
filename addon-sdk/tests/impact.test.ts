@@ -409,6 +409,63 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
     ).toBe("0 of 1 add-ons use it. 1 more can use it: read the lines above.");
   });
 
+  it("answers for the known operations of a report that also names one the client does not have", async () => {
+    const report = JSON.parse(await readFile(driftReport, "utf8"));
+    const drifted = report.steps[1];
+    report.steps.push(
+      { ...drifted, action: "projects.archiveAll" },
+      {
+        action: "tags.list",
+        checks: [{ check: "status", result: "inconclusive", expected: [200], observed: null }],
+      },
+    );
+    const folder = await mkdtemp(join(tmpdir(), "impact-"));
+    onTestFinished(() => rm(folder, { recursive: true, force: true }));
+    const file = join(folder, "drift-report.json");
+    await writeFile(file, JSON.stringify(report));
+
+    const run = impact("migration-kit", "--impact", `@${file}`);
+    expect(run.status, run.stderr).toBe(0);
+    const [facts, addon, end] = run.stdout.trimEnd().split("\n\n");
+    expect(facts!.split("\n").slice(0, 3)).toEqual([
+      expect.stringMatching(
+        /drift-report\.json: drift\. Drifted: projects\.archiveAll, projects\.create\.$/,
+      ),
+      "Not checked, because the installed client does not know them: projects.archiveAll.",
+      "Not judged by the report: tags.list.",
+    ]);
+    expect(facts).toContain("  drift  nullable of response.costRate: expected non-null");
+    expect(addon).toContain("write  projects.create at migration-kit/src/lib/clockify.ts:");
+    expect(end).toBe("1 of 1 add-ons uses it.");
+  });
+
+  it("takes an operation from a later project when the client of the first one does not know it", async () => {
+    const folder = join(examples, `.impact-${crypto.randomUUID()}`);
+    onTestFinished(() => rm(folder, { recursive: true, force: true }));
+    const old = join(folder, "a/node_modules/@apet97/clockify115-sdk");
+    await mkdir(old, { recursive: true });
+    await writeFile(
+      join(old, "package.json"),
+      '{ "name": "@apet97/clockify115-sdk", "exports": { "./addon-scopes": "./scopes.cjs" } }',
+    );
+    await writeFile(join(old, "scopes.cjs"), "exports.ADDON_SCOPE_OPERATIONS = [];");
+    const spec = join(examples, "short-entries/addon.spec.json");
+    await cp(spec, join(folder, "a/addon.spec.json"));
+    await cp(join(examples, "short-entries"), join(folder, "b"), {
+      recursive: true,
+      filter: (source) => !source.includes("node_modules"),
+    });
+    const { operations, addons } = await findAddonImpact({
+      directory: folder,
+      operations: ["timeEntries.get"],
+    });
+    expect(operations).toMatchObject([{ operation: "timeEntries.get", write: false }]);
+    expect(addons).toMatchObject([
+      { error: expect.any(String) },
+      { uses: [{ handler: "webhooks.entries" }] },
+    ]);
+  });
+
   it("refuses an unknown operation, a file that is no drift report and a folder without add-ons", async () => {
     const directory = join(examples, "short-entries");
     await expect(
