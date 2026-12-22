@@ -42,7 +42,7 @@ function table(state: object, name: string): Row[] {
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
  * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
- * clock.
+ * clock. The newest approval request covers a week with time for a client.
  */
 export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void {
   const { state, workspaceId, userId: owner } = clock;
@@ -223,6 +223,16 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
         creator: { ...person, userEmail: colleague.email },
       })),
     );
+    // An add-on that looks at the submitted time finds some for a client. The other entries start at five past, and the
+    // emulator lists a request only when its entries have rates of 0.
+    const ofClient = projects.find((row) => row.clientId);
+    const noon = monday.getTime() - week + 2.5 * 24 * HOUR;
+    if (ofClient)
+      entries.push({
+        ...entry(id("e1", 2), colleague.id, noon + 6 * MINUTE, noon + 56 * MINUTE),
+        projectId: ofClient.id,
+        hourlyRate: rate(0),
+      });
   }
   if (lists("invoices.list", "invoices.filter")) {
     const client = table(state, "clients").at(0);

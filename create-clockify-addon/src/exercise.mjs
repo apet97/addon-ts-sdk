@@ -1,8 +1,9 @@
 import { tableTexts } from "./cleanup.mjs";
 import { actionsScript } from "./compile.mjs";
+import { openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
 import { asks } from "./page-forms.mjs";
-import { pageUse, personIn } from "./page-use.mjs";
+import { pageUse, personIn, recordNames } from "./page-use.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { saveSecrets } from "./secret-fields.mjs";
 import { untouchedRoutes } from "./stubs.mjs";
@@ -22,17 +23,6 @@ const maxRounds = 4;
 const pollMs = 20;
 const shownReason = 100;
 const token = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
-/** The emulator's table for an ID in a field or a path parameter with such a name. */
-const recordNames = [
-  [/project/i, "projects"],
-  [/client/i, "clients"],
-  [/task/i, "tasks"],
-  [/tag/i, "tags"],
-  [/entry|timer/i, "entries"],
-  [/group/i, "groups"],
-  [/approval|request/i, "approvals"],
-  [/user|member|person|manager|owner/i, "users"],
-];
 const exampleValues = {
   string: "example",
   number: 1,
@@ -250,9 +240,10 @@ export function createExercise(options) {
       .catch(() => undefined);
     return reply?.status === "started";
   }
+  const world = personIn(clock, typed);
   const use = pageUse({
     pages,
-    world: personIn(clock, typed, recordNames),
+    world,
     async visit(path) {
       const name = `GET ${path}`;
       const { value: response, calls } = await runs.during(name, () =>
@@ -759,6 +750,61 @@ export function createExercise(options) {
     checks.push(verdict("actions.access", found));
   }
 
+  /** Open the links that the add-on made in this run, as a person who has no login. */
+  async function linkPages() {
+    const links = plan.slots.filter(({ type }) => type === "Link");
+    if (!links.length) return;
+    const { made, header, origin } = options.links;
+    checks.push(
+      await openLinks(
+        links.map(({ id, link, descriptor }) => ({
+          id: id.replace(/^links\./, ""),
+          path: link.path,
+          feed: descriptor.feed,
+        })),
+        made,
+        {
+          header,
+          origin,
+          world,
+          async ask(label, path, init) {
+            const { value: response, calls } = await runs.during(label, () =>
+              answered(() => options.sendStranger(path, init)),
+            );
+            const missing = unmet(calls);
+            const said =
+              (response.status >= 500 && missing) ||
+              (await reason(response.clone()));
+            return {
+              response,
+              text: `${label} (${response.status} ${said})`,
+              broke: response.status >= 500 && !missing,
+            };
+          },
+        },
+      ),
+    );
+  }
+
+  /**
+   * Use the pages as a person does: fill in the forms, let the jobs work on what they saved, press the buttons that
+   * the pages have then, and so on until nothing new is there.
+   */
+  async function usePages() {
+    let taken = await use.walk();
+    await webhooks();
+    await runSchedules();
+    await generatedButtons();
+    for (let round = 0; round < maxRounds; round++) {
+      const more = await use.walk({ all: true });
+      if (!more) break;
+      taken += more;
+      await clock.advance(nextHourMs);
+      await runSchedules();
+    }
+    return taken;
+  }
+
   /** Type a secret into each field that a page has for one, and look for it in every table. */
   async function typedSecrets() {
     const { db } = storage;
@@ -805,25 +851,6 @@ export function createExercise(options) {
     });
   }
 
-  /**
-   * Use the pages as a person does: fill in the forms, let the jobs work on what they saved, press the buttons that
-   * the pages have then, and so on until nothing new is there.
-   */
-  async function usePages() {
-    let taken = await use.walk();
-    await webhooks();
-    await runSchedules();
-    await generatedButtons();
-    for (let round = 0; round < maxRounds; round++) {
-      const more = await use.walk({ all: true });
-      if (!more) break;
-      taken += more;
-      await clock.advance(nextHourMs);
-      await runSchedules();
-    }
-    return taken;
-  }
-
   /** The forms gave the add-on an address and a secret, so the next runs of its jobs can send messages. */
   async function messages() {
     if (!options.sends) return;
@@ -841,8 +868,10 @@ export function createExercise(options) {
         // A button can have removed what the forms saved. The next jobs and the removal of the add-on need it again.
         use.again();
         await use.walk();
-        await clock.advance(nextScheduleMs);
       }
+      // A link lasts for days, and the next schedules are later than that.
+      await linkPages();
+      if (taken) await clock.advance(nextScheduleMs);
       await scheduledJobs();
       work();
       lists();

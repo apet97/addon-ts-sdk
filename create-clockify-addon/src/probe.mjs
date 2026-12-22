@@ -6,6 +6,7 @@ import { addonTables, cleanupCheck, tableTexts } from "./cleanup.mjs";
 import { compileSpec } from "./compile.mjs";
 import { createExercise } from "./exercise.mjs";
 import { acceptedForeign, refused } from "./foreign-requests.mjs";
+import { memoryCodec, watchLinks } from "./link-pages.mjs";
 import { operatorSecrets } from "./outside.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 
@@ -192,7 +193,7 @@ export async function main(load, output, again) {
   const [
     { emulateAddon },
     { exampleDeliveries, fillWorkspace, openTwin, watchMessages },
-    { redefineAddon },
+    { LINK_HEADER, redefineAddon },
     { findOperation },
     { addon },
     fixtures,
@@ -207,9 +208,11 @@ export async function main(load, output, again) {
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(keyBytes)),
   ).toString("base64");
-  const codec =
-    storage.db &&
-    (await import(file("src/generated/codec.ts"))).tokenCodec(secret);
+  const links = watchLinks(
+    storage.db
+      ? (await import(file("src/generated/codec.ts"))).tokenCodec(secret)
+      : await memoryCodec(load),
+  );
   /** What the checks type into each field for a secret. */
   const typed = `${crypto.randomUUID()}${crypto.randomUUID()}`;
   const errors = [];
@@ -405,6 +408,15 @@ export async function main(load, output, again) {
         exampleDeliveries,
         sends: Object.values(spec.outside ?? {}).some(({ sends }) => sends),
         isWrite: (operation) => findOperation(operation)?.effect !== "read",
+        links: {
+          made: links.made,
+          header: LINK_HEADER,
+          origin: new URL(manifest.baseUrl).origin,
+        },
+        sendStranger: (path, init) =>
+          timed(`${init.method} ${path.split("?")[0]}`, () =>
+            app.fetchHandler(new Request(manifest.baseUrl + path, init)),
+          ),
         sendRoute: (path, { raw: body, ...options }) => {
           const [route] = path.split("?");
           if (body !== undefined) raw = { path: route, body };
@@ -471,7 +483,7 @@ export async function main(load, output, again) {
             traffic.counts("refusals") ? next : unlogged,
           ),
         env: {
-          codec,
+          codec: links.codec,
           onError: (error, context) => {
             const place = errors.length;
             errors.push({

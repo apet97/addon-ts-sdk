@@ -472,6 +472,11 @@ that a tool can read. The checks are:
   about it changes in a table of the add-on and no call for the member named the
   record. `forOthers` of the action in the spec gives the reason when this is
   meant. An action whose body the spec does not declare is a warning.
+- `links.open`: the check opens the links that the add-on made during the run as a
+  person who has only the link, without a login, and fills in and sends the form of
+  the page. A link page or a form that answers HTTP 500 fails. A link page to which
+  the run made no link is a warning, because nothing shows that it opens. An add-on
+  without `links` has no such line.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the

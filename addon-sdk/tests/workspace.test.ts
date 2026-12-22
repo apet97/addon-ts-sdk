@@ -110,6 +110,20 @@ it("holds people with no, one and two managers, and entries and a timer that a r
   expect(ends).toContain(null);
 });
 
+it("holds a new approval request with time for a client, as somebody submits a week of work", async () => {
+  const { clock, get } = workspace(["approvals.list"]);
+  const [delivery] = exampleDeliveries("NEW_APPROVAL_REQUEST", {}, clock.state);
+  const { body } = await get("/approval-requests?page=1&page-size=50");
+  const listed = body as unknown as {
+    readonly approvalRequest: { readonly id: string };
+    readonly entries: readonly { readonly project: { readonly clientName: string } | null }[];
+  }[];
+  const request = listed.find(
+    ({ approvalRequest }) => approvalRequest.id === (delivery!.payload as { id: string }).id,
+  );
+  expect(request?.entries.map(({ project }) => project?.clientName)).toContain("Mock Client");
+});
+
 it("makes a delivery about a record that is gone and one about a record that is there", () => {
   const { clock } = workspace([]);
   const example = { id: "gone", timeInterval: { start: "2026-01-01T00:00:00Z", end: null } };
