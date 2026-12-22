@@ -382,7 +382,8 @@ timers, as on D1, there is no second attempt.
 
 A receipt stays for seven days after its run started. After that, the next start of the same
 subject deletes it, at most 500 receipts in one start. The receipts of open runs and the newest
-receipt stay. Copy a result that you need for longer into a table of your own.
+receipt stay. A subject that does not start again keeps its receipts until uninstall. Copy a result
+that you need for longer into a table of your own.
 
 In `defineAddon`, use the job map key as the name. An optional `id` and any named slot
 `oneOpenPerWorkspace: { job: name }` must match that key, even if you omit `concurrency`.
