@@ -2033,6 +2033,31 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(calls).toBe(5);
   });
 
+  it("reports a webhook whose body it does not know, because Clockify sends the same one again", async () => {
+    const onError = vi.fn();
+    const handler = vi.fn();
+    const addon = defineAddon({
+      ...base,
+      webhooks: { entry: webhook({ events: "NEW_TIME_ENTRY", handler }) },
+    });
+    const { emulator, ids } = await emulate(addon, { onError });
+    await emulator.sendLifecycle("INSTALLED");
+    const deliver = (payload: object) => emulator.sendWebhook("NEW_TIME_ENTRY", payload);
+    expect((await deliver(entry("other"))).status).toBe(401);
+    expect(onError).not.toHaveBeenCalled();
+
+    // The API gives a rate as an object, and a webhook gives it as a number.
+    const record = { ...entry(ids.workspaceId), hourlyRate: { amount: 5000, currency: "USD" } };
+    expect((await deliver(record)).status).toBe(400);
+    expect(handler).not.toHaveBeenCalled();
+    expect(onError.mock.calls.map(([{ message }, { source }]) => [source, message])).toEqual([
+      [
+        "router",
+        "The body of a NEW_TIME_ENTRY webhook has a form that the Clockify SDK does not know. No handler ran, and the change is lost.",
+      ],
+    ]);
+  });
+
   it("derives stable keys from assignment, rate and balance events and releases expired leases", async () => {
     let now = 10;
     const seen: string[] = [];

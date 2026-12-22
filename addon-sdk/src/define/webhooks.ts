@@ -292,7 +292,13 @@ export function registerWebhooks(router: Router, services: Services) {
       if (!(await isActive(workspaceId, addonId))) return { status: 403 };
       const decode = env.decodeWebhookPayload ?? (await loadCodecs()).decodeWebhookPayload;
       const decoded = decode(event, request.body, { workspaceId });
-      if (!decoded.ok) return { status: decoded.reason === "invalid-payload" ? 400 : 401 };
+      if (!decoded.ok) {
+        if (decoded.reason !== "invalid-payload") return { status: 401 };
+        // Clockify signed this body and sends the same one again, so the add-on never gets the change.
+        const lost = `The body of a ${event} webhook has a form that the Clockify SDK does not know. No handler ran, and the change is lost.`;
+        reportAddonError(onError, new Error(lost), { source: "router", request });
+        return { status: 400 };
+      }
       if (decoded.event !== event) return { status: 401 };
       const payload = { ...decoded.payload, event } as ClockifyWebhookEvent;
       return deliver(request, target, { at: now(), path, event, claims, payload });
