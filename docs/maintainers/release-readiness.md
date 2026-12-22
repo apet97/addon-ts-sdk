@@ -79,7 +79,7 @@ It removes its temporary files. A dry-run publish is not registry installation p
 
 ## Expected package shape
 
-The dry-run package of the SDK holds npm's `package.json` and `dist`, `docs`, `schemas/clockify-manifests`, `THIRD_PARTY_NOTICES.md`, `LICENSE` and `README.md`. That of the creator holds `package.json`, `bin`, `src` (with the programmatic declaration), `LICENSE` and `README.md`. Neither holds `node_modules`, `coverage`, tarballs, workspace root files or proof artifacts.
+The dry-run package of the SDK holds npm's `package.json` and `dist`, `docs`, `schemas/clockify-manifests`, `helper-operations.json`, `THIRD_PARTY_NOTICES.md`, `LICENSE` and `README.md`. That of the creator holds `package.json`, `bin`, `src` (with the programmatic declaration), `addon.spec.schema.json`, `skill`, `LICENSE` and `README.md`. Neither holds `node_modules`, `coverage`, tarballs, workspace root files or proof artifacts.
 
 ## Final-SHA manual checkpoint
 
