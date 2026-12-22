@@ -163,6 +163,18 @@ The workflow has no `concurrency` setting, as in `clockify-ts-sdk`: a newer push
 
 The source-build toolchain is TypeScript 6, Vitest 4 and Vite 8. The `prepack` chain (type-check, generated drift, tests, lint, format check, build, `verify:public-api`, `verify:dist`) runs before `npm publish` and before a plain `npm pack`. `verify:package-lint` and `verify:package-consumer` stay outside `prepack` to avoid recursive packing, while still proving the tarball shape and behavior as an installed dependency.
 
+## Live smoke run
+
+`node scripts/live-smoke.mjs <example> --hostname <public hostname>` runs `short-entries`, `time-ledger` or `approval-payroll` in a developer workspace of the real Clockify. It shows what no offline test can show: Clockify installs the add-on, its signed events and tokens are accepted, and nothing stays behind after the removal.
+
+Run it for all three before a release, and for one of them after a change to lifecycle, webhook or token code.
+
+1. Build the kit. The run needs the named Cloudflare Tunnel of [`--tunnel`](../guides/local-host.md).
+2. Set `CLOCKIFY_DEV_WORKSPACE_ID` and `CLOCKIFY_DEV_API_KEY`, the key of an admin, in the environment of the command only.
+3. Install the add-on by link when the script asks for it, and uninstall it when the script asks for that. The script does the rest: it writes one time entry, opens the page as a signed-in person, sends the page's actions and deletes its records.
+
+After a failure the add-on stays installed, and the next run continues with it. `--receipt <file>` writes the steps and their times. The receipts of the last complete runs are in `docs/maintainers/live-smoke/`.
+
 ## Development add-on
 
 Run `npm run harness:test` after you build the SDK. The manifest in `scripts/harness/manifest.ts` uses every schema 1.6 scope and component, all four lifecycle hooks, a checkbox and 20 webhook events.
