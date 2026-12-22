@@ -2,8 +2,8 @@
 
 This add-on takes each weekly pay period through two approvals by people and then exports it once to a payroll
 system. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json). It uses the SDK's production
-kit for everything that is not payroll logic: installation storage, durable jobs and their row ledger, webhook
-deduplication, the request budget and uninstall cleanup. It has no tables, queues or retry code of its own.
+kit for everything that is not payroll logic: installation storage, durable jobs and their row ledger, overlapping
+webhooks for one entry, the request budget and uninstall cleanup. It has no tables, queues or retry code of its own.
 
 ## Flow
 
@@ -21,13 +21,24 @@ Only managers and payroll officers also see the lines, each person's hours, of a
 confirmation. The add-on checks each step against the verified user of the request, not against what the page shows.
 
 An entry belongs to the week in which it starts (UTC), with all its hours, also when it runs past midnight on Sunday.
-A running timer counts as 0 hours until it is stopped. Deactivated members are paid for the time they have in the
-week, and people without a time entry in it have no line.
+The page rounds to hundredths of an hour so that the lines add up to the total. One line can be up to a hundredth off.
+The export holds whole seconds. A running timer counts as 0 hours until it is stopped. Deactivated members are paid
+for the time they have in the week, and people without a time entry in it have no line.
 
 ## Changes after approval
 
-The add-on compares a week with Clockify after each time-entry webhook for a person in it, and every hour for all
-weeks of the last half year, which also catches lost deliveries and entries moved between weeks.
+Clockify sends the add-on a webhook when an entry is created, edited, stopped, split, deleted or restored. The add-on
+then reads that person's time in the week in which the entry starts from Clockify and compares it. A repeated or late
+webhook is harmless, because the add-on does not take the time from it. Every hour it compares all weeks of the last
+half year. Only that hourly check finds:
+
+- a change whose webhook was lost, or arrived while the week was being prepared or before Clockify's list showed it
+- the week that an entry was moved out of, and the second week when an entry is split at the end of a week
+- a timer that was started with a start in a week that ended. It counts 0 hours until it is stopped.
+
+Until then the page shows the old hours and the old approval. The export job compares the time again before it sends.
+
+What a change does depends on the export:
 
 - Before any export was sent, a change reopens the week: its approvals no longer count, and a manager prepares it
   again.
@@ -86,8 +97,8 @@ the week to Clockify's entry list as two UTC instants), one breaks the
 re-approval check, one the settings check and six the page check. The rules are declared in [`tests/invariants.ts`](tests/invariants.ts) with `defineInvariants` and checked
 by `checkInvariants` of `@apet97/clockify-addon-sdk/testing`, which acts as each person and restarts the process.
 
-[`tests/independent.test.ts`](tests/independent.test.ts) checks the promises of this README. It was drafted before
-its author read the add-on's code, and its expected numbers are added up by hand.
+[`tests/independent.test.ts`](tests/independent.test.ts) checks the promises of this README. Its expected numbers are
+added up by hand.
 
 ## Output coverage
 

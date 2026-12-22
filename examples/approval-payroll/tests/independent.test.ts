@@ -4,11 +4,13 @@ import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import type { AddonInstance } from "@apet97/clockify-addon-sdk/define";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import expected from "../manifest.json" with { type: "json" };
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
+import { PERIODS, type Period } from "../src/lib/periods.js";
 import {
   MANAGER as MINA,
   MANAGER2 as MILO,
@@ -20,9 +22,9 @@ import {
 } from "./lab.js";
 
 /*
- * Tests of what the README promises, drafted before reading the add-on's code. Every expected number is added up by
- * hand from the time below. Clockify's clock stands on Wednesday 2026-12-16 10:00 UTC, and the owner who installs the
- * add-on, like everybody else, lives in Kolkata (UTC+5:30), so a week in anybody's own zone gives other numbers.
+ * Tests of what the README promises. Every expected number is added up by hand from the time below. Clockify's clock
+ * stands on Wednesday 2026-12-16 10:00 UTC, and the owner who installs the add-on, like everybody else, lives in
+ * Kolkata (UTC+5:30), so a week in anybody's own zone gives other numbers.
  */
 const NOW = "2026-12-16T10:00:00Z";
 const ZONE = "Asia/Kolkata";
@@ -69,8 +71,8 @@ function time(
 }
 
 const WEDNESDAY = "a4".padStart(24, "0");
+const SUNDAY = "a5".padStart(24, "0");
 const TUESDAY = "b1".padStart(24, "0");
-const TIMER = "b2".padStart(24, "0");
 
 /**
  * Wes in WEEK: 1 + 4 + 3.25 + 3 = 11.25 h = 40,500 s. Wren in WEEK: 7.5 h = 27,000 s and a timer that still runs.
@@ -87,7 +89,8 @@ const TIME: readonly Entry[] = [
   time("a5", WES, OFFICE, "2026-12-06T22:30:00Z", "2026-12-07T01:30:00Z"),
   // Without a project and not billable: paid all the same.
   time("b1", WREN, null, "2026-12-01T08:00:00Z", "2026-12-01T15:30:00Z", false),
-  time("b2", WREN, OFFICE, "2026-12-04T10:00:00Z", null),
+  // The twin knows the answer to Stop only for a timer without a project that is not billable.
+  time("b2", WREN, null, "2026-12-04T10:00:00Z", null, false),
   time("b3", WREN, OFFICE, "2026-12-07T00:00:00Z", "2026-12-07T02:00:00Z"),
 ];
 const WES_LINE = { userId: WES, name: "Wes Worker", seconds: 40_500 };
@@ -235,7 +238,7 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
     db.close();
   });
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
-  const { idle } = stored(
+  const { idle, period } = stored(
     db,
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => app,
@@ -304,18 +307,16 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
         digest: await version(user, "confirm", start),
       }),
     );
-  /**
-   * Change time in Clockify as the person whose time it is. Clockify sends the webhook before it answers.
-   */
-  async function change(
+  /** Call Clockify as the person whose time it is. Clockify sends the webhook before it answers. */
+  async function call(
     user: string,
-    method: "POST" | "PUT" | "DELETE",
-    entryId: string,
+    method: "PUT" | "PATCH" | "DELETE",
+    path: string,
     body?: Record<string, unknown>,
   ) {
     const caller = clock.asUser(user, { settings: clock.settings });
     const response = await caller.fetch(
-      `${clock.backendUrl}/workspaces/${clock.workspaceId}/time-entries${entryId && "/" + entryId}`,
+      `${clock.backendUrl}/workspaces/${clock.workspaceId}${path}`,
       {
         method,
         headers: { "content-type": "application/json" },
@@ -336,7 +337,24 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
     prepare,
     approve,
     confirm,
-    change,
+    change: (
+      user: string,
+      method: "PUT" | "DELETE",
+      entryId: string,
+      body?: Record<string, unknown>,
+    ) => call(user, method, "/time-entries/" + entryId, body),
+    /** Press Stop on the person's running timer. */
+    stop: (user: string, end: string) =>
+      call(user, "PATCH", `/user/${user}/time-entries`, { end }),
+    /** Change the stored week, for a size that would take the twin minutes to reach. */
+    async rewrite(edit: (week: Period) => Period, start = WEEK) {
+      await db.run(
+        sql(
+          "UPDATE clockify_addon_data SET value_json = ? WHERE collection = ? AND item_key = ?",
+          [JSON.stringify(edit((await period(start))!)), PERIODS, start],
+        ),
+      );
+    },
     settings: (body: Record<string, unknown> = {}) =>
       act(clock.userId, "save", {
         [`manager-${MINA}`]: true,
@@ -420,6 +438,86 @@ test("a manager and a payroll officer see each person's hours on the page before
   assert.deepEqual(await lines(WREN), [false, false]);
 });
 
+test("each person's hours add up to the hours of the week", async (t) => {
+  // Three people with 20 minutes each: one hour, although a third of an hour alone is 0.33.
+  const office = await open(
+    t,
+    [MILO, WES, WREN].map((user, index) =>
+      time(
+        "f" + index,
+        user,
+        SITE,
+        "2026-12-01T08:00:00Z",
+        "2026-12-01T08:20:00Z",
+      ),
+    ),
+  );
+  await office.settings();
+  await office.prepare();
+  assert.equal((await office.week())?.hours, "1.00");
+  const lines = [
+    ...(await office.page(MINA)).matchAll(
+      /<th scope="row">\w+ (?:Manager|Worker)<\/th><td>0\.(\d\d)<\/td>/g,
+    ),
+  ].map(([, hundredths]) => Number(hundredths));
+  assert.deepEqual(lines.sort(), [33, 33, 34]);
+  await office.approve();
+  await office.confirm();
+  assert.deepEqual(
+    office.payroll.posts[0]?.body.lines.map(({ seconds }) => seconds),
+    [1200, 1200, 1200],
+  );
+});
+
+test("the page shows every person and every step of a week with more than a thousand of each", async (t) => {
+  const office = await open(t);
+  await office.settings();
+  await office.prepare();
+  // A thousand more people with an hour each: 1,002 people and 18.75 + 1,000 = 1,018.75 h.
+  const crowd = Array.from({ length: 1000 }, (_, index) => ({
+    userId: "e" + String(index).padStart(23, "0"),
+    name: `Person ${index}.`,
+    seconds: 3600,
+    digest: "",
+  }));
+  await office.rewrite((week) => ({
+    ...week,
+    lines: [...week.lines, ...crowd],
+  }));
+  const people = async (user: string) =>
+    [
+      ...(await office.page(user)).matchAll(
+        /<th scope="row">([^<]*)<\/th><td>(1\.00|11\.25|7\.50)<\/td>/g,
+      ),
+    ].map(([, name]) => name!);
+  const expected = [
+    "Wes Worker",
+    "Wren Worker",
+    ...crowd.map(({ name }) => name),
+  ];
+  assert.deepEqual((await people(MINA)).sort(), expected.sort());
+  assert.deepEqual(await people(WREN), []);
+  assert.equal((await office.week())?.hours, "1018.75");
+  // 1,001 steps, a second apart: each is listed once, the newest first.
+  const first = Date.parse(NOW);
+  await office.rewrite((week) => ({
+    ...week,
+    history: Array.from({ length: 1001 }, (_, index) => ({
+      event: "prepare",
+      by: MINA,
+      at: first + index * 1000,
+    })),
+  }));
+  assert.deepEqual(
+    [
+      ...(await office.page()).matchAll(
+        /<li[^>]*>(\S+): week \S+ prepare by /g,
+      ),
+    ].map(([, at]) => Date.parse(at!)),
+    Array.from({ length: 1001 }, (_, index) => first + (1000 - index) * 1000),
+  );
+});
+
 test("an edited, a deleted and a stopped entry each reopen an approved week, and only the new time is paid", async (t) => {
   const office = await open(t);
   await office.settings();
@@ -445,13 +543,8 @@ test("an edited, a deleted and a stopped entry each reopen an approved week, and
   await reopened(digest);
   digest = await old();
   assert.equal((await office.week())?.hours, "13.25");
-  // The timer that runs since Friday 10:00 is stopped at 11:30: 14.75 h.
-  await office.change(WREN, "PUT", TIMER, {
-    start: "2026-12-04T10:00:00Z",
-    end: "2026-12-04T11:30:00Z",
-    projectId: OFFICE,
-    billable: true,
-  });
+  // Wren stops the timer that runs since Friday 10:00 at 11:30: 14.75 h.
+  await office.stop(WREN, "2026-12-04T11:30:00Z");
   await reopened(digest);
   assert.equal(office.payroll.posts.length, 0);
   await old();
@@ -465,6 +558,47 @@ test("an edited, a deleted and a stopped entry each reopen an approved week, and
       ],
     ],
   );
+});
+
+test("an entry that is split at the end of the week reopens that week at once, and the next week at the hourly check", async (t) => {
+  const office = await open(t);
+  await office.settings();
+  for (const start of [WEEK, NEXT]) {
+    await office.prepare(start);
+    await office.approve(start);
+  }
+  // Wes's three hours from Sunday 22:30: 1.5 h stay in WEEK, 1.5 h now start on Monday.
+  await office.clock.act("timeEntries.split", {
+    timeEntryId: SUNDAY,
+    at: "2026-12-07T00:00:00Z",
+  });
+  assert.doesNotMatch((await office.week())!.status, /^Approved/);
+  await office.hours(1);
+  assert.doesNotMatch((await office.week(NEXT))!.status, /^Approved/);
+  for (const start of [WEEK, NEXT]) await office.prepare(start);
+  assert.equal((await office.week())?.hours, "17.25");
+  assert.equal((await office.week(NEXT))?.hours, "3.50");
+});
+
+test("a change back to an earlier value reopens an approved week each time", async (t) => {
+  const office = await open(t);
+  await office.settings();
+  // The third change sends the same webhook payload as the first one.
+  for (const [end, before] of [
+    ["13:15", "18.75"],
+    ["12:15", "19.75"],
+    ["13:15", "18.75"],
+  ] as const) {
+    await office.prepare();
+    await office.approve();
+    const { hours, status } = (await office.week())!;
+    assert.equal(hours, before);
+    assert.match(status, /^Approved by /);
+    await wednesday(office, end);
+    assert.doesNotMatch((await office.week())!.status, /^Approved/, end);
+  }
+  await office.prepare();
+  assert.equal((await office.week())?.hours, "19.75");
 });
 
 test("a repeated webhook and two webhooks in the wrong order leave an approval of unchanged time alone", async (t) => {

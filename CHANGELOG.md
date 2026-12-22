@@ -206,6 +206,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The hours per person on the page of the approval-payroll example add up to the week's hours. Before, three people with
+  20 minutes each showed 0.33 h three times and a total of 1.00 h.
+- The payroll page of the approval-payroll example opens when a week has more than 1,000 people or the history has more
+  than 1,000 steps. It shows them in several tables or lists. Before, it answered 500.
+- The approval-payroll example reads the time from Clockify for every webhook delivery (mode `reconcile`). Before, a
+  change back to an earlier value sent the payload of an earlier webhook and was dropped as a duplicate, so the approval
+  of the old hours stayed until the hourly check.
+- The approval-payroll example reopens an approved week as soon as a running timer is stopped or an entry is split: it
+  subscribes to `TIMER_STOPPED` and `TIME_ENTRY_SPLIT` too. Before, the page kept the approval of the old hours until
+  the hourly check.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
