@@ -216,10 +216,20 @@ for (const store of stores) {
   // AM-4: a 403 answer does not prove that Clockify refused the create. The row is sent once, read back and left
   // unresolved while no lookup finds exactly one matching entry; the other rows are imported.
   test(`${store}: sends a row that Clockify answers with 403 once, leaves it unresolved and imports the rest`, async () => {
-    await using run = await lab({
-      store,
-      emulator: { role: "project_manager" },
-    });
+    // The add-on's token acts as the workspace owner, whom the emulator refuses no entry. So the test answers 403.
+    const sent: string[] = [];
+    const refusing: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      if (!isEntryWrite(request)) return clock.fetch(request);
+      const { description } = (await request.clone().json()) as {
+        description: string;
+      };
+      sent.push(description);
+      return request.url.includes(`/${MEMBER.id}/`)
+        ? Response.json({ message: "Access is denied" }, { status: 403 })
+        : clock.fetch(request);
+    };
+    await using run = await lab({ store, transport: refusing });
     const preview = await previewed(run, csv(validRows(6)));
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "failed");
@@ -232,11 +242,11 @@ for (const store of stores) {
       6: "uncertain",
       7: "uncertain",
     });
-    const creates = run.clock.requests.filter(
-      ({ action }) => action === "timeEntries.createForUser",
+    assert.deepEqual(
+      sent.sort(),
+      ["Row 1", "Row 2", "Row 3", "Row 4", "Row 5", "Row 6"],
+      "Each row is sent once.",
     );
-    assert.equal(creates.length, 6, "Each row is sent once.");
-    assert.equal(creates.filter(({ status }) => status === 403).length, 4);
     assert.equal(entriesNamed(run.clock, "Row 2").length, 0);
     assert.equal(entriesNamed(run.clock, "Row 4").length, 1);
     const page = await run.page();
@@ -273,7 +283,21 @@ for (const store of stores) {
   });
 
   test(`${store}: Start and Cancel act on the file that the page shows`, async () => {
-    await using run = await lab({ store });
+    await using run = await lab({
+      store,
+      emulator: {
+        seed: {
+          users: [
+            {
+              ...MEMBER,
+              email: "other@example.com",
+              roles: [{ role: "WORKSPACE_ADMIN" }],
+              status: "ACTIVE",
+            },
+          ],
+        },
+      },
+    });
     const checked = await previewed(run, csv(validRows(2)));
     const opened = await run.page();
     // Another admin previews another file while the first page is still open.
