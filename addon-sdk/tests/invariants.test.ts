@@ -366,9 +366,9 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
         {
           name: "Clockify has the entry",
           check(world) {
-            const entries = world.clock.state.entries.filter(
-              ({ timeInterval }) => timeInterval?.start === "2026-12-14T08:00:00Z",
-            );
+            const entries = (
+              world.clock.state.entries as { timeInterval?: { start?: string } }[]
+            ).filter(({ timeInterval }) => timeInterval?.start === "2026-12-14T08:00:00Z");
             saved.push(entries.length);
             return entries.length === statuses(world).length ? undefined : "The entry is missing.";
           },
