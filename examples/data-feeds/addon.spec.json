@@ -12,7 +12,7 @@
       "type": "reports.tab",
       "label": "Data feeds",
       "accessLevel": "ADMINS",
-      "uses": ["users.getCurrentUser"]
+      "uses": ["users.getCurrentUser", "users.list"]
     }
   },
   "actions": {

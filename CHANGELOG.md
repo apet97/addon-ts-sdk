@@ -471,6 +471,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `approval-payroll`: the settings page lists every active person, and people with a duty who are no longer active. Before,
   it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
   such a person. Two people with the same name now show their email address.
+- `data-feeds`: the page names the admin who defined a feed. Before, it showed the ID of their Clockify user.
 - `approval-payroll`: the page names the person who prepared, approved or confirmed a week. Before, it showed the ID of
   their Clockify user. After the update, an admin saves the settings once, so that the add-on knows the names.
 - `migration-kit`: Start, Close and Save mapping act on the source whose rows the page shows. Before, Start imported the
