@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { nodeNotice } from "../src/node-version.mjs";
 
@@ -37,6 +37,7 @@ const {
   verifyAddon,
 } = await import("../src/index.mjs");
 const { impactLines } = await import("../src/impact.mjs");
+const { openLine, openQuestions } = await import("../src/open-questions.mjs");
 const { shapes } = await import("../src/shapes.mjs");
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
@@ -55,7 +56,8 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
 Options:
   --shape <shape>              Create a working add-on of one kind, with its spec, handlers, page, invariants and
                                planted bugs. Change it for your request. The questions that a request must answer
-                               are open in the spec. The shapes:
+                               are open in the spec: --ready and --deploy refuse until each has an answer.
+                               The shapes:
 ${shapes.map(({ name, take }) => `                               ${name}: ${take}`).join("\n")}
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
   --regenerate                 Rebuild generated files and add missing handlers. It replaces a file that still
@@ -387,9 +389,12 @@ try {
     });
     console.log(
       [
-        `Created ${result.directory} from the shape ${result.shape}. After npm install, npm run verify and npm run ready pass.`,
-        `${result.open.length} questions are open in addon.spec.json: ${result.open.join(", ")}.`,
-        "Ask the requester, change the spec, the code and workflow/invariants.ts, and write the answers in the spec.",
+        `Created ${result.directory} from the shape ${result.shape}. After npm install, npm run verify passes. npm run ready and --deploy refuse until each question below has an answer.`,
+        openQuestions(
+          JSON.parse(
+            await readFile(join(result.directory, "addon.spec.json"), "utf8"),
+          ),
+        ),
       ].join("\n"),
     );
   } else if (values.studio) {
@@ -571,7 +576,8 @@ try {
     const scopes =
       values.check &&
       (await checkAddonScopes({ directory: result.directory, optional: true }));
-    const findings = scopes ? scopes.findings : [];
+    // An open question is counted in one line below. Only --ready and --deploy refuse it.
+    const findings = scopes ? scopes.findings.filter(({ open }) => !open) : [];
     const stale = values.check && (await approvalFinding(result.directory));
     // An unwritten handler is pending while the work goes on. The strict check, which npm run verify runs, fails on it.
     const pending = values.strict ? [] : findings.filter(({ stub }) => stub);
@@ -588,6 +594,8 @@ try {
       process.exitCode = 1;
     } else {
       for (const line of (result.kept ?? []).map(keptLine)) console.log(line);
+      const open = values.check && openLine(result.decisions);
+      if (open) console.log(open);
       console.log(
         `${values.check || values.doctor ? "Checked" : "Generated"} ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes)`,
       );

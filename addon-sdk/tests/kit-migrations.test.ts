@@ -76,6 +76,7 @@ const shipped: [string, readonly SqlMigration[], Record<number, string>, Record<
         4: "efb6ad6bcc1b23429e1e2583aac91320b12d1907c13cdbfdf6c5b6e37eb90d57",
         5: "a42827ef634d1ed49dc5b33da151c4187dd1745dc6e32d1787f76c8fdc53b2b9",
         6: "15d0d47acbb8543105109a8e1fac34ebec36d2e8b5302d0120c1cc304ad46a9f",
+        7: "0a2dc891daba069a1f9fc5c19983b222b60a07044ad3e1c0f856d4cf2e7df0f0",
       },
       {
         2: "0affecbf58635734bb0c9df7664c5712080239d806a86ff225217497f97f4417",
@@ -89,6 +90,7 @@ const shipped: [string, readonly SqlMigration[], Record<number, string>, Record<
         1: "49499acd44002e39e1f567ff721ba0963bbd3c110010623acdc75e7d73944eea",
         2: "39877cc9266b63729329867ff3cb90d75db6d8493aeca90a1a03a085d3338968",
         3: "6febeded5446874cfa995fe833778cc11be0a487dbd5beb3c41f7aff753d0b04",
+        4: "d9eb44eee786afa59a2b726b8cbd7f4833697371a353af960670f816c22fb8f2",
       },
       {},
     ],

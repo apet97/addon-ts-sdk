@@ -20,12 +20,7 @@ const handler: LinkHandler<"links.feed"> = async (ctx) => {
   const asked = ctx.request.query?.get("format") ?? feed.format;
   if (asked !== "json" && asked !== "csv")
     return refuse(400, "Use format=json or format=csv.");
-  if (
-    !(await ownerHasAccess(
-      (request) => ctx.clockify.users.list(request),
-      feed.owner,
-    ))
-  )
+  if (!(await ownerHasAccess(ctx.clockify, feed.owner)))
     return refuse(
       403,
       "The admin who defined this feed is no longer an admin of the workspace. Ask an admin to define it again.",

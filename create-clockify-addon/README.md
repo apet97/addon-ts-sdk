@@ -39,9 +39,11 @@ npm run verify
 | `scheduled-export` | Another tool, such as Excel or payroll, fetches the data again and again. | Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape. |
 
 The project has the spec, handlers, a page, `workflow/invariants.ts` and `tests/planted.test.ts`, which plants bugs
-that the invariants must find. `npm run verify` and `npm run ready` pass as it is. The spec holds each question that
-the request must answer, with `"by": "open"` and what the code does now: known ones in `decisions`, and ones of this
-kind in `questions` with their options. `--workflow approve` refuses while one is open.
+that the invariants must find. `npm run verify` passes as it is. The spec holds each question that the request must
+answer, with `"by": "open"` and what the code does now: known ones in `decisions`, and ones of this kind in
+`questions` with their options. `--shape` prints them with the field and the values of each answer, and says which
+ones the author may decide and which ones only the requester knows. `npm run ready`, `npm run deploy` and
+`--workflow approve` refuse while one is open.
 
 `--workflow start` lists the same rows. Choose the row that fits the request, or start without a shape.
 
@@ -337,7 +339,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OUTSIDE_UNUSED`                                 | Use the declared service, or remove it from `outside`.                                                                                                                                                                                                                                  |
 | `E_ANSWER_UNREAD`                                  | Give the message to the Slack Web API `readAnswer`. Slack answers 200 for a failure too, and without the function the message counts as delivered.                                                                                                                                      |
 | `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                                                                                                             |
-| `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not.                                                                                                                                                                   |
+| `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not. `--check` accepts an open entry.                                                                                                                                  |
 | `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and neither a job with `every` nor `reconciled` of a projection sends or starts the job that does. A waiting message then never goes out.                                                                                                            |
 | `E_RAW_SEND`                                       | A job, a webhook or a lifecycle hook sends data with `ctx.outside`, and nobody waits for the answer. Send it with `ctx.deliver` from a job. A `// raw-send: <reason>` comment accepts a call whose answer the handler needs.                                                            |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                                                                                                                   |
@@ -351,8 +353,8 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 ### Deploy
 
 `npm run deploy` runs `create-clockify-addon --deploy` in a Worker project. It
-runs `npm run verify` and refuses to deploy when it fails, unless you add
-`-- --force`. Then it creates the D1 database on the first deploy, applies a
+refuses while a question of the spec is open. It runs `npm run verify` and
+refuses to deploy when it fails, unless you add `-- --force`. Then it creates the D1 database on the first deploy, applies a
 `migrations/` folder if the project has one, sets `ADDON_KEY` as a Worker secret
 when the Worker has none, takes the secrets and addresses of the services in
 `outside` and in `variables` from its environment, deploys with `wrangler deploy` to the Worker named in
@@ -420,6 +422,10 @@ that a tool can read. The checks are:
   services that it talks to and the variables that the operator sets.
 - `packages`: a warning that names the npm packages whose code the handlers run.
   The check does not look inside them, so a person confirms that none calls a host.
+- `decisions`: no entry of `decisions` or `questions` in the spec has
+  `"by": "open"`. The finding lists the field and the values of each open one,
+  and which ones the author may decide. `--check` accepts them and prints one line that
+  counts them.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
@@ -632,7 +638,8 @@ question comes with fixed example data and what each option does to it. Write ea
 ```
 
 `by` is `answered` when the requester gave the answer, and `defaulted` with a `reason` when the
-author chose for them; the proposal shows which. The choice `custom` of `period.rounding` needs a
+author chose for them; the proposal shows which. `open` says that nobody has decided yet and that
+`choice` is what the code does now: `approve`, `--ready` and `--deploy` refuse it. The choice `custom` of `period.rounding` needs a
 `reason` with the rule in both cases. `approve` refuses with `E_WORKFLOW_UNDECIDED`
 while a question has no entry, and lists each open question, its options and the spec edit that
 answers it. The approval covers the answers, so a changed answer needs a new approval.
