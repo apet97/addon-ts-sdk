@@ -162,11 +162,14 @@ async function office(
         ...fields,
       },
     });
-  async function configure(fields: Readonly<Record<string, string>> = {}) {
+  async function configure(
+    fields: Readonly<Record<string, string>> = {},
+    state = "succeeded",
+  ) {
     const saved = await save(fields);
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const { recompute } = saved.body as { recompute: { subjectId: string } };
-    assert.equal(await finished(recompute.subjectId), "succeeded");
+    assert.equal(await finished(recompute.subjectId), state);
   }
 
   const page = async (path = "/components/alerts") =>
@@ -456,6 +459,94 @@ test("A yearly reset that becomes monthly raises no alert for use that was alrea
     (await settled()).map(([, , threshold]) => threshold),
     ["100 % of the time budget"],
   );
+});
+
+test("Until a recompute ends, webhooks count a budget with the estimate, the reset and the zone of the last one", async (t) => {
+  const estimate = { active: true, type: "MANUAL", includeNonBillable: true };
+  const { clock, plan, configure, pass, track, used, settled } = await office(
+    t,
+    [
+      // 24 h in October and 1 h in November.
+      {
+        project: SITE,
+        start: "2026-10-05T10:00:00Z",
+        end: "2026-10-06T10:00:00Z",
+      },
+      { project: SITE, start: at(3, "10:00"), end: at(3, "11:00") },
+    ],
+    false,
+  );
+  plan(SITE, {
+    timeEstimate: { ...estimate, estimate: "PT100H", resetOption: "YEARLY" },
+    estimateReset: { interval: "YEARLY", month: "JANUARY", dayOfMonth: 1 },
+  });
+  await configure();
+  assert.equal(await used("Site"), "25.0 h (25 %)");
+  // 10 h each month. The recompute reads the project and fails at the report.
+  plan(SITE, {
+    timeEstimate: { ...estimate, estimate: "PT10H", resetOption: "MONTHLY" },
+    estimateReset: { interval: "MONTHLY", dayOfMonth: 1, hour: 0 },
+  });
+  const failure = {
+    kind: "expired-token",
+    caller: "addon",
+    operation: "reports.detailed",
+    remaining: 1000,
+  } as const;
+  clock.inject(failure);
+  await pass(HOUR);
+  await track({ project: SITE, start: at(4, "10:00"), end: at(4, "11:00") });
+  assert.equal(await used("Site"), "26.0 h (26 %)");
+  assert.deepEqual(await settled(), []);
+  clock.clearFaults();
+  await pass(HOUR);
+  assert.equal(await used("Site"), "2.0 h (20 %)");
+  assert.deepEqual(await settled(), []);
+
+  // Another zone is saved and its recompute fails. 7 h more make 9 h of 10 h and cross 50 % and 80 % at once.
+  clock.inject(failure);
+  await configure({ timeZone: "America/Chicago" }, "failed");
+  await track({ project: SITE, start: at(4, "11:00"), end: at(4, "18:00") });
+  assert.equal(await used("Site"), "9.0 h (90 %)");
+  assert.equal((await settled()).length, 2);
+  clock.clearFaults();
+  await pass(HOUR);
+  assert.equal(await used("Site"), "9.0 h (90 %), already over 80 % at setup");
+  assert.equal((await settled()).length, 2);
+});
+
+test("Another reset day raises no alert again for use that is in both weeks", async (t) => {
+  const { plan, pass, track, used, settled, budgets } = await office(t);
+  // 6 h of 10 h on Tuesday, in the week from Monday and in the week from Tuesday.
+  await track({ project: SITE, start: at(3, "10:00"), end: at(3, "16:00") });
+  assert.equal((await settled()).length, 1);
+  plan(SITE, {
+    estimateReset: { interval: "WEEKLY", dayOfWeek: "TUESDAY", hour: 0 },
+  });
+  await pass(HOUR);
+  assert.equal((await budgets()).Site.at(2), "2026-11-03T05:00 UTC");
+  assert.equal(await used("Site"), "6.0 h (60 %), already over 50 % at setup");
+  assert.equal((await settled()).length, 1);
+});
+
+test("An edit that Clockify does not show yet keeps the hours that the add-on knows", async (t) => {
+  const { clock, track, edit, used, pass } = await office(t);
+  const work = { project: SITE, start: at(4, "08:00"), end: at(4, "10:00") };
+  const id = await track(work);
+  assert.equal(await used("Site"), "2.0 h (20 %)");
+  clock.inject({
+    kind: "not-visible",
+    resource: "timeEntries",
+    status: 404,
+    caller: "addon",
+    remaining: 1,
+  });
+  await edit(id, { ...work, end: at(4, "11:00") });
+  assert.equal(clock.events.at(-1)?.status, "SUCCEEDED");
+  assert.equal(await used("Site"), "2.0 h (20 %)");
+  // The report shows the 3 h, once the 15 minutes in which a webhook outweighs it are over.
+  await pass(HOUR);
+  assert.equal(await used("Site"), "3.0 h (30 %)");
 });
 
 test("A threshold that is removed and comes back raises its next crossing", async (t) => {

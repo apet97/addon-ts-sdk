@@ -243,6 +243,42 @@ for (const store of stores) {
     assert.deepEqual(await alerts(it.db, ws), []);
   });
 
+  test(`${store}: a webhook during a recompute counts the budget as the last recompute did`, async (t) => {
+    const now = Date.now();
+    const it = await lab(t, store, {
+      entries: [entry(id(1), SITE, now - 40 * DAY, 4)],
+    });
+    await it.configure();
+    const site = async () => {
+      const list = await it.budgets();
+      const found = list.find(({ unit }) => unit === "time");
+      return [found?.amount, found?.reset];
+    };
+    // 4 h of 10 h in total become 4 h of 2 h each month, and none of the 4 h are in this month.
+    const { projects } = it.clock.state;
+    const at = projects.findIndex((row) => row.id === SITE);
+    projects[at] = {
+      ...projects[at],
+      timeEstimate: {
+        active: true,
+        type: "MANUAL",
+        estimate: "PT2H",
+        includeNonBillable: true,
+        resetOption: "MONTHLY",
+      },
+      estimateReset: { interval: "MONTHLY", dayOfMonth: 1, hour: 0 },
+    } as never;
+    let during: unknown;
+    it.meanwhile(async () => {
+      await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, now - HOUR, 0.5));
+      during = await site();
+    });
+    await it.recompute();
+    assert.deepEqual(during, [10 * 3600, "none"]);
+    assert.deepEqual(await site(), [2 * 3600, "month"]);
+    assert.deepEqual(await it.alerts(), []);
+  });
+
   test(`${store}: parallel deliveries raise each threshold once, numbered without gaps`, async (t) => {
     const it = await lab(t, store);
     await it.configure();

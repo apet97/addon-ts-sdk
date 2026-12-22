@@ -93,6 +93,11 @@ A time-entry event reads the pending requests once for all requests of its owner
 that person has a decision and the entry starts outside the period of each open review. When such an entry left the
 period, a link shows the change when it opens.
 
+An overlapping delivery can read a newer timesheet. So the add-on reads the pending requests again before a change to
+an entry ends a review, marks an approval as changed or approves a request, and it acts on the second read. Clockify
+has no condition on a status change: a change to an entry after the last read and before the status change does not
+stop the approval. The same holds for the read before a decision from a link.
+
 When Clockify lists more pending requests than the bound below, the add-on cannot find a request that is not on the
 pages it reads. It then prepares and records nothing for that request, and the webhook answers 500.
 

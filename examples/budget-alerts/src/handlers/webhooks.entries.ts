@@ -85,18 +85,21 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const config = await configOf(db, workspaceId);
   const raised = [];
   for (const projectId of touched)
-    for (const budget of await budgets(db, workspaceId, projectId))
-      if (budget.unit === "time")
+    for (const budget of await budgets(db, workspaceId, projectId)) {
+      // Only a recompute, which reads the entries of the period, changes the zone of a budget.
+      const { unit, timeZone } = budget;
+      if (unit === "time" && timeZone !== null)
         raised.push(
           ...(await evaluate(
             db,
             workspaceId,
             budget,
-            config,
-            periodOf(budget, config.timeZone, now),
+            { ...config, timeZone },
+            periodOf(budget, timeZone, now),
             now,
           )),
         );
+    }
   if (raised.some(({ pending }) => pending)) await deliverAlerts(ctx.jobs);
 };
 export default handler;

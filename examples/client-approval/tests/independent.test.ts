@@ -276,6 +276,19 @@ async function start(t: TestContext, entries: readonly Seed[]) {
     meanwhile(work: () => Promise<void>) {
       overlap = work;
     },
+    /** Another delivery describes a change of entries, and ends while the add-on still waits for its own list read. */
+    overlapping(request: Approval, change: () => void) {
+      this.meanwhile(async () => {
+        change();
+        await this.deliver("NEW_APPROVAL_REQUEST", request);
+      });
+    },
+    /** Change the project of an entry in Clockify without an event. */
+    put(index: number, projectId: string) {
+      const entry = state.entries.find(({ id }) => id === entryId(index));
+      assert.ok(entry);
+      entry.projectId = projectId;
+    },
     /** Ben moves an entry of the seed to another project and keeps its time. */
     async move(index: number, projectId: string, description?: string) {
       const entry = state.entries.find(({ id }) => id === entryId(index));
@@ -782,7 +795,16 @@ test("A client whose time comes back gets a new link, also when no client was le
   assert.notEqual(again, first);
   assert.equal((await app.open(first)).status, 401);
   assert.match((await app.open(again)).text, /Studio Ben plans 2:00/);
-  await app.answer(again);
+  // The time goes away for 8 days, longer than a link works, and the settings name another approver.
+  await app.move(0, INTERNAL);
+  await app.clock.advance(8 * DAY);
+  const saved = await app.post("/actions/save", { ["client-" + ACME]: "Joan" });
+  assert.equal(saved.status, 200, await saved.text());
+  await app.move(0, SITE);
+  assert.match(await app.status("Ben", "Acme"), /^Waiting for Joan/);
+  const last = (await app.links())["Ben/Acme"];
+  assert.match((await app.open(last)).text, /Joan, check .* Total: 2:00/);
+  await app.answer(last);
   assert.equal(ben.status.state, "APPROVED");
 });
 
@@ -853,13 +875,96 @@ test("A timer that stops and an entry that is split after the approval show as a
 test("A webhook that read an older timesheet than an overlapping one leaves the newer state", async (t) => {
   const app = await start(t, BEN_WEEK.slice(0, 1));
   const ben = await app.submit(BEN);
+  const first = await app.links();
   // The entry goes to Beta. While that webhook reads the timesheet, the entry comes back to Acme.
-  app.meanwhile(() => app.move(0, SITE));
+  app.overlapping(ben, () => app.put(0, SITE));
+  await app.move(0, APP);
+  assert.deepEqual(Object.keys(await app.links()), ["Ben/Acme"]);
+  assert.equal((await app.open(first["Ben/Acme"])).status, 200);
+  // Now the entry comes back only while the webhook reads the timesheet for the second time.
+  app.meanwhile(async () => app.overlapping(ben, () => app.put(0, SITE)));
   await app.move(0, APP);
   const links = await app.links();
   assert.deepEqual(Object.keys(links), ["Ben/Acme"]);
   await app.answer(links["Ben/Acme"]);
   assert.equal(ben.status.state, "APPROVED");
+});
+
+test("A webhook that read an older timesheet keeps an approval of the time that is there", async (t) => {
+  // Acme has 2:00 and Beta has 1:00. The 2:00 move to Beta or get another description, and are then as they were.
+  for (const change of ["move", "edit"]) {
+    const app = await start(t, [...BEN_WEEK.slice(0, 1), ...BEN_WEEK.slice(2)]);
+    const ben = await app.submit(BEN);
+    const links = await app.links();
+    app.meanwhile(async () => {
+      const entry = app.state.entries.find(({ id }) => id === entryId(0));
+      assert.ok(entry);
+      Object.assign(entry, { projectId: SITE, description: "Ben plans" });
+      await app.answer(links["Ben/Acme"]);
+    });
+    await (change === "move"
+      ? app.move(0, APP)
+      : app.move(0, SITE, "Other work"));
+    assert.match(await app.status("Ben", "Acme"), /Approved by 1 of 2 clients/);
+    await app.answer(links["Ben/Beta"]);
+    assert.equal(ben.status.state, "APPROVED", change);
+  }
+});
+
+test("A webhook that read an older timesheet approves no time that no approver checks", async (t) => {
+  const app = await start(t, [
+    ...BEN_ACME,
+    [BEN, INTERNAL, "2026-12-09T09:00:00Z", "2026-12-09T10:00:00Z", "Admin"],
+  ]);
+  const ben = await app.submit(BEN);
+  await app.answer((await app.links())["Ben/Acme"]);
+  // Ben deletes the hour without a client. While that webhook reads the timesheet, the hour comes back.
+  const admin = app.state.entries.find(({ id }) => id === entryId(2));
+  assert.ok(admin);
+  app.overlapping(ben, () => app.state.entries.push(admin));
+  await app.change(ANA, "DELETE", "/time-entries/" + entryId(2));
+  assert.match(
+    await app.status("Ben", "Acme"),
+    /Decision recorded, not applied.*time that no approver checks/i,
+  );
+  assert.equal(ben.status.state, "PENDING");
+  assert.deepEqual(app.patches, []);
+});
+
+test("When the last open client has no time left, time that no approver checks still needs a manager", async (t) => {
+  const app = await start(t, [
+    ...BEN_WEEK,
+    [BEN, INTERNAL, "2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z", "Admin"],
+  ]);
+  const ben = await app.submit(BEN);
+  await app.answer((await app.links())["Ben/Acme"]);
+  await app.change(ANA, "DELETE", "/time-entries/" + entryId(2));
+  assert.match(
+    await app.status("Ben", "Acme"),
+    /Decision recorded, not applied.*time that no approver checks/i,
+  );
+  assert.equal(ben.status.state, "PENDING");
+  assert.deepEqual(app.patches, []);
+});
+
+test("When Clockify does not confirm an approval after a change to the entries, later events do not repeat it", async (t) => {
+  const app = await start(t, BEN_WEEK);
+  await app.submit(BEN);
+  await app.answer((await app.links())["Ben/Acme"]);
+  app.fail(500);
+  await app.change(ANA, "DELETE", "/time-entries/" + entryId(2));
+  assert.equal(app.patches.length, 1);
+  assert.match(
+    await app.status("Ben", "Acme"),
+    /Decision recorded, not applied.*confirm/i,
+  );
+  // The time for Beta comes back and goes away again, and an event comes that changes nothing.
+  await app.clock.act("timeEntries.restore", { timeEntryId: entryId(2) });
+  assert.deepEqual(Object.keys(await app.links()), ["Ben/Beta"]);
+  await app.change(ANA, "DELETE", "/time-entries/" + entryId(2));
+  await app.move(0, SITE);
+  assert.deepEqual(await app.links(), {});
+  assert.equal(app.patches.length, 1);
 });
 
 test("An entry event reads the pending list once, and not at all for an entry outside every open period", async (t) => {

@@ -309,17 +309,58 @@ async function complete(
 }
 
 /**
+ * Whether a read of the timesheet ends a review, takes an approval away or completes the request. An overlapping
+ * delivery can have read a newer timesheet, so this needs a second read.
+ */
+function decisive(
+  reviews: readonly Review[],
+  submission: Submission,
+  partial: boolean,
+) {
+  const live = reviews.filter(
+    (item): item is Current =>
+      item.phase === "open" ||
+      item.phase === "changed" ||
+      (item.phase === "decided" && item.decision === "approved"),
+  );
+  return (
+    live.some(
+      (item) =>
+        !submission.clients.has(item.clientId) || outdated(item, submission),
+    ) ||
+    (live.every(({ phase }) => phase === "decided") &&
+      live.some(
+        (item) =>
+          item.phase === "decided" &&
+          (item.outcome === "waiting" ||
+            (item.outcome === "partial" && !partial)),
+      ))
+  );
+}
+
+/** Whether an approval covers other entries than the timesheet has now for its client. */
+function outdated(item: Review, submission: Submission) {
+  return (
+    item.phase === "decided" &&
+    item.decision === "approved" &&
+    item.digest !== digest(entriesOf(submission, item.clientId))
+  );
+}
+
+/**
  * Bring the reviews of one approval request in line with Clockify. For a pending request, supersede the reviews of
  * older submissions, end the reviews of clients without time in the timesheet, prepare a review for each named
  * approver, mark approvals whose entries changed, and apply the approvals when no client is left to wait for.
  * Otherwise close the reviews. Returns the pending submission, if any, and whether some of its time has no approver:
- * time for no client or for a client without one. `found` is the request as the caller already read it.
+ * time for no client or for a client without one. `found` is the request as the caller already read it. Only a
+ * `confirmed` read, which follows another one, ends a review, marks an approval as changed or applies the approvals.
  */
 export async function sync(
   ctx: Pick<Context["links.review"], "db" | "workspaceId" | "clockify" | "now">,
   requestId: string,
   ended: EndState,
   found?: Found,
+  confirmed = false,
 ): Promise<
   { readonly submission: Submission; readonly partial: boolean } | undefined
 > {
@@ -348,14 +389,30 @@ export async function sync(
       [op, workspaceId, ownerId, periodStart, submittedAt],
     ),
   ]);
-  const present = [...submission.clients].filter((id) => id !== null);
-  const removed = await audited(db, workspaceId, now, "removed", "", (op) => [
-    sql(
-      `UPDATE reviews SET phase = 'stopped', op = ? WHERE workspace_id = ? AND request_id = ? AND submitted_at = ? AND (phase IN ('open', 'changed') OR (phase = 'decided' AND decision = 'approved'))${present.length ? ` AND client_id NOT IN (${present.map(() => "?").join(", ")})` : ""}`,
-      [op, workspaceId, requestId, submittedAt, ...present],
-    ),
-  ]);
   const named = await approvers(db, workspaceId);
+  const partial = [...submission.clients].some(
+    (clientId) => clientId === null || !named.has(clientId),
+  );
+  const submitted = sql(
+    "SELECT * FROM reviews WHERE workspace_id = ? AND request_id = ? AND submitted_at = ?",
+    [workspaceId, requestId, submittedAt],
+  );
+  if (
+    !confirmed &&
+    decisive((await db.run(submitted)).map(review), submission, partial)
+  )
+    return sync(ctx, requestId, ended, undefined, true);
+  const present = [...submission.clients].filter((id) => id !== null);
+  const removed = await audited(db, workspaceId, now, "removed", "", (op) =>
+    confirmed
+      ? [
+          sql(
+            `UPDATE reviews SET phase = 'stopped', op = ? WHERE workspace_id = ? AND request_id = ? AND submitted_at = ? AND (phase IN ('open', 'changed') OR (phase = 'decided' AND decision = 'approved'))${present.length ? ` AND client_id NOT IN (${present.map(() => "?").join(", ")})` : ""}`,
+            [op, workspaceId, requestId, submittedAt, ...present],
+          ),
+        ]
+      : [],
+  );
   const clients = new Map(
     submission.entries.flatMap(({ clientId, clientName }) => {
       const approver = named.get(clientId);
@@ -401,22 +458,16 @@ export async function sync(
       ),
     ]),
   ]);
-  const rows = await db.run(
-    sql(
-      "SELECT * FROM reviews WHERE workspace_id = ? AND request_id = ? AND submitted_at = ?",
-      [workspaceId, requestId, submittedAt],
-    ),
-  );
+  const rows = await db.run(submitted);
   // An overlapping delivery can have read a newer timesheet. Read it again after a change to the set of clients.
   if (removed.length || (prepared.length && prepared.length < rows.length))
-    return sync(ctx, requestId, ended);
+    return sync(ctx, requestId, ended, undefined, true);
+  if (!confirmed) return { submission, partial };
   await audited(db, workspaceId, now, "changed", "", (op) =>
     rows
       .map(review)
       .flatMap((item) =>
-        item.phase === "decided" &&
-        item.decision === "approved" &&
-        item.digest !== digest(entriesOf(submission, item.clientId))
+        item.phase === "decided" && outdated(item, submission)
           ? [
               sql(
                 "UPDATE reviews SET phase = 'changed', op = ? WHERE workspace_id = ? AND review_id = ? AND phase = 'decided' AND digest = ?",
@@ -425,9 +476,6 @@ export async function sync(
             ]
           : [],
       ),
-  );
-  const partial = [...submission.clients].some(
-    (clientId) => clientId === null || !named.has(clientId),
   );
   await complete(ctx, requestId, partial);
   return { submission, partial };

@@ -213,11 +213,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The budget-alerts example raises no alert again after a change of the time zone or the reset, also from yearly to
   monthly and when a webhook overlaps the change. A threshold that is removed and comes back raises its next crossing.
   A new migration stores the schedule of the last evaluation.
+- The budget-alerts example changes the estimate, the reset and the time zone of a budget together with its use, when a
+  recompute has read the report. Before, a webhook during a recompute, or after one that failed, could compare the use
+  of the old period with the new estimate and post false alerts.
 - The client-approval example reads the pending approval list once for each time-entry event, and not at all for an
   entry outside the period of each open review. Before, it read the list once for each open request of the person.
 - The client-approval example ends the review of a client that has no time left in the timesheet, and prepares a new
   link when time comes back. When only approved time is left, it approves the request. Before, the request waited for
   that client, who had to approve an empty page. After a rejection it prepares no more links for that submission.
+- The client-approval example reads the timesheet a second time before an entry event ends a review, marks an approval
+  as changed or approves a request. Before, an overlapping event could make it approve time that no approver checks, or
+  end a valid approval.
 - The client-approval example shows a timer that stops, and an entry that is split, as a change after an approval. It
   takes the events `TIMER_STOPPED` and `TIME_ENTRY_SPLIT`.
 - The client-approval example reads the timesheet again for an entry edit that repeats an earlier one, such as an

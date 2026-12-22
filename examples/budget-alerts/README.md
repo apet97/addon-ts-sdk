@@ -25,7 +25,9 @@ It decides each crossing from the stored entries, never from a payload, so a lat
 raises no alert.
 
 A new estimate, a new reset and a new time zone take effect at a recompute, which first reads the entries of the
-period. Until then, webhooks count the period as the last recompute did.
+period. Until a recompute succeeds, webhooks count the budget with the estimate, the reset and the time zone of the
+last one. Webhooks count a budget only after a first recompute has evaluated it, also after an upgrade from a version
+that did not store the time zone of the last recompute.
 
 **What counts.** A time budget counts a whole entry in the period that it starts in, also when the entry ends in the
 next one. A running timer counts the time it has run when the add-on evaluates the budget: at each webhook for the

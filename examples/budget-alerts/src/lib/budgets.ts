@@ -89,8 +89,10 @@ export type OverAtSetup =
   | { readonly kind: "none" }
   | { readonly kind: "threshold"; readonly percent: number };
 
-/** A budget and its use when it was last evaluated. */
+/** A budget as the last recompute evaluated it, and its use at the last evaluation. */
 export type Tracked = Budget & {
+  /** The time zone of its periods. Null until a recompute has evaluated the budget. */
+  readonly timeZone: string | null;
   readonly periodStart: number | null;
   readonly used: number | null;
   readonly spent: Spent | undefined;
@@ -267,7 +269,7 @@ export function periodOf(
   return { firstDay, hour, start: at(firstDay) };
 }
 
-/** The time zone and the reset that decide when the periods of a budget start. */
+/** The time zone, first, and the reset that decide when the periods of a budget start. */
 function scheduleOf(budget: Budget, timeZone: string): string {
   const { reset, resetMonth, resetDay, resetHour } = budget;
   switch (reset) {
@@ -419,6 +421,8 @@ function trackedOf(row: SqlRow): Tracked {
     resetMonth: sqlInt(row.reset_month, "reset_month"),
     resetDay: sqlInt(row.reset_day, "reset_day"),
     resetHour: sqlInt(row.reset_hour, "reset_hour"),
+    timeZone:
+      sqlOptionalText(row.schedule, "schedule")?.split("|").at(0) ?? null,
     periodStart:
       row.period_start === null
         ? null
@@ -459,7 +463,10 @@ export async function budgets(
   return rows.map(trackedOf);
 }
 
-/** Save the budgets that the projects have now, and drop the others with their thresholds. */
+/**
+ * Add the budgets that are new in the projects, and drop those that are gone with their thresholds. A known budget keeps
+ * its row until `evaluate` changes it together with its use, so a webhook never compares old use with a new estimate.
+ */
 export async function saveBudgets(
   db: SqlDatabase,
   workspaceId: string,
@@ -472,7 +479,7 @@ export async function saveBudgets(
   await db.atomic([
     ...found.map((budget) =>
       sql(
-        "INSERT INTO budgets (workspace_id, project_id, unit, project_name, amount, billable_only, expenses, reset, reset_month, reset_day, reset_hour) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, project_id, unit) DO UPDATE SET project_name = excluded.project_name, amount = excluded.amount, billable_only = excluded.billable_only, expenses = excluded.expenses, reset = excluded.reset, reset_month = excluded.reset_month, reset_day = excluded.reset_day, reset_hour = excluded.reset_hour",
+        "INSERT INTO budgets (workspace_id, project_id, unit, project_name, amount, billable_only, expenses, reset, reset_month, reset_day, reset_hour) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, project_id, unit) DO NOTHING",
         [
           workspaceId,
           budget.projectId,
@@ -508,9 +515,9 @@ const COUNTED_SECONDS =
  * is `crossed` when use reaches it, which adds one alert, numbered in the workspace. Each other phase is armed again
  * when use falls below it, and a new period arms every threshold.
  *
- * The budget row holds the schedule of its last evaluation: the time zone and the reset. Only a caller that just
- * brought the ledger to the report (`reconciled`) can change it, because the ledger lacks the entries of an earlier
- * start. When that moves the start of the period, every threshold is `unseen` again. An evaluation under another
+ * The budget row holds the estimate and the schedule of its last evaluation: the time zone and the reset. Only a caller
+ * that just brought the ledger to the report (`reconciled`) can change them, because the ledger lacks the entries of an
+ * earlier start. When that moves the start of the period, every threshold is `unseen` again. An evaluation under another
  * schedule, or of an earlier period, changes nothing.
  *
  * The first statement locks the workspace's settings row, so evaluations of one workspace run one after another and
@@ -549,6 +556,20 @@ export async function evaluate(
       sql(
         "UPDATE thresholds SET period_start = ?, state = 'unseen' WHERE workspace_id = ? AND project_id = ? AND unit = ? AND period_start <> ? AND NOT EXISTS (SELECT 1 FROM budgets b WHERE b.workspace_id = thresholds.workspace_id AND b.project_id = thresholds.project_id AND b.unit = thresholds.unit AND b.schedule = ?)",
         [period.start, ...key, period.start, schedule],
+      ),
+      sql(
+        `UPDATE budgets SET project_name = ?, amount = ?, billable_only = ?, expenses = ?, reset = ?, reset_month = ?, reset_day = ?, reset_hour = ? WHERE ${current}`,
+        [
+          budget.projectName,
+          budget.amount,
+          budget.billableOnly ? 1 : 0,
+          budget.expenses ? 1 : 0,
+          budget.reset,
+          budget.resetMonth,
+          budget.resetDay,
+          budget.resetHour,
+          ...currentKey,
+        ],
       ),
     );
   statements.push(
