@@ -520,7 +520,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(preview.blockers).toEqual([
       "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
       "The approval by Reviewer was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.",
-      "Replace the placeholder D1 database_id in wrangler.toml with the preview database.",
+      "wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create tag-short-entries and write the ID that it prints there, or run npm run deploy, which does both.",
       'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
     ]);
     expect(preview.deploy.at(-1)).toBe(

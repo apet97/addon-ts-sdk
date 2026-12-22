@@ -204,7 +204,7 @@ function instructions({ runtime, store }, routes, variables) {
     memory: "Memory storage is for local use only.",
     postgres:
       "For tests, set a separate CLOCKIFY_TEST_POSTGRES_URL. Its user needs permission to create and drop schemas.",
-    d1: "Replace the D1 database ID in wrangler.toml and bind the database as DB.",
+    d1: "npm run deploy creates the D1 database and writes its ID to wrangler.toml. Keep the placeholder there until then.",
   }[store];
   return `# Clockify add-on
 

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -178,6 +178,18 @@ async function auditSays(directory: string, answer: object) {
 }
 
 describe("the dependency audit", () => {
+  const lockless = {
+    error: { code: "ENOLOCK", summary: "This command requires an existing lockfile." },
+  };
+  /** Give the project a node_modules of its own, as npm install does. */
+  async function installed(directory: string) {
+    const [packages, own] = [repository, directory].map((from) => join(from, "node_modules"));
+    await rm(own!);
+    await mkdir(own!);
+    for (const name of await readdir(packages!))
+      await symlink(join(packages!, name), join(own!, name), "junction");
+  }
+
   it.each([
     [
       "skips a machine that does not reach the registry, because that says nothing about the add-on",
@@ -190,17 +202,28 @@ describe("the dependency audit", () => {
     ],
     [
       "warns about a project without a lockfile",
-      { error: { code: "ENOLOCK", summary: "This command requires an existing lockfile." } },
+      lockless,
       {
         status: "warn",
         message:
           "The project has no package-lock.json, so npm audit cannot check its production dependencies. Run npm install and commit the lockfile.",
       },
+      installed,
+    ],
+    [
+      "gives no advice to install in a project whose packages are a link to a checkout",
+      lockless,
+      {
+        status: "skip",
+        message:
+          "Not checked, which says nothing about the add-on: node_modules is a link to a checkout of the packages, so the project has no package-lock.json. Do not run npm install in it. Before you publish, install the packages from npm in a copy of the project and run npm audit --omit=dev there.",
+      },
     ],
   ])(
     "%s",
-    async (_, answer, expected) => {
+    async (_, answer, expected, prepare?: (directory: string) => Promise<void>) => {
       const { directory, at } = await generated({ components: { panel: { type: "sidebar" } } });
+      await prepare?.(directory);
       // A drifted project skips the runtime checks, which this test does not need.
       await writeFile(at("src/generated/fixtures.ts"), "export {};\n");
       expect(await auditSays(directory, answer)).toMatchObject({ id: "dependencies", ...expected });

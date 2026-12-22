@@ -1824,9 +1824,12 @@ describe("spec project ownership", () => {
         );
       };
       const placeholder = await ready(worker, newerMiniflare);
-      expect(placeholder.found("deployment")?.message).toBe(
-        "Before deployment, replace the D1 database ID in wrangler.toml.",
-      );
+      // The first deploy does this by itself, and only while the placeholder is there.
+      expect(placeholder.found("deployment")).toMatchObject({
+        status: "warn",
+        message:
+          "npm run deploy creates the D1 database and writes its ID to wrangler.toml. Keep the placeholder there until then.",
+      });
       expect(placeholder.found("runtime")).toMatchObject({
         id: "runtime",
         status: "fail",

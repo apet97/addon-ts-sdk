@@ -203,6 +203,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - Every generated spec project has `engines.node` `>=24.15.0`, a Worker project too. On an older Node
   a creator command for a spec project prints which version it needs. The creator stops below 22.13,
   where it cannot run.
+- `--ready` passes a new D1 project with a warning about the placeholder of the database ID, because the first
+  `npm run deploy` creates the database and writes its ID. Before, it failed the project, and an invented ID passed.
+- `--ready` gives no advice to run `npm install` in a project that `npm run local:new` made. Its `node_modules` is a
+  link to a checkout, so that command must not run there. The check `dependencies` is skipped.
 - `--ready` reports `dependencies` as skipped when `npm audit` gets no answer from the registry,
   because that says nothing about the add-on. A project without `package-lock.json` gets a warning
   that names the missing file.

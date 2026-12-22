@@ -1529,9 +1529,10 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
   );
   if (worker) {
     const wrangler = (await read(target, "wrangler.toml")) ?? "";
-    if (wrangler.includes(placeholderD1))
+    if (wrangler.includes(placeholderD1)) {
+      const name = /^database_name\s*=\s*"([^"]+)"/m.exec(wrangler)?.[1];
       blockers.push(
-        "Replace the placeholder D1 database_id in wrangler.toml with the preview database.",
+        `wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create ${name ?? "<name>"} and write the ID that it prints there, or run npm run deploy, which does both.`,
       );
     // The Worker serves its manifest only with an https PUBLIC_BASE_URL, which is the preview URL.
     if (!/^PUBLIC_BASE_URL\s*=\s*"https:\/\//m.test(wrangler))
@@ -1543,6 +1544,7 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
         blockers.push(`Set ${name} under [vars] in wrangler.toml.`);
     await writeFile(
       join(out, "wrangler.toml"),
+    }
       workerConfig(wrangler, entry, {
         CLOCKIFY_PARENT_ORIGIN: "https://developer.clockify.me",
         DEVELOPER_MODE: "true",
