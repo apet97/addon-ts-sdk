@@ -11605,12 +11605,16 @@ export declare function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T |
  * it, not the payload, and remove what you keep for `ctx.payload.id` when it is undefined. See `currentRecord` for an
  * entry that Clockify does not show yet.
  *
+ * Clockify answers this read with the IDs `tagIds`, `taskId`, `projectId` and `userId`, and never with `tags`, `task`,
+ * `project` or `user`, so the type leaves those four out. To find a tag by its name, read
+ * `listAll(ctx.clockify.tags.list)` and compare the IDs.
+ *
  * Each event names one entry, and one is enough. A split sends `TIME_ENTRY_UPDATED` for the first part and
  * `NEW_TIME_ENTRY` for the second. `NEW_TIME_ENTRY` can also name an entry that still runs, or one that the add-on
  * already knows, after an undo. A bulk edit can send one event for each entry, or none: a scheduled job that reads the
  * entries again repairs that.
  */
-export declare function deliveredEntry<E>(clockify: EntryGetter<E>, delivery: EntryDelivery): Promise<E | undefined>;
+export declare function deliveredEntry<E>(clockify: EntryGetter<E>, delivery: EntryDelivery): Promise<Omit<E, "tags" | "task" | "project" | "user"> | undefined>;
 export {};
 ```
 

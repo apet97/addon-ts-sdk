@@ -95,7 +95,8 @@ which the delivery arrived when no attempt has failed.
 A payload can still be old, because Clockify sends a refused delivery again later. Read the current
 state in the handler, also for `TIME_ENTRY_DELETED` and `EXPENSE_DELETED`: a person can restore the
 record before an old deletion arrives. `deliveredEntry(ctx.clockify, ctx)` reads the time entry of a
-delivery, and `currentRecord(ctx, read)` any other record. Both give `undefined` when the record is gone:
+delivery, and `currentRecord(ctx, read)` any other record. The entry has `tagIds`, `taskId`, `projectId` and
+`userId`, and no `tags`, `task`, `project` and `user`. Both give `undefined` when the record is gone:
 
 - Clockify says "not found" with HTTP 404 or with the recorded 400 "Time entry doesn't belong to
   Workspace". It can say the same for a short time about a record that it has just created, so both read

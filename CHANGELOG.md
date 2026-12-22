@@ -136,6 +136,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   check follows the write through the functions of the project, and says when it cannot. Migration: send the write with
   `writeOnce` and store that it was sent, in a webhook from a job that the handler starts, or give the reason in a
   `// bare-write: <reason>` comment above the call.
+- The type of the entry that `deliveredEntry` gives has no `tags`, `task`, `project` and `user`. Clockify answers this read
+  with their IDs only (49 recorded reads), so a handler that looked for a tag in `entry.tags` compiled, passed every check
+  and never did anything. Migration: compare `tagIds`, `taskId`, `projectId` and `userId`, and read `tags.list` to find a
+  tag by its name.
 - `create-clockify-addon --check` reports `E_EXPENSE_UNITS` for an expense whose `amount` is a value times 100. Clockify
   takes this amount in major units, but rates and invoice amounts in minor units, so the expense became 100 times too high
   and no check saw it. Migration: send the amount without the factor. In a category with a unit price it is the number of

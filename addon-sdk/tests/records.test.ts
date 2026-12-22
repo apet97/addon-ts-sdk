@@ -1,4 +1,5 @@
 import { isClockifyNotFound } from "../src/clockify115";
+import type { ClockifyApi } from "@apet97/clockify115-sdk";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -40,6 +41,23 @@ describe("the entry of a delivery", () => {
     for (const event of ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"])
       expect(await read(get, event)).toEqual(entry("a", "09:00", "10:00"));
     expect(get.mock.calls).toEqual([[{ timeEntryId: "a" }], [{ timeEntryId: "a" }]]);
+  });
+
+  it("has no `tags`, `task`, `project` and `user` in its type, because Clockify answers with their IDs only", async () => {
+    const get = async () => ({ tagIds: ["b"], taskId: "c" }) as ClockifyApi.TimeEntry;
+    const found = await deliveredEntry(
+      { timeEntries: { get } },
+      { ...delivery("TIME_ENTRY_UPDATED"), payload },
+    );
+    expect(found).toEqual({ tagIds: ["b"], taskId: "c" });
+    // @ts-expect-error A handler that looks for a tag here never finds one.
+    expect(found?.tags).toBeUndefined();
+    // @ts-expect-error The same holds for the task, the project and the user.
+    expect(found?.task).toBeUndefined();
+    // @ts-expect-error
+    expect(found?.project).toBeUndefined();
+    // @ts-expect-error
+    expect(found?.user).toBeUndefined();
   });
 
   it("is gone after a deletion that Clockify confirms in one read", async () => {
