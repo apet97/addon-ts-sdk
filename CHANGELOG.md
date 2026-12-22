@@ -1116,8 +1116,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   limit. `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
   migration 4).
 - `readAnswer` of a message says what the body of a 2xx answer means, for a service that answers 200 for a failure too,
-  such as the Slack Web API: accepted, refused, or blocked by a wrong token or address. When nobody can read the answer,
-  the message is `unknown` and is not sent again by itself. Without the function, each 2xx answer counts as delivered.
+  such as the Slack Web API: accepted, refused, or `later`, after a fault of the service or with a wrong token. When
+  nobody can read the answer, the message is `unknown` and is not sent again by itself. Without the function, each 2xx
+  answer counts as delivered.
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer was lost. The
   proposal asks it when the spec has a job, and either a service in `outside` gets data or the request names another
   service. The generated `addon.ts` carries the answer.

@@ -130,13 +130,13 @@ const handler: JobHandler<"jobs.summary"> = async (ctx) => {
 export default handler;
 ```
 
-| Result                       | What it means                                                                                                                                                                                             | What to do                                                                                                                                                                          |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `delivered`                  | The receiver answered 2xx, whatever happened to the body after that. With `readAnswer`, the body says that the service took the message.                                                                  | Final.                                                                                                                                                                              |
-| `refused`                    | The receiver refused this message, for example with 422, or `readAnswer` said so. It does not have it.                                                                                                    | Final. Show `reason`. A higher `attempt` starts over with a new body.                                                                                                               |
-| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer.                                                                                                                      | Keep the message. A later run calls `ctx.deliver` for it again.                                                                                                                     |
-| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404, a redirect or a `blocked` from `readAnswer`, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`.                                                     |
-| `unknown`                    | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message.                         | Show it. With `readBack`, a later call asks the service again. When the service cannot be asked, it is final with `leave`, and with `send-again` a higher `attempt` sends it again. |
+| Result                       | What it means                                                                                                                                                                     | What to do                                                                                                                                                                          |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delivered`                  | The receiver answered 2xx, whatever happened to the body after that. With `readAnswer`, the body says that the service took the message.                                          | Final.                                                                                                                                                                              |
+| `refused`                    | The receiver refused this message, for example with 422, or `readAnswer` said so. It does not have it.                                                                            | Final. Show `reason`. A higher `attempt` starts over with a new body.                                                                                                               |
+| `waiting`, `until` is a time | A 429, nobody listens at the address, or `later` from `readAnswer`. With `send-again` also after a lost answer.                                                                   | Keep the message. A later run calls `ctx.deliver` for it again.                                                                                                                     |
+| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused.        | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`.                                                     |
+| `unknown`                    | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message. | Show it. With `readBack`, a later call asks the service again. When the service cannot be asked, it is final with `leave`, and with `send-again` a higher `attempt` sends it again. |
 
 The fields of a message:
 
@@ -146,7 +146,7 @@ The fields of a message:
 - `headers`: More request headers, such as `authorization`.
 - `sign`: Sign each send: `header` carries `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`.
 - `readBack`: Where the service tells whether it has the message, written as `to`. It must answer 200 when it has the message, and 404 when it never accepted it and will not accept it later. After a lost answer the add-on asks there before it decides anything. When the address of `to` changed since the send, the add-on does not ask: another receiver cannot say what the first one has.
-- `readAnswer`: What a 2xx answer means, from its parsed JSON body. Give it for a service that answers 200 for a failure too and names the failure in the body, as the Slack Web API does with `"ok": false`. Without it, each 2xx answer counts as `delivered`. `refused` ends the message, and `blocked` lets it wait for a person with `until: null`. When the body does not tell whether the service has the message, throw: the message is then `unknown`, and `onError` gets the error. It is `unknown` too when the body breaks off, is not JSON or has more than 1 MiB.
+- `readAnswer`: What a 2xx answer means, from its parsed JSON body. Give it for a service that answers 200 for a failure too and names the failure in the body, as the Slack Web API does with `"ok": false`. Without it, each 2xx answer counts as `delivered`. `refused` ends the message. `later` lets a later run send it again, up to `maxSends`. When the body does not tell whether the service has the message, throw: the message is then `unknown`, and `onError` gets the error. It is `unknown` too when the body breaks off, is not JSON or has more than 1 MiB.
 - `maxSends`: The most sends to one address. 10 when omitted.
 - `attempt`: A person's decision to try a message again: a higher number than before. It starts over a message that the receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
 
@@ -164,10 +164,11 @@ const slackAnswer = (answer: unknown): DeliveryAnswer => {
   // Slack can answer these after it posted the message, so nobody knows whether it is there.
   if (error === "internal_error" || error === "fatal_error")
     throw new Error(reason);
-  // A code about the text is about this message. Each other code is about the token, the channel or the app.
+  // With each other code Slack does not have the message. A code about the text is about this message. The rest can
+  // end: a fault of Slack, or a wrong token, channel or right of the app.
   return /text|msg|blocks/.test(error)
     ? { refused: reason }
-    : { blocked: reason };
+    : { later: reason };
 };
 ```
 
@@ -185,7 +186,7 @@ if (slack && token)
       headers: { authorization: `Bearer ${token}` },
       // The ID of a channel. The ID of a person sends a direct message.
       body: { channel: slack.value.channel, text },
-      // A message that a wrong token blocked goes out after the next save.
+      // After a save, a message that waits goes out in the next run.
       attempt: slack.revision,
       readAnswer: slackAnswer,
     }),

@@ -241,10 +241,11 @@ const slackCode = {
   // Slack can answer these after it posted the message, so nobody knows whether it is there.
   if (error === "internal_error" || error === "fatal_error")
     throw new Error(reason);
-  // A code about the text is about this message. Each other code is about the token, the channel or the app.
+  // With each other code Slack does not have the message. A code about the text is about this message. The rest can
+  // end: a fault of Slack, or a wrong token, channel or right of the app.
   return /text|msg|blocks/.test(error)
     ? { refused: reason }
-    : { blocked: reason };
+    : { later: reason };
 };`,
   message: `// The action that saves the token writes this record after it, so each save raises the revision.
 const slack = await ctx.storage.get<{ channel: string }>("settings", "slack");
@@ -257,7 +258,7 @@ if (slack && token)
       headers: { authorization: \`Bearer \${token}\` },
       // The ID of a channel. The ID of a person sends a direct message.
       body: { channel: slack.value.channel, text },
-      // A message that a wrong token blocked goes out after the next save.
+      // After a save, a message that waits goes out in the next run.
       attempt: slack.revision,
       readAnswer: slackAnswer,
     }),
@@ -1260,8 +1261,8 @@ function references(types, scripts, projects) {
         "| --- | --- | --- |",
         "| `delivered` | The receiver answered 2xx, whatever happened to the body after that. With `readAnswer`, the body says that the service took the message. | Final. |",
         "| `refused` | The receiver refused this message, for example with 422, or `readAnswer` said so. It does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
-        "| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer. | Keep the message. A later run calls `ctx.deliver` for it again. |",
-        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404, a redirect or a `blocked` from `readAnswer`, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
+        "| `waiting`, `until` is a time | A 429, nobody listens at the address, or `later` from `readAnswer`. With `send-again` also after a lost answer. | Keep the message. A later run calls `ctx.deliver` for it again. |",
+        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
         "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message. | Show it. With `readBack`, a later call asks the service again. When the service cannot be asked, it is final with `leave`, and with `send-again` a higher `attempt` sends it again. |",
       ].join("\n"),
       `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
