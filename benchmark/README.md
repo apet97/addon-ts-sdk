@@ -114,6 +114,7 @@ run, not a measurement.
 
 A run's results are not committed, but a report of one is:
 
+- [`reports/2026-12-22-run-3`](reports/2026-12-22-run-3/README.md): all 33 tasks with the repaired kit, twice each, and whether each project passes its own `npm run verify`.
 - [`reports/2026-12-22-run-2`](reports/2026-12-22-run-2/README.md): all 33 tasks with and without the kit, and why most projects do not pass their own `npm run verify`.
 - [`reports/2026-12-22-run-1`](reports/2026-12-22-run-1/README.md): all 32 tasks with the kit, and whether each project passes its own `npm run verify`.
 - [`reports/2026-12-21-time-window`](reports/2026-12-21-time-window/README.md): the kit before and after the time-window work, on six time tasks.
