@@ -354,6 +354,29 @@ test("the right people are told", async (t) => {
   );
 
   it.concurrent(
+    "people.md shows an admin everyone and a team manager the team, and refuses another member",
+    async () => {
+      const directory = await recipe(
+        "team",
+        `${imports}
+test("the view asks Clockify for the role of the viewer", async (t) => {
+  const { clock, call } = await startTwin(t);
+  const other = clock.state.users.find(({ id }) => id !== clock.userId)!;
+  const everyone = clock.state.users.map(({ id, name }) => ({ id, name }));
+  assert.deepEqual(await call("/api/team"), { status: 200, body: { people: everyone } });
+  const team = () => call("/api/team", { user: String(other.id) });
+  assert.deepEqual(await team(), { status: 403, body: { error: "This list is for team managers." } });
+  const entities = [{ id: clock.userId, name: "Owner" }];
+  Object.assign(other, { roles: [{ role: "TEAM_MANAGER", entities }] });
+  assert.deepEqual(await team(), { status: 200, body: { people: entities } });
+});`,
+      );
+      await passes(directory);
+    },
+    timeoutMs,
+  );
+
+  it.concurrent(
     "link-page.md renews a link for the same client",
     async () => {
       const directory = await recipe(

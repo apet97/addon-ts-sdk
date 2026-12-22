@@ -14,7 +14,7 @@ import {
   validateClockifyMarketplaceRules,
 } from "./clockify-manifest-validation";
 import { createClockifySignatureParser } from "./clockify-public-key";
-import type { ClockifySignatureParser } from "./clockify-signature-parser";
+import type { ClockifySignatureParser, ClockifyWorkspaceRole } from "./clockify-signature-parser";
 import { createClockifyJsonResponse } from "./clockify-security";
 import {
   createClockifyInstallationWebhookTokenLookup,
@@ -73,7 +73,8 @@ export interface ClockifyVerifiedEndpointOptions extends ClockifyTokenVerificati
 }
 
 export interface ClockifyVerifiedComponentRequestOptions extends ClockifyVerifiedEndpointOptions {
-  readonly requiredRoles?: readonly string[];
+  /** Only a viewer whose token names one of these roles opens the page. Another one gets 403. */
+  readonly requiredRoles?: readonly ClockifyWorkspaceRole[];
 }
 
 export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions &

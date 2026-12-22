@@ -1,8 +1,12 @@
 import type {
+  ClockifyAddonClaims,
   ClockifyHandler,
+  ClockifyVerifiedComponentRequestOptions,
   ClockifyVerifiedWebhookRequestOptions,
+  ClockifyPrivateKeyInput,
   ClockifyWebhookVerificationOptions,
 } from "../../src";
+import { signTestToken } from "../../src/testing";
 
 const rawWebhookOptions: ClockifyWebhookVerificationOptions = {
   expectedEventType: "EXPENSE_CREATED",
@@ -43,6 +47,26 @@ void fixedWebhookOptions;
 void lookupWebhookOptions;
 void missingWebhookTokenSource;
 void ambiguousWebhookOptions;
+
+const pageRoles: ClockifyVerifiedComponentRequestOptions = {
+  requiredRoles: ["OWNER", "ADMIN", "REGULAR_USER"],
+};
+const pageForNobody: ClockifyVerifiedComponentRequestOptions = {
+  // @ts-expect-error the token of a team manager says REGULAR_USER, so this page would refuse everyone
+  requiredRoles: ["TEAM_MANAGER"],
+};
+const neverTrue = (claims: ClockifyAddonClaims): boolean =>
+  // @ts-expect-error no token names this role, so the comparison is never true
+  claims.workspaceRole === "TEAM_MANAGER";
+
+const testToken = (key: ClockifyPrivateKeyInput) =>
+  // @ts-expect-error a test that signs this role proves nothing: Clockify never does
+  signTestToken(key, "my-addon", { workspaceRole: "MEMBER" });
+
+void testToken;
+void pageRoles;
+void pageForNobody;
+void neverTrue;
 
 const installedHandler: ClockifyHandler<"installed"> = (_request, context) => {
   const workspaceId: string = context.claims.workspaceId;

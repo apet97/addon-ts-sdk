@@ -4,6 +4,8 @@ A component crosses two security boundaries. The server verifies the Clockify-si
 
 Clockify loads the component path in an iframe and adds `auth_token` to the query. The token is short-lived request input, not the installation credential for webhooks or API calls. After verification, the claims can include `workspaceId`, `addonId`, `user`, `workspaceRole`, `language`, `theme`, `backendUrl` and other environment URLs.
 
+`workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER`. The token of a team manager says `REGULAR_USER`, like the token of a plain member. To open a page to team managers, serve it to everyone and read the viewer's roles from the user list (`users.list` with `include-roles`): a role `TEAM_MANAGER` names the people of the team in `entities`.
+
 ## Serve a verified component
 
 `withClockifyVerifiedComponentRequest()` verifies the single `auth_token`: RS256 signature, issuer, subject, type and required expiration. A missing, duplicate, expired, invalid or context-mismatched token gets `401` before your handler runs.

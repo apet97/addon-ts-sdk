@@ -1762,7 +1762,7 @@ describe("verified browser and application routes", () => {
     expect((await componentRequest(authToken)).status).toBe(401);
     expect((await componentRequest(await sign(service))).status).toBe(401);
     expect(
-      (await componentRequest(await sign({ ...service, workspaceRole: "MEMBER" }))).status,
+      (await componentRequest(await sign({ ...service, workspaceRole: "REGULAR_USER" }))).status,
     ).toBe(403);
     expect(
       (await componentRequest(await sign({ ...service, workspaceRole: "ADMIN" }, false))).status,

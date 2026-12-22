@@ -1519,8 +1519,8 @@ describe("webhook registration policy", () => {
   it("normalizes folded scalar and array headers identically and rejects role coercion", () => {
     for (const raw of [" first, second,, ", [" first,", " second,, "]])
       expect(getClockifyHeaderValues({ "X-Header": raw }, "x-header")).toEqual(["first", "second"]);
-    expect(isClockifyWorkspaceAdmin({ workspaceRole: " OWNER " })).toBe(true);
-    expect(isClockifyWorkspaceAdmin({ workspaceRole: ["ADMIN"] as unknown as string })).toBe(false);
+    expect(isClockifyWorkspaceAdmin({ workspaceRole: " OWNER " as "OWNER" })).toBe(true);
+    expect(isClockifyWorkspaceAdmin({ workspaceRole: ["ADMIN"] as never })).toBe(false);
     expect(isClockifyAdminRole({ toString: () => "ADMIN" })).toBe(false);
   });
   it.each(["fixed", "lookup"])(
