@@ -10617,7 +10617,7 @@ export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
 export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
-export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
+export { billableAmount, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
 export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
@@ -11017,22 +11017,36 @@ export interface ViewerCalendar {
     readonly timeZone: string;
     /** The first day of the viewer's week. */
     readonly weekStart: WeekStart;
-    /** What nobody told the add-on, so that the usual value stands in: UTC, or Monday. Name these on the page. */
-    readonly assumed: readonly ("timeZone" | "weekStart")[];
 }
+/** The calendar for a page that opens with a guess rather than not at all. */
+export interface AssumedCalendar extends ViewerCalendar {
+    /** Whether nobody told the time zone or the week start, so that UTC or Monday stands in. Say so on the page. */
+    readonly assumed: boolean;
+}
+type ProfileReader = {
+    readonly users: {
+        getCurrentUser(): PromiseLike<unknown>;
+    };
+};
+type ZoneClaim = {
+    readonly timezone?: unknown;
+};
 /**
  * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
  * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
  * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only
- * in the profile. When Clockify does not answer the profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ * in the profile.
+ *
+ * When Clockify does not give the profile, it throws, as every read does. So a page asks the person to try again, and
+ * an action writes nothing for the wrong days. In a profile without a time zone or a week start, UTC and Monday count.
+ *
+ * A page that shows something rather than nothing passes `{ assumeUtc: true }`. UTC and Monday then stand in for what
+ * nobody told, and `assumed` is true. Never write from such a calendar.
  */
-export declare function viewerCalendar(clockify: {
-    readonly users: {
-        getCurrentUser(): PromiseLike<unknown>;
-    };
-}, claims: {
-    readonly timezone?: unknown;
-}): Promise<ViewerCalendar>;
+export declare function viewerCalendar(clockify: ProfileReader, claims: ZoneClaim): Promise<ViewerCalendar>;
+export declare function viewerCalendar(clockify: ProfileReader, claims: ZoneClaim, options: {
+    readonly assumeUtc: true;
+}): Promise<AssumedCalendar>;
 export {};
 ```
 
