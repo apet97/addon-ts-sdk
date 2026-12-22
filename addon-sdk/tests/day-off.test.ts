@@ -70,6 +70,11 @@ describe("dayOff", () => {
 
   it("reads days in the person's time zone, also after a move to another one", () => {
     expect(why([request("2026-12-21T23:00:00Z", "2026-12-22T22:59:59Z")])).toBeUndefined();
+    // Monday in Auckland ends before noon in UTC.
+    const auckland = { ...ana, timeZone: "Pacific/Auckland" };
+    const there = [request("2026-12-20T11:00:00Z", "2026-12-21T10:59:59Z")];
+    expect(why(there, MONDAY, auckland)).toEqual(OFF);
+    expect(why(there, "2026-12-20", { ...auckland, workingDays: ["SUNDAY"] })).toBeUndefined();
     // Booked in Kolkata before a move to Belgrade: Monday, and Tuesday, which begins at 19:30 on Monday now.
     expect(why([request("2026-12-20T18:30:00Z", "2026-12-21T18:29:59Z")])).toEqual(OFF);
     expect(why([request("2026-12-21T18:30:00Z", "2026-12-22T18:29:59Z")])).toBeUndefined();
