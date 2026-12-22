@@ -4,6 +4,7 @@
   "key": "long-entry-flag",
   "name": "Long entry flag",
   "description": "Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "components": {
