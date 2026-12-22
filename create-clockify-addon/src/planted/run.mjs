@@ -64,7 +64,51 @@ function testFlags(script = "") {
     );
 }
 
-/** The bugs that the project lists itself: a place in src, its text and the text that plants the bug. */
+/**
+ * One bug that the project lists itself, or the reason why it cannot be planted: a place in src, its text and the text
+ * that plants the bug. The generator writes some texts once for each page or view, so an entry can say `all` and plant
+ * the bug at each of these places.
+ */
+function declaredBug(
+  { bug, file, from, to, all = false },
+  sources,
+  typeErrors,
+) {
+  if (
+    ![bug, file, from].every((value) => typeof value === "string" && value) ||
+    typeof to !== "string"
+  )
+    return "needs bug, file, from and to as text.";
+  if (typeof all !== "boolean") return '"all" must be true or false.';
+  const outdated =
+    "Write the entry for the code as it is now. Remove it only if the add-on no longer does what the bug is about.";
+  const source = sources.get(file);
+  if (source === undefined) return `there is no ${file}. ${outdated}`;
+  const parts = source.split(from);
+  const count = parts.length - 1;
+  if (!count)
+    return `${file} does not contain the text of "from". ${outdated}`;
+  if (count > 1 && !all)
+    return `${file} contains the text of "from" ${count} times. If the bug belongs at each of these places, add "all": true to the entry. If it belongs at one of them, make "from" longer.`;
+  if (from === to) return '"to" is the same text as "from".';
+  const changed = parts.join(to);
+  const [error] = typeErrors(file, changed);
+  if (error)
+    return `${file} does not compile with "to", so no test could meet the bug: ${error}`;
+  const lines = parts
+    .slice(1)
+    .map((_, at) => parts.slice(0, at + 1).join(from).split("\n").length);
+  return {
+    kind: "declared",
+    places: [...new Set(lines)].map((line) => `${file}:${line}`),
+    bug,
+    check:
+      "This add-on's tests/planted.json lists this bug because a check must notice it. Restore or write that check.",
+    sources: new Map([[file, changed]]),
+  };
+}
+
+/** The bugs of the project's own list. A list with a wrong entry is refused, and the message names each wrong one. */
 async function declaredBugs(directory, sources, typeErrors) {
   let text;
   try {
@@ -81,37 +125,17 @@ async function declaredBugs(directory, sources, typeErrors) {
     wrong(error.message);
   }
   if (!Array.isArray(list)) wrong("Write a list of { bug, file, from, to }.");
-  return list.map((entry, index) => {
-    const { bug, file, from, to } = entry ?? {};
-    if (
-      ![bug, file, from].every((value) => typeof value === "string" && value) ||
-      typeof to !== "string"
-    )
-      wrong(`Entry ${index} needs bug, file, from and to as text.`);
-    const source = sources.get(file);
-    if (source === undefined) wrong(`Entry ${index}: there is no ${file}.`);
-    if (source.split(from).length !== 2)
-      wrong(
-        `Entry ${index} (${bug}): ${file} must contain the text of "from" exactly once.`,
-      );
-    if (from === to)
-      wrong(`Entry ${index} (${bug}): "to" is the same text as "from".`);
-    const changed = source.replace(from, () => to);
-    const [error] = typeErrors(file, changed);
-    if (error)
-      wrong(
-        `Entry ${index} (${bug}): ${file} does not compile with "to", so no test could meet the bug: ${error}`,
-      );
-    const line = source.slice(0, source.indexOf(from)).split("\n").length;
-    return {
-      kind: "declared",
-      places: [`${file}:${line}`],
-      bug,
-      check:
-        "This add-on's tests/planted.json lists this bug because a check must notice it. Restore or write that check.",
-      sources: new Map([[file, changed]]),
-    };
+  const bugs = list.map((entry) =>
+    declaredBug(entry ?? {}, sources, typeErrors),
+  );
+  const problems = bugs.flatMap((problem, index) => {
+    const { bug } = list[index] ?? {};
+    return typeof problem === "string"
+      ? [`Entry ${index}${bug ? ` (${bug})` : ""}: ${problem}`]
+      : [];
   });
+  if (problems.length) wrong(problems.join("\n"));
+  return bugs;
 }
 
 /** The types of the project's src: its program, and the compile errors that a changed file would have. */

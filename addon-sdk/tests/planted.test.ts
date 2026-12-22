@@ -982,24 +982,75 @@ test("answers", async () => {
   });
 });
 
-describe("bugs that a project lists itself", () => {
-  async function example(list: unknown) {
-    const directory = await mkdtemp(join(tmpdir(), "planted-declared-"));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    await cp(join(repository, "examples/time-ledger"), directory, {
-      recursive: true,
-      filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
+describe("bugs that a project lists itself", { timeout: runTimeoutMs }, () => {
+  it("names every entry that does not fit the code, with the way out of each", async () => {
+    const entry = (bug: string, from: string, more = {}) => ({
+      bug,
+      file: "src/a.ts",
+      from,
+      to: "() => 4",
+      ...more,
     });
-    await symlink(modules, join(directory, "node_modules"), "dir");
-    await writeFile(join(directory, "tests/planted.json"), JSON.stringify(list));
-    return directory;
-  }
-
-  it("refuses an entry whose text is not in the file exactly once", async () => {
-    const bug = { bug: "a lost row", file: "src/lib/ledger.ts", from: "no such text", to: "" };
-    await expect(checkPlantedBugs({ directory: await example([bug]) })).rejects.toThrow(
-      /tests\/planted\.json.*a lost row.*exactly once/s,
+    const directory = await project({
+      "src/a.ts": "export const limits = [() => 3, () => 3];\nexport const one = () => 1;\n",
+      "tests/planted.json": JSON.stringify([
+        entry("no such text", "() => 2"),
+        entry("no such text at all", "() => 2", { all: true }),
+        entry("twice", "() => 3"),
+        entry("fits", "() => 1"),
+        entry("no such file", "() => 3", { file: "src/b.ts" }),
+        entry("no answer", "() => 3", { all: "yes" }),
+      ]),
+    });
+    const refused = await checkPlantedBugs({ directory }).catch((error: Error) => error.message);
+    expect(String(refused).split("\n")).toEqual(
+      [
+        'E_PLANTED tests/planted.json — Entry 0 (no such text): src/a.ts does not contain the text of "from". Write the',
+        'Entry 1 (no such text at all): src/a.ts does not contain the text of "from". Write the',
+        'Entry 2 (twice): src/a.ts contains the text of "from" 2 times. If the bug belongs at each of these places, add "all": true',
+        "Entry 4 (no such file): there is no src/b.ts. Write the",
+        'Entry 5 (no answer): "all" must be true or false.',
+      ].map((text) => expect.stringContaining(text)),
     );
+  });
+
+  it("plants the bug of an entry with all at each of its places, two or one", async () => {
+    const all = (bug: string, from: string, to: string) => ({
+      bug,
+      file: "src/a.ts",
+      from,
+      to,
+      all: true,
+    });
+    const directory = await project({
+      "src/a.ts": `export const limits = [
+  () => 3,
+  () => 3,
+];
+export const names = ["a", "a"];
+export const title = "one";
+export const labels = {
+  first: "b",
+  second: "b",
+};
+`,
+      // One test sees only the last of two places, another one only the first. No test sees a label.
+      "tests/a.test.ts": testFile(`import { limits, names, title } from "../src/a.js";
+test("the last limit", () => assert.equal(limits[1]!(), 3));
+test("the first name", () => assert.equal(names[0], "a"));
+test("the title", () => assert.equal(title, "one"));`),
+      "tests/planted.json": JSON.stringify([
+        all("a higher limit", "() => 3", "() => 4"),
+        all("another name", '"a"', '"c"'),
+        all("another title", '"one"', '"two"'),
+        all("other labels", '"b"', '"d"'),
+      ]),
+    });
+    const { tried, noticed, missed } = await checkPlantedBugs({ directory });
+    expect({ tried, noticed }).toEqual({ tried: 4, noticed: 3 });
+    expect(missed).toMatchObject([
+      { kind: "declared", bug: "other labels", places: ["src/a.ts:8", "src/a.ts:9"] },
+    ]);
   });
 
   it("refuses an entry that proves nothing, because it does not compile, changes nothing or does not load", async () => {

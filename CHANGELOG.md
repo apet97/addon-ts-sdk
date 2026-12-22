@@ -1434,7 +1434,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   bug in a kit helper that the add-on calls (a period one day or one week early, the end of a list
   lost, deletes lost, a running timer counted, another user's entries), at most 20 in the add-on's own
   comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
-  file that does not compile is refused with `E_PLANTED`.
+  file that does not fit the code or does not compile is refused with `E_PLANTED`, and the message names
+  each such entry. With `"all": true`, an entry plants its bug at every place where its text is, such as
+  the access level of each page in `src/generated/addon.ts`.
   It prints `warning E_PLANTED_BUG` for each bug that no test notices, with the place and what to
   check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
   run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.
