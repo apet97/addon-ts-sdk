@@ -1,6 +1,6 @@
 import { isDay, type OutsideService } from "@apet97/clockify-addon-sdk/define";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import {
-  dayIn,
   iso,
   validZone,
   wallClock,
