@@ -13,14 +13,16 @@ import {
   type LostAnswer,
   type WithOutside,
 } from "../src/define";
-import { DELIVERY_CLAIM_MS, FIRST_RETRY_MS } from "../src/define/deliver";
+import { DEFAULT_MAX_SENDS, DELIVERY_CLAIM_MS, FIRST_RETRY_MS } from "../src/define/deliver";
 import type { OutsideEnv } from "../src/define/outside";
 import { createPostgresDatabase } from "../src/stores/postgres";
-import { sql, type SqlDatabase } from "../src/stores/sql";
+import { sql, type SqlDatabase, type SqlStatement } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { outsideReceiver, type OutsideAnswer, type OutsideReceiver } from "../src/testing";
 
-const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const origin = "https://messages.example";
 /** The address that a person typed for the service `hook`. */
 const hook = "https://hooks.example.com/hook";
@@ -56,7 +58,19 @@ async function bench(
   store: "sqlite" | "postgres" = "sqlite",
   { answer, ...env }: OutsideEnv & Partial<Pick<OutsideReceiver, "answer">> = {},
 ) {
-  const db = await database(store);
+  const stored = await database(store);
+  let beforeWrite: ((statement: SqlStatement) => Promise<unknown>) | undefined;
+  const db: SqlDatabase = {
+    dialect: stored.dialect,
+    async run(statement) {
+      await beforeWrite?.(statement);
+      return stored.run(statement);
+    },
+    async atomic(statements) {
+      for (const statement of statements) await beforeWrite?.(statement);
+      return stored.atomic(statements);
+    },
+  };
   const receiver = await outsideReceiver(outside);
   onTestFinished(() => receiver.close());
   if (answer) receiver.answer = answer;
@@ -147,6 +161,25 @@ async function bench(
         ),
       );
       return done.status === "succeeded" ? done.result : done.status;
+    },
+    /** Bring several messages in one job run, in this order. Returns the status of each. */
+    async run(...messages: Partial<DeliveryMessage>[]): Promise<string[]> {
+      const done = await start(async (ctx) => {
+        const results = [];
+        for (const fields of messages)
+          results.push((await ctx.deliver("hook", message(fields))).status);
+        return results;
+      });
+      if (done.status !== "succeeded") throw new Error(JSON.stringify(done));
+      return done.result as string[];
+    },
+    /** Run `action` once, just before the first write whose text matches. */
+    before(text: RegExp, action: () => Promise<unknown>) {
+      beforeWrite = async (statement) => {
+        if (!text.test(statement.sql)) return;
+        beforeWrite = undefined;
+        await action();
+      };
     },
     later(ms: number) {
       time += ms;
@@ -296,17 +329,189 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
         return result;
       };
       await run("a");
-      expect(await run("a")).toEqual({
-        status: "unknown",
+      const stopped = {
+        status: "waiting",
         reason: "The receiver answered HTTP 500. The add-on stopped after 2 sends.",
+        until: null,
+        mayHaveArrived: true,
         sends: 2,
-      });
-      expect(await run("a")).toMatchObject({ status: "unknown", sends: 2 });
+      };
+      expect(await run("a")).toEqual(stopped);
+      expect(await run("a")).toEqual(stopped);
       await run("b");
       expect(await run("b")).toMatchObject({ status: "waiting", until: null, sends: 2 });
       await run("c");
-      expect(await run("c")).toMatchObject({ status: "unknown" });
+      const refused = { status: "waiting", until: null, mayHaveArrived: true, sends: 2 };
+      expect(await run("c")).toMatchObject(refused);
+      expect(await run("c")).toMatchObject(refused);
       expect(it.receiver.calls).toHaveLength(6);
+      // A person asks for both again. They may have arrived, so the text stays.
+      for (const id of ["a", "c"])
+        expect(await it.deliver({ id, attempt: 2, body: { hours: 8 } })).toMatchObject({
+          status: "delivered",
+          sends: 1,
+        });
+      expect(new Set(it.receiver.calls.map(({ body }) => body))).toEqual(
+        new Set(['{"hours":7.5}']),
+      );
+    });
+
+    it("stops after ten sends unless the message says another limit, and counts per address", async () => {
+      const it = await bench("send-again", store, { answer: () => 503 });
+      for (let n = 0; n < DEFAULT_MAX_SENDS + 2; n++) {
+        await it.deliver();
+        it.later(DAY);
+      }
+      expect(it.receiver.calls).toHaveLength(10);
+      expect(await it.deliver({ to: "https://hooks.example.com/right" })).toMatchObject({
+        status: "waiting",
+        until: it.now + FIRST_RETRY_MS,
+        sends: 1,
+      });
+    });
+
+    it("doubles the wait up to half a day, and follows Retry-After up to a week", async () => {
+      const it = await bench("send-again", store);
+      const wait = async (answer: OutsideAnswer, id: string) => {
+        it.receiver.answerNext(answer);
+        const result = await it.deliver({ id });
+        if (result.status !== "waiting" || result.until === null) throw new Error(result.status);
+        const ms = result.until - it.now;
+        it.later(ms);
+        return ms / MINUTE;
+      };
+      const waits = [];
+      for (let n = 0; n < 9; n++) waits.push(await wait(n % 2 ? 429 : 500, "a"));
+      expect(waits).toEqual([5, 10, 20, 40, 80, 160, 320, 640, 720]);
+      expect(await wait({ status: 503, retryAfter: 7200 }, "b")).toBe(120);
+      expect(await wait({ status: 429, retryAfter: 30 * 86_400 }, "c")).toBe(7 * 24 * 60);
+    });
+
+    it("tells an answer about the message from one that comes before it", async () => {
+      const it = await bench("leave", store);
+      for (const status of [400, 409, 411, 412, 413, 415, 417, 422, 428, 431]) {
+        it.receiver.answerNext(status);
+        expect(await it.deliver({ id: `m-${status}` }), `${status}`).toMatchObject({
+          status: "refused",
+        });
+      }
+      for (const status of [408, 425]) {
+        it.receiver.answerNext(status);
+        expect(await it.deliver({ id: `m-${status}` }), `${status}`).toMatchObject({
+          status: "waiting",
+          until: it.now + FIRST_RETRY_MS,
+          mayHaveArrived: false,
+        });
+      }
+    });
+
+    it("answers for each state after the address changed, and lets later messages go", async () => {
+      for (const choice of ["leave", "send-again"] as const) {
+        const it = await bench(choice, store);
+        const right = "https://hooks.example.com/right";
+        it.receiver.answerNext(200, 422, 503, 404);
+        await it.run({ id: "delivered" }, { id: "refused" }, { id: "lost" }, { id: "address" });
+        await it.deliver({ id: "cut-off", to: "https://10.0.0.8/hook" });
+        await it.db.run(
+          sql(
+            "UPDATE clockify_addon_deliveries SET state = 'sending', claim = 'gone', sends = 1, due_at = 0 WHERE message_id = 'cut-off'",
+          ),
+        );
+        it.later(HOUR);
+        const all = ["delivered", "refused", "lost", "address", "cut-off", "new"].map((id) => ({
+          id,
+          to: right,
+        }));
+        const lost = choice === "leave" ? "unknown" : "delivered";
+        // The cut-off send becomes a lost answer first. A later run sends it when the spec says so.
+        expect(await it.run(...all)).toEqual([
+          "delivered",
+          "refused",
+          lost,
+          "delivered",
+          choice === "leave" ? "unknown" : "waiting",
+          "delivered",
+        ]);
+        expect(await it.run(...all)).toEqual([
+          "delivered",
+          "refused",
+          lost,
+          "delivered",
+          lost,
+          "delivered",
+        ]);
+      }
+    });
+
+    it("does not take the word of another receiver after a lost answer", async () => {
+      for (const choice of ["leave", "send-again"] as const) {
+        const it = await bench(choice, store, {
+          answer: ({ method, path }) => (path === "/right" ? 200 : method === "GET" ? 404 : 503),
+        });
+        const right = "https://hooks.example.com/right";
+        // The first receiver cannot be asked: the add-on does not call that address.
+        expect(await it.deliver({ readBack: "https://10.0.0.8/x" })).toMatchObject({
+          status: "unknown",
+        });
+        const moved = { to: right, readBack: right + "/report-1" };
+        await it.deliver(moved);
+        expect(await it.deliver(moved)).toMatchObject({
+          status: choice === "leave" ? "unknown" : "delivered",
+        });
+        expect(it.receiver.calls.some(({ method }) => method === "GET")).toBe(false);
+      }
+    });
+
+    it("lets the messages that waited go before one that fails in every run", async () => {
+      const it = await bench("send-again", store, {
+        answer: ({ headers }) =>
+          headers.get("idempotency-key") === "a" ? { status: 503, retryAfter: 60 } : 200,
+      });
+      const messages = [{ id: "a" }, { id: "b" }, { id: "c" }];
+      expect(await it.run(...messages)).toEqual(["waiting", "waiting", "waiting"]);
+      it.later(DAY);
+      expect(await it.run(...messages)).toEqual(["waiting", "delivered", "delivered"]);
+      it.later(DAY);
+      await it.run({ id: "a" });
+      expect(it.receiver.calls.map(({ headers }) => headers.get("idempotency-key"))).toEqual([
+        "a",
+        "b",
+        "c",
+        "a",
+      ]);
+    });
+
+    it("does not wait for a message that no job brings any more", async () => {
+      const it = await bench("send-again", store);
+      it.receiver.answerNext(429);
+      await it.run({ id: "a" }, { id: "dropped" });
+      for (let n = 0; n < 2; n++) {
+        it.later(DAY);
+        await it.run({ id: "a" });
+      }
+      expect(await it.deliver({ id: "a" })).toMatchObject({ status: "delivered" });
+    });
+
+    it("sends nothing in a run that lost its job", async () => {
+      const it = await bench("leave", store);
+      it.before(/SET state = 'sending'/, () =>
+        it.db.run(sql("UPDATE clockify_job_leases SET owner = 'another run'")),
+      );
+      await it.start((ctx) => ctx.deliver("hook", it.message())).catch(() => undefined);
+      expect(it.receiver.calls).toEqual([]);
+      expect(await it.rows()).toMatchObject([{ state: "waiting" }]);
+    });
+
+    it("records an answer only for the claim that sent", async () => {
+      const it = await bench("leave", store);
+      it.before(/SET state = \?, reason/, () =>
+        it.db.run(sql("UPDATE clockify_addon_deliveries SET claim = 'another run'")),
+      );
+      expect(await it.deliver()).toMatchObject({
+        status: "waiting",
+        reason: "Another run sends the message.",
+      });
+      expect(await it.rows()).toMatchObject([{ state: "sending", claim: "another run" }]);
     });
 
     it("asks the receiver after a lost answer when it can be asked", async () => {
@@ -327,6 +532,21 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
         "POST",
         "GET",
       ]);
+    });
+
+    it("sends again after a lost answer when the receiver says that it does not have the message", async () => {
+      let lookup = 404;
+      const it = await bench("send-again", store, {
+        answer: ({ method }) => (method === "GET" ? lookup : 503),
+      });
+      const readBack = hook + "/report-1";
+      expect(await it.deliver({ readBack })).toMatchObject({
+        status: "waiting",
+        mayHaveArrived: false,
+      });
+      it.later(HOUR);
+      lookup = 200;
+      expect(await it.deliver({ readBack })).toEqual({ status: "delivered", sends: 2 });
     });
 
     it("reads a send that a stopped process left behind as a lost answer", async () => {
@@ -414,6 +634,64 @@ describe("ctx.deliver", () => {
     });
   }, 30_000);
 
+  it("asks a receiver that hangs once for a run, however many answers were lost", async () => {
+    let hangs = false;
+    const it = await bench("leave", "sqlite", { answer: () => (hangs ? "no-answer" : 500) });
+    const messages = ["1", "2", "3"].map((id) => ({ id, readBack: `${hook}/${id}` }));
+    expect(await it.run(...messages)).toEqual(["unknown", "unknown", "unknown"]);
+    await it.db.run(
+      sql(
+        "UPDATE clockify_addon_deliveries SET state = 'sending', claim = 'gone', due_at = 0 WHERE message_id = '3'",
+      ),
+    );
+    hangs = true;
+    const before = it.receiver.calls.length;
+    const started = performance.now();
+    expect(await it.run(...messages, { id: "4" })).toEqual([
+      "unknown",
+      "unknown",
+      "unknown",
+      "waiting",
+    ]);
+    expect(performance.now() - started).toBeLessThan(15_000);
+    expect(it.receiver.calls).toHaveLength(before + 1);
+  }, 45_000);
+
+  it("holds the other messages after a send that hangs, also when the receiver has the message", async () => {
+    const it = await bench("leave", "sqlite", {
+      answer: ({ method }) => (method === "GET" ? 200 : "no-answer"),
+    });
+    const readBack = hook + "/1";
+    expect(await it.run({ id: "1", readBack }, { id: "2", readBack })).toEqual([
+      "delivered",
+      "waiting",
+    ]);
+  }, 30_000);
+
+  it("does not follow a redirect", async () => {
+    const it = await bench();
+    const elsewhere = (status: number) =>
+      new Response(null, { status, headers: { location: it.receiver.origin + "/elsewhere" } });
+    it.receiver.answerNext(elsewhere(307));
+    expect(await it.deliver()).toMatchObject({ status: "waiting", until: null });
+    expect(it.receiver.calls.map(({ path }) => path)).toEqual(["/hook"]);
+    // A redirected question has no answer either.
+    it.receiver.answerNext(500, elsewhere(302));
+    expect(await it.deliver({ id: "2", readBack: hook + "/2" })).toMatchObject({
+      status: "unknown",
+    });
+    expect(it.receiver.calls).toHaveLength(3);
+  });
+
+  it("asks only at an address that it may send to", async () => {
+    const it = await bench();
+    it.receiver.answerNext(500);
+    expect(await it.deliver({ readBack: "https://10.0.0.8/hook/report-1" })).toMatchObject({
+      status: "unknown",
+    });
+    expect(it.receiver.calls.map(({ method }) => method)).toEqual(["POST"]);
+  });
+
   it("waits when nothing listens at the address", async () => {
     const it = await bench();
     await it.receiver.close();
@@ -495,6 +773,11 @@ describe("ctx.deliver", () => {
     expect(await it.deliver()).toMatchObject({ status: "delivered" });
     expect(await it.deliver({ to: "/messages" }, "chat")).toMatchObject({ status: "delivered" });
     expect(it.receiver.calls.map(({ path }) => path)).toEqual(["/hook", "/messages"]);
+    // A message that goes first at one service does not hold up this ID at the other.
+    it.receiver.answerNext(429);
+    for (const id of ["a", "b"]) await it.deliver({ id, to: "/messages" }, "chat");
+    it.later(HOUR);
+    expect(await it.deliver({ id: "a" })).toMatchObject({ status: "delivered" });
   });
 
   it("asks for the decision of the spec, and refuses a message that it could not send", async () => {

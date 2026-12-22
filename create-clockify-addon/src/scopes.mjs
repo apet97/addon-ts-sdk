@@ -741,7 +741,12 @@ function analyse(ts, directory, catalog, library = false) {
     const visit = (node) => {
       unfollowed.delete(node);
       const seen = !library && readOutside(node);
-      if (seen) outside.push({ ...seen, at: where(seen.node ?? node) });
+      if (seen)
+        outside.push({
+          ...seen,
+          at: where(seen.node ?? node),
+          reason: seen.escape && escapeReason(node, seen.escape),
+        });
       // An import runs none of the functions that it names. The code that uses the name does.
       if (ts.isImportDeclaration(node)) return;
       if (time) note(time.hoursProduct(node), node);
@@ -836,6 +841,7 @@ function analyse(ts, directory, catalog, library = false) {
       shown,
       outside,
       timing,
+      nodes: [...visited.keys()],
       unfollowed: [...unfollowed].map(([node, what]) => ({
         what,
         at: where(node),
@@ -908,7 +914,8 @@ export async function analyseAddon(directory) {
  * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it, and a number of hours times the length of an hour, unless a
- * `// hours-fraction: <reason>` comment does. The result lists the accepted ones as escapes.
+ * `// hours-fraction: <reason>` comment does. So is a send with `ctx.outside` where nobody waits for the answer, unless
+ * a `// raw-send: <reason>` comment does. The result lists the accepted ones as escapes.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
 export async function checkAddonScopes(options = {}) {
@@ -1001,7 +1008,7 @@ export async function checkAddonScopes(options = {}) {
           finding && `${finding.code} ${seen.at} ${seen.name ?? ""}`;
         if (!finding || reported.has(place)) continue;
         reported.add(place);
-        findings.push(finding);
+        (finding.reason ? escapes : findings).push(finding);
       }
       for (const item of found?.timing ?? []) {
         if (reported.has(item.at + item.code)) continue;
@@ -1179,7 +1186,12 @@ export async function checkAddonScopes(options = {}) {
     pages.map(({ id }) => isStub(handlers + id + ".ts")),
   );
   findings.push(
-    ...deliveryFindings({ ...analysis, ts, spec }),
+    ...deliveryFindings({
+      ...analysis,
+      ts,
+      spec,
+      ids: plan.slots.filter(({ start }) => !start).map(({ id }) => id),
+    }),
     ...pageFindings({
       ...analysis,
       ts,

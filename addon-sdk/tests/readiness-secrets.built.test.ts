@@ -62,6 +62,72 @@ export default handler;
 export const run = [sql, HttpError];
 `;
 
+it(
+  "finds a plain secret of the first of two forms that share an action",
+  async () => {
+    const { found } = await ready(
+      {
+        ...spec,
+        migrations: [
+          {
+            version: 1,
+            statements: [
+              "CREATE TABLE hooks (workspace_id TEXT NOT NULL PRIMARY KEY, slack TEXT, teams TEXT)",
+            ],
+          },
+        ],
+      },
+      async (at) => {
+        await writeFile(
+          at("src/handlers/settings.ts"),
+          `import { form, html, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+
+const token = (id: string) =>
+  form({
+    id,
+    action: "/actions/save",
+    fields: [secret({ id, name: id, set: false })],
+    submit: "Save",
+  });
+const handler: ComponentHandler<"settings"> = (ctx) =>
+  defineComponent({
+    ...page("settings"),
+    body: html\`\${token("teams")}\${token("slack")}\`,
+  })(ctx);
+export default handler;
+`,
+        );
+        // Each save replaces the row, so the second form removes what the first one stored.
+        await writeFile(
+          at("src/handlers/actions.save.ts"),
+          `import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import type { ActionHandler } from "../generated/handlers.js";
+
+const handler: ActionHandler<"actions.save"> = async (ctx) => {
+  const { slack, teams } = ctx.body as { slack?: string; teams?: string };
+  if (slack) await ctx.secrets.put("slack", slack);
+  await ctx.db!.run(
+    sql("INSERT INTO hooks (workspace_id, teams) VALUES (?, ?) ON CONFLICT (workspace_id) DO UPDATE SET teams = excluded.teams", [ctx.workspaceId, teams ?? null]),
+  );
+  return { message: "Saved." };
+};
+export default handler;
+`,
+        );
+      },
+    );
+    const check = found("secrets.stored");
+    expect(check?.message).toMatch(
+      /\(teams of \/actions\/save, slack of \/actions\/save\).*plain text in hooks\./,
+    );
+    expect(check?.status).toBe("fail");
+  },
+  readinessTimeoutMs,
+);
+
 it.each([
   [
     "fail",

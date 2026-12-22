@@ -156,8 +156,11 @@ public host, no redirect, a deadline and a size limit. A handler has two ways to
 - `ctx.deliver("<id>", message)` of a job brings a message there, across runs and restarts.
 
 `npm run verify` refuses every other call to a host outside Clockify, a message to a service that the spec
-does not declare, and a body or a message for a service without `sends`. The recipe `outside-service.md` in
-the project's skill shows both ways, who gives each value, and how to test them.
+does not declare, and a body or a message for a service without `sends`. It also refuses a send with
+`ctx.outside` in a job, a webhook or a lifecycle hook, because nobody sees there that it failed (`E_RAW_SEND`).
+When such a handler needs the answer of the service and a repeat does no harm, such as a search by POST, write
+`// raw-send: <reason>` above the call. The recipe `outside-service.md` in the project's skill shows both ways,
+who gives each value, and how to test them.
 
 ## Messages that must arrive
 
@@ -178,15 +181,17 @@ const sent = await ctx.deliver("receiver", {
   `Retry-After` says, else 5 minutes, doubled after each send. A later call for the same ID sends it.
   So call `ctx.deliver` in a scheduled job for each message that is not final.
 - **A slow receiver holds up a run once.** A request ends after 10 seconds. The other messages to
-  that address then wait too, and messages to other addresses go out.
+  that address then wait too, also when only `readBack` got no answer. Messages to other addresses go
+  out. In the next run, a message that waited goes before one that failed.
 - **A wrong address loses nothing.** After a redirect, 401, 403, 404 or another answer about the
   address, the message waits with `until: null`. It goes out when the address changes, or when `attempt` rises,
   for example after a person saved the settings again.
 - **A lost answer is a decision.** After a 5xx, a broken connection, no answer or a process that
   stopped during the send, the receiver may have the message. The decision `delivery.lostAnswer` in the spec
   says whether the add-on sends it again (`send-again`) or not (`leave`). With `readBack`, the add-on asks the
-  receiver first.
-- **A limit.** After 10 sends to one address, or `maxSends`, the add-on stops.
+  receiver first, unless the address changed since the send: another receiver cannot say what the first one has.
+- **A limit.** After 10 sends to one address, or `maxSends`, the add-on stops, and the message waits with
+  `until: null`. The same happens with `send-again` when the receiver refuses a repeat, for example with 409.
 
 ## Secrets of an installation
 

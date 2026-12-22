@@ -232,7 +232,7 @@ for (const store of stores) {
     assert.match(await run.page(), /Delivered after 3 sends/);
   });
 
-  test(`${store}: stops after ${MAX_SENDS} sends`, async () => {
+  test(`${store}: stops after ${MAX_SENDS} sends, and sends again when an admin saves the settings`, async () => {
     await using run = await lab({ store });
     run.receiver.answerNext(...Array<number>(MAX_SENDS).fill(500));
     assert.equal(
@@ -246,11 +246,21 @@ for (const store of stores) {
       [
         "2026-12-06",
         "ready",
-        "failed",
+        "blocked",
         MAX_SENDS,
         `The receiver answered HTTP 500. The add-on stopped after ${MAX_SENDS} sends.`,
       ],
     ]);
+    assert.equal(
+      (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
+      200,
+    );
+    await nextHour(run);
+    assert.deepEqual(await deliveries(run), [
+      ["2026-12-06", "ready", "delivered", 1, null],
+    ]);
+    assert.equal(run.receiver.calls.length, MAX_SENDS + 1);
+    assert.equal(new Set(run.receiver.calls.map(({ body }) => body)).size, 1);
   });
 
   test(`${store}: a URL that answers 4xx gets the report once, and the corrected URL gets the same text`, async () => {
@@ -280,6 +290,23 @@ for (const store of stores) {
     assert.ok(first && second);
     assert.equal(second.path, "/moved");
     assert.equal(second.body, first.body);
+  });
+
+  test(`${store}: saving the same settings again sends a report that the URL refused`, async () => {
+    await using run = await lab({ store });
+    run.receiver.answerNext(404);
+    const settings = { ...TOKYO, destination: run.receiver.url };
+    assert.equal((await run.save(settings)).code, 200);
+    await run.run();
+    await nextHour(run);
+    assert.equal(run.receiver.calls.length, 1);
+    assert.equal((await run.save(settings)).code, 200);
+    await nextHour(run);
+    await nextHour(run);
+    assert.equal(run.receiver.calls.length, 2);
+    assert.deepEqual(await deliveries(run), [
+      ["2026-12-06", "ready", "delivered", 1, null],
+    ]);
   });
 
   test(`${store}: waits as long as the receiver asks, also in a new process`, async () => {

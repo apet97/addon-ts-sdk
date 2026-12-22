@@ -10704,14 +10704,16 @@ export interface DeliveryMessage {
     /**
      * Where the service tells whether it has the message, written as `to`. It must answer 200 when it has the message, and
      * 404 when it never accepted it and will not accept it later. After a lost answer the add-on asks there before it
-     * decides anything.
+     * decides anything. When the address of `to` changed since the send, the add-on does not ask: another receiver cannot
+     * say what the first one has.
      */
     readonly readBack?: string;
     /** The most sends to one address. 10 when omitted. */
     readonly maxSends?: number;
     /**
      * A person's decision to try a message again: a higher number than before. It starts over a message that the
-     * receiver does not have, with the body of this call. It never repeats a delivered message or a lost answer.
+     * receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have
+     * arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
      */
     readonly attempt?: number;
 }
@@ -10730,7 +10732,8 @@ export type DeliveryResult =
 }
 /**
  * Not delivered yet. Keep the message and call `ctx.deliver` for it in each later run: the call sends it when it is
- * due. `until` is the time of the next send. `null` waits for a person: correct the address or raise `attempt`.
+ * due. `until` is the time of the next send. `null` waits for a person: the address or a repeat was refused, or the
+ * limit of sends is reached. Correct the address or raise `attempt`.
  */
  | {
     readonly status: "waiting";
@@ -10740,7 +10743,10 @@ export type DeliveryResult =
     readonly mayHaveArrived: boolean;
     readonly sends: number;
 }
-/** The answer was lost and the message is not sent again. The receiver may have it. With `readBack`, a later call asks again. */
+/**
+ * The answer was lost, and the receiver may have the message. With `leave` it is not sent again. With `readBack`, a
+ * later call asks the receiver again.
+ */
  | {
     readonly status: "unknown";
     readonly reason: string;
@@ -10750,13 +10756,14 @@ export type DeliveryResult =
  * Bring one message to a service in `outside` of the spec, across job runs and restarts, with the checks of
  * `ctx.outside.<id>.fetch()`. Each call sends at most once and never waits: a message that has to wait stays stored, and
  * a later call for the same `id` sends it when it is due. After a 429 or an address that does not answer, other
- * messages to the same address wait too, so a receiver that hangs holds up a run once. A helper that gets `ctx.deliver`
- * as a parameter names the services that it sends to: `Deliver<"hook">`.
+ * messages to the same address wait too, so a receiver that hangs holds up a run once. When they may go again, a message
+ * that waited goes before one that failed. A helper that gets `ctx.deliver` as a parameter names the services that it
+ * sends to: `Deliver<"hook">`.
  */
 export interface Deliver<Service extends string = string> {
     (service: Service, message: DeliveryMessage): Promise<DeliveryResult>;
 }
-export declare const DELIVERIES_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_addon_deliveries (\n        workspace_id TEXT NOT NULL,\n        addon_id TEXT NOT NULL,\n        service TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        address TEXT NOT NULL,\n        body TEXT,\n        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'delivered', 'refused', 'unknown')),\n        sends INTEGER NOT NULL,\n        may_have_arrived INTEGER NOT NULL,\n        claim TEXT,\n        reason TEXT,\n        due_at BIGINT,\n        hold_until BIGINT NOT NULL,\n        updated_at BIGINT NOT NULL,\n        PRIMARY KEY (workspace_id, addon_id, service, message_id),\n        FOREIGN KEY (workspace_id, addon_id)\n          REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE\n      )";
+export declare const DELIVERIES_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_addon_deliveries (\n        workspace_id TEXT NOT NULL,\n        addon_id TEXT NOT NULL,\n        service TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        address TEXT NOT NULL,\n        body TEXT,\n        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'delivered', 'refused', 'unknown')),\n        sends INTEGER NOT NULL,\n        may_have_arrived INTEGER NOT NULL,\n        claim TEXT,\n        reason TEXT,\n        due_at BIGINT,\n        hold_until BIGINT NOT NULL,\n        tried_at BIGINT,\n        updated_at BIGINT NOT NULL,\n        PRIMARY KEY (workspace_id, addon_id, service, message_id),\n        FOREIGN KEY (workspace_id, addon_id)\n          REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE\n      )";
 export declare const DEFAULT_MAX_SENDS = 10;
 /** A send without a recorded answer after this time belongs to a run that stopped. */
 export declare const DELIVERY_CLAIM_MS = 60000;

@@ -60,7 +60,9 @@ A handler calls only a declared service, in one of two ways. The kit gives both 
 | `ctx.deliver("<id>", message)` in a job      | A message that must arrive, such as a report, an alert or an export. The kit stores it before the first send, and sends it again when that is safe. |
 | `ctx.outside.<id>.fetch(…)` in every handler | A read, and a call whose answer a person waits for. After an error the service may have the request, and nothing sends it again.                    |
 
-`npm run verify` rejects a call of `fetch` by itself or of a network module, and a message to a service that the spec does not declare (`E_OUTSIDE_UNDECLARED`). It also rejects an address in the code (`E_OUTSIDE_ADDRESS`), a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). It does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.
+`npm run verify` rejects a call of `fetch` by itself or of a network module, and a message to a service that the spec does not declare (`E_OUTSIDE_UNDECLARED`). It also rejects an address in the code (`E_OUTSIDE_ADDRESS`), a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). No comment accepts any of these. The check does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.
+
+`npm run verify` also rejects a send with `ctx.outside` in a job, a webhook or a lifecycle hook, because nobody sees there that it failed (`E_RAW_SEND`). Use `ctx.deliver` from a job. When the handler needs the answer of the service, and a repeat does no harm, such as a search by POST, write `// raw-send: <reason>` above the call.
 
 ## Who gives each value
 
@@ -80,7 +82,7 @@ The add-on refuses to start while a variable is missing or malformed, and the me
 
 `ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final.
 
-One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `E_DELIVERY_UNSCHEDULED` when no job runs on a schedule.
+One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `E_DELIVERY_UNSCHEDULED` when no job with `every` sends or starts the job that does.
 
 ```ts
 import { listAll } from "@apet97/clockify-addon-sdk/define";
@@ -128,13 +130,13 @@ const handler: JobHandler<"jobs.summary"> = async (ctx) => {
 export default handler;
 ```
 
-| Result                       | What it means                                                                                                                        | What to do                                                                                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `delivered`                  | The receiver answered 2xx, whatever happened to the body after that.                                                                 | Final.                                                                                                                          |
-| `refused`                    | The receiver refused this message, for example with 422. It does not have it.                                                        | Final. Show `reason`. A higher `attempt` starts over with a new body.                                                           |
-| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer.                                                 | Keep the message. A later run calls `ctx.deliver` for it again.                                                                 |
-| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached.                      | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |
-| `unknown`                    | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message. | Final without `readBack`. Show it.                                                                                              |
+| Result                       | What it means                                                                                                                                                              | What to do                                                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `delivered`                  | The receiver answered 2xx, whatever happened to the body after that.                                                                                                       | Final.                                                                                                                          |
+| `refused`                    | The receiver refused this message, for example with 422. It does not have it.                                                                                              | Final. Show `reason`. A higher `attempt` starts over with a new body.                                                           |
+| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer.                                                                                       | Keep the message. A later run calls `ctx.deliver` for it again.                                                                 |
+| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |
+| `unknown`                    | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message.                                       | Show it. Without `readBack` it is final. With `readBack`, a later call asks the service again.                                  |
 
 The fields of a message:
 
@@ -143,9 +145,9 @@ The fields of a message:
 - `body`: The body, sent as JSON. The first call stores its exact text, and each send posts that text, whatever a later call gives.
 - `headers`: More request headers, such as `authorization`.
 - `sign`: Sign each send: `header` carries `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`.
-- `readBack`: Where the service tells whether it has the message, written as `to`. It must answer 200 when it has the message, and 404 when it never accepted it and will not accept it later. After a lost answer the add-on asks there before it decides anything.
+- `readBack`: Where the service tells whether it has the message, written as `to`. It must answer 200 when it has the message, and 404 when it never accepted it and will not accept it later. After a lost answer the add-on asks there before it decides anything. When the address of `to` changed since the send, the add-on does not ask: another receiver cannot say what the first one has.
 - `maxSends`: The most sends to one address. 10 when omitted.
-- `attempt`: A person's decision to try a message again: a higher number than before. It starts over a message that the receiver does not have, with the body of this call. It never repeats a delivered message or a lost answer.
+- `attempt`: A person's decision to try a message again: a higher number than before. It starts over a message that the receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
 
 ## Let a person type an address
 

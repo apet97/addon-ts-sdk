@@ -500,6 +500,7 @@ export interface ScopeFinding {
     | "E_OUTSIDE_UNUSED"
     | "E_OUTSIDE_SENDS"
     | "E_VARIABLE_UNDECLARED"
+    | "E_RAW_SEND"
     | "E_DELIVERY_UNDECIDED"
     | "E_DELIVERY_UNSCHEDULED"
     | "E_ACTION_UNREACHABLE"
@@ -541,12 +542,14 @@ export interface ScopeReport {
   /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
   readonly packages: readonly string[];
   /**
-   * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
-   * process's clock that a `// raw-clock: <reason>` comment accepts, and each product of hours that a
-   * `// hours-fraction: <reason>` comment accepts.
+   * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
+   * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours that a
+   * `// hours-fraction: <reason>` comment accepts, and each send with `ctx.outside` that a `// raw-send: <reason>`
+   * comment accepts.
    */
   readonly escapes: readonly {
-    readonly code: "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK" | "E_HOURS_FRACTION";
+    readonly code:
+      "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK" | "E_HOURS_FRACTION" | "E_RAW_SEND";
     readonly item: string;
     /** The operation of a time-window call. */
     readonly operation?: string;

@@ -1,34 +1,69 @@
 const decision = "delivery.lostAnswer";
+const handler = (id) => `src/handlers/${id}.ts`;
 
-/** The places in src where code reaches `ctx.deliver`, by its type, so an alias or a helper counts too. */
-function deliveryCalls({ ts, program, checker, own }) {
-  const found = [];
-  for (const file of program.getSourceFiles()) {
-    if (!own(file) || !/\bdeliver\b/.test(file.text)) continue;
-    const visit = (node) => {
-      if (
-        ts.isIdentifier(node) &&
-        // Not the name of the type itself, in an import or an annotation.
-        node.text !== "Deliver" &&
-        checker.getTypeAtLocation(node).symbol?.name === "Deliver"
-      )
-        found.push(node);
-      ts.forEachChild(node, visit);
-    };
-    visit(file);
+/**
+ * What the code that a handler reaches does with messages: where it holds `ctx.deliver`, and the jobs that it starts
+ * (`undefined` in the set when the code does not show the name). The type decides, so an alias, a helper and
+ * `ctx["deliver"]` count too.
+ */
+function messagesOf({ ts, checker, reach }, id) {
+  const delivers = [];
+  const starts = new Set();
+  const seen = new Set();
+  const typeName = (node) => checker.getTypeAtLocation(node).symbol?.name;
+  const visit = (node) => {
+    if (seen.has(node) || ts.isTypeNode(node) || ts.isImportDeclaration(node))
+      return;
+    seen.add(node);
+    if (
+      (ts.isIdentifier(node) ||
+        ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)) &&
+      typeName(node) === "Deliver"
+    )
+      delivers.push(node);
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "start" &&
+      typeName(node.expression.expression) === "AddonJobs" &&
+      node.arguments[0]
+    ) {
+      const name = checker.getTypeAtLocation(node.arguments[0]);
+      for (const type of name.isUnion() ? name.types : [name])
+        starts.add(type.isStringLiteral() ? type.value : undefined);
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const node of reach(handler(id))?.nodes ?? []) visit(node);
+  return { delivers, starts };
+}
+
+/** Whether a job with `every` holds `ctx.deliver`, or starts a job that does, at once or through other jobs. */
+function scheduled(jobs, messages) {
+  const due = Object.keys(jobs).filter((name) => jobs[name].every);
+  const run = new Set(due);
+  for (const name of run) {
+    const { delivers, starts } = messages.get(`jobs.${name}`) ?? {};
+    if (delivers?.length) return true;
+    for (const next of starts ?? [])
+      for (const job of next === undefined ? Object.keys(jobs) : [next])
+        run.add(job);
   }
-  return found;
+  return false;
 }
 
 /**
  * What the spec must say before code may send messages with `ctx.deliver`, beside the service itself, which
  * outside-calls.mjs checks: what happens after a lost answer, which only a person can decide, and a schedule, because
- * `ctx.deliver` never waits and a message that has to wait goes out in a later run.
+ * `ctx.deliver` never waits and a message that has to wait goes out in a later run. `ids` are the slots of the spec
+ * that have a handler.
  */
-export function deliveryFindings({ spec, ...analysis }) {
-  const [first] = deliveryCalls(analysis);
+export function deliveryFindings({ spec, ids, ...analysis }) {
+  const messages = new Map(ids.map((id) => [id, messagesOf(analysis, id)]));
+  const first = [...messages.values()].find(({ delivers }) => delivers.length);
   if (!first) return [];
-  const at = analysis.where(first);
+  const at = analysis.where(first.delivers[0]);
   const findings = [];
   if (!spec.decisions?.[decision])
     findings.push({
@@ -37,12 +72,12 @@ export function deliveryFindings({ spec, ...analysis }) {
       at,
       message: `The code sends messages with ctx.deliver at ${at}, but the spec does not say what happens after a lost answer. Ask the requester whether the receiver may get a message twice (\`send-again\`) or whether a message may be lost (\`leave\`). Record the answer with its reason as decisions["${decision}"] in addon.spec.json, then run npm run regenerate.`,
     });
-  if (!Object.values(spec.jobs ?? {}).some((job) => job.every))
+  if (!scheduled(spec.jobs ?? {}, messages))
     findings.push({
       code: "E_DELIVERY_UNSCHEDULED",
       item: "jobs",
       at,
-      message: `The code sends messages with ctx.deliver at ${at}, but no job runs on a schedule. A message that has to wait, for example after a 429, is then never sent. Set every on the job that sends, and let it call ctx.deliver for each message that is not final.`,
+      message: `The code sends messages with ctx.deliver at ${at}, but no job that runs on a schedule sends them or starts the job that does. A message that has to wait, for example after a 429, is then never sent. Set every on the job that sends, and let it call ctx.deliver for each message that is not final.`,
     });
   return findings;
 }

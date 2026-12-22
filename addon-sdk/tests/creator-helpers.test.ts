@@ -480,6 +480,13 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           runtime: "node",
           store: "sqlite",
           components: { hours: { type: "sidebar", views: { week: { uses: [entryList] } } } },
+          outside: {
+            search: {
+              address: { url: "https://search.example.com" },
+              sends: ["the words to find"],
+            },
+          },
+          jobs: { index: {} },
           // The questions that a list of time entries raises, each with an answer, as an approval needs.
           decisions: Object.fromEntries(
             Object.entries({
@@ -510,12 +517,28 @@ export const invariants = defineInvariants({
         parser: "typescript",
       });
       await writeFile(join(directory, `src/handlers/${view}.ts`), source);
+      const search = "the service takes a search by POST";
+      await writeFile(
+        join(directory, "src/handlers/jobs.index.ts"),
+        `import type { JobHandler } from "../generated/handlers.js";
+
+const handler: JobHandler<"jobs.index"> = async (ctx) => {
+  // raw-send: ${search}
+  const found = await ctx.outside.search.fetch("/find", { method: "POST" });
+  return { status: found.status };
+};
+export default handler;
+`,
+      );
 
       const result = await verifyAddon({ directory, offline: false });
       const step = result.checks.find(({ id }) => id === "verify");
       expect(step?.ok, step?.message).toBe(true);
       expect(step?.message).toContain(
         `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
+      );
+      expect(step?.message).toMatch(
+        /accepted E_RAW_SEND jobs\.index .* at src\/handlers\/jobs\.index\.ts:5, .* Reason given: the service takes/,
       );
     },
     timeoutMs,

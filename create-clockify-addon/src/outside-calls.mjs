@@ -33,6 +33,8 @@ const keepsStart = new Set([
 ]);
 /** More ways to start than this are not told apart. */
 const MAX_STARTS = 64;
+/** The handlers whose answer a person waits for, by their ID. That person sees that a call failed. */
+const attended = /^(?:actions|components|links|settings|views)\b/;
 
 /** What a handler uses in place of a variable that the runtime reads itself. */
 const insteadOf = {
@@ -84,21 +86,14 @@ export function outsideReader({
   const isEnvironment = (type) =>
     parts(type).some((part) => part.getSymbol()?.name === "ProcessEnv");
 
-  /** Those of these names that a type holds and the kit declares. */
-  const kitTypes = (type, ...names) =>
-    parts(type)
-      .map((part) => part.getSymbol())
-      .filter(
-        (symbol) =>
-          names.includes(symbol?.name) &&
-          symbol.declarations.some(
-            (item) => packageOf(item.getSourceFile().fileName) === packages.sdk,
-          ),
-      )
-      .map(({ name }) => name);
-  /** The kinds of outside service that a type holds. */
-  const serviceTypes = (type) =>
-    kitTypes(type, "OutsideService", "TypedOutsideService");
+  const inKit = (declaration) =>
+    packageOf(declaration.getSourceFile().fileName) === packages.sdk;
+  /** Whether a type holds the type of the kit with this name. */
+  const isKitType = (type, name) =>
+    parts(type).some((part) => {
+      const symbol = part.getSymbol();
+      return symbol?.name === name && symbol.declarations.some(inKit);
+    });
   /** Whether a type is that of `ctx.outside`. */
   const holdsServices = (type) =>
     parts(type).some((part) =>
@@ -109,7 +104,7 @@ export function outsideReader({
             parent &&
             ts.isTypeAliasDeclaration(parent) &&
             parent.name.text === "OutsideServices" &&
-            packageOf(parent.getSourceFile().fileName) === packages.sdk,
+            inKit(parent),
         ),
     );
   /** Every ID that an index can be, or undefined when its type does not list them. */
@@ -438,26 +433,55 @@ export function outsideReader({
     return found;
   }
 
-  /** The service that a call of `ctx.outside.<id>.fetch`, or of that function under another name, goes to. */
-  function calledService(callee) {
-    if (ts.isPropertyAccessExpression(callee))
-      return callee.name.text === "fetch"
-        ? {
-            types: serviceTypes(typeOf(callee.expression)),
-            ids: servicesOf(callee.expression),
-          }
-        : undefined;
-    const from = ts.isIdentifier(callee) ? valueOf(callee) : undefined;
-    if (!from || !ts.isBindingElement(from) || nameOf(from) !== "fetch") return;
+  /** The kinds of outside service whose `fetch` a function is, under any name. */
+  const fetchOf = (callee) =>
+    parts(typeOf(callee))
+      .flatMap((part) => part.getSymbol()?.declarations ?? [])
+      .filter(({ name }) => name?.getText() === "fetch")
+      .map(({ parent }) => parent)
+      .filter(
+        (type) =>
+          /^(?:Typed)?OutsideService$/.test(type.name?.text) && inKit(type),
+      )
+      .map(({ name }) => name.text);
+  /** The IDs of the services that such a function calls, or undefined when the code does not show them. */
+  function calledServices(input) {
+    const node = bare(ts, input);
+    if (
+      ts.isPropertyAccessExpression(node) ||
+      ts.isElementAccessExpression(node)
+    )
+      return servicesOf(node.expression);
+    const from = ts.isIdentifier(node) ? valueOf(node) : undefined;
+    if (from && ts.isVariableDeclaration(from))
+      return from.initializer && calledServices(from.initializer);
+    if (!from || !ts.isBindingElement(from)) return;
     const { parent } = from.parent;
-    return {
-      types: serviceTypes(typeOf(from.parent)),
-      ids: ts.isBindingElement(parent)
-        ? holdsServices(typeOf(parent.parent))
-          ? [nameOf(parent)]
-          : undefined
-        : parent.initializer && servicesOf(parent.initializer),
-    };
+    return ts.isBindingElement(parent)
+      ? holdsServices(typeOf(parent.parent))
+        ? [nameOf(parent)]
+        : undefined
+      : parent.initializer && servicesOf(parent.initializer);
+  }
+  /** Whether a request can have another method than GET or HEAD, as far as its code shows. */
+  function sendsData(init) {
+    if (!init) return false;
+    const node = bare(ts, init);
+    if (
+      ts.isObjectLiteralExpression(node) &&
+      node.properties.every(
+        ({ name }) => name && !ts.isComputedPropertyName(name),
+      )
+    ) {
+      const method = node.properties.find(({ name }) => name.text === "method");
+      if (!method) return false;
+      const value = method.initializer ?? valueOf(method.name);
+      return !(
+        value && literals(value)?.every((name) => /^(?:GET|HEAD)$/i.test(name))
+      );
+    }
+    const type = typeOf(node);
+    return Boolean(type.getProperty("method") || type.flags & ts.TypeFlags.Any);
   }
   /** The text in the code that makes this value an address, or undefined. */
   const addressIn = (value) =>
@@ -481,27 +505,30 @@ export function outsideReader({
     }
     if (!address) return;
     const callee = bare(ts, node.expression);
-    if (kitTypes(typeOf(callee), "Deliver").length)
+    if (isKitType(typeOf(callee), "Deliver"))
       return { kind: "message", services: literals(address) };
-    const service = calledService(callee);
-    if (!service?.types.length) return;
+    const types = fetchOf(callee);
+    if (!types.length) return;
     const written = addressIn(address);
     if (written)
       return {
         kind: "address",
         node: written,
-        typed: service.types.includes("TypedOutsideService"),
+        typed: types.includes("TypedOutsideService"),
       };
     const body = init && typeOf(init).getProperty("body");
-    if (
-      service.ids &&
-      body?.declarations?.some(own) &&
-      !(
-        checker.getTypeOfSymbolAtLocation(body, init).flags &
-        (ts.TypeFlags.Undefined | ts.TypeFlags.Null)
-      )
-    )
-      return { kind: "body", services: service.ids };
+    return {
+      kind: "request",
+      services: calledServices(callee),
+      body:
+        Boolean(body?.declarations?.some(own)) &&
+        !(
+          checker.getTypeOfSymbolAtLocation(body, init).flags &
+          (ts.TypeFlags.Undefined | ts.TypeFlags.Null)
+        ),
+      sends: sendsData(init),
+      escape: "raw-send",
+    };
   }
 
   return function read(node) {
@@ -547,22 +574,25 @@ export function outsideReader({
       const message = checker.getContextualType(node.parent);
       const written =
         message &&
-        kitTypes(message, "DeliveryMessage").length &&
+        isKitType(message, "DeliveryMessage") &&
         addressIn(node.initializer ?? node.name);
       if (written) return { kind: "address", node: written };
     }
   };
 }
 
-/** The finding for one thing that `read` saw in the code of a handler. `outside` is the block of the spec. */
+/**
+ * The finding for one thing that `read` saw in the code of a handler. `outside` is the block of the spec. With a
+ * `reason`, a comment in the code accepts the finding.
+ */
 export function outsideFinding(
   item,
-  { kind, how, name, typed, services, at },
+  { kind, how, name, typed, services, body, sends, at, reason },
   outside = {},
 ) {
   /** The finding for data that goes to a service whose declaration does not say so. */
   const unsaid = (data) => {
-    const silent = services.find((id) => !outside[id]?.sends?.length);
+    const silent = services?.find((id) => !outside[id]?.sends?.length);
     return (
       silent && {
         code: "E_OUTSIDE_SENDS",
@@ -607,8 +637,18 @@ export function outsideFinding(
               : "Its address is in `outside` in addon.spec.json. Pass only the path that continues it."
         }`,
       };
-    case "body":
-      return unsaid("a body");
+    case "request": {
+      const silent = body && unsaid("a body");
+      if (silent || !sends || attended.test(item)) return silent || undefined;
+      const message = `${item} sends data with ctx.outside at ${at}, where nobody waits for the answer.`;
+      const about = { code: "E_RAW_SEND", item, at };
+      return reason
+        ? { ...about, reason, message: `${message} Reason given: ${reason}` }
+        : {
+            ...about,
+            message: `${message} When the service answers 429, or its answer is lost, the data is lost or sent twice. Send it with ctx.deliver("<id>", …) from a job. A call that only reads must show its method GET. If the handler needs the answer of the service, and a repeat does no harm, write // raw-send: <reason> above the call.${reason === "" ? " The raw-send comment above the call gives no reason. Write one after the colon." : ""}`,
+          };
+    }
     case "variable":
       return {
         code: "E_VARIABLE_UNDECLARED",

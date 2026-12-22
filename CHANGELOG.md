@@ -668,9 +668,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   address only on a public host, no redirect, a size limit, and a deadline that includes the lookup of the host name. A
   query in the declared address stays in each call. A service without `sends` takes no body and no message.
 - `ctx.deliver` stores the exact body before the first send and posts the same text again under the same ID, signs it,
-  follows `Retry-After` without waiting in the job, holds the other messages to an address that hangs, keeps a message
-  whose address was wrong until the address changes, limits the sends, and reads a send that a restart cut off as a lost
-  answer. `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
+  follows `Retry-After` without waiting in the job, holds the other messages to an address that hangs and sends them
+  before the one that failed, keeps a message whose address was wrong until the address changes, limits the sends, and
+  reads a send that a restart cut off as a lost answer. With `send-again`, a person can start a message over after the
+  limit. `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
   migration 4).
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer was lost. The
   proposal asks it when the request names another service and the spec has a job, and the generated `addon.ts` carries it.
@@ -684,14 +685,18 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   service that the spec does not declare (`E_OUTSIDE_UNDECLARED`), an address in the code (`E_OUTSIDE_ADDRESS`), a body or
   a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service without a use (`E_OUTSIDE_UNUSED`) and a
   variable read from the environment (`E_VARIABLE_UNDECLARED`). It also reports `ctx.deliver` without the decision
-  (`E_DELIVERY_UNDECIDED`) or without a job that runs on a schedule (`E_DELIVERY_UNSCHEDULED`). An add-on that calls
-  another host must declare it. `npm run ready` warns with the npm packages that the handlers use.
+  (`E_DELIVERY_UNDECIDED`), or when no job with `every` sends or starts the job that does (`E_DELIVERY_UNSCHEDULED`). An
+  add-on that calls another host must declare it. `npm run ready` warns with the npm packages that the handlers use.
+- `create-clockify-addon --check` reports a send with `ctx.outside` in a job, a webhook or a lifecycle hook, where nobody
+  waits for the answer (`E_RAW_SEND`). `ctx.deliver` is the way there. A `// raw-send: <reason>` comment above the call
+  accepts one whose answer the handler needs. The check, `npm run ready` and the verify step of the workflow list each
+  accepted comment.
 - Regeneration refuses to replace an `.env.example` that the author wrote.
 - An add-on refuses to start with a missing or malformed operator variable. The message names the variable and never its
   value. `.env.example`, `npm run deploy`, the preview's deploy commands and `npm run ready` name the variables.
 - `OUTSIDE_LOCAL_ORIGIN` is the one variable that sends every call to an outside service to a loopback origin.
-  `outsideReceiver()` in `/testing` provides one. It records each call and can refuse it, answer 429 with `Retry-After`,
-  break the body after the status, close the connection or never answer. The generated tests, `checkInvariants`
+  `outsideReceiver()` in `/testing` provides one. It records each call and can refuse or redirect it, answer 429 with
+  `Retry-After`, break the body after the status, close the connection or never answer. The generated tests, `checkInvariants`
   (`world.outside`), the local host and the readiness check use it.
 - The recipe `outside-service.md` has a complete add-on that declares two services, sends them messages from a job and
   lets a person type an address. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with

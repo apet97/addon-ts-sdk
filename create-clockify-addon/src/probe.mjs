@@ -396,22 +396,30 @@ export async function main(load, output) {
       "These scheduled jobs did not succeed:",
       fixtures.schedules?.length ?? 0,
     );
+    const inPlain = new Set();
     const { saved, refused: unsaved } = await saveSecrets(
       shown,
-      async (path, body) =>
-        (await clock.sendFromComponent(path, { method: "POST", body })).ok,
+      async (path, body) => {
+        const { ok } = await clock.sendFromComponent(path, {
+          method: "POST",
+          body,
+        });
+        // After each form, because the next one may replace what this one stored.
+        if (storage.db)
+          for (const [table, text] of await tableTexts(storage.db))
+            if (text.includes(typed)) inPlain.add(table);
+        return ok;
+      },
       typed,
     );
     if (storage.db && saved.length + unsaved.length) {
-      const plain = [];
-      for (const [table, text] of await tableTexts(storage.db))
-        if (text.includes(typed)) plain.push(table);
+      const plain = [...inPlain];
       checks.push(
         plain.length
           ? {
               id: "secrets.stored",
               status: "fail",
-              message: `A secret that a person types (${saved.join(", ")}) is stored in plain text in ${plain.join(", ")}. Keep it with ctx.secrets.put(name, value), read it with ctx.secrets.get(name), and take it out of the table.`,
+              message: `A secret that a person types (${[...saved, ...unsaved].join(", ")}) is stored in plain text in ${plain.join(", ")}. Keep it with ctx.secrets.put(name, value), read it with ctx.secrets.get(name), and take it out of the table.`,
             }
           : unsaved.length
             ? {
