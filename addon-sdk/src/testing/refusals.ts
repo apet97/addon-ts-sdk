@@ -49,7 +49,7 @@ type Transport<T extends readonly unknown[]> = (
 export function refusalLog(): RefusalLog {
   const refusals = new Map<string, TwinRefusal>();
   const replaced = new Set<string>();
-  /** How often each request came to the twin, whichever way a transport sent it there. */
+  /** How often each request came to the twin through its watched `fetch`. */
   const arrived = new Map<string, number>();
   return {
     get refusals() {
@@ -91,13 +91,9 @@ export function refusalLog(): RefusalLog {
         const place = `${method} ${pathname}`;
         const before = arrived.get(place);
         const response = await transport(request, ...others);
-        if (
-          method === "GET" ||
-          !response.ok ||
-          !headers.has(TOKEN) ||
-          arrived.get(place) !== before
-        )
-          return response;
+        // A transport that changes the twin's answer can lose the header of the twin.
+        const isTwins = response.headers.has(TWIN_HEADER) || arrived.get(place) !== before;
+        if (method === "GET" || !response.ok || !headers.has(TOKEN) || isTwins) return response;
         const operation = await operationAt(method, pathname);
         const path = `${method} ${pathname.replace(ID, "{id}")}`;
         if (operation?.effect === "read" || replaced.has(path)) return response;

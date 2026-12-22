@@ -47,6 +47,10 @@ const addon = defineAddon({
       uses: ["tags.list"],
       handler: async (ctx) => json({ tags: (await ctx.clockify.tags.list()).length }),
     }),
+    tag: action({
+      uses: ["tags.create"],
+      handler: async (ctx) => json(await ctx.clockify.tags.create({ name: `Tag ${ctx.now()}` })),
+    }),
     begin: action({
       handler: async (ctx) => {
         const { hours } = ctx.body as { hours: number | "never" };
@@ -436,15 +440,24 @@ describe("openTwin", { timeout: 60_000 }, () => {
       () => Response.json({ id: "moved" }),
       () => Response.json({ id: "moved again" }),
     ];
+    let direct!: typeof fetch;
     const twin = await twinOf({
-      emulator: { now: NOW },
+      emulate: (options) => {
+        const clock = emulateAddon(options);
+        direct = clock.fetch;
+        return clock;
+      },
       transport: async (request, next) => {
         if (request.method === "PUT") return answers.shift()!();
+        // `--ready` sends a request past the log of the refusals like this.
+        if (request.method === "POST") return direct(request);
         return request.url.endsWith("/tags") ? Response.json([]) : next(request);
       },
     });
     await twin.runSchedules();
-    const move = async () => (await twin.call("/actions/move", { method: "POST" })).status;
+    const send = async (path: string) => (await twin.call(path, { method: "POST" })).status;
+    const move = () => send("/actions/move");
+    expect(await send("/actions/tag")).toBe(200);
     expect(await move()).not.toBe(200);
     expect(warn).not.toHaveBeenCalled();
     expect([await move(), await move()]).toEqual([200, 200]);
