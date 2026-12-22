@@ -447,8 +447,8 @@ export interface CheckInvariantsOptions {
     world: InvariantWorld,
   ): Promise<Response>;
   /**
-   * Finish pending work, for example by running the scheduled jobs, before the settled rules. A projection needs none:
-   * its hourly job runs after this.
+   * Finish pending work before the settled rules, for example with several runs of the scheduled jobs. Without it, they
+   * run until each of them succeeds. A projection needs none: its hourly job runs after this.
    */
   settle?(world: InvariantWorld): unknown;
   /**
@@ -1452,16 +1452,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       for (const projection of projections)
         await builtIn(INVARIANT_PROJECTION, phase, () => projectionDifference(world, projection));
     };
-    /** After a default step: the faults are over, and the add-on repairs what it can in its own ways. */
-    const repair = async () => {
-      services.recover();
-      // The suite says how its work ends, for example with the scheduled jobs.
+    /** Finish pending work before the settled rules: as the suite says, or with the scheduled jobs. */
+    const finishWork = async () => {
       if (options.settle) await options.settle(world);
       else if (facts.scheduled)
         for (let run = 0; run < REPAIR_RUNS; run++) {
           const outcomes = await world.runSchedules();
           if (outcomes.every(({ status }) => status === "succeeded")) break;
         }
+    };
+    /** After a default step: the faults are over, and the add-on repairs what it can in its own ways. */
+    const repair = async () => {
+      services.recover();
+      await finishWork();
       await checkProjections("step");
     };
     /** One default step, every second time with a default fault. */
@@ -1687,8 +1690,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           await clock.advance(STEP_MS);
           doing = { phase: "settle", what: "settle" };
           trace.push("settle");
-          await options.settle(world);
         }
+        await finishWork();
         // The settled rules read a table that is right, or the failure names the table.
         await checkProjections("settled");
         await settled([...options.invariants, ...(options.settled ?? [])], "settled");
