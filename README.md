@@ -156,7 +156,7 @@ You need Node 24.15 or later to build an add-on: this repository, the creator an
 npm run local:setup     # link the Clockify SDK: a checkout next to this one, else the pinned commit, fetched and built
 npm run verify:quick    # while you edit: only what the changed files can affect
 npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts   # one test file
-npm run verify:full     # before a push: every test project and the docs, generated and formal checks
+npm run verify:full     # before a push: all tests except those of the examples, lint, and the docs, generated and formal checks
 ```
 
 `npm run proofs` lists the checks with their purposes. [AGENTS.md](AGENTS.md) has the rules: the hard limits, the generated files and how a change is delivered.
