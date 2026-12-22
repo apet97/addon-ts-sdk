@@ -21,7 +21,7 @@ import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
 
 const CODE_BUGS = 20;
-/** Runs with and without a bug that must confirm a changed order. With two equal rows, chance passes 1 time in 1,024. */
+/** More runs that must confirm a changed order. Chance puts two equal rows so at most 1 time in 1,024. */
 const ORDER_RUNS = 3;
 const MAX_WORKERS = 4;
 /** A test that runs this much longer with the bug than without it does not end, and somebody notices that. */
