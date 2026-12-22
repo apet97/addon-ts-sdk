@@ -30,6 +30,12 @@ const dayOf = (instant: number, timeZone: string) =>
 const addDays = (day: string, days: number) =>
   new Date(Date.parse(day) + days * DAY).toISOString().slice(0, 10);
 
+/** The name of a day's weekday, as Clockify writes the start of a week. */
+const weekdayOf = (day: string) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" })
+    .format(Date.parse(day))
+    .toUpperCase();
+
 /** The first instant of a day in a time zone, searched here in steps of 15 minutes. */
 function startOf(day: string, timeZone: string) {
   let at = Date.parse(day) - 14 * HOUR;
@@ -157,14 +163,8 @@ export const invariants = defineInvariants({
           ...(await page.text()).matchAll(/type="date" value="([\d-]*)"/g),
         ].map(([, day]) => day!);
         const today = dayOf(world.now(), world.setting.timeZone);
-        const first = new Intl.DateTimeFormat("en-US", {
-          timeZone: "UTC",
-          weekday: "long",
-        })
-          .format(Date.parse(from))
-          .toUpperCase();
         if (
-          first !== world.setting.weekStart ||
+          weekdayOf(from) !== world.setting.weekStart ||
           to !== addDays(from, 6) ||
           today < from ||
           today > to
@@ -212,6 +212,17 @@ export const invariants = defineInvariants({
           start: iso(world.now() - HOUR),
           description: "Running",
         }),
+    },
+    {
+      name: "a new week starts in the user's time zone or in UTC",
+      async run(world) {
+        const { timeZone, weekStart } = world.setting;
+        let day = addDays(dayOf(world.now(), timeZone), 1);
+        while (weekdayOf(day) !== weekStart) day = addDays(day, 1);
+        // Halfway between the two midnights, the new week has begun in only one of the two zones.
+        const between = (startOf(day, timeZone) + Date.parse(day)) / 2;
+        await world.advance(Math.max(0, between - world.now()));
+      },
     },
   ],
 });
