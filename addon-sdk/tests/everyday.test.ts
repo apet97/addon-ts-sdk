@@ -330,6 +330,8 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
       invariants: [],
       steps: [nothing],
       emulator: { decisions: "recorded" },
+      // The emulator refuses every copy, so no run makes this write.
+      untriedWrites: { "webhooks.entries timeEntries.create": "The emulator cannot answer it" },
     });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     expect(report.refusals).toEqual([]);
