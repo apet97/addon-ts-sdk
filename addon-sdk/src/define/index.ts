@@ -51,6 +51,7 @@ export {
 } from "./import-plan";
 export type { AddonSecrets } from "./secrets";
 export { workedDays, workShifts, type WorkShift } from "./shifts";
+export { parseCsv, parseTime, type ParsedCsv, type ParsedTime } from "./parse";
 export { stopTimer, type StopTimerResult } from "./timers";
 export {
   writeOnce,

@@ -283,8 +283,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
+  waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
+  random and at most 64 ms long.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
   STANDARD.
+- A person who sends a file that is too large now sees the reason. The Node adapter, the local host, the Studio and the
+  tunnel read the rest of a refused request before they close the connection. Before, the connection was reset while the
+  browser still sent the file, and the page could only say that the add-on did not answer. A refused request may go on
+  sending for 30 seconds, with pauses of at most 5 seconds.
 - `create-clockify-addon --check` and `--regenerate` know a file that an older generator wrote. The
   generator writes some files once (`src/index.ts`, `tests/twin.ts`, `tests/addon.e2e.test.ts`,
   handler stubs and others), and some scripts and dependencies. Before, an old one stayed and
@@ -315,6 +322,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `csv-time-import`: a row whose entry came to Clockify after the preview is not added again. The import looks in Clockify
   again when it starts. Before, a file that was previewed while its own import ran was added twice by the next Start. An
   import that a stopped process left goes on before a newer one starts.
+- `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
+  when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `migration-kit`: a CSV row with a time that does not exist is left out and named. Before, 30 February became 2 March,
+  09:75 became 10:15, a time that the clock change skips moved by an hour, and a month 13 or a huge duration stopped the
+  whole file with HTTP 500. An entry of the source account that starts in the skipped hour now starts an hour later in
+  every time zone.
+- `csv-time-import`, `migration-kit`: a time in the hour that a clock change repeats is the first of the two in every time
+  zone. Before, zones east of UTC took the second.
+- `workspace-doctor`, `approval-payroll`: a date with a month 13 or a day 0 gets the message for a wrong date. Before, it
+  gave HTTP 500.
 - `migration-kit`: a new start takes the earlier final check off the page.
 - `migration-kit`: each start sends the rows and projects again that Clockify refused before.
 - `migration-kit`: the preview names the rows that it leaves out and why.
@@ -649,6 +666,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `parseCsv` and `parseTime` in `/define` read a file that a person imports. `parseCsv` gives the records of a CSV text, or
+  the row whose quote does not close. `parseTime` reads a date and time in a time zone. It refuses one that does not
+  exist, such as 30 February, and says when a clock change skipped it.
 - A scheduled job can have a period in minutes: `every` takes `5 minutes`, `10 minutes`,
   `15 minutes`, `20 minutes` and `30 minutes` as well as `hour` and `day`. The recipe
   `scheduled-job.md` says what a period promises.

@@ -1,3 +1,4 @@
+import { isDay } from "@apet97/clockify-addon-sdk/define";
 import { entriesStartingIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { minorUnits } from "@apet97/clockify115-sdk/domain";
 import {
@@ -153,8 +154,6 @@ function project(value: unknown, source: string): Project | undefined {
   };
 }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 function nextDay(day: string): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS)
     .toISOString()
@@ -167,10 +166,7 @@ function checkDates(from: string, to: string): void {
     ["from", from],
     ["to", to],
   ] as const)
-    if (
-      !DAY.test(day) ||
-      new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day
-    )
+    if (!isDay(day))
       throw new QuestionError(field, "Enter a date as YYYY-MM-DD.");
   const days = (Date.parse(to) - Date.parse(from)) / DAY_MS + 1;
   if (days < 1)

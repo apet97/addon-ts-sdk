@@ -10216,6 +10216,7 @@ export type { Deliver, DeliveryMessage, DeliveryResult, LostAnswer } from "./del
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
 export type { AddonSecrets } from "./secrets.js";
 export { workedDays, workShifts, type WorkShift } from "./shifts.js";
+export { parseCsv, parseTime, type ParsedCsv, type ParsedTime } from "./parse.js";
 export { stopTimer, type StopTimerResult } from "./timers.js";
 export { writeOnce, type FreshRead, type WriteNotNeeded, type WriteOnceOptions, type WriteOnceResult, } from "./writes.js";
 export type { AddonPlan, CompileOptions } from "./compile.js";
@@ -10921,6 +10922,38 @@ export declare function workShifts(entries: Iterable<Entry>, { longestPause }: {
     readonly longestPause: number;
 }): WorkShift[];
 export {};
+```
+
+### define/parse.d.ts
+
+```ts
+/** The records of a CSV text, or the row where a quoted field does not close. */
+export type ParsedCsv = {
+    readonly ok: true;
+    readonly records: readonly (readonly string[])[];
+} | {
+    readonly ok: false;
+    readonly openRow: number;
+};
+/** Read comma-separated records as RFC 4180 writes them. Record N is row N of a spreadsheet; a blank line stays a record. */
+export declare function parseCsv(text: string): ParsedCsv;
+/** A date and time that `parseTime` read. */
+export interface ParsedTime {
+    /** The instant in milliseconds, as `Date.parse` gives it. */
+    readonly time: number;
+    /** True when no clock of the time zone showed this time, because a clock change skipped it. */
+    readonly skipped: boolean;
+}
+/**
+ * Read a date and time that a person or a file wrote, such as `2026-12-05 09:00` or `2026-12-05T09:00:30+01:00`. A text
+ * without an offset is local time in `timeZone`. The answer is `undefined` for anything else, also for a day that does
+ * not exist: `Date.parse` reads 30 February as 2 March.
+ *
+ * A clock change repeats an hour or skips one. A repeated time is the first of the two. A skipped time has
+ * `skipped: true`: refuse it when a person can correct the text. Its `time` takes the offset before the change, as
+ * Clockify's own lists do, so 02:30 becomes 03:30. Throws for an unknown zone.
+ */
+export declare function parseTime(text: string, timeZone: string): ParsedTime | undefined;
 ```
 
 ### define/timers.d.ts

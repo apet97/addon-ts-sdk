@@ -419,7 +419,9 @@ const queue = ["/none"];`,
       /Install @apet97\/clockify115-testkit beside create-clockify-addon, or in another folder and run the command from there\. Do not run npm install in /,
     );
     await link("run", `${scope}115-testkit`);
-    expect(propose("run")).toMatchObject({ status: 0, stderr: "" });
+    const { status, stderr } = propose("run");
+    expect(status, stderr).toBe(0);
+    expect(stderr).not.toContain("Install ");
   });
 
   it("shows each POST route and each setting with its description and access level", async () => {

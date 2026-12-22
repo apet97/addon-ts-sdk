@@ -118,7 +118,11 @@ for (const store of stores) {
       csv: csv(validRows(rows)),
     })) as Preview;
     assert.equal(preview.status, "previewed");
-    assert.equal((await post(clock, "/actions/start", {})).status, "started");
+    const { importId } = preview;
+    assert.equal(
+      (await post(clock, "/actions/start", { importId })).status,
+      "started",
+    );
     const held = await reached(
       server.held,
       `time entry write ${HELD_WRITE} of the first process`,

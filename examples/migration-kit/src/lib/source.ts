@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { parseTime } from "@apet97/clockify-addon-sdk/define";
 
 /** A person of the source system. */
 export interface SourcePerson {
@@ -127,38 +128,17 @@ export function iso(instant: number): string {
     .replace(".000Z", "Z");
 }
 
-/** The zone's offset from UTC at an instant, in ms. */
-function offsetAt(instant: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).formatToParts(instant);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((item) => item.type === type)?.value);
-  return (
-    Date.UTC(
-      part("year"),
-      part("month") - 1,
-      part("day"),
-      part("hour"),
-      part("minute"),
-    ) -
-    Math.floor(instant / 60_000) * 60_000
-  );
-}
-
 /**
- * The instant of a wall-clock minute of a day in a time zone. The offset is the one in force at that minute, not at
- * midnight, so a time after a daylight-saving change on the same day is right.
+ * The instant of a wall-clock minute of a day in a time zone. A minute that a clock change skips comes an hour later, so
+ * that an entry keeps its hours.
  */
 export function wallClock(day: string, minutes: number, timeZone: string) {
-  const wall = Date.parse(`${day}T00:00:00Z`) + minutes * 60_000;
-  return wall - offsetAt(wall - offsetAt(wall, timeZone), timeZone);
+  const clock = [Math.floor(minutes / 60), minutes % 60]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+  const parsed = parseTime(`${day} ${clock}`, timeZone);
+  if (!parsed) throw new RangeError(`${day} ${clock} is not a time.`);
+  return parsed.time;
 }
 
 /** The day of an instant in a time zone, YYYY-MM-DD. */
