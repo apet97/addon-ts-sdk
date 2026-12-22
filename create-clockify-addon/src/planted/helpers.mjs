@@ -22,6 +22,7 @@ export const helperBugs = {
     dayWindow: periodBugs,
     timeEntriesIn: entryBugs,
     listAll: ["page"],
+    forEachRecord: ["page"],
     projectNames: ["page"],
     userNames: ["page"],
     entryHours: ["zero"],

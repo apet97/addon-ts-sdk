@@ -553,6 +553,10 @@ const makers = {
       called = true;
       return withoutLast(real(...args));
     },
+  forEachRecord: (real) => (records, work) => {
+    called = true;
+    return real(withoutLast(records), work);
+  },
   iterPages: (real) =>
     async function* (...args) {
       called = true;

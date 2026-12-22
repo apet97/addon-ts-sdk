@@ -214,10 +214,12 @@ export const invariants = defineInvariants({
           sql: "SELECT mapping FROM csv_import_rows WHERE mapping IS NOT NULL",
           params: [],
         });
-        for (const row of [
+        const rows: object[] = [
           ...done(world).sent,
           ...saved.map(({ mapping }) => JSON.parse(String(mapping))),
-        ])
+        ];
+        world.compared(rows.length, "a request or a row of the preview");
+        for (const row of rows)
           for (const field of Object.keys(row))
             if (/project|task|tag/.test(field))
               return `The field ${field} is in ${JSON.stringify(row)}.`;

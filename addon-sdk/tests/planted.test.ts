@@ -546,6 +546,7 @@ export const invariants = defineInvariants({
         if (response.status !== 200) return \`The view answered \${response.status}.\`;
         const body = (await response.json()) as { users?: unknown };
         if (!Array.isArray(body.users)) return "The view returned no list.";
+        world.compared(1, "an answer of the view");
         /* the strong check */
       },
     },

@@ -173,6 +173,7 @@ export const invariants = defineInvariants({
       description:
         "Without a choice, the range is the seven days of the week that holds today, from the first day of the week of the person who looks.",
       async check(world) {
+        world.compared(1, "a page that opens");
         const page = await world.clock.sendComponent("/components/report");
         const [from = "", to = ""] = [
           ...(await page.text()).matchAll(/type="date" value="([\d-]*)"/g),
