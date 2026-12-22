@@ -16,7 +16,7 @@
         "src/index.ts": "ca2a1e1ed657384b",
         "tests/addon.e2e.test.ts": "32e2f18d3471bda8",
         "tests/twin.ts": "88f9dd7ae7f217b0",
-        "tests/routes.test.ts": "0ee7fb8607bc301f",
+        "tests/routes.test.ts": "fe8a6766e255e90f",
         "src/handlers/lifecycle.deleted.ts": "a689e4c89a219888",
         "src/handlers/components.audit.ts": "2e2af3df0082e199",
         "src/handlers/webhooks.count.ts": "75d0b014ac9e051d",

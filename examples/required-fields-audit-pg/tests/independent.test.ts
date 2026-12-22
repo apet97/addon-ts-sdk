@@ -658,6 +658,8 @@ test("A backfill that Clockify interrupts keeps the earlier result, and the next
   twin.require({ forceProjects: true });
   await twin.backfill();
   twin.clock.state.entries.push(seeded(2, OTHER, "Theirs", now - 4 * HOUR, 1));
+  // In the first minute after the installation, a job waits for its token and does not fail.
+  await twin.clock.advance(61_000);
   twin.clock.inject({
     kind: "expired-token",
     caller: "addon",
