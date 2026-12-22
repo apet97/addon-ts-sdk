@@ -13,11 +13,11 @@ import {
   lab,
   LEASE_MS,
   MEMBER,
+  onEachStore,
   outcomes,
   pause,
   previewed,
   reached,
-  stores,
   validRows,
   type Lab,
   type Transport,
@@ -60,7 +60,7 @@ async function assertRemoved(run: Lab) {
     );
 }
 
-for (const store of stores) {
+onEachStore("an import", (store) => {
   test(`${store}: imports each row once and shows the summary`, async () => {
     const sent: object[] = [];
     await using run = await lab({
@@ -494,4 +494,4 @@ for (const store of stores) {
     );
     await first.close();
   });
-}
+});

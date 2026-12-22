@@ -18,6 +18,7 @@ import {
   REQUEST_BUDGET_TABLE_SQL,
   sharedRequestBudget,
   sqlRequestBudget,
+  type SharedRequestBudget,
 } from "../src/define/shared-budget";
 import { createMetrics } from "../src/define/observe";
 import { JobFenceError } from "../src/jobs";
@@ -222,6 +223,25 @@ async function host(
     return { status: response.status, body: await response.json() };
   };
   return { app, emulator, ids, call, sent };
+}
+
+/** A budget on a shared store that writes down its slots. It learns of its first slot `late` milliseconds late. */
+function sharedBudget(perSecond: number, store: SharedRequestBudget, slots: number[], late = 0) {
+  let first = late > 0;
+  return createRequestBudget(
+    { perSecond },
+    {
+      shared: {
+        async take(...request) {
+          const slot = await store.take(...request);
+          slots.push(slot!.at);
+          if (first) await new Promise((done) => setTimeout(done, late));
+          first = false;
+          return slot;
+        },
+      },
+    },
+  );
 }
 
 function maxInWindow(times: readonly number[], windowMs = 1000) {
@@ -774,22 +794,41 @@ describe("request budget", () => {
       expect(maxInWindow(sent)).toBeGreaterThan(perSecond);
       sent.length = 0;
       const slots: number[] = [];
-      const shared = dbs.map((db) => {
-        const store = sqlRequestBudget(db);
-        const take: typeof store.take = async (...request) => {
-          const slot = await store.take(...request);
-          slots.push(slot!.at);
-          return slot;
-        };
-        return createRequestBudget({ perSecond }, { shared: { take } });
-      });
-      await burst(shared);
+      await burst(dbs.map((db) => sharedBudget(perSecond, sqlRequestBudget(db), slots)));
       expect(sent).toHaveLength(2 * perSecond);
       // The reserved slots count, not the moments of sending: on a busy machine a timer fires late, and two sends meet.
       expect(slots).toHaveLength(2 * perSecond);
       expect(maxInWindow(slots)).toBeLessThanOrEqual(perSecond);
     });
   }
+
+  it("adds one request to a second at most for each process that is held up", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    vi.setTimerTickMode("nextTimerAsync");
+    onTestFinished(() => void vi.useRealTimers());
+    let next = 0;
+    const store: SharedRequestBudget = {
+      async take(_workspaceId, interval) {
+        const at = Math.max(next, performance.now());
+        next = at + interval;
+        return { at, wait: at - performance.now() };
+      },
+    };
+    const slots: number[] = [];
+    const sent: number[] = [];
+    // The first request of two processes goes out 900 ms after its slot. The third process takes the slots between.
+    const requests = [900, 900, 0].flatMap((late) => {
+      const send = sharedBudget(20, store, slots, late).wrap("w", async () => {
+        sent.push(performance.now());
+        return new Response(null);
+      });
+      return Array.from({ length: 30 }, () => send("https://api.clockify.me/api/v1/x"));
+    });
+    await Promise.all(requests);
+    expect(sent).toHaveLength(90);
+    expect(maxInWindow(slots)).toBe(19);
+    expect(maxInWindow(sent)).toBe(19 + 2);
+  });
 
   it("reserves the next slot in one query, and none behind a slot from before the clock was set back", async () => {
     const db = createSqliteDatabase(":memory:");

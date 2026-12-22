@@ -51,6 +51,31 @@ export type AddonSpecErrorCode =
   | "E_SCOPE_CHECK_UNAVAILABLE"
   | "E_DEPLOY";
 
+/**
+ * A code that a command prints or puts into a message, and that no `code` field of these types has. The README says
+ * what to do for each.
+ */
+export type AddonMessageCode =
+  | "E_APPROVAL_STALE"
+  | "E_INVARIANTS_IMPORT"
+  | "E_INVARIANTS_LINT"
+  | "E_INVARIANTS_LOAD"
+  | "E_INVARIANTS_NOT_COMPARED"
+  | "E_INVARIANTS_OPTION"
+  | "E_INVARIANTS_SETUP"
+  | "E_INVARIANTS_TYPES"
+  | "E_INVARIANTS_UNKNOWN_PART"
+  | "E_MIGRATION_FAILS"
+  | "E_NOT_READY"
+  | "E_PLANTED"
+  | "E_PLANTED_BUG"
+  | "E_PLANTED_NONE"
+  | "E_PLANTED_TEST"
+  | "E_PLANTED_TIME"
+  | "E_PLANTED_UNSTABLE"
+  | "E_TWIN_REFUSAL"
+  | "E_TWIN_STAND_IN";
+
 export class AddonSpecError extends Error {
   constructor(code: AddonSpecErrorCode, item: string, reason: string);
   readonly code: AddonSpecErrorCode;
@@ -1008,6 +1033,7 @@ export interface LocalHostOptions extends HostSwitches {
   readonly chrome?: string;
   /** The add-on's SQL database. Defaults to memory. */
   readonly db?: unknown;
+  /** Encrypts the tokens and the secrets of the add-on. By default the host makes a key that ends with it. */
   readonly codec?: unknown;
   /** Operations to report as capabilities for the role and plan. */
   readonly operations?: readonly string[];
@@ -1070,18 +1096,48 @@ export interface HostState extends HostSwitches {
   }[];
 }
 
+/** The part of `outsideReceiver` in `@apet97/clockify-addon-sdk/testing` that a test with the host needs. */
+export interface HostOutside {
+  readonly origin: string;
+  /** The calls so far, oldest first. */
+  readonly calls: readonly {
+    readonly method: string;
+    readonly path: string;
+    readonly headers: Headers;
+    readonly body: string;
+  }[];
+  /** Answer the next calls with these, in this order: a response, an HTTP status, a status with `Retry-After`, or a fault. */
+  answerNext(
+    ...answers: readonly (
+      | Response
+      | number
+      | { readonly status: number; readonly retryAfter: number | string }
+      | "broken-body"
+      | "drop"
+      | "no-answer"
+    )[]
+  ): void;
+}
+
 export interface LocalHost {
   readonly origin: string;
   readonly manifest: object;
   readonly events: readonly object[];
+  /** What the add-on reported. `message` is the text of the error and of its causes, without tokens. */
   readonly errors: readonly {
     readonly source: string;
+    readonly message: string;
     readonly error: unknown;
   }[];
   /** Origins that the process tried to reach and the host refused. */
   readonly blocked: readonly string[];
   readonly identity: HostIdentity;
   readonly app: HostedInstance;
+  /**
+   * Stands in for the outside services that the add-on declares: what it sent them, and what they answer next.
+   * Undefined for an add-on that declares no service and no variables.
+   */
+  readonly outside: HostOutside | undefined;
   /** The testkit emulator behind the simulated workspace. See @apet97/clockify115-testkit/addon. */
   readonly emulator: {
     readonly workspaceId: string;

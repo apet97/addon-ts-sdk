@@ -81,6 +81,65 @@ async function testsOf(
   return run("--import", "tsx", "--test", "--test-reporter=tap", ...files);
 }
 
+const settings = {
+  lifecycle: { settingsUpdated: {} },
+  settings: {
+    kind: "managed",
+    tabs: [
+      {
+        id: "general",
+        name: "General",
+        settings: [{ id: "maxHours", name: "Maximum hours", type: "NUMBER", value: 12 }],
+      },
+    ],
+  },
+};
+const jobs = { jobs: { tidy: {} } };
+/** A database has the tables of the job runs only when the add-on has a job. A job needs a database. */
+const parts = [
+  { has: "neither settings nor a job", spec: {} },
+  { has: "settings and no job", spec: settings },
+  { has: "a job and no settings", spec: jobs },
+  { has: "settings and a job", spec: { ...settings, ...jobs } },
+];
+
+it.for(
+  (["memory", "sqlite", "postgres", "d1"] as const).flatMap((store) =>
+    parts
+      .filter(({ spec }) => store !== "memory" || !("jobs" in spec))
+      .map((part) => ({ store, ...part })),
+  ),
+)(
+  "passes its generated test on $store with $has",
+  { timeout: 300_000 },
+  async ({ store, spec }, { skip }) => {
+    if (store === "d1" && noWorker) return skip(noWorker);
+    if (store === "postgres" && !process.env.CLOCKIFY_TEST_POSTGRES_URL)
+      return skip("needs CLOCKIFY_TEST_POSTGRES_URL");
+    const directory = await mkdtemp(join(tmpdir(), "generated-databases-"));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await generateFromSpec({
+      directory,
+      spec: {
+        specVersion: 2,
+        key: "generated-test",
+        name: "Generated test",
+        runtime: store === "d1" ? "worker" : "node",
+        store,
+        ...spec,
+      },
+    });
+    const modules = resolve(import.meta.dirname, "../../node_modules");
+    await symlink(modules, join(directory, "node_modules"), "junction");
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--test", "tests/addon.e2e.test.ts"],
+      { cwd: directory, encoding: "utf8" },
+    );
+    expect(status, stdout + stderr).toBe(0);
+  },
+);
+
 it("runs a D1 project's own tests on a local D1", { timeout: 300_000 }, async ({ skip }) => {
   if (noWorker) return skip(noWorker);
   const { status, output } = await testsOf({ runtime: "worker", store: "d1" });

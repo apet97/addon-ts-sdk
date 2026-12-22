@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { describe } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import { redefineAddon } from "@apet97/clockify-addon-sdk/define";
@@ -65,6 +66,17 @@ export const manifest = (() => {
 
 export const stores = ["sqlite", "postgres"] as const;
 export type Store = (typeof stores)[number];
+
+/**
+ * Run the same tests on each store, the stores side by side: these tests wait most of the time. The tests of one store
+ * run one after the other, because a test can open 12 connections to PostgreSQL and a server takes 100.
+ */
+export function onEachStore(name: string, tests: (store: Store) => void) {
+  describe(name, { concurrency: stores.length }, () => {
+    for (const store of stores)
+      describe(store, { concurrency: 1 }, () => tests(store));
+  });
+}
 
 /** The same add-on on each store. The spec selects SQLite, so the PostgreSQL copy changes only the store. */
 export const addons = {

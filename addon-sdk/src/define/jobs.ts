@@ -38,7 +38,8 @@ import type { HandlerContext } from "./handlers";
 import type { AddonEvent } from "./observe";
 import type { OperationList, Uses } from "./policy";
 import type { JobPeriod } from "./schedules";
-import { afterFailure, NEW_SETUP, SETUP_COLLECTION, type UnfinishedSetup } from "./setup";
+import { KIT_COLLECTIONS } from "./kit-collections";
+import { afterFailure, NEW_SETUP, type UnfinishedSetup } from "./setup";
 import type { Values } from "./settings";
 
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> &
@@ -550,12 +551,14 @@ export async function startRunners(
             const putOffSetup = async (
               when: (mark: UnfinishedSetup) => UnfinishedSetup | Promise<UnfinishedSetup>,
             ) => {
-              const data = kit!.data(workspaceId, addonId);
-              const mark = await data.get<UnfinishedSetup>(SETUP_COLLECTION, name);
+              const data = kit!.own(workspaceId, addonId);
+              const mark = await data.get<UnfinishedSetup>(KIT_COLLECTIONS.setup, name);
               // Without a mark the set-up has finished, and this is a later run of the same job, as on a schedule.
               if (!mark) return;
               const next = await when(mark.value);
-              await data.put(SETUP_COLLECTION, name, next, { expectedRevision: mark.revision });
+              await data.put(KIT_COLLECTIONS.setup, name, next, {
+                expectedRevision: mark.revision,
+              });
               startLater(name, { workspaceId, addonId }, bind, next.nextAt);
             };
             /**
@@ -566,7 +569,7 @@ export async function startRunners(
               if (!isSetup) return;
               await context.fence();
               if (failure) await putOffSetup((mark) => afterFailure(mark, failure.error, now()));
-              else await kit!.data(workspaceId, addonId).delete(SETUP_COLLECTION, name);
+              else await kit!.own(workspaceId, addonId).delete(KIT_COLLECTIONS.setup, name);
             };
             /** The limit of queries stopped the run. Another run ends the work, when a whole invocation can. */
             const stoppedAtLimit = async () => {
@@ -736,7 +739,7 @@ export async function startRunners(
     const read = async () =>
       local.accepting()
         ? local.trackLookup(
-            kit!.data(workspaceId, addonId).get<UnfinishedSetup>(SETUP_COLLECTION, name),
+            kit!.own(workspaceId, addonId).get<UnfinishedSetup>(KIT_COLLECTIONS.setup, name),
           )
         : undefined;
     const mark = await read();
@@ -767,7 +770,7 @@ export async function startRunners(
   async function startSetup(identity: Identity, bind: Bind, waitUntil?: WaitUntil) {
     if (setup === undefined) return;
     const { workspaceId, addonId } = identity;
-    await kit!.data(workspaceId, addonId).put(SETUP_COLLECTION, setup, NEW_SETUP);
+    await kit!.own(workspaceId, addonId).put(KIT_COLLECTIONS.setup, setup, NEW_SETUP);
     let started = await trySetup(setup, identity, bind, waitUntil);
     // Another process can have changed the subject since this start read it.
     if (started.status === "refused" && started.reason === "conflict")

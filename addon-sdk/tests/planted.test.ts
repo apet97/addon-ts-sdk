@@ -227,6 +227,10 @@ describe("whether a bug has an effect", () => {
     const signed = (ms: number) => steady(`{"at":${Math.floor(ms / 1000)}}`, now);
     expect(signed(now)).toBe(signed(now - 130_000));
     expect(signed(now - 900_000)).not.toBe(signed(now + 900_000));
+    // The signature of a webhook ends 100 years later.
+    const ends = (ms: number) => signed(ms + 100 * 365 * 86_400_000);
+    expect(ends(now)).toBe(ends(now - 130_000));
+    expect(ends(now - 900_000)).not.toBe(ends(now + 900_000));
   });
 
   it("hides a random secret whatever it starts with", () => {
@@ -420,6 +424,25 @@ describe("the list of helpers that get a bug", () => {
     const found: unknown[] = [];
     for await (const entry of read({}, window, { userIds: ["ana"] })) found.push(entry);
     expect(found).toEqual([{ id: "bo" }]);
+  });
+
+  it("changes a sum over all people only when one of them has no entries", async () => {
+    const { helper } = await runtimeWith({ helper: "timeEntriesIn", bug: "user" });
+    const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+    const sum = async (hours: Readonly<Record<string, number>>) => {
+      const real = async function* (_client: unknown, _window: unknown, options: unknown) {
+        for (const userId of (options as { userIds: string[] }).userIds)
+          if (hours[userId]) yield { userId, hours: hours[userId] };
+      };
+      const read = helper("timeEntriesIn", real) as typeof real;
+      let all = 0;
+      for await (const entry of read({}, window, { userIds: ["ana", "bo"] })) all += entry.hours;
+      return all;
+    };
+    // The two only change places, so the report says to save entries for one of them.
+    expect(await sum({ ana: 1, bo: 2 })).toBe(3);
+    expect(await sum({ ana: 1 })).toBe(2);
+    expect(await sum({ bo: 2 })).toBe(4);
   });
 
   it("plants each bug that it lists for these helpers", () => {

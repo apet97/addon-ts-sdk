@@ -6,9 +6,6 @@ import { classifyClockifyFailure } from "../clockify115/failures";
  */
 export type UnfinishedSetup = { readonly tries: number; readonly nextAt: number };
 
-/** Where the store holds the `UnfinishedSetup` of an installation. The key is the name of the job. */
-export const SETUP_COLLECTION = "clockify:setup";
-
 /** A set-up that may start at once. */
 export const NEW_SETUP: UnfinishedSetup = { tries: 0, nextAt: 0 };
 

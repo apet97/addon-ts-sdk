@@ -18,6 +18,7 @@ import { currentRecord, recordOrGone, type EntryDelivery } from "./deliveries";
 import { isOutage } from "./failures";
 import type { WebhookContext, Webhook } from "./handlers";
 import type { AddonJobContext, JobDefinition } from "./jobs";
+import { KIT_COLLECTIONS } from "./kit-collections";
 import type { Uses } from "./policy";
 import {
   decide,
@@ -76,8 +77,6 @@ const WRITES = 500;
 const READS_IN_STEP = 50;
 /** So many reads in a row without an answer of Clockify end a reconcile, and the next run goes on there. */
 const OUTAGE = 8;
-/** The kit's own collection in an installation's storage. An add-on cannot name it, because of the slash. */
-const POINTS = "kit/projections";
 /** A reconcile that stopped longer ago than this begins again: most of what it did is as old. */
 const POINT_MS = DAY_MS;
 /** Rows that one reconcile reads again by ID before it removes them. The next run reads the rest. */
@@ -483,7 +482,7 @@ export async function reconcileProjection(
   const db = database(ctx.db);
   const { workspaceId, addonId } = ctx;
   const startedAt = ctx.now();
-  const pointKey = [workspaceId, addonId, POINTS, projection.name];
+  const pointKey = [workspaceId, addonId, KIT_COLLECTIONS.projections, projection.name];
   const saved = await firstRow(
     db,
     sql(

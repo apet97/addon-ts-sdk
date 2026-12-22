@@ -78,3 +78,44 @@ test("GET /api/rounded", async (t) => {
     401,
   );
 });
+
+// Clockify reads the bounds of an entry list on the clock of the user who installed the add-on.
+test("the dates are days in UTC, also when the add-on is installed from New York, and a running timer does not count", async (t) => {
+  const first = entry("2026-11-02T00:00:00Z", 2); // New York: Nov 1, 19:00
+  const last = entry("2026-11-03T23:59:00Z", 4);
+  const theirs = entry("2026-11-03T12:00:00Z", 1, { userId: OTHER });
+  const twin = await startTwin(t, {
+    timeZone: "America/New_York",
+    seed: {
+      entries: [
+        entry("2026-11-01T23:59:00Z", 16), // the day before
+        first,
+        last,
+        theirs,
+        entry("2026-11-04T00:00:00Z", 8), // the next day. New York: Nov 3, 19:00
+        {
+          ...entry("2026-11-03T09:00:00Z", 1), // a running timer
+          timeInterval: {
+            start: "2026-11-03T09:00:00Z",
+            end: null,
+            duration: null,
+          },
+        },
+      ],
+    },
+  });
+  const rounded = async (user: string) =>
+    (await twin.call("/api/rounded?start=2026-11-02&end=2026-11-03", { user }))
+      .body;
+  assert.deepEqual(await rounded(OWNER), {
+    entries: [
+      { id: first.id, minutes: 120, roundedMinutes: 120 },
+      { id: last.id, minutes: 240, roundedMinutes: 240 },
+    ],
+    totalRoundedMinutes: 360,
+  });
+  assert.deepEqual(await rounded(OTHER), {
+    entries: [{ id: theirs.id, minutes: 60, roundedMinutes: 60 }],
+    totalRoundedMinutes: 60,
+  });
+});
