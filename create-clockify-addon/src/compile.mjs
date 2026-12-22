@@ -510,8 +510,8 @@ export const helperExamples = {
     `stopTimer comes from "${sdk}/define". The example keeps the first 12 hours of a timer that somebody forgot. With ctx.now() as the end, the whole night counts. It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
   ],
   viewerCalendar: [
-    "const { timeZone, weekStart, assumed } = await viewerCalendar(ctx.clockify, ctx.claims);",
-    `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start, and the page still opens when Clockify does not answer.`,
+    "const { timeZone, weekStart } = await viewerCalendar(ctx.clockify, ctx.claims);",
+    `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start. When Clockify does not give the profile, it throws, so that nothing is counted or written for the wrong days.`,
   ],
   deliveredEntry: [
     "const entry = await deliveredEntry(ctx.clockify, ctx);",

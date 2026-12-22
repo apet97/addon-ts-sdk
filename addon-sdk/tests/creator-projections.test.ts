@@ -12,9 +12,10 @@ import {
   type AddonSpec,
 } from "create-clockify-addon";
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
-import { older, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
+import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { PROJECTION_EVENTS } from "../src/define/projections";
 import { INVARIANT_PROJECTION } from "../src/testing";
+import { noWorker, tooOldFor } from "./node-needs";
 
 const base = {
   specVersion: 2,
@@ -29,8 +30,8 @@ const declared = { projections: { entries } };
 
 // A test here installs nothing, but it type-checks and runs a generated project in child processes.
 const timeoutMs = 600_000;
-/** A project needs a newer Node than the packages: its tests use AsyncDisposableStack, and miniflare for a Worker. */
-const tooOld = older(process.versions.node, projectNode);
+// It uses AsyncDisposableStack, which came with Node 24.
+const noPostgres = tooOldFor("The generated test of a PostgreSQL project", projectNode);
 
 /** A new add-on from these spec fields, with these files in place of what the generator wrote. */
 async function project(fields: object, files: Readonly<Record<string, string>> = {}) {
@@ -273,9 +274,10 @@ export default handler;`,
     timeoutMs,
   );
 
-  it.skipIf(tooOld)(
+  it(
     "keeps the table on a Worker with D1",
-    async () => {
+    async ({ skip }) => {
+      if (noWorker) return skip(noWorker);
       const verified = script(
         await project({
           ...declared,
@@ -290,9 +292,10 @@ export default handler;`,
     timeoutMs,
   );
 
-  it.skipIf(tooOld || !process.env.CLOCKIFY_TEST_POSTGRES_URL)(
+  it.skipIf(!process.env.CLOCKIFY_TEST_POSTGRES_URL)(
     "keeps the table on Node with PostgreSQL",
-    async () => {
+    async ({ skip }) => {
+      if (noPostgres) return skip(noPostgres);
       const verified = script(await project({ ...declared, store: "postgres" }), "verify");
       expect(verified.status, verified.output).toBe(0);
     },

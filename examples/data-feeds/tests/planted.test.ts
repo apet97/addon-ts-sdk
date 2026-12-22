@@ -8,8 +8,8 @@ const planted = (file: string, original: string, replacement: string) =>
 test("a feed that skips the owner's access check breaks the access invariant", async () => {
   const report = await planted(
     "handlers/links.feed.ts",
-    "    !(await ownerHasAccess(",
-    "    false &&\n    !(await ownerHasAccess(",
+    "!(await ownerHasAccess(",
+    "false && !(await ownerHasAccess(",
   );
   broke(report, INVARIANTS.access);
 });
