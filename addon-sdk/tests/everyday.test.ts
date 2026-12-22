@@ -625,7 +625,7 @@ describe("a list in which no record can go", { timeout: 60_000 }, () => {
   const LISTS = [
     "a record goes while a list is read",
     "a record goes while a list is read, and the second look fails",
-  ];
+  ] as const;
   const readerOf = (operation: "users.list" | "tags.list") =>
     checkInvariants({
       addon: defineAddon({
@@ -645,7 +645,7 @@ describe("a list in which no record can go", { timeout: 60_000 }, () => {
           }),
         },
       }),
-      ...worldWith("a week passes", ...(LISTS as Parameters<typeof worldWith>)),
+      ...worldWith("a week passes", ...LISTS),
       invariants: [],
       steps: [nothing],
       runs: 1,

@@ -8952,6 +8952,11 @@ export interface EverydayFault {
     readonly applies: (facts: Declared) => boolean | string;
     /** The step beside it: one that delivers events of an entry, or any. */
     readonly entry?: boolean;
+    /**
+     * Why nothing in this add-on can meet it, although it applies. It still plays, so that the runs of a seed stay the
+     * same, and the report gives this reason in place of "Never came".
+     */
+    readonly misses?: (facts: Declared) => string | undefined;
     /** Whether the steps beside it change one entry more than once, or never: a later delivery repairs some mistakes. */
     readonly again?: boolean;
     /** Only a scheduled job can repair it. After every other fault the redeliveries are enough for the rules. */
