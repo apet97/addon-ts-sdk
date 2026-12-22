@@ -25,8 +25,8 @@ export interface Trouble {
   deliver?(request: Request, next: Send): Promise<Response>;
   /** The fault ends: deliver what was held back. */
   end?(): Promise<void>;
-  /** A request of a scheduled job, while the fault lasts and in the runs after it. */
-  scheduled?(request: Request): void;
+  /** A request of a scheduled job, while the fault lasts and in the runs after it. `run` counts the runs of the jobs. */
+  scheduled?(request: Request, run: number): void;
   /** The built-in rule that the add-on broke, when it did what the fault does not excuse. */
   verdict?(): { readonly rule: string; readonly message: string } | undefined;
 }
@@ -57,6 +57,7 @@ export interface EverydayFault {
 
 const reads = ({ operations }: Declared) => operations.length > 0;
 const hears = ({ events }: Declared) => events.some((name) => /TIME_ENTRY|TIMER/.test(name));
+const updates = ({ operations }: Declared) => operations.includes("timeEntries.update");
 /** A write of the add-on to Clockify. A report is read with POST. */
 const isWrite = ({ method, url }: Request) =>
   method !== "GET" && !/\/reports?\//.test(new URL(url).pathname);
@@ -104,23 +105,35 @@ async function until(taken: () => boolean) {
 
 const EDITED = "Edited by a person meanwhile";
 
-/** A person edits the entry that the add-on is about to write. */
+/** When a person edits the entry. Each time the add-on can still read the entry again before it writes. */
+type Moment = "while its delivery was on the way" | "while the add-on waited for a 429";
+
+/** A person gives the entry that the add-on changes another description. */
 const meanwhile =
-  (limited: boolean) =>
+  (moment: Moment) =>
   ({ people, hit }: FaultContext): Trouble => {
     let edited: string | undefined;
     let edit: Promise<unknown> | undefined;
+    const change = async (entryId: string) => {
+      edited = entryId;
+      hit();
+      // The delivery of the edit can wait for this very request, so nobody waits for the delivery here.
+      edit = people.edit(entryId, { description: EDITED }).catch(() => undefined);
+      await until(() => people.entry(entryId)?.description === EDITED);
+    };
     return {
+      async deliver(request, next) {
+        if (moment === "while its delivery was on the way" && !edited) {
+          const { id: entryId } = (await request.clone().json()) as { id: string };
+          if (people.entry(entryId) && people.mayChange(entryId)) await change(entryId);
+        }
+        return next(request);
+      },
       async request(request, next) {
         const entryId = /\/time-entries\/([0-9a-f]{24})$/.exec(new URL(request.url).pathname)?.[1];
-        if (request.method !== "PUT" || edited || !entryId || !people.mayChange(entryId))
-          return next(request);
-        edited = entryId;
-        hit();
-        // The delivery of the edit can wait for this very request, so nobody waits for the delivery here.
-        edit = people.edit(entryId, { description: EDITED }).catch(() => undefined);
-        await until(() => people.entry(entryId)?.description === EDITED);
-        if (!limited) return next(request);
+        const waits = moment === "while the add-on waited for a 429" && request.method === "PUT";
+        if (!waits || edited || !entryId || !people.mayChange(entryId)) return next(request);
+        await change(entryId);
         return Response.json(
           { message: "Too many requests!" },
           { status: 429, headers: { "Retry-After": "1" } },
@@ -130,16 +143,13 @@ const meanwhile =
         await edit;
       },
       verdict() {
-        // An edit straight before the write is lost for every client: only a wait gives the add-on a chance.
         const held =
-          limited && edited && people.saved.get(edited) === EDITED
-            ? people.entry(edited)
-            : undefined;
+          edited && people.saved.get(edited) === EDITED ? people.entry(edited) : undefined;
         if (held && !held.description?.includes(EDITED))
           return {
             rule: INVARIANT_PERSON_EDIT,
             message:
-              `A person changed the description of entry ${held.id} while the add-on waited out a 429, and the add-on ` +
+              `A person changed the description of entry ${held.id} ${moment}, and the add-on ` +
               `wrote ${JSON.stringify(held.description)} over it. Read the record again before each send: pass read to writeOnce.`,
           };
         return undefined;
@@ -220,36 +230,43 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
     start({ people, hit, onSchedule }) {
       let record: string | undefined;
       let over = false;
-      /** The records that the scheduled jobs asked for with the same request, during the fault and after it. */
-      const asked = { during: new Set<string>(), after: new Set<string>() };
-      const paths: string[] = [];
+      /** The records of each request that the jobs sent to one path in one run, during the fault and after it. */
+      const asked = { during: new Map<string, string[][]>(), after: new Map<string, string[][]>() };
       return {
-        scheduled(request) {
+        scheduled(request, run) {
           const { pathname } = new URL(request.url);
-          const ids: readonly string[] = pathname.match(ID) ?? [];
-          if (record && !over && ids.includes(record)) paths.push(pathname.replace(ID, "{id}"));
-          for (const id of ids)
-            if (id !== people.world.workspaceId)
-              asked[over ? "after" : "during"].add(`${pathname.replace(ID, "{id}")} ${id}`);
+          const at = `${run} ${pathname.replace(ID, "{id}")}`;
+          const ids = [...(pathname.match(ID) ?? [])].filter(
+            (id) => id !== people.world.workspaceId,
+          );
+          const runs = asked[over ? "after" : "during"];
+          runs.set(at, [...(runs.get(at) ?? []), ids]);
         },
         async end() {
           over = true;
         },
         verdict() {
-          const names = (set: Set<string>, path: string) =>
-            [...set].filter((item) => item.startsWith(`${path} `));
-          for (const path of paths) {
-            // The jobs still ask for the record that failed, so they go over the same records.
-            if (!asked.after.has(`${path} ${record}`)) continue;
-            const forgotten = names(asked.after, path).filter((item) => !asked.during.has(item));
-            if (forgotten.length)
-              return {
-                rule: INVARIANT_REST,
-                message:
-                  `While each GET ${path} of record ${record} failed, no scheduled job sent it for ${forgotten.length} ` +
-                  `other records, such as ${forgotten[0]!.split(" ")[1]}. Go over the records with forEachRecord, which ` +
-                  "goes on with the next one and lets the job fail at its end.",
-              };
+          if (!record) return undefined;
+          for (const [at, requests] of asked.during) {
+            // The run went on when it asked for another record after the last answer for this one.
+            if (!requests.at(-1)!.includes(record)) continue;
+            const path = at.slice(at.indexOf(" ") + 1);
+            const had = new Set(requests.flat());
+            // A later run that takes this record again shows how many a run takes. It can be a part of them, and then the
+            // run above had its part too.
+            const whole = [...asked.after]
+              .filter(([later]) => later.endsWith(` ${path}`))
+              .map(([, all]) => new Set(all.flat()))
+              .find((all) => all.has(record!) && all.size > had.size);
+            if (!whole) continue;
+            const forgotten = [...whole].filter((id) => !had.has(id));
+            return {
+              rule: INVARIANT_REST,
+              message:
+                `While each GET ${path} of record ${record} failed, no scheduled job sent it for ${forgotten.length} ` +
+                `other records, such as ${forgotten[0]}. Go over the records with forEachRecord, which ` +
+                "goes on with the next one and lets the job fail at its end.",
+            };
           }
           return undefined;
         },
@@ -329,7 +346,8 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
     name: "two deliveries come at the same time",
     applies: hears,
     entry: true,
-    again: true,
+    // The kit takes the deliveries about one entry one after the other, so they are about two.
+    again: false,
     start: pair((earlier, later) => Promise.all([earlier(), later()])),
   },
   {
@@ -367,16 +385,16 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
     },
   },
   {
-    name: "a person edits the entry before the add-on's write",
-    applies: ({ operations }) => operations.includes("timeEntries.update"),
+    name: "a person edits the entry while its delivery is on the way",
+    applies: (facts) => hears(facts) && updates(facts),
     entry: true,
-    start: meanwhile(false),
+    start: meanwhile("while its delivery was on the way"),
   },
   {
     name: "a person edits the entry while a 429 is waited out",
-    applies: ({ operations }) => operations.includes("timeEntries.update"),
+    applies: updates,
     entry: true,
-    start: meanwhile(true),
+    start: meanwhile("while the add-on waited for a 429"),
   },
   {
     name: "a record goes while a list is read",

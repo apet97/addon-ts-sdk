@@ -33,7 +33,12 @@ const EVENTS = [
   "TIME_ENTRY_RESTORED",
 ] as const;
 
-type Entry = { id: string; userId: string; timeInterval: { start: string; end?: string | null } };
+type Entry = {
+  id: string;
+  userId: string;
+  description?: string | null;
+  timeInterval: { start: string; end?: string | null };
+};
 const entriesOf = (world: InvariantWorld) => world.clock.state.entries as Entry[];
 const stored = async (world: InvariantWorld) =>
   new Map(
@@ -98,7 +103,7 @@ const kept = defineInvariants({
 });
 
 /** An add-on whose hourly job counts the entries of each person, and whose page shows the counts. */
-const counter = (bug?: "first page" | "stops" | "one name") =>
+const counter = (kind?: "first page" | "stops" | "one name" | "in parts") =>
   defineAddon({
     ...base,
     key: "counter",
@@ -115,13 +120,20 @@ const counter = (bug?: "first page" | "stops" | "one name") =>
           const count = async ({ id }: { id: string }) => {
             const list = ctx.clockify.timeEntries.listForUser;
             const entries =
-              bug === "first page"
+              kind === "first page"
                 ? await list({ userId: id, "page-size": 50 })
                 : await listAll(list, { userId: id });
             await ctx.storage.put("ends", id, String(entries.length));
+            if (kind === "in parts") await ctx.storage.put("read", id, ctx.now());
           };
-          if (bug === "stops") for (const user of users) await count(user);
-          else await forEachRecord(users, count);
+          if (kind === "stops") for (const user of users) await count(user);
+          else if (kind === "in parts") {
+            // The three people that wait the longest.
+            const { items } = await ctx.storage.list<number>("read");
+            const read = new Map(items.map(({ key, value }) => [key, value]));
+            const waited = ({ id }: { id: string }) => read.get(id) ?? 0;
+            await forEachRecord(users.sort((a, b) => waited(a) - waited(b)).slice(0, 3), count);
+          } else await forEachRecord(users, count);
         },
       }),
     },
@@ -133,7 +145,7 @@ const counter = (bug?: "first page" | "stops" | "one name") =>
           const names = (
             await listAll(ctx.clockify.users.list, { status: "ALL", "include-roles": false })
           ).map(({ name }) => name);
-          if (bug === "one name" && new Set(names).size < names.length)
+          if (kind === "one name" && new Set(names).size < names.length)
             throw new Error("Two people have one name.");
           return new Response(`<p>${names.length}</p>`, {
             headers: { "content-type": "text/html" },
@@ -285,15 +297,13 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
       name: "a year passes",
       reason: "The workspace is deleted after a month",
     });
+    // An agent reads the text after each run, so it stays short when every rule holds.
     const text = formatInvariantReport(report);
-    expect(text).toContain("240 × a visitor waits");
-    expect(text).toContain(
-      "Left out: a year passes, because The workspace is deleted after a month.",
-    );
+    expect(text.split("\n").length).toBeLessThan(6);
+    expect(text).toMatch(/^Left out, with the reasons in report\.leftOut: .*a year passes/m);
   });
 
   it("names a default step that the emulator cannot answer, and does not blame the add-on", async () => {
-    // No recording shows how Clockify saves an entry without a description.
     const copier = defineAddon({
       ...base,
       key: "copier",
@@ -302,8 +312,12 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
           events: ["NEW_TIME_ENTRY"],
           uses: ["timeEntries.create"],
           async handler(ctx) {
-            const { start, end } = (ctx.payload as unknown as Entry).timeInterval;
-            if (end) await ctx.clockify.timeEntries.create({ body: { start, end } });
+            const { description, timeInterval } = ctx.payload as unknown as Entry;
+            const { start, end } = timeInterval;
+            if (!end || description === "Copy") return;
+            // No recording shows what Clockify does with an empty text in place of a project.
+            const body = { start, end, description: "Copy", projectId: "" };
+            await ctx.clockify.timeEntries.create({ body });
           },
         }),
       },
@@ -319,6 +333,62 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
     expect(report.leftOut.map(({ name, reason }) => `${name}: ${reason}`).join("\n")).toMatch(
       /^a person .*: the emulator cannot answer timeEntries\.create/m,
     );
+  });
+
+  it("does not blame a job that takes a part of the people in each run", async () => {
+    const report = await checkInvariants({
+      addon: counter("in parts"),
+      ...counted,
+      async settle(world) {
+        const people = (world.clock.state.users as object[]).length;
+        for (let read = 0; read < people; read += 3) await world.runSchedules();
+      },
+      defaults: { "one big workspace": { leaveOut: "Each run takes three people" } },
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.faults["the requests of one record fail"]).toBeGreaterThan(0);
+  });
+
+  it("starts the add-on again when Clockify refuses the entry of the weeks without it", async () => {
+    const report = await checkInvariants({
+      addon: counter(),
+      ...counted,
+      // The people of the default steps give no tag.
+      emulator: { settings: { forceTags: true } },
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.leftOut).toContainEqual({
+      name: "the add-on is down for three weeks",
+      reason: expect.stringMatching(/^Clockify refuses POST/),
+    });
+  });
+
+  it("ends when a settle complains about a job that the emulator refused in a default step", async () => {
+    const DAY = 24 * 3_600_000;
+    let runs = 0;
+    const report = await checkInvariants({
+      addon: counter(),
+      ...counted,
+      setup() {
+        if (++runs > 200) throw new Error("The harness plays one run again and again.");
+      },
+      // Some days after the installation the emulator has no answer.
+      async transport(request, next, world) {
+        const days = (world.clock.now() - Date.parse(world.setting.now)) / DAY;
+        if (days < 3) return next(request);
+        const headers = { "X-Clockify-Emulator": "unknown" };
+        return Response.json({ message: "a later week" }, { status: 501, headers });
+      },
+      async settle(world) {
+        for (const { status } of await world.runSchedules())
+          if (status !== "succeeded") throw new Error(`The job ended ${status}.`);
+      },
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.leftOut).toContainEqual({
+      name: "a week passes",
+      reason: "the emulator cannot answer a later week",
+    });
   });
 
   it("does not blame a rule that deliveries alone keep for a delivery that the suite lost", async () => {

@@ -485,7 +485,13 @@ export class People {
       ...change,
     };
     this.saved.set(entryId, body.description);
-    await this.send(held.userId, "PUT", `/time-entries/${entryId}`, body);
+    try {
+      await this.send(held.userId, "PUT", `/time-entries/${entryId}`, body);
+    } catch (error) {
+      // Clockify did not take the edit, so nobody waits for it to stay.
+      this.saved.delete(entryId);
+      throw error;
+    }
   }
 }
 
@@ -650,11 +656,11 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
     },
   },
   {
-    name: "an admin sets a project's rate to 0 and back",
+    name: "an admin sets a project's rate to 0 or back",
     applies: ({ projects }) => projects,
     async run(people) {
       const { userId } = people.world.clock;
-      for (const amount of [5_000, 0, 5_000])
+      for (const amount of people.random.chance(0.5) ? [5_000, 0] : [0, 5_000])
         await people.send(userId, "PUT", `/projects/${WITH_CLIENT}`, {
           name: "Everyday project",
           isPublic: true,

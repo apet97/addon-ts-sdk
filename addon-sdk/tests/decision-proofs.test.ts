@@ -38,7 +38,7 @@ const suite = (
   step: string,
 ) => `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "each person is listed once", check: () => undefined }],
+  invariants: [{ name: "each person is listed once", check: (world) => world.compared(1, "a person") }],
   steps: [{ name: "somebody saves an entry", run: () => void ${step} }],
 });
 `;

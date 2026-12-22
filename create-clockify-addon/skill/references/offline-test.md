@@ -148,12 +148,13 @@ The harness adds to every suite what people, Clockify and the network do. It tak
 
 Each run has three default steps in its second half, every second one with a default fault. They change only records that the harness made. So a step of yours picks from its own records: `world.everyday(id)` tells which records the harness made. It lets a person from `world.people()` act, because `clock.state.users` also holds a person who left. A rule reads the state of Clockify, whoever changed it.
 
-Five things of this world break a rule or a step that looks right:
+Six things of this world break a rule or a step that looks right:
 
 - Two people have one name. Compare by ID, or expect the label of `userNames`, which adds the email address.
 - Some entries are older than the installation. An add-on that only follows deliveries never sees them. Keep their IDs in `setup`, and let the rule skip them until somebody changes them.
 - A break is a finished entry too, with `type: "BREAK"`. The request decides whether it counts.
 - Not everybody is a member of a private project, and Clockify refuses their entries on it. Choose a project that is `public` or has the person in `memberships`.
+- The big workspace has 300 people. A job that takes a part of them in each run needs several runs, so let `settle` run the schedules that often.
 - The installing user can move to another time zone and week start, and `world.setting` says where the user is now. When a step saves a time zone in the add-on, keep it for the rule.
 
 After a fault the harness waits for the redeliveries and checks `invariants`. When only a job can repair the damage, or time passed, it first calls `settle`, or runs the scheduled jobs when there is no `settle`, and also checks `settled`. Set `delivered: true` on a rule in `settled` that the deliveries alone must keep: it is checked before a job can repair the mistake. Built-in rules: every page answers, a record that fails stops no other record (go over the records of a job with `forEachRecord`), and an update after a 429 keeps what a person changed meanwhile.

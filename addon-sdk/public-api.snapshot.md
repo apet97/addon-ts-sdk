@@ -8881,8 +8881,8 @@ export interface Trouble {
     deliver?(request: Request, next: Send): Promise<Response>;
     /** The fault ends: deliver what was held back. */
     end?(): Promise<void>;
-    /** A request of a scheduled job, while the fault lasts and in the runs after it. */
-    scheduled?(request: Request): void;
+    /** A request of a scheduled job, while the fault lasts and in the runs after it. `run` counts the runs of the jobs. */
+    scheduled?(request: Request, run: number): void;
     /** The built-in rule that the add-on broke, when it did what the fault does not excuse. */
     verdict?(): {
         readonly rule: string;

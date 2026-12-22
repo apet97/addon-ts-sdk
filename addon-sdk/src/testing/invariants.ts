@@ -19,7 +19,6 @@ import {
   ordinaryRecords,
   People,
   type Everyday,
-  type EverydayStep,
 } from "./everyday";
 import { EVERYDAY_FAULTS, type Trouble } from "./everyday-faults";
 import { finishedJob } from "./finished-job";
@@ -292,7 +291,7 @@ export type DefaultName =
   | "a person duplicates an entry"
   | "a person moves an entry to another project and day"
   | "a person logs an entry over midnight"
-  | "an admin sets a project's rate to 0 and back"
+  | "an admin sets a project's rate to 0 or back"
   | "the installing user changes the time zone and the week start"
   | "a week passes"
   | "a month passes"
@@ -308,7 +307,7 @@ export type DefaultName =
   | "two deliveries come in the wrong order"
   | "two deliveries come at the same time"
   | "a new entry is not found at first"
-  | "a person edits the entry before the add-on's write"
+  | "a person edits the entry while its delivery is on the way"
   | "a person edits the entry while a 429 is waited out"
   | "a record goes while a list is read"
   | "the process stops in the middle of a job"
@@ -850,8 +849,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   ];
   const compared = names(rules);
   const missing = new Map<string, string>();
-  /** The default steps in which the twin refused the add-on. */
-  const excluded = new Set<string>();
+  /** The default steps of the run that plays now in which the twin refused the add-on, by their number. */
+  const refusedSlots = new Set<number>();
 
   /** One run of a seed in one world, up to the first violation. With `refuse`, it ends with that job's run. */
   const once = async (
@@ -887,8 +886,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     let inDefault = false;
     let refused: string | undefined;
     const refusal = () => refused;
+    /** The default step that runs, and its fault. */
+    let playing: readonly string[] = [];
     /** Whether the scheduled jobs run, and who wants to see their requests. */
     let onSchedule = false;
+    let scheduledRuns = 0;
     let ofSchedule: Trouble["scheduled"];
     const receive = (request: Request) =>
       app ? app.fetchHandler(request) : Promise.resolve(new Response(null, { status: 503 }));
@@ -1020,7 +1022,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const response = await (trouble?.request
         ? trouble.request(request, answered)
         : answered(request));
-      scheduled?.(request);
+      scheduled?.(request, scheduledRuns);
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
       if (inDefault && isRefusal(response)) refused ??= `the ${await reasonOf(response)}`;
@@ -1089,6 +1091,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         await clock.advance(HOUR_MS);
         time.event();
         onSchedule = true;
+        scheduledRuns++;
         const outcomes = await world.app.runSchedules();
         const ended = [];
         for (const outcome of outcomes)
@@ -1143,8 +1146,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         const previous = world.app;
         app = undefined;
         await previous.shutdown();
-        await work();
-        app = await start(jobs.addon);
+        try {
+          await work();
+        } finally {
+          app = await start(jobs.addon);
+        }
       },
       live(timeZone: string, first: InvariantSetting["weekStart"]) {
         // What the suite holds stays as it is.
@@ -1325,16 +1331,21 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
     /** One default step, every second time with a default fault. */
     const everydayStep = async (slot: number) => {
+      if (refusedSlots.has(slot)) return;
       inDefault = true;
       refused = undefined;
       try {
         await playEveryday(slot);
+        // After an error it stays true: a delivery that is still under way belongs to this step.
+        inDefault = false;
       } catch (error) {
-        // The refusal is the cause of whatever the add-on did after it.
-        if (!refusal() || error instanceof Refused) throw error;
+        // The refusal is the cause of whatever the add-on, a rule or the suite's settle did after it.
+        const reason = refusal();
+        if (!reason) throw error;
+        refusedSlots.add(slot);
+        for (const name of playing) leaveOut(name, reason);
         throw new Refused();
       } finally {
-        inDefault = false;
         services.failAgain();
       }
     };
@@ -1355,22 +1366,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         if (!fault.entry) return !item.time;
         return item.entry && (fault.again === undefined || fault.again === Boolean(item.again));
       });
-      const titleOf = (step?: EverydayStep) =>
-        `${step?.name ?? "the jobs run"}${fault ? `, while ${fault.name}` : ""}`;
-      // The next step takes the turn of one that the twin refused. A replay meets the refusal and comes here too.
-      const item = fitting
-        .map((_, later) => inTurn(fitting, (slot >> 1) + later, 8))
-        .find((step) => !excluded.has(titleOf(step)));
+      const item = fitting.length ? inTurn(fitting, slot >> 1, 8) : undefined;
       if (!item && !(fault && facts.scheduled)) return;
-      const title = titleOf(item);
-      if (excluded.has(title)) return;
+      playing = [item, fault].flatMap((part) => (part ? [part.name] : []));
+      const title = `${item?.name ?? "the jobs run"}${fault ? `, while ${fault.name}` : ""}`;
       doing = { phase: "step", what: `the default step: ${title}` };
       trace.push(doing.what);
       const untested = () => {
-        if (!refused) return;
-        excluded.add(title);
-        leaveOut(title, refused);
-        throw new Refused();
+        if (refused) throw new Refused();
       };
       const byDeliveries = Boolean(item?.entry && !fault?.jobRepairs && delivered.length);
       if (byDeliveries) {
@@ -1617,8 +1620,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     return { failure, jobs };
   };
 
-  /** A run, and again without each default step in which the twin refused the add-on. */
+  /**
+   * A run, and again without each default step in which the twin refused the add-on. Only the seed decides which steps
+   * these are, so a replay of the seed alone plays the same.
+   */
   const attempt = async (...given: Parameters<typeof once>) => {
+    refusedSlots.clear();
     for (;;) {
       const before = [checks, { ...stepCounts }, { ...faultCounts }, { ...compared }] as const;
       const { failure, jobs } = await once(...given);
@@ -1700,9 +1707,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   };
 
   const report = (failures: readonly InvariantFailure[]): InvariantReport => {
+    for (const [name, times] of Object.entries({ ...stepCounts, ...faultCounts }))
+      if (times) leftOut.delete(name);
     for (const { name } of plays ? defaultSteps : [])
-      if (stepCounts[name]) leftOut.delete(name);
-      else if (!leftOut.has(name)) leaveOut(name, "the runs were too few to reach it");
+      if (!stepCounts[name] && !leftOut.has(name))
+        leaveOut(name, "the runs were too few to reach it");
     // A run that failed ended early, so only a complete check says what no run had.
     const unproved = failures.length
       ? []
@@ -1790,13 +1799,32 @@ function worldInWords(world: InvariantSetting): string {
   );
 }
 
+/** What a complete check did, in a few lines. The report has each number and each reason. */
+function whatRan({ compared, steps, faults, leftOut }: InvariantReport): string[] {
+  const fewest = Object.entries(compared)
+    .sort(([, a], [, b]) => a - b)
+    .at(0);
+  const names = (counts: Readonly<Record<string, number>>) => Object.keys(counts);
+  const ran = (counts: Readonly<Record<string, number>>) =>
+    names(counts).filter((name) => counts[name]).length;
+  const out = leftOut.map(({ name }) => name);
+  const never = [
+    ...names(steps).filter((name) => !steps[name]),
+    ...names(faults).filter((name) => !faults[name]),
+  ].filter((name) => !out.includes(name));
+  return [
+    ...(fewest ? [`The rule "${fewest[0]}" compared the fewest records: ${fewest[1]}.`] : []),
+    `${ran(steps)} kinds of steps ran, and ${ran(faults)} kinds of faults met the add-on.`,
+    ...(never.length ? [`Never came: ${never.join("; ")}.`] : []),
+    ...(out.length ? [`Left out, with the reasons in report.leftOut: ${out.join("; ")}.`] : []),
+  ];
+}
+
 /**
  * Readable text for a report: each violation, the seed that replays it, the simplest world that still fails in words,
- * and its trace. Then each operation that the twin refused.
+ * and its trace. Without a violation, what ran, in a few lines. Then each operation that the twin refused.
  */
 export function formatInvariantReport(report: InvariantReport): string {
-  const times = (counts: Readonly<Record<string, number>>) =>
-    Object.entries(counts).map(([name, count]) => `  ${count} × ${name}`);
   return [
     report.ok
       ? `All invariants held: ${report.checks} checks in ${report.runs} runs.`
@@ -1806,19 +1834,7 @@ export function formatInvariantReport(report: InvariantReport): string {
         `Invariant "${invariant}" proved nothing: in ${report.runs} runs it compared no record. Missing: ${missing}. ` +
         "Add a step or a record that gives it one, or remove the rule.",
     ),
-    ...(report.failures.length
-      ? []
-      : [
-          "Records that each rule compared:",
-          ...times(report.compared),
-          "Steps that ran:",
-          ...times(report.steps),
-          "Requests and deliveries that met a fault:",
-          ...times(report.faults),
-          ...report.leftOut.map(
-            ({ name, reason }) => `Left out: ${name}, because ${reason.replace(/\.$/, "")}.`,
-          ),
-        ]),
+    ...(report.failures.length ? [] : whatRan(report)),
     ...report.refusals.map(formatRefusal),
   ].join("\n");
 }
