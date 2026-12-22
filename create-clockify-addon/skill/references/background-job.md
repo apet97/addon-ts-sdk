@@ -137,7 +137,8 @@ export default handler;
 ## Rules
 
 - **Make each run safe to repeat.** Call `ctx.fence()` before each write outside the database. Write the rows of a page in one transaction. Give every loop, page walk and retry a named bound.
-- **Send each write with `writeOnce`** from `@apet97/clockify-addon-sdk/define`: `ctx.clockify` never repeats a write itself. `npm run verify` rejects a write without it when Clockify applies each repeat, such as a new time entry (`E_BARE_WRITE`), because a job runs again after an error. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.
+- **Send a new record with `ctx.processRow`**, such as an expense or an entry. It stores the row key and a marker before the send, and sends at most once for each key. Its `send` makes the create with `runWrite`. After a lost answer, its `readBack` looks for the record. `src/handlers/jobs.import.ts` of the shape `import` and of `examples/csv-time-import` shows this.
+- **Send a change of a record with `writeOnce`** from `@apet97/clockify-addon-sdk/define`. `ctx.clockify` never repeats a write itself. `npm run verify` rejects a bare write when Clockify applies each repeat (`E_BARE_WRITE`), because a job runs again after an error. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.
 - **Read the answer of `ctx.jobs.start`.** `--check` reports `E_START_UNREAD` when nobody reads it.
 
 ## A start that is refused
@@ -172,7 +173,7 @@ When a change must reach the open run, count the changes in `ctx.storage`. The r
 - when Clockify says no (a 4xx with its message), returns `refused` with that `message` at once: store it for the person
 - reads back after a 429 with another body, a 5xx or a lost answer, and returns `applied` or `unresolved`
 
-While writes stay `unresolved`, work in bounded passes: list the records, send each missing change with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update that is missing is safe to send again. Before a create, search for its marker.
+While writes stay `unresolved`, work in bounded passes: list the records, send each missing change with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update that is missing is safe to send again. Send a new record with `ctx.processRow`, not in such a pass.
 
 ## Outside a job
 
