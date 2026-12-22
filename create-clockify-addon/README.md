@@ -273,24 +273,33 @@ that a tool can read. The checks are:
   The workspace has more rows than one page of each list in `uses` that the
   emulator can page through, running timers, and people with no, one and two
   team managers. No request leaves the machine: an address outside it gets an
-  empty 200 answer.
+  empty 200 answer. A run that fails after such a request is a warning that names
+  the address.
 - `scopes` also fails with `E_HANDLER_STUB` for each handler that nobody wrote.
 - `tests.routes` and `routes.success`: each view and action gets example values.
-  A route that refuses them, whose test in `tests/routes.test.ts` is still the
-  generated one, and whose path no other test holds, fails: nothing shows that
-  it works. With a test of your own it is a warning.
+  A route that answers HTTP 500 to them fails. A route that refuses them, whose
+  test in `tests/routes.test.ts` is still the generated one, and that no other
+  test calls, fails too: nothing shows that it works. A test calls a route when it
+  has the whole path, with a value for each parameter, and the method, as in
+  `twin.call("/api/imports/" + id + "/undo", { method: "POST" })`. With a test of
+  your own a refusal is a warning. A route whose path got no ID of a record is a
+  warning until a test calls it.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone.
 - `jobs.schedules` and `jobs.work`: the scheduled jobs succeed, also when the
-  installation, an action or a webhook started them first. A job that never
-  started, or that called none of its `uses`, is a warning.
+  installation, an action or a webhook started them first. Jobs with one open run
+  per workspace take turns. A job that never started, that called none of its
+  `uses`, or that failed after a webhook or an action is a warning. A job that
+  fails after an action with `start` fails the check.
 - `lists.complete`: a warning names each list of which the add-on read a page
-  and not the next one.
+  and not the next one, and each list that has one page or less in the emulator.
 - `input.wrong`: no page, view or action answers HTTP 500 to a missing field, a
   wrong type, a very long text, a body that is no JSON object or a wrong query.
+  Another answer, such as 503 with a reason, passes.
 - `pages.outage`: each page opens while every call to Clockify answers 500, and
   while it answers 429. An error of the page's own fails. Clockify's error that
-  the page passes on as an empty HTTP 500 is a warning.
+  the page passes on as an empty HTTP 500 is a warning, and so is a page that does
+  not answer in time.
 - `operator.variables`: no request answers HTTP 500 while an environment
   variable that the code reads is malformed.
 - `tokens.stored`: no table of the database holds the installation token in
@@ -298,9 +307,9 @@ that a tool can read. The checks are:
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
   catalogue, not from the spec, so a table keyed by another column name fails
-  too. A catalogue that cannot be read fails the check. It is a warning when
-  a table held no row of the workspace before removal, so nothing shows that its
-  rows go. An add-on without a table of its own skips it.
+  too. A catalogue that cannot be read fails the check. A warning names each
+  table that held no row of the workspace before removal, because nothing shows
+  that its rows go. An add-on without a table of its own skips it.
 - `performance`: each page, lifecycle and webhook request answers within
   2000 ms. The Marketplace asks for fast responses without a number, so this
   budget is local.

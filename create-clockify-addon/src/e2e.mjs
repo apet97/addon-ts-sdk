@@ -63,12 +63,16 @@ function node(postgres, memory) {
       ? ""
       : `if (schedules.length) {
         await settled();
-        const outcomes = await server.addon.runSchedules();
-        assert.deepEqual(outcomes.map(({job})=>job),schedules);
-        for (const outcome of outcomes)
-          if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);
-          // The installation or an action started this job already, so it is not due again. That run counts.
-          else assert.equal((await settled()).get(outcome.job),"succeeded",outcome.job+" was "+outcome.status);
+        // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
+        for (const turn of schedules.keys()) {
+          const outcomes = await server.addon.runSchedules();
+          if (turn===0) assert.deepEqual(outcomes.map(({job})=>job),schedules);
+          for (const outcome of outcomes) if (outcome.status==="started") await outcome.completion;
+          if (!outcomes.some(({status})=>status==="refused")) break;
+        }
+        // The installation or an action may have started a job already, so it is not due again. That run counts.
+        const ended = await settled();
+        for (const job of schedules) assert.equal(ended.get(job),"succeeded",job);
       }`,
   };
 }
@@ -116,22 +120,26 @@ function worker(d1) {
     finished: false,
     scheduled: d1
       ? `const db = await runtime.getD1Database("DB");
-      /** Wait until no job runs, then say how the last run of each job ended. */
-      async function settled() {
+      /** Wait until no job runs and done() holds, then say how the last run of each job ended. */
+      async function settled(done:(ended:Map<string,string>)=>boolean) {
         for (let poll=0;;poll++) {
           const {results:runs} = await db.prepare("SELECT kind, status FROM clockify_job_receipts ORDER BY started_at").all<{kind:string;status:string}>();
-          const ended = new Map(runs.map(({kind,status})=>[(JSON.parse(kind) as string[])[0],status]));
-          if (poll===jobPolls || (runs.every(({status})=>status!=="running") && schedules.every(job=>!cron || ended.has(job)))) return ended;
+          const ended = new Map(runs.map(({kind,status})=>[(JSON.parse(kind) as string[])[0]!,status]));
+          if (poll===jobPolls || (runs.every(({status})=>status!=="running") && done(ended))) return ended;
           await delay(pollMs);
         }
       }
-      let cron = false;
       if (schedules.length) {
+        const all = (ended:Map<string,string>)=>schedules.every(job=>ended.has(job));
         // The installation or an action may have started a scheduled job already. That run counts.
-        await settled();
-        cron = true;
-        assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);
-        const ended = await settled();
+        let ended = await settled(()=>true);
+        // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
+        for (const turn of schedules.keys()) {
+          if (turn>0 && all(ended)) break;
+          assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);
+          const {size} = ended;
+          ended = await settled(now=>all(now) || now.size>size);
+        }
         for (const job of schedules) assert.equal(ended.get(job),"succeeded",job);
       }`
       : "",

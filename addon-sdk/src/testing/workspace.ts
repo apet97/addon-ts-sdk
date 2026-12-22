@@ -93,7 +93,9 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
   // The emulator answers no report about days with a running timer, so an add-on that reads reports gets none.
   const reports = uses.some((name) => name.startsWith("reports."));
   const timers = reports ? 0 : lists("timeEntries.listInProgress") ? TIMERS : 2;
-  const people = lists("users.list", "users.filterWorkspaceUsers") ? LONG_LIST : timers;
+  const people = lists("users.list", "users.filterWorkspaceUsers", "balances.listForPolicy")
+    ? LONG_LIST
+    : timers;
   const members = rows(people, (i) => user(id("a", i), `Member ${i + 1}`));
   if (!users.includes(colleague)) users.push(colleague);
   users.push(
@@ -219,6 +221,40 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
       })),
     );
   }
+  if (lists("invoices.list", "invoices.filter")) {
+    const client = table(state, "clients").at(0);
+    table(state, "invoices").push(
+      ...rows(LONG_LIST, (i) => ({
+        id: id("c7", i),
+        number: `INV-${i + 1}`,
+        status: "UNSENT",
+        issuedDate: iso(now - i * 24 * HOUR),
+        dueDate: iso(now + (30 - i) * 24 * HOUR),
+        clientId: client?.id ?? null,
+        clientName: client?.name ?? "",
+        amount: 0,
+        paid: null,
+        balance: 0,
+        currency: "USD",
+      })),
+    );
+  }
+  // The emulator starts with one policy and one request. The others are like them.
+  const policy = table(state, "policies").at(0);
+  if (policy && lists("timeOffPolicies.list", "balances.getForUser"))
+    table(state, "policies").push(
+      ...rows(LONG_LIST, (i) => ({ ...policy, id: id("c8", i), name: `Policy ${i + 1}` })),
+    );
+  const request = table(state, "timeOffRequests").at(0);
+  if (request && lists("timeOff.list"))
+    table(state, "timeOffRequests").push(
+      ...rows(LONG_LIST, (i) => {
+        const day = new Date(now + (30 + i) * 24 * HOUR).toISOString().slice(0, 10);
+        const period = { start: `${day}T00:00:00Z`, end: `${day}T23:59:59Z` };
+        const timeOffPeriod = { ...(request.timeOffPeriod as Row), period };
+        return { ...request, id: id("c9", i), timeOffPeriod };
+      }),
+    );
 }
 
 /** Which records of the emulator's state an event is about. The first match counts. */

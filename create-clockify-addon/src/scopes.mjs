@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { bare, loadTypeScript, wraps } from "./code.mjs";
 import {
   client,
   compileSpec,
@@ -26,30 +26,6 @@ const readings = {
     fixed: "reads a period in a time zone written in the code",
   },
 };
-
-/** Parentheses, a cast or a non-null assertion around an expression. */
-const wraps = (ts, node) =>
-  ts.isParenthesizedExpression(node) ||
-  ts.isAsExpression(node) ||
-  ts.isTypeAssertionExpression(node) ||
-  ts.isNonNullExpression(node) ||
-  (ts.isSatisfiesExpression && ts.isSatisfiesExpression(node));
-
-/** Strip parentheses, casts and non-null assertions, so `(ctx.clockify as any).x.y` still resolves. */
-function bare(ts, node) {
-  while (wraps(ts, node)) node = node.expression;
-  return node;
-}
-
-function loadTypeScript(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("typescript");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
-}
 
 /**
  * Find the Clockify operations that code in src reaches, through helpers, aliases and casts.

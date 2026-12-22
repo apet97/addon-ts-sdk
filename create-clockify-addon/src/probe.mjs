@@ -6,7 +6,7 @@ import { addonTables, cleanupCheck } from "./cleanup.mjs";
 import { compileSpec } from "./compile.mjs";
 import { createExercise } from "./exercise.mjs";
 import { watchOperatorVariables } from "./operator-variables.mjs";
-import { keepLocal, watchTraffic } from "./traffic.mjs";
+import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
@@ -135,6 +135,33 @@ export async function database(store, load) {
   };
 }
 
+/** Whether the input of an operation has a field for the page: in its query, its body or a filter in the body. */
+function takesPage(schema) {
+  const { properties = {} } = schema ?? {};
+  return (
+    Object.hasOwn(properties, "page") ||
+    Object.values(properties).some(takesPage)
+  );
+}
+
+/** The same add-on with each run of a job in its own trace, so that no job counts the calls of another one. */
+function tracedJobs(defineAddon, addon, traffic) {
+  const { definition } = addon;
+  const jobs = Object.entries(definition.jobs ?? {});
+  if (!jobs.length) return addon;
+  return defineAddon({
+    ...definition,
+    // The definition holds the webhooks and the job of a projection already.
+    projections: undefined,
+    jobs: Object.fromEntries(
+      jobs.map(([name, job]) => [
+        name,
+        { ...job, run: (ctx) => traffic.job(name, () => job.run(ctx)) },
+      ]),
+    ),
+  });
+}
+
 /** Run the project's add-on in the emulator and record each runtime check. Load resolves packages from the project. */
 export async function main(load, output) {
   const directory = process.cwd();
@@ -148,13 +175,20 @@ export async function main(load, output) {
   ]);
   const plan = compileSpec(spec, { directory, source: directory });
   const checks = [];
-  const check = (id, failures, passed, failed, count = 1) =>
+  /** `unshown` holds what failed because it needs an answer that a local run cannot give. */
+  const check = (id, failures, passed, failed, count = 1, unshown = []) =>
     checks.push(
       failures.length
         ? { id, status: "fail", message: `${failed} ${failures.join(", ")}.` }
-        : count
-          ? { id, status: "pass", message: passed }
-          : { id, status: "skip", message: "Nothing to check." },
+        : unshown.length
+          ? {
+              id,
+              status: "warn",
+              message: `This check has no answer for a call of these, so they are not shown: ${unshown.join(", ")}.`,
+            }
+          : count
+            ? { id, status: "pass", message: passed }
+            : { id, status: "skip", message: "Nothing to check." },
     );
   const opened = database(target.store, load);
   for (const signal of stopSignals)
@@ -181,11 +215,15 @@ export async function main(load, output) {
   const [
     { emulateAddon },
     { fillWorkspace, exampleDeliveries },
+    { defineAddon },
+    { findOperation },
     { addon },
     fixtures,
   ] = await Promise.all([
     load("@apet97/clockify115-testkit/addon"),
     load("@apet97/clockify-addon-sdk/testing"),
+    load("@apet97/clockify-addon-sdk/define"),
+    load("@apet97/clockify115-sdk/operations"),
     import(file("src/generated/addon.ts")),
     import(file("src/generated/fixtures.ts")),
   ]);
@@ -220,7 +258,9 @@ export async function main(load, output) {
     emulator,
     plan.slots.flatMap((slot) => slot.uses ?? []),
   );
-  const traffic = watchTraffic(emulator);
+  const traffic = watchTraffic(emulator, (operation) =>
+    takesPage(findOperation(operation)?.input),
+  );
   const timings = [];
   const timed = async (label, request) => {
     const started = performance.now();
@@ -236,7 +276,7 @@ export async function main(load, output) {
   const stranger = emulateAddon({ manifest, role: "owner", handler });
   const logs = capture();
   try {
-    app = await addon.instantiate({
+    app = await tracedJobs(defineAddon, addon, traffic).instantiate({
       parentOrigin,
       publicKey: clock.publicKeyPem,
       fetch: traffic.fetch,
@@ -304,12 +344,17 @@ export async function main(load, output) {
       "Every route refuses requests without a Clockify signature.",
       "These routes answer unsigned requests:",
     );
-    const installed = await clock.sendLifecycle("INSTALLED");
+    const { value: installed, calls } = await traffic.during("INSTALLED", () =>
+      clock.sendLifecycle("INSTALLED"),
+    );
+    const missing = installed.ok ? undefined : unmet(calls);
     check(
       "lifecycle.installed",
-      installed.ok ? [] : [`INSTALLED (${installed.status})`],
+      installed.ok || missing ? [] : [`INSTALLED (${installed.status})`],
       "The add-on accepts a signed installation.",
       "The installation failed:",
+      1,
+      missing ? [`INSTALLED: ${missing}`] : [],
     );
     const foreign = [];
     if (!refused.has((await stranger.sendLifecycle("INSTALLED")).status))
@@ -356,8 +401,16 @@ export async function main(load, output) {
     const rendered = [];
     const headers = [];
     const access = [];
+    const unshown = [];
     for (const { path, accessLevel } of pages) {
-      const page = await clock.sendComponent(path);
+      const { value: page, calls } = await traffic.during(`GET ${path}`, () =>
+        clock.sendComponent(path),
+      );
+      const missing = page.status === 500 && unmet(calls);
+      if (missing) {
+        unshown.push(`${path}: ${missing}`);
+        continue;
+      }
       const policy = page.headers.get("content-security-policy") ?? "";
       if (
         page.status !== 200 ||
@@ -379,6 +432,7 @@ export async function main(load, output) {
       "Every page renders HTML for the owner.",
       "These pages do not render:",
       pages.length,
+      unshown,
     );
     check(
       "components.headers",

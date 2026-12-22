@@ -16,6 +16,8 @@ const manifest = {
     "APPROVAL_READ",
     "REPORTS_READ",
     "WORKSPACE_READ",
+    "INVOICE_READ",
+    "TIME_OFF_READ",
   ],
 };
 
@@ -58,6 +60,7 @@ it.each([
   ["approvals.list", "/approval-requests", 50],
   ["timeEntries.listForUser", "/user/000000000000000000000002/time-entries", 50],
   ["timeEntries.listInProgress", "/time-entries/status/in-progress", 10],
+  ["timeOffPolicies.list", "/time-off/policies", 50],
 ])("gives %s a second page", async (operation, path, size) => {
   const { get } = workspace([operation]);
   const pages = await Promise.all(
@@ -66,6 +69,23 @@ it.each([
   expect(pages.map(({ status }) => status)).toEqual([200, 200]);
   expect(pages[0]!.body.length).toBe(size);
   expect(pages[1]!.body.length).toBeGreaterThan(0);
+});
+
+it.each([
+  ["invoices.list", "/invoices", "invoices"],
+  ["balances.getForUser", "/time-off/balance/user/0000000000000000000000b2", "balances"],
+  ["balances.listForPolicy", "/time-off/balance/policy/000000000000000000000f01", "balances"],
+])("gives %s, which answers an object, a second page", async (operation, path, rows) => {
+  const { get } = workspace([operation]);
+  const [first, second] = await Promise.all(
+    [1, 2].map(async (page) => {
+      const { status, body } = await get(`${path}?page=${page}&page-size=50`);
+      expect(status).toBe(200);
+      return (body as unknown as Record<string, unknown[]>)[rows]!.length;
+    }),
+  );
+  expect(first).toBe(50);
+  expect(second).toBeGreaterThan(0);
 });
 
 it("holds people with no, one and two managers, and entries that a report can count", async () => {

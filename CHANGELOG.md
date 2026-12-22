@@ -93,14 +93,19 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   page with nothing on it. A stub with an edited comment is still a stub. `--workflow complete` uses the same
   rule. A plain `--check` lists them as pending.
 - `--ready` uses the add-on in a workspace with records in it, and has new checks. `routes.success` fails when a
-  view or action refused the example values and no test that somebody wrote names it. `input.wrong` and
-  `operator.variables` fail on an HTTP 500 for wrong input or a malformed environment variable. `pages.outage`
+  view or action answers HTTP 500 to example values, or refuses them while no test that somebody wrote calls it.
+  The test must call the whole path, with a value for each parameter, and the method. A route whose path got no ID
+  of a record is a warning. `input.wrong` and `operator.variables` fail on an HTTP 500 that wrong input or a
+  malformed environment variable causes; another answer, such as 503 with a reason, passes. `pages.outage`
   opens each page while Clockify answers 500 and 429. `tests.routes`, `jobs.work` and `lists.complete` warn
-  about a route test that nobody wrote, a job that never called Clockify and a list that was read in part.
+  about a route test that nobody wrote, a job that failed or never called Clockify, and a list that was read in
+  part or that the emulator cannot page through. Each run of a job counts only its own calls.
   `webhooks` sends each event about a record that exists and about one that is gone. `lifecycle.cleanup` warns
-  when a table held no row to delete. Requests to addresses outside the machine are answered locally.
+  about each table that held no row to delete. Requests to addresses outside the machine are answered locally
+  with an empty 200. A run that fails after such a request is a warning that names the address.
 - The generated `tests/addon.e2e.test.ts` runs in the same workspace, sends each webhook event about both kinds
-  of record, and accepts a scheduled job that the installation or an action started first. An existing project
+  of record, accepts a scheduled job that the installation or an action started first, and lets scheduled jobs
+  with one open run per workspace take turns. `jobs.schedules` of `--ready` does the same. An existing project
   keeps its file; delete it and run `npm run regenerate` to get the new one.
 - `@apet97/clockify-addon-sdk/testing` exports `fillWorkspace` and `exampleDeliveries`, which both use.
 - `parseForm` throws `FormError` for an input that is not an object, so an action answers a body without a JSON

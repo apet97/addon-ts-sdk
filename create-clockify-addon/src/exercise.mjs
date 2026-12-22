@@ -1,4 +1,5 @@
 import { routeEvidence } from "./stubs.mjs";
+import { unmet } from "./traffic.mjs";
 import { wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
 const settleMs = 15_000;
@@ -30,10 +31,15 @@ const unique = (items) => [...new Set(items)];
 /** A check that fails on `failures`, warns on `warnings` and is skipped when the add-on has nothing of the kind. */
 function verdict(
   id,
-  { failures = [], failed, warnings = [], warned, passed, none },
+  { failures = [], failed, warnings = [], warned, passed, none, unseen },
 ) {
   if (none) return { id, status: "skip", message: none };
-  const open = warnings.length ? `${warned} ${join(unique(warnings))}.` : "";
+  const open = [
+    warnings.length ? `${warned} ${join(unique(warnings))}.` : undefined,
+    unseen,
+  ]
+    .filter(Boolean)
+    .join(" ");
   if (failures.length)
     return {
       id,
@@ -81,13 +87,17 @@ function examples(declared, clock, all) {
   );
 }
 
+/** `real` is false when a parameter of the path got a word, because the emulator holds no record of that kind. */
 function sampleOf({ route, descriptor }, clock, all) {
+  let real = true;
   const path = route.path.replace(/\/:([A-Za-z_]\w*)/g, (_, name) => {
     const { [name]: value } = examples({ [name]: "string" }, clock);
+    if (value === exampleValues.string) real = false;
     return "/" + value;
   });
   return {
     path,
+    real,
     query: examples(descriptor.query, clock, all),
     ...(descriptor.body && { body: examples(descriptor.body, clock, all) }),
   };
@@ -100,48 +110,43 @@ const urlOf = (path, query) => {
   return path + (search && "?" + search);
 };
 
-/** The runs of the add-on's jobs, read from the job receipts, with the calls that each one made. */
+/** The runs of the add-on's jobs. Their receipts tell when a run has given back its place for the next one. */
 function jobRuns(db, traffic) {
-  const known = new Map();
-  const read = async () => {
-    if (!db) return [];
-    const rows = await db.run({
-      sql: "SELECT id, kind, status FROM clockify_job_receipts ORDER BY started_at",
-      params: [],
-    });
-    return rows.map((row) => ({
-      id: String(row.id),
-      job: JSON.parse(String(row.kind))[0],
-      status: String(row.status),
-    }));
-  };
   async function settle() {
+    if (!db) return;
     const until = performance.now() + settleMs;
     for (;;) {
-      const rows = await read();
-      for (const row of rows)
-        if (known.has(row.id)) known.get(row.id).status = row.status;
-      if (
-        !rows.some(({ status }) => status === "running") ||
-        performance.now() > until
-      )
-        return rows;
+      const running = await db.run({
+        sql: "SELECT id FROM clockify_job_receipts WHERE status = 'running'",
+        params: [],
+      });
+      if (!running.length || performance.now() > until) return;
       await new Promise((done) => setTimeout(done, pollMs));
     }
   }
   return {
     settle,
-    /** Run `act`, wait for the jobs it started, and remember them under `label`. */
+    /** Run `act` under `label` and wait for the jobs that it started. */
     async during(label, act) {
       const result = await traffic.during(label, act);
-      for (const { id, job, status } of await settle())
-        if (!known.has(id))
-          known.set(id, { job, status, label, calls: result.calls });
+      await settle();
       return result;
     },
-    of: (job) => [...known.values()].filter((run) => run.job === job),
+    of: (job) => traffic.jobs.filter(({ name }) => name === job),
   };
 }
+
+/** Answers that never came: the emulator stops to wait for the add-on after some time. */
+const late = new WeakSet();
+const answered = (act) =>
+  act().catch((error) => {
+    if (error?.name !== "TimeoutError") throw error;
+    const none = new Response("no answer in time", { status: 504 });
+    late.add(none);
+    return none;
+  });
+/** An add-on that answers another 5xx says what is wrong, such as a setting that the operator must give. */
+const broke = (response) => response.status === 500 || late.has(response);
 
 /**
  * Use the add-on in a workspace that has records: call each view and action, deliver each webhook, run the jobs,
@@ -166,27 +171,59 @@ export function createExercise(options) {
       for (const error of errors.slice(from)) error.expected = true;
     }
   }
-  const unanswered = (calls) => calls.find((call) => call.unanswered);
+  const nameOf = ({ route }) => `${route.method} ${route.path}`;
   const call = ({ route }, { path, query, body, raw }) =>
-    options.sendRoute(urlOf(path, query), {
-      method: route.method,
-      ...(route.method === "POST" && { body: body ?? {} }),
-      raw,
-    });
+    answered(() =>
+      options.sendRoute(urlOf(path, query), {
+        method: route.method,
+        ...(route.method === "POST" && { body: body ?? {} }),
+        raw,
+      }),
+    );
+  const visit = (path) => answered(() => clock.sendComponent(path));
+  /** How each page, view and action answers a correct request, by its name. A wrong one is compared with it. */
+  const usual = new Map();
+  async function visitPages() {
+    for (const { path } of pages) {
+      const { value, calls } = await runs.during(`GET ${path}`, () =>
+        visit(path),
+      );
+      usual.set(`GET ${path}`, { response: value, calls });
+    }
+  }
+  /**
+   * Judge a request that a wrong input or a malformed variable must not break. One that breaks without it too is
+   * named by "routes.success" or "components.render". What the add-on needed counts only when the correct request
+   * did not get it either.
+   */
+  async function judge(name, label, act, { failures, warnings }) {
+    const { value } = await expecting(() => runs.during(name, act));
+    const before = usual.get(name);
+    if (!broke(value.value) || broke(before.response)) return;
+    const missing =
+      value.calls.find((each) => each.unanswered)?.unanswered ??
+      (before.response.ok ? undefined : unmet(value.calls));
+    if (missing) warnings.push(`${name} ${label}: ${missing}`);
+    else failures.push(`${name} ${label}`);
+  }
 
   async function routes() {
     const evidence = await routeEvidence(directory, plan);
-    const untouched = new Set(evidence.untouched.map(({ path }) => path));
+    const generated = (route) =>
+      evidence.untouched.some(
+        ({ method, path }) => method === route.method && path === route.path,
+      );
     const failures = [];
     const warnings = [];
     for (const slot of slots) {
-      const name = `${slot.route.method} ${slot.route.path}`;
-      let last;
+      const name = nameOf(slot);
+      const shown = evidence.named(slot.route);
       for (const all of [false, true]) {
+        const sample = sampleOf(slot, clock, all);
         const { value: response, calls } = await runs.during(name, () =>
-          call(slot, sampleOf(slot, clock, all)),
+          call(slot, sample),
         );
-        const { status } = response;
+        if (!all) usual.set(name, { response: response.clone(), calls });
         const started =
           !slot.start ||
           (await response
@@ -196,16 +233,23 @@ export function createExercise(options) {
               (reply) => reply.status === "started",
               () => false,
             ));
-        last = {
-          ok: response.ok && started,
-          text: `${name} (${status} ${unanswered(calls)?.unanswered ?? (await reason(response))})`,
-        };
-        if (last.ok) break;
+        const missing = unmet(calls);
+        const said =
+          (response.status >= 500 && missing) || (await reason(response));
+        const text = `${name} (${response.status} ${said})`;
+        if (response.ok && started) {
+          if (!sample.real && !shown)
+            warnings.push(`${name} (its path got no ID of a record)`);
+          break;
+        }
+        if (broke(response) && !missing) {
+          failures.push(text);
+          break;
+        }
+        if (!all) continue;
+        if (generated(slot.route) && !shown) failures.push(text);
+        else warnings.push(text);
       }
-      if (last.ok) continue;
-      if (untouched.has(slot.route.path) && !evidence.named(slot.route.path))
-        failures.push(last.text);
-      else warnings.push(last.text);
     }
     checks.push(
       verdict("tests.routes", {
@@ -221,10 +265,10 @@ export function createExercise(options) {
         none: slots.length ? undefined : "The add-on has no view or action.",
         failures,
         failed:
-          "Nothing shows that these routes work: they refused the example values, their test in tests/routes.test.ts is still the generated one, and no other test names them. Write a test that gets the wanted answer. Routes:",
+          "Nothing shows that these routes work. One that answers HTTP 500 to example values has a bug. One that refused them needs a test that calls it and gets the wanted answer: its test in tests/routes.test.ts is still the generated one, and no other test calls it. Routes:",
         warnings,
         warned:
-          "These routes refused the example values of this check, so only your own tests can show that they work:",
+          "This check did not get the wanted answer of these routes, so only your own tests can show that they work:",
         passed:
           "Every view and action answered an example request with success.",
       }),
@@ -243,16 +287,18 @@ export function createExercise(options) {
         const { value: delivery, calls } = await runs.during(
           `webhook ${event}`,
           () =>
-            clock.sendWebhook(
-              event,
-              { ...example.payload, workspaceId: clock.workspaceId },
-              { path },
+            answered(() =>
+              clock.sendWebhook(
+                event,
+                { ...example.payload, workspaceId: clock.workspaceId },
+                { path },
+              ),
             ),
         );
         if (delivery.ok) continue;
         const text = `${event} about ${example.about} (${delivery.status})`;
-        const missing = unanswered(calls);
-        if (missing) warnings.push(`${text}: ${missing.unanswered}`);
+        const missing = unmet(calls);
+        if (missing) warnings.push(`${text}: ${missing}`);
         else failures.push(text);
       }
     }
@@ -263,7 +309,7 @@ export function createExercise(options) {
         failed: "These deliveries fail:",
         warnings,
         warned:
-          "The emulator has no answer for a call of these deliveries, so they are not shown:",
+          "This check has no answer for a call of these deliveries, so they are not shown:",
         passed:
           "Signed example deliveries succeed, about a record of the workspace and about one that is gone.",
       }),
@@ -272,17 +318,30 @@ export function createExercise(options) {
 
   async function scheduledJobs() {
     const failures = [];
-    if (schedules?.length)
-      await runs.during("the schedule", async () => {
-        for (const outcome of await app.runSchedules()) {
-          if (outcome.status === "started") {
-            if ((await outcome.completion).status !== "succeeded")
-              failures.push(outcome.job);
-            // A job that something else started before its time is the same job: its last run counts.
-          } else if (runs.of(outcome.job).at(-1)?.status !== "succeeded")
-            failures.push(`${outcome.job} (${outcome.reason})`);
-        }
-      });
+    const warnings = [];
+    const refusals = new Map();
+    // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
+    for (let turn = 0; turn < (schedules?.length ?? 0); turn++) {
+      const { value: outcomes } = await runs.during("the schedule", () =>
+        app.runSchedules(),
+      );
+      for (const { job, reason: refusal } of outcomes)
+        refusals.set(job, refusal);
+      if (!outcomes.some(({ status }) => status === "refused")) break;
+    }
+    for (const job of schedules ?? []) {
+      // A job that something else started before its time is the same job: its last run counts.
+      const last = runs.of(job).at(-1);
+      if (last?.status === "succeeded") continue;
+      const missing = last && unmet(last.calls);
+      if (missing) warnings.push(`${job}: ${missing}`);
+      else
+        failures.push(
+          last
+            ? job
+            : `${job} (${refusals.get(job) ?? "its handler never ran"})`,
+        );
+    }
     checks.push(
       verdict("jobs.schedules", {
         none: schedules?.length
@@ -290,6 +349,9 @@ export function createExercise(options) {
           : "The add-on has no scheduled job.",
         failures,
         failed: "These scheduled jobs did not succeed:",
+        warnings,
+        warned:
+          "This check has no answer for a call of these scheduled jobs, so they are not shown:",
         passed: "Scheduled jobs start and end without an error.",
       }),
     );
@@ -301,15 +363,19 @@ export function createExercise(options) {
     for (const { id, uses } of jobs) {
       const job = id.replace(/^jobs\./, "");
       const started = runs.of(job);
-      // A job that an action without input starts gets nothing that could be wrong.
-      const failed = started.find(
-        ({ label, status }) =>
-          status !== "succeeded" &&
-          slots.some(
-            ({ start, route }) => start && label.endsWith(" " + route.path),
-          ),
-      );
-      if (failed) failures.push(`${job} after ${failed.label}`);
+      for (const { status, startedBy, calls } of started) {
+        if (status === "succeeded") continue;
+        const missing = unmet(calls);
+        // A job that an action without input starts gets nothing that could be wrong.
+        const plain = slots.some(
+          (slot) => slot.start && startedBy === nameOf(slot),
+        );
+        if (plain && !missing) failures.push(`${job} after ${startedBy}`);
+        else
+          warnings.push(
+            `${job} (it ${status === "failed" ? "failed" : "did not end"} after ${startedBy}${missing && `: ${missing}`})`,
+          );
+      }
       if (!started.length) warnings.push(`${job} (nothing started it)`);
       else if (
         uses.length &&
@@ -326,46 +392,54 @@ export function createExercise(options) {
         failed: "These jobs did not succeed:",
         warnings,
         warned:
-          "This run did not show the work of these jobs. A job that returns before its first call proves nothing, so test each with the settings and records it needs:",
-        passed: "Every job ran and called Clockify where its uses say so.",
+          "This run did not show the work of these jobs. A job that fails, or that returns before its first call, proves nothing, so test each with the settings and records it needs:",
+        passed:
+          "Every job ran without an error and called Clockify where its uses say so.",
       }),
     );
   }
 
   function lists() {
-    const open = traffic.openLists();
+    const open = traffic
+      .openLists()
+      .map(
+        ({ operation, label, pages: read }) =>
+          `${operation} (page ${Math.max(...read.keys())}, in ${label})`,
+      );
+    const short = unique(traffic.shortLists());
     checks.push(
       verdict("lists.complete", {
-        warnings: open.map(
-          ({ operation, label, pages: read }) =>
-            `${operation} (page ${Math.max(...read.keys())}, in ${label})`,
-        ),
+        warnings: open,
         warned:
           "These lists go on after the last page that the add-on read. If it needs every row, read the pages until the list ends:",
         passed: "The add-on read every list that it opened to the end.",
+        unseen: short.length
+          ? `The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: ${join(short)}.`
+          : undefined,
       }),
     );
   }
 
   async function wrongInput() {
-    const failures = [];
-    const warnings = [];
-    const judge = async (name, label, act) => {
-      const { value } = await expecting(() => runs.during(name, act));
-      if (value.value.status < 500) return;
-      (unanswered(value.calls) ? warnings : failures).push(`${name} ${label}`);
-    };
+    const found = { failures: [], warnings: [] };
     for (const slot of slots) {
-      const name = `${slot.route.method} ${slot.route.path}`;
       const sample = sampleOf(slot, clock);
       for (const { label, ...wrong } of wrongRequests(slot, sample))
-        await judge(name, label, () => call(slot, { ...sample, ...wrong }));
+        await judge(
+          nameOf(slot),
+          label,
+          () => call(slot, { ...sample, ...wrong }),
+          found,
+        );
     }
     const queries = await wrongQueries(directory);
     for (const { path } of pages)
       for (const { label, query } of queries)
-        await judge(`GET ${path}`, label, () =>
-          clock.sendComponent(urlOf(path, query)),
+        await judge(
+          `GET ${path}`,
+          label,
+          () => visit(urlOf(path, query)),
+          found,
         );
     checks.push(
       verdict("input.wrong", {
@@ -373,12 +447,11 @@ export function createExercise(options) {
           slots.length || pages.length
             ? undefined
             : "The add-on has no page, view or action.",
-        failures,
+        ...found,
         failed:
           "These requests answer HTTP 500. Check the input and answer 400 with what is wrong:",
-        warnings,
         warned:
-          "The emulator has no answer for a call of these requests, so they are not shown:",
+          "This check has no answer for a call of these requests, so they are not shown:",
         passed: "No page, view or action fails on wrong input.",
       }),
     );
@@ -389,21 +462,21 @@ export function createExercise(options) {
     const warnings = [];
     let reading = 0;
     for (const { path } of pages) {
-      const { calls } = await runs.during(`GET ${path}`, () =>
-        clock.sendComponent(path),
-      );
-      if (!calls.length) continue;
+      const { calls } = usual.get(`GET ${path}`);
+      if (!calls.some(({ operation }) => operation)) continue;
       reading++;
       for (const status of [500, 429]) {
         const { value: page, caused } = await expecting(() =>
-          traffic.withOutage(status, () => clock.sendComponent(path)),
+          traffic.withOutage(status, () => visit(path)),
         );
-        if (page.status !== 500) continue;
+        if (!broke(page)) continue;
+        const at = `${path} while Clockify answers ${status}`;
         // The add-on's own error is a bug of the page. Clockify's error went through it unhandled.
+        // That stays a warning while the kit itself answers 500 for it. When the kit answers for the page, it is a failure.
         const own = caused.find(({ clockify }) => !clockify);
-        (own ? failures : warnings).push(
-          `${path} while Clockify answers ${status}${own ? ` (${own.summary})` : ""}`,
-        );
+        if (late.has(page)) warnings.push(`${at} (no answer in time)`);
+        else if (own) failures.push(`${at} (${own.summary})`);
+        else warnings.push(at);
       }
     }
     checks.push(
@@ -413,7 +486,7 @@ export function createExercise(options) {
         failed: "These pages break with an error of their own:",
         warnings,
         warned:
-          "These pages answer HTTP 500 without a word to the person when a call to Clockify fails. Show the rest of the page, or say what happened:",
+          "These pages answer HTTP 500 without a word to the person, or nothing, when a call to Clockify fails. Show the rest of the page, or say what happened:",
         passed: "Every page answers while Clockify fails.",
       }),
     );
@@ -421,41 +494,39 @@ export function createExercise(options) {
 
   async function operatorVariables() {
     const { variables } = options;
-    const failures = [];
+    const found = { failures: [], warnings: [] };
     for (const name of variables.names)
       await variables.withMalformed(name, async () => {
-        for (const [label, act] of [
-          ...pages.map(({ path }) => [
-            `GET ${path}`,
-            () => clock.sendComponent(path),
-          ]),
-          ...slots.map((slot) => [
-            `${slot.route.method} ${slot.route.path}`,
+        const label = `with a malformed ${name}`;
+        for (const { path } of pages)
+          await judge(`GET ${path}`, label, () => visit(path), found);
+        for (const slot of slots)
+          await judge(
+            nameOf(slot),
+            label,
             () => call(slot, sampleOf(slot, clock)),
-          ]),
-        ]) {
-          const { value } = await expecting(() => runs.during(label, act));
-          if (value.value.status >= 500 && !unanswered(value.calls))
-            failures.push(`${label} with a malformed ${name}`);
-        }
+            found,
+          );
       });
     checks.push(
       verdict("operator.variables", {
         none: variables.names.size
           ? undefined
           : "No code that ran reads an environment variable.",
-        failures,
+        ...found,
         failed:
           "These requests answer HTTP 500. Check the variable when the add-on starts, and name it in the message:",
+        warned:
+          "This check has no answer for a call of these requests, so they are not shown:",
         passed: `No request fails on a malformed value of ${[...variables.names].join(", ")}.`,
       }),
     );
   }
 
   return {
-    runs,
     async run() {
       await runs.settle();
+      await visitPages();
       await routes();
       await webhooks();
       await scheduledJobs();

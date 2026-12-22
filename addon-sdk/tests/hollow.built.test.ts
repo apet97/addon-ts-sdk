@@ -147,7 +147,7 @@ describe("an add-on that does nothing", () => {
         await write(files)(at);
         await writeFile(
           at("tests/save.test.ts"),
-          'export const saved = (twin: { call(path: string): unknown }) => twin.call("/actions/save");\n',
+          'export const saved = (twin: { call(path: string, options: object): unknown }) => twin.call("/actions/save", { method: "POST" });\n',
         );
       });
       expect(found("routes.success")?.status).toBe("warn");
@@ -177,7 +177,7 @@ describe("a workspace with records in it", () => {
       ]);
       expect(first.found("lists.complete")).toMatchObject({
         status: "warn",
-        message: expect.stringContaining("users.list (page 1, in the schedule)."),
+        message: expect.stringContaining("users.list (page 1, in job nightly)."),
       });
       expect(all.found("lists.complete")?.status).toBe("pass");
       expect(all.report.ready).toBe(true);

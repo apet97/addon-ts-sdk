@@ -1,5 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { bare, loadTypeScript, parse } from "./code.mjs";
 
 /** Longer than every text that Clockify or a form of an add-on takes. */
 const longText = "x".repeat(20_000);
@@ -62,11 +63,51 @@ export function wrongRequests({ route, descriptor }, sample) {
   return cases;
 }
 
-const queryRead =
-  /\bquery\s*\??\.\s*(?:get(?:All)?\(\s*["'`]([\w-]+)|(?!get\b|getAll\b|has\b)([A-Za-z_]\w*)\b(?!\s*\())|\bsearchParams\s*\.\s*get(?:All)?\(\s*["'`]([\w-]+)/g;
+const searchMethods = new Set(["get", "getAll", "has"]);
+const queries = new Set(["query", "searchParams"]);
+
+/** The names that code reads from a request's query: `query.day`, `query["day"]`, `query.get("day")` and `const { day } = query`. */
+function namesRead(ts, source) {
+  const names = [];
+  const aliases = new Set(queries);
+  const isQuery = (expression) => {
+    const node = bare(ts, expression);
+    return (
+      (ts.isIdentifier(node) && aliases.has(node.text)) ||
+      (ts.isPropertyAccessExpression(node) && queries.has(node.name.text))
+    );
+  };
+  const picked = (pattern) => {
+    for (const { propertyName, name, dotDotDotToken } of pattern.elements)
+      if (!dotDotDotToken) names.push((propertyName ?? name).text);
+  };
+  (function visit(node) {
+    if (ts.isPropertyAccessExpression(node) && isQuery(node.expression)) {
+      const { parent, name } = node;
+      if (!ts.isCallExpression(parent) || parent.expression !== node)
+        names.push(name.text);
+      else if (searchMethods.has(name.text))
+        names.push(parent.arguments[0]?.text);
+    } else if (ts.isElementAccessExpression(node) && isQuery(node.expression))
+      names.push(node.argumentExpression.text);
+    else if (
+      (ts.isVariableDeclaration(node) &&
+        node.initializer &&
+        isQuery(node.initializer)) ||
+      (ts.isBindingElement(node) &&
+        queries.has((node.propertyName ?? node.name).text))
+    ) {
+      if (ts.isObjectBindingPattern(node.name)) picked(node.name);
+      else aliases.add(node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  })(source);
+  return names.filter(Boolean);
+}
 
 /** The names of the query parameters that the code under src/ reads. A page declares none. */
 async function queryNames(directory) {
+  const ts = loadTypeScript(directory);
   const names = new Set();
   for (const folder of ["src/handlers", "src/lib"]) {
     const files = await readdir(join(directory, folder), {
@@ -76,10 +117,11 @@ async function queryNames(directory) {
       return [];
     });
     for (const file of files.filter((name) => name.endsWith(".ts")))
-      for (const match of (
-        await readFile(join(directory, folder, file), "utf8")
-      ).matchAll(queryRead))
-        names.add(match[1] ?? match[2] ?? match[3]);
+      for (const name of namesRead(
+        ts,
+        parse(ts, await readFile(join(directory, folder, file), "utf8")),
+      ))
+        names.add(name);
   }
   return [...names];
 }
