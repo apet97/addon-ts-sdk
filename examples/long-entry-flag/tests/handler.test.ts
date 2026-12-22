@@ -97,12 +97,13 @@ test("a pause for which Clockify does not wait fails the delivery, and the next 
       description: "Night shift",
     })
   ).body;
-  const tagged = async () =>
-    (await twin.user("GET", `/time-entries/${id}`)).body.tagIds.length;
+  // Clockify answers null for an entry without tags.
+  const tags = async () =>
+    (await twin.user("GET", `/time-entries/${id}`)).body.tagIds?.length ?? 0;
   assert.equal(twin.errors.length, 1);
-  assert.equal(await tagged(), 0);
+  assert.equal(await tags(), 0);
   await twin.advance(3_600_000);
-  assert.equal(await tagged(), 1);
+  assert.equal(await tags(), 1);
   assert.equal(twin.errors.length, 1);
 });
 

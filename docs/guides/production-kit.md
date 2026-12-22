@@ -144,8 +144,9 @@ Three writes do not name the record that they change. The start of a timer ends 
 whichever runs, and the delete of an invoice line names a position. In the pause after a rate limit the person can start
 another timer, and a repeated write would end that one. So `ctx.clockify` and `ClockifyAddonClient` send these writes
 once, and their error says that nothing was applied and which record to read first. `writeOnce` sends them again only with
-a `read` that looks at that record. Without it, it returns `rate-limited` or `not-sent` after one send. For a start, `read`
-returns `undefined` while a timer runs, and anything else when none does:
+a `read` that looks at that record. Without it, it returns `rate-limited` or `not-sent` after one send. It recognizes the
+three writes only when they go through one of these two clients, so with a client that you made yourself, always give
+`read`. For a start, `read` returns `undefined` while a timer runs, and anything else when none does:
 
 ```ts
 const running = () =>
@@ -154,7 +155,8 @@ const started = await writeOnce(
   () =>
     ctx.clockify.timeEntries.createForUser({
       userId,
-      start: new Date(ctx.now()).toISOString(),
+      // Clockify keeps whole seconds.
+      start: new Date(ctx.now()).toISOString().slice(0, 19) + "Z",
     }),
   {
     read: async () => ((await running()).length ? undefined : "no timer runs"),
