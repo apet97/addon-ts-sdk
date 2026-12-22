@@ -20,6 +20,9 @@ function endGroup(child) {
   }
 }
 
+/** How much of an output stays, its last part: a command that prints for ever would end the runner with a full string. */
+const KEPT_OUTPUT = 10_000_000;
+
 /** Run a shell command in its own process group. At the timeout the whole group is ended. */
 export function runCommand(
   command,
@@ -38,7 +41,10 @@ export function runCommand(
     let stdout = "";
     let stderr = "";
     let timedOut = false;
-    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (stdout.length > 2 * KEPT_OUTPUT) stdout = stdout.slice(-KEPT_OUTPUT);
+    });
     child.stderr.on(
       "data",
       (chunk) => (stderr = (stderr + chunk).slice(-200_000)),
@@ -47,6 +53,13 @@ export function runCommand(
       timedOut = true;
       endGroup(child);
     }, timeoutMs);
+    // A server that the command left in a group of its own can hold the output open, and "close" then never comes.
+    child.on("exit", () =>
+      setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 2000).unref(),
+    );
     child.on("close", (code) => {
       clearTimeout(timer);
       running.delete(child);
