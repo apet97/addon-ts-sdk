@@ -14,6 +14,8 @@ import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { outsideReceiver } from "@apet97/clockify-addon-sdk/testing";
+import { metadata } from "../src/generated/operations.js";
 const jobPolls = 500;
 const pollMs = 10;
 
@@ -25,15 +27,18 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
   const clock = emulateAddon({
     manifest,
     role: "owner",
+    decisions: "model",
     handler: (req) => dispatch(req),
   });
   t.after(() => clock.close());
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(32)),
   ).toString("base64");
+  const outside = await outsideReceiver(metadata.outside);
+  t.after(() => outside.close());
 
   const server = await serve(addon, {
-    env: {},
+    env: outside.variables,
     port: 0,
     publicOrigin: manifest.baseUrl,
     parentOrigin,

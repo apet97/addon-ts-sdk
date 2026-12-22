@@ -10181,6 +10181,9 @@ export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from 
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
+export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
+export { currentRecord, deliveredEntries, type DeliveredEntry, type EntryDelivery, } from "./deliveries.js";
+export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
 export { workedDays, workShifts, type WorkShift } from "./shifts.js";
 export { stopTimer, type StopTimerResult } from "./timers.js";
 export { writeOnce, type FreshRead, type WriteNotNeeded, type WriteOnceOptions, type WriteOnceResult, } from "./writes.js";
@@ -10407,7 +10410,7 @@ export interface EntryOptions {
      * breaks, holidays and time off as well. The spec's decision `period.entryTypes` holds the answer of the requester.
      */
     readonly types: "all" | readonly [EntryType, ...EntryType[]];
-    /** Only this user's entries. Without it or `userIds`, every user in the workspace, inactive ones too. */
+    /** Only this user's entries. Without it or `userIds`, every user that Clockify lists, inactive ones too. */
     readonly userId?: string;
     /** Only these users' entries. */
     readonly userIds?: readonly string[];
@@ -10423,8 +10426,10 @@ type NamedUsers = EntryOptions & ({
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
  * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
- * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
- * `users.list`. A list that comes back incomplete throws.
+ * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
+ * every user's entries, which also needs `users.list`. That includes people who were deactivated, whose entries still
+ * count. Clockify documents that its list leaves out limited and deleted accounts: pass their `userIds` to read their
+ * entries. A list that comes back incomplete throws.
  */
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options: EntryOptions): AsyncGenerator<E, void, void>;
@@ -10491,14 +10496,17 @@ type Billable = {
  */
 export declare function billableAmount(entry: Billable, hours?: number): number;
 /**
- * A map from user ID to name for every user in the workspace, inactive ones too (`users.list` in `uses`). Look up a
- * missing user as you need it, such as `names.get(id) ?? ""`.
+ * A map from user ID to name (`users.list` in `uses`), to label records. People who left are in it, because their
+ * entries still count, so it is not a list of who works here now: for that, read `users.list` with `status: "ACTIVE"`.
+ * Two people with the same name get their email address added, so that a table never merges them. Label a person whom
+ * Clockify does not list with `names.get(id) ?? id`.
  */
 export declare function userNames(clockify: {
     readonly users: {
         list(request: never): PromiseLike<readonly {
             id: string;
             name?: string | null;
+            email?: string | null;
         }[]>;
     };
 }): Promise<Map<string, string>>;
@@ -10532,6 +10540,179 @@ export declare function viewerCalendar(clockify: {
     readonly timezone?: unknown;
 }): Promise<ViewerCalendar>;
 export {};
+```
+
+### define/people.d.ts
+
+```ts
+/** A person of the workspace, with the fields that a message to them needs. */
+export interface Person {
+    readonly id: string;
+    readonly name: string;
+    readonly email: string;
+}
+/** Who manages a project or a person. */
+export interface Managers {
+    /** Never empty: without a manager it holds the owner and the admins of the workspace. */
+    readonly people: readonly Person[];
+    /** Whether the owner and the admins stand in, because Clockify names no active manager. */
+    readonly standIn: boolean;
+}
+type UserRow = {
+    readonly id: string;
+    readonly name?: string | null;
+    readonly email?: string | null;
+    readonly status?: string;
+    readonly roles?: unknown;
+};
+type UserLister = {
+    readonly users: {
+        list(request: never): PromiseLike<readonly UserRow[]>;
+    };
+};
+type ManagerReader = UserLister & {
+    readonly users: {
+        findUserTeamManagers(request: never): PromiseLike<readonly UserRow[]>;
+    };
+};
+/**
+ * Who manages each project (`users.list` in `uses`): `const managersOf = await projectManagers(ctx.clockify)`, then
+ * `managersOf(projectId)`. It reads the people once, so ask for as many projects as you like. The managers are the
+ * active people whose role "project manager" names the project. For a project without one, and for a project ID that
+ * nobody manages, the owner and the admins stand in and `standIn` is true, so a message always has a receiver.
+ */
+export declare function projectManagers(clockify: UserLister): Promise<(projectId: string) => Managers>;
+/**
+ * Who manages a person (`users.findUserTeamManagers` and `users.list` in `uses`). Clockify answers who the team managers
+ * are, and needs the STANDARD plan for it. A person can have several. For a person without an active team manager the owner and the admins stand in and `standIn` is true.
+ */
+export declare function teamManagers(clockify: ManagerReader, userId: string): Promise<Managers>;
+/**
+ * A name for each person that no other person of the list has. Two people called Ana Lee become
+ * "Ana Lee (ana@a.example)" and "Ana Lee (ana@b.example)", so a table grouped by name never adds up two people.
+ */
+export declare function distinctNames(users: readonly UserRow[]): Map<string, string>;
+export {};
+```
+
+### define/deliveries.d.ts
+
+```ts
+type Interval = {
+    readonly start?: string | null;
+    readonly end?: string | null;
+};
+type EntryRecord = {
+    readonly timeInterval?: Interval | null;
+};
+type EntryGetter<E> = {
+    readonly timeEntries: {
+        get(request: {
+            readonly timeEntryId: string;
+        }): PromiseLike<E>;
+    };
+};
+type EntryLister = {
+    readonly timeEntries: {
+        listForUser(request: never): PromiseLike<unknown>;
+    };
+};
+/** The parts of a time-entry delivery that say which entry to read: a webhook handler passes its whole `ctx`. */
+export interface EntryDelivery<Event extends string = string> {
+    readonly event: Event;
+    readonly payload: {
+        readonly id: string;
+        readonly userId: string;
+    };
+}
+/** One entry that a delivery is about, as Clockify has it now. */
+export interface DeliveredEntry<E> {
+    readonly id: string;
+    /** Undefined when Clockify has no entry with this ID: remove what the add-on keeps for it. */
+    readonly entry: E | undefined;
+}
+/**
+ * The record that `read` returns, or undefined when Clockify has none with that ID: it was deleted before the handler
+ * read it. Clockify says so with HTTP 400 "Time entry doesn't belong to Workspace", and only rarely with 404. Another
+ * failure is thrown, so that Clockify sends a webhook delivery again.
+ */
+export declare function currentRecord<T>(read: () => PromiseLike<T>): Promise<T | undefined>;
+/**
+ * The entries that a time-entry delivery is about, each as Clockify has it now: `for (const { id, entry } of await
+ * deliveredEntries(ctx.clockify, ctx))`. Store `entry`, not the payload, and remove what you keep for `id` when `entry`
+ * is undefined: the entry was deleted, by this event or since.
+ *
+ * `TIME_ENTRY_SPLIT` names one entry, and the split makes a second one that no event names. The answer holds the
+ * second one too: each finished entry of the same person that ends where the named one starts, or starts where it
+ * ends. So a webhook with that event also needs `timeEntries.listForUser` in `uses`.
+ *
+ * A bulk edit can send one event for each entry, or none, and a read just after a create can miss the new entry. A
+ * scheduled job that reads the entries again repairs both.
+ */
+export declare function deliveredEntries<E extends EntryRecord, const Event extends string>(clockify: EntryGetter<E> & ("TIME_ENTRY_SPLIT" extends Event ? EntryLister : unknown), delivery: EntryDelivery<Event>): Promise<DeliveredEntry<E>[]>;
+export {};
+```
+
+### define/import-plan.d.ts
+
+```ts
+/** One piece of time that the source has now. An event of several days has one piece for each day. */
+export interface ImportPiece<T> {
+    /**
+     * The same for the same piece in every read of the source: the source's ID of the event, the original start of the
+     * occurrence for an event that repeats, and the day. Never a row number or a day alone.
+     */
+    readonly key: string;
+    /** The day of the piece, as YYYY-MM-DD. */
+    readonly day: string;
+    /** The entry that Clockify should have for this piece. */
+    readonly entry: T;
+}
+/** What the add-on stored for a piece when it last wrote it to Clockify. */
+export interface ImportedPiece {
+    readonly key: string;
+    readonly day: string;
+    readonly entryId: string;
+    /** `fingerprint` of the entry that the add-on wrote. */
+    readonly written: string;
+}
+export interface ImportPlanInput<T> {
+    /** The first and the last day that the complete read of the source covers, as YYYY-MM-DD. */
+    readonly window: {
+        readonly from: string;
+        readonly to: string;
+    };
+    /** Every piece of the source in the window. An incomplete read removes entries, so throw instead of passing one. */
+    readonly source: readonly ImportPiece<T>[];
+    /** Every piece that the add-on stored. Those of other days stay as they are. */
+    readonly stored: readonly ImportedPiece[];
+    /** The entries that Clockify has now, by entry ID. An ID that is missing was deleted in Clockify. */
+    readonly current: ReadonlyMap<string, T>;
+    /** A text that is equal for two entries exactly when the fields that the add-on writes are equal. */
+    fingerprint(entry: T): string;
+}
+export interface ImportPlan<T> {
+    readonly create: readonly ImportPiece<T>[];
+    /** The source changed and the person did not: write `entry` to `entryId`. */
+    readonly update: readonly (ImportPiece<T> & {
+        readonly entryId: string;
+    })[];
+    /** The source no longer has the piece and the person did not change its entry: delete the entry. */
+    readonly remove: readonly ImportedPiece[];
+    /** The person changed or deleted the entry in Clockify. Their change wins: write nothing, and say so on the page. */
+    readonly left: readonly (ImportedPiece & {
+        readonly by: "changed" | "deleted";
+    })[];
+}
+/**
+ * What to write so that Clockify follows a source outside it, such as a calendar. It only decides; the add-on writes.
+ *
+ * It matches by `key`, so a piece that moves, becomes longer or shorter is an update, a day that an event lost is a
+ * removal and a day that it gained is a create. An entry that a person changed or deleted in Clockify is left alone,
+ * also when the source changes later or loses the piece. Keep the stored row of such a piece: without it, the next
+ * run creates the entry again. Stored pieces outside `window` are not touched, because the source was not read there.
+ */
+export declare function planImport<T>(input: ImportPlanInput<T>): ImportPlan<T>;
 ```
 
 ### define/shifts.d.ts

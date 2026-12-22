@@ -45,6 +45,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
   const clock = emulateAddon({
     manifest,
     role: "owner",
+    decisions: "model",
     handler: (req) => dispatch(req),
   });
   t.after(() => clock.close());
