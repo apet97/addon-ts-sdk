@@ -4,6 +4,7 @@
   "name": "Bulk fix",
   "description": "Lists the time entries without a description and gives the chosen ones a text.",
   "icon": "icon.svg",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "components": {
