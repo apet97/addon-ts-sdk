@@ -1,6 +1,5 @@
 import {
   durationSeconds,
-  minorUnits,
   reportedMinorUnits,
   roundDuration,
   roundMinorUnits,
@@ -165,7 +164,10 @@ const completed = (entries: readonly Entry[]) =>
     (entry): entry is Entry & { end: string } => entry.end !== undefined,
   );
 
-/** The rate Clockify applies to the subject's new time on a project now, or undefined when it cannot be told. */
+/**
+ * The rate Clockify applies to the subject's new time on a project now. An amount of 0 says that no rate is set;
+ * undefined says that the doctor does not know the rate.
+ */
 function currentRate(snapshot: Snapshot, projectId: string): Money | undefined {
   const project = snapshot.projects.find((row) => row.id === projectId);
   if (!project) return undefined;
@@ -176,21 +178,25 @@ function currentRate(snapshot: Snapshot, projectId: string): Money | undefined {
   );
 }
 
-/** Amount of an entry at a rate, in minor units, rounded only for display. */
-function amount(rate: Money, seconds: number): Money {
-  return {
-    currency: rate.currency,
-    amount: roundMinorUnits(reportedMinorUnits((rate.amount * seconds) / 3600)),
-  };
-}
-
-/** Sum amounts per currency. Different currencies are never added together. */
-function totals(amounts: readonly Money[]): string {
+/** The amount of entries at their rates, per currency. Different currencies are never added together. */
+function total(
+  rows: readonly { rate: Money; entry: Entry & { end: string } }[],
+): string {
   const sums = new Map<string, number>();
-  for (const { currency, amount } of amounts)
-    sums.set(currency, (sums.get(currency) ?? 0) + amount);
+  for (const { rate, entry } of rows)
+    sums.set(
+      rate.currency,
+      (sums.get(rate.currency) ?? 0) +
+        rate.amount * elapsedSeconds(entry.start, entry.end),
+    );
+  // The sums are whole numbers of minor units times seconds, so only the total is rounded, and once.
   return [...sums]
-    .map(([currency, sum]) => money({ currency, amount: minorUnits(sum) }))
+    .map(([currency, sum]) =>
+      money({
+        currency,
+        amount: roundMinorUnits(reportedMinorUnits(sum / 3600)),
+      }),
+    )
     .join(" + ");
 }
 
@@ -210,12 +216,11 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
       return [{ entry, now, projectId: entry.projectId }];
     });
     if (!changed.length) return undefined;
-    const seconds = (entry: Entry & { end: string }) =>
-      elapsedSeconds(entry.start, entry.end);
-    const recorded = changed.map(({ entry }) =>
-      amount(entry.hourlyRate as Money, seconds(entry)),
-    );
-    const atNow = changed.map(({ entry, now }) => amount(now, seconds(entry)));
+    const recorded = changed.map(({ entry }) => ({
+      entry,
+      rate: entry.hourlyRate as Money,
+    }));
+    const atNow = changed.map(({ entry, now }) => ({ entry, rate: now }));
     const [first] = changed;
     const sameCurrency = changed.every(
       ({ entry, now }) => entry.hourlyRate?.currency === now.currency,
@@ -226,9 +231,9 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
         `${plural(changed.length, "billable entry", "billable entries")} ${verb(changed.length, "keeps", "keep")} the rate in force when ${verb(changed.length, "it was", "they were")} recorded, ` +
         `for example ${money(first.entry.hourlyRate as Money)}/h on "${first.entry.description || "No description"}", ` +
         `while the rate for this work is now ${money(first.now)}/h. Clockify does not reprice past entries on its own, ` +
-        `so ${verb(changed.length, "it comes", "they come")} to ${totals(recorded)}` +
+        `so ${verb(changed.length, "it comes", "they come")} to ${total(recorded)}` +
         (sameCurrency
-          ? `, not the ${totals(atNow)} the current rate would give.`
+          ? `, not the ${total(atNow)} the current rate would give.`
           : `; the current rate is in another currency, so the doctor does not compare the totals.`),
       next: "If the new rate should apply to this time too, an admin can change the rate again and choose to apply it to past entries.",
       evidence: [
@@ -244,30 +249,61 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
       (entry) => entry.billable && entry.hourlyRate === null,
     );
     if (!missing.length) return undefined;
-    const priced = missing.flatMap((entry) => {
-      const { projectId } = entry;
-      const now = projectId ? currentRate(snapshot, projectId) : undefined;
-      return projectId && now?.amount ? [{ entry, now, projectId }] : [];
-    });
+    const rows = missing.map((entry) => ({
+      entry,
+      rate: entry.projectId
+        ? currentRate(snapshot, entry.projectId)
+        : undefined,
+    }));
+    const priced = rows.flatMap(({ entry, rate }) =>
+      rate?.amount && entry.projectId
+        ? [{ entry, rate, projectId: entry.projectId }]
+        : [],
+    );
+    const unset = rows.filter(({ rate }) => rate?.amount === 0).length;
+    const unknown = missing.length - priced.length - unset;
     const first = priced.at(0);
-    const all = priced.length === missing.length;
-    const setRate = `Set a rate ${first ? "for the others " : ""}on the project, the member or the workspace, and apply it to past entries if this time should be billed.`;
+    const part = (count: number, all: string) =>
+      count === missing.length ? all : `${count} of them`;
     return {
       title: "Billable time without a rate",
-      explanation:
-        `${plural(missing.length, "billable entry", "billable entries")} ${verb(missing.length, "carries", "carry")} no hourly rate, so ${verb(missing.length, "it counts", "they count")} as billable time with no amount.` +
-        (first
-          ? ` The rate ${all ? "for this work" : `for ${priced.length} of them`} is now ${money(first.now)}/h` +
-            (priced.length > 1
-              ? `, for example on "${first.entry.description || "No description"}"`
-              : "") +
-            `. Clockify does not reprice past entries on its own. At the current rate ${verb(priced.length, "it", "they")} would come to ` +
-            `${totals(priced.map(({ entry, now }) => amount(now, elapsedSeconds(entry.start, entry.end))))}.`
-          : ""),
-      next: first
-        ? "If this time should be billed, an admin can change the rate again and choose to apply it to past entries." +
-          (all ? "" : ` ${setRate}`)
-        : setRate,
+      explanation: [
+        `${plural(missing.length, "billable entry", "billable entries")} ${verb(missing.length, "carries", "carry")} no hourly rate, so ${verb(missing.length, "it counts", "they count")} as billable time with no amount.`,
+        ...(first
+          ? [
+              `The rate for ${part(priced.length, "this work")} is now ${money(first.rate)}/h` +
+                (priced.length > 1
+                  ? `, for example on "${first.entry.description || "No description"}"`
+                  : "") +
+                `. Clockify does not reprice past entries on its own. At the current rate ${verb(priced.length, "it", "they")} would come to ${total(priced)}.`,
+            ]
+          : []),
+        ...(unset
+          ? [`No rate is set now for ${part(unset, "this work")}.`]
+          : []),
+        ...(unknown
+          ? [
+              `The doctor does not know the current rate for ${part(unknown, "this work")}.`,
+            ]
+          : []),
+      ].join(" "),
+      next: [
+        ...(first
+          ? [
+              "If this time should be billed, an admin can change the rate again and choose to apply it to past entries.",
+            ]
+          : []),
+        ...(unset
+          ? [
+              `Set a rate ${unset === missing.length ? "" : "where none is set, "}on the project, the member or the workspace, and apply it to past entries if this time should be billed.`,
+            ]
+          : []),
+        ...(unknown
+          ? [
+              "Where the doctor does not know the rate, look in Clockify whether the project, the member or the workspace has one.",
+            ]
+          : []),
+      ].join(" "),
       evidence: [
         ...[...new Set(priced.map(({ projectId }) => projectId))].map(
           cite.project,

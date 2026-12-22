@@ -26,6 +26,7 @@ import {
 import {
   database,
   inScope,
+  linkClient,
   retainers,
   version,
   type Observed,
@@ -36,7 +37,10 @@ import {
 const PAGE_SIZE = policy.addon.directorySize;
 const MAX_PAGES = policy.addon.directoryPages;
 const DAY_MS = 86_400_000;
-/** Reconciliation keeps what a webhook changed in the last 15 minutes, because a report can lag behind a change. */
+/**
+ * Reconciliation keeps what a webhook changed in the last 15 minutes, because a report can lag behind a change. So the
+ * client of a project in a report counts as a read of 15 minutes ago.
+ */
 export const WEBHOOK_PRECEDENCE_MS = policy.addon.eventPrecedence;
 const KEEP_ENTRIES_MS = 2 * MAX_PERIOD_DAYS * DAY_MS;
 
@@ -131,15 +135,7 @@ async function reconcile(
   const found = await report(ctx, retainer, period);
   await ctx.fencedAtomic(
     [...found.clients].map(([projectId, clientId]) =>
-      clientId
-        ? sql(
-            "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
-            [workspaceId, projectId, clientId],
-          )
-        : sql(
-            "DELETE FROM project_clients WHERE workspace_id = ? AND project_id = ?",
-            [workspaceId, projectId],
-          ),
+      linkClient(workspaceId, projectId, clientId, now - WEBHOOK_PRECEDENCE_MS),
     ),
   );
   const scope = inScope(workspaceId, retainer.target);

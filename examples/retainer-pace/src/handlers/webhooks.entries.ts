@@ -1,11 +1,12 @@
-import {
-  sql,
-  type SqlDatabase,
-  type SqlStatement,
-} from "@apet97/clockify-addon-sdk/stores/sql";
+import { sql, type SqlStatement } from "@apet97/clockify-addon-sdk/stores/sql";
 import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import type { WebhookHandler } from "../generated/handlers.js";
-import { database, version, type Observed } from "../lib/retainers.js";
+import {
+  database,
+  linkClient,
+  version,
+  type Observed,
+} from "../lib/retainers.js";
 
 const OBSERVE = `INSERT INTO entries (workspace_id, entry_id, project_id, state, started_at, seconds, version, source, observed_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, 'webhook', ?)
@@ -49,38 +50,14 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
 }
 
 /**
- * The statements that store the client of the entry's project. The payload can describe another project or an older
- * client, so it only shows that nothing changed. In every other case the project is read.
+ * The statement that stores the client of the entry's project. The project is always read: the payload and the stored
+ * client can both be old, so that they agree does not show that nothing changed.
  */
-async function link(
-  ctx: Context,
-  db: SqlDatabase,
-  projectId: string,
-): Promise<SqlStatement[]> {
-  const { payload, workspaceId } = ctx;
-  if (payload.projectId === projectId && payload.project) {
-    const stored = await db.run(
-      sql(
-        "SELECT client_id FROM project_clients WHERE workspace_id = ? AND project_id = ?",
-        [workspaceId, projectId],
-      ),
-    );
-    if ((stored.at(0)?.client_id ?? "") === (payload.project.clientId ?? ""))
-      return [];
-  }
+async function link(ctx: Context, projectId: string): Promise<SqlStatement[]> {
+  const readAt = ctx.now();
   const project = await read(ctx.clockify.projects.get({ projectId }));
   if (!project) return [];
-  return [
-    project.clientId
-      ? sql(
-          "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
-          [workspaceId, projectId, project.clientId],
-        )
-      : sql(
-          "DELETE FROM project_clients WHERE workspace_id = ? AND project_id = ?",
-          [workspaceId, projectId],
-        ),
-  ];
+  return [linkClient(ctx.workspaceId, projectId, project.clientId, readAt)];
 }
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
@@ -91,7 +68,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   if (!entry) return;
   const links =
     entry.state !== "deleted" && entry.projectId
-      ? await link(ctx, db, entry.projectId)
+      ? await link(ctx, entry.projectId)
       : [];
   await db.atomic([
     sql(OBSERVE, [

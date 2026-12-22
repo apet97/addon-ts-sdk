@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
+import { readSnapshot } from "../src/lib/read.js";
 import { member, OWNER, project } from "./lab.js";
 import { startTwin } from "./twin.js";
 
@@ -270,6 +271,29 @@ test("time recorded at 0 before a rate was set is named with the rate that is se
     cites(2),
     `project:${WEBSITE}`,
   ]);
+});
+
+test("an amount is rounded once for all entries, not entry by entry", async (t) => {
+  const first = Date.parse("2026-10-27T14:00:00Z");
+  const iso = (at: number) => new Date(at).toISOString().replace(".000", "");
+  const twin = await start(t, {
+    seed: {
+      users: [mira],
+      projects: [project(WEBSITE, "Website", usd(3333), [])],
+      entries: Array.from({ length: 30 }, (_, index) =>
+        entry(
+          index + 1,
+          MIRA,
+          iso(first + index * 60_000),
+          iso(first + index * 60_000 + 20_000),
+          priced(WEBSITE, usd(0)),
+        ),
+      ),
+    },
+  });
+  // 30 entries of 20 s are 10 minutes, and 33.33 / 6 = 5.555. Each entry alone is 0.185: 30 times 0.19 would be 5.70.
+  const { message } = await ask(twin, "Wrong amounts", mira, "2026-10-27");
+  assert.match(message, /would come to 5\.56 USD\./);
 });
 
 test("an entry across midnight at the end of a month and week belongs whole to the member's day it started", async (t) => {
@@ -592,6 +616,33 @@ test("an admin beyond the first 2,000 members is asked for an email, and the ema
   const named = await about(ana);
   assert.equal(named.status, 200, JSON.stringify(named.body));
   assert.match(named.body.message, /1 entry \(1 h 00 min\)/);
+});
+
+test("a search by email that reaches the 2,000 limit does not say that the email is unknown", async () => {
+  // Clockify also returns members whose email only contains the text. This list never ends.
+  let page = 0;
+  const clockify = {
+    workspaceId: "workspace",
+    workspaces: { get: async () => ({ workspaceSettings: {} }) },
+    users: {
+      list: async (request: { email?: string }) => {
+        if (request.email === undefined) return [ana];
+        page += 1;
+        return Array.from({ length: 200 }, (_, index) =>
+          member(entryId(page * 1000 + index), "Aaron", "UTC"),
+        );
+      },
+    },
+  };
+  await assert.rejects(
+    readSnapshot(clockify as never, ANA, {
+      member: "mira",
+      from: "2026-10-28",
+      to: "2026-10-28",
+    }),
+    { field: "member", message: "Enter a member's email." },
+  );
+  assert.equal(page, 10);
 });
 
 test("a short page in the middle of a list does not end the read", async (t) => {

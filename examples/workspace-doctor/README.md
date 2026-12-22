@@ -17,7 +17,9 @@ pass to the customer, citing the entries, settings and members it read. `create-
 Money always keeps its currency and amounts in different currencies are never added. A rate Clockify does not give
 stays unknown, never zero. Clockify sends 0 where nobody set a rate, so a billable entry with a rate of 0 counts as
 billable time without a rate. When the project, the member or the workspace has a rate now, the answer gives that rate
-and what the time would come to; for time without a project it gives neither. Dates are calendar days in the member's
+and what the time would come to. An amount is the sum of the exact amounts of its entries, rounded once. The doctor
+does not know which rate applies to time without a project, and it reads the rates of at most 25 projects. For other
+time the answer says that the current rate is not known, gives no amount and does not ask for a new rate. Dates are calendar days in the member's
 profile time zone, at most 31 days, the audit window of the behaviour model. When a page of a list comes back empty or
 twice, the answer says what was not checked instead of concluding from missing records. The doctor reads at most 2,000
 records of a list; an admin beyond the first 2,000 members enters their own email. Clockify can send a short page in
@@ -39,7 +41,8 @@ each admin is kept in `ctx.storage`, which uninstall deletes.
 - `tests/scenarios.test.ts`: one seeded twin per planted cause (DST shift, rounding rule, rate change, deactivated
   member) and the explanation it must give.
 - `tests/rates.test.ts`: the reads as the developer workspace answered them live: a project rate of 0 is no rate,
-  and new time falls back to the member's workspace rate.
+  and new time falls back to the member's workspace rate. It also checks that an amount is rounded once, and what the
+  answer says when the doctor does not know the current rate.
 - `tests/invariants.test.ts`: seeded property runs with `checkInvariants` of `@apet97/clockify-addon-sdk/testing`,
   with random planted causes (DST shift, rounding, rate change, deactivated member, another day in the viewer's zone,
   running timer, non-billable time, billable time without a rate), symptoms, periods, rates, rounding settings and
