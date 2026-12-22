@@ -526,7 +526,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
   left out of the total without a word.
 - The request budget that processes share through the database counts on the add-on's clock, the `now` given to
-  `instantiate`, as the rest of the kit does.
+  `instantiate`, as the rest of the kit does. A process whose clock is more than a second behind the others, or was set
+  back, no longer waits for their slots. Before, all its requests waited until its clock had caught up.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends

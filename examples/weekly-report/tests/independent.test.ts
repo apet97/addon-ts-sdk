@@ -11,7 +11,6 @@ import {
   secretOf,
   TOKYO,
   type Lab,
-  type Transport,
 } from "./lab.js";
 import { startTwin } from "./twin.js";
 
@@ -64,8 +63,8 @@ async function person(app: Lab, method: string, path: string, body?: object) {
 }
 
 /**
- * Remove the two entries that the emulator adds on the day before its clock, Sunday 2026-12-13. They have no rate, so the
- * emulator refuses a report with them.
+ * Remove the two entries that the emulator has on the day before its clock, Sunday 2026-12-13. Their rate is unknown, so
+ * the emulator refuses a report with amounts that covers them.
  */
 function removeOwnEntriesOfEmulator(app: Lab) {
   const { entries } = app.clock.state;
@@ -73,100 +72,6 @@ function removeOwnEntriesOfEmulator(app: Lab) {
   assert.equal(entries.length - kept.length, 2);
   entries.splice(0, entries.length, ...kept);
 }
-
-/**
- * Clockify sends the exact earnedAmount of a row beside its rounded amount (spec/evidence/recordings/reports.json,
- * row 33: 416.625 and 417). The emulator leaves the field out, so this transport adds hours times the rate.
- */
-const recordedEarnings: Transport = (clock) => async (input, init) => {
-  const request = new Request(input, init);
-  const response = await clock.fetch(request);
-  if (!isReport(request) || !response.ok) return response;
-  const report = (await response.json()) as {
-    timeentries: { rate: number; timeInterval: { duration: number } }[];
-  };
-  return Response.json(
-    {
-      ...report,
-      timeentries: report.timeentries.map((row) => ({
-        ...row,
-        earnedAmount: (row.timeInterval.duration / 3600) * row.rate,
-        earnedRate: row.rate,
-      })),
-    },
-    { headers: response.headers },
-  );
-};
-
-/**
- * Clockify counts an entry in the range that holds its start, with its whole duration, also when it ends after the
- * range (observed claim data.range-crossing of the behaviour model). The emulator answers 501 for such an entry.
- * This transport asks the emulator for one day more on each side and keeps the rows that Clockify returns.
- */
-const recordedCrossing: Transport = (clock) => async (input, init) => {
-  const request = new Request(input, init);
-  if (!isReport(request)) return clock.fetch(request);
-  const body = (await request.clone().json()) as {
-    dateRangeStart: string;
-    dateRangeEnd: string;
-    timeZone: string;
-  };
-  assert.equal(body.timeZone, "Asia/Tokyo");
-  const move = (bound: string, ms: number) =>
-    new Date(Date.parse(bound) + ms).toISOString();
-  const response = await clock.fetch(
-    new Request(request, {
-      body: JSON.stringify({
-        ...body,
-        dateRangeStart: move(body.dateRangeStart, -DAY_MS),
-        dateRangeEnd: move(body.dateRangeEnd, DAY_MS),
-      }),
-    }),
-  );
-  assert.equal(response.status, 200, await response.clone().text());
-  const report = (await response.json()) as {
-    totals: [Record<string, unknown> | null];
-    timeentries: {
-      billable: boolean;
-      amount: number;
-      timeInterval: { start: string; duration: number };
-    }[];
-  };
-  // The bounds are wall-clock times in Tokyo, nine hours before UTC, and both are inclusive.
-  const from = Date.parse(body.dateRangeStart) - 9 * HOUR_MS;
-  const to = Date.parse(body.dateRangeEnd) - 9 * HOUR_MS;
-  const rows = report.timeentries.filter(({ timeInterval }) => {
-    const start = Date.parse(timeInterval.start);
-    return from <= start && start <= to;
-  });
-  const sum = (part: (row: (typeof rows)[number]) => number) =>
-    rows.reduce((total, row) => total + part(row), 0);
-  const amount = sum((row) => row.amount);
-  const usd = [{ currency: "USD", amount }];
-  return Response.json(
-    {
-      totals: [
-        rows.length === 0
-          ? null
-          : {
-              ...report.totals[0],
-              totalTime: sum((row) => row.timeInterval.duration),
-              totalBillableTime: sum((row) =>
-                row.billable ? row.timeInterval.duration : 0,
-              ),
-              entriesCount: rows.length,
-              amounts: [
-                { type: "EARNED", value: amount, amountByCurrency: usd },
-              ],
-              totalAmount: amount,
-              totalAmountByCurrency: usd,
-            },
-      ],
-      timeentries: rows,
-    },
-    { headers: { "Last-Page": "true" } },
-  );
-};
 
 test("The report has the time and the billable amount of each project and each user, on the page and signed at the webhook URL", async () => {
   await using app = await lab({
@@ -262,7 +167,6 @@ test("The billable amount equals Clockify's own total to the cent, and two curre
   const eur = (amount: number) => ({ amount, currency: "EUR" });
   await using app = await lab({
     store: "sqlite",
-    transport: recordedEarnings,
     entries: [
       minute(OWNER, PROJECTS.joined, "07"),
       minute(OWNER, PROJECTS.joined, "08"),
@@ -315,7 +219,6 @@ test("Each line is rounded once, a half cent up, and the page says that rounded 
     });
   await using app = await lab({
     store: "sqlite",
-    transport: recordedEarnings,
     entries: [
       // 30 times 20 s at 33.33 is 10 min at 33.33: 555.5 cents, so 5.56.
       ...Array.from({ length: 30 }, (_, minute) =>
@@ -348,7 +251,6 @@ test("Each line is rounded once, a half cent up, and the page says that rounded 
 test("An entry across midnight counts whole, and one across the end of the week counts once, in the week where it starts", async () => {
   await using app = await lab({
     store: "sqlite",
-    transport: recordedCrossing,
     entries: [
       // Saturday 23:30 to Sunday 00:30 in Tokyo: the week before.
       entry({
