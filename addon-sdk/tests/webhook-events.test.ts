@@ -176,6 +176,10 @@ describe("the events that a spec must receive", () => {
     expect(await proposal({ copy: { uses: ["tags.list"] } })).not.toContain(
       "`webhooks.tags` calls no operation",
     );
+    // A job that only writes does not read the current state.
+    expect(await proposal({ copy: { uses: ["tags.create"] } })).toContain(
+      "`webhooks.tags` calls no operation to read the current state",
+    );
   });
 });
 

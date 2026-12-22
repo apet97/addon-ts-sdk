@@ -265,6 +265,42 @@ describe("add-on studio", () => {
     readinessTimeoutMs,
   );
 
+  it(
+    "shows why the add-on refused a setting",
+    async () => {
+      const limit = { id: "limit", name: "Limit", type: "NUMBER", value: 7 };
+      const { directory } = await generated({
+        specVersion: 2,
+        key: "limits",
+        name: "Limits",
+        runtime: "node",
+        store: "sqlite",
+        settings: {
+          kind: "managed",
+          tabs: [{ id: "general", name: "General", settings: [limit] }],
+        },
+      });
+      const studio = await startAddonStudio({ directory, port: 0 });
+      onTestFinished(() => studio.close());
+      const { origin } = new URL(studio.url);
+      const save = async (value: number) => {
+        const response = await fetch(`${origin}/__studio/action`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ kind: "settings", settings: [{ ...limit, value }] }),
+        });
+        return response.json();
+      };
+      expect(await save(8)).toMatchObject({ label: "SETTINGS_UPDATED", status: "204" });
+      expect(await save(7.5)).toMatchObject({
+        label:
+          'SETTINGS_UPDATED Enter a whole number for "Limit". 7.5 is not a whole number. The add-on keeps its earlier settings.',
+        status: "400",
+      });
+    },
+    readinessTimeoutMs,
+  );
+
   it.runIf(postgres)(
     "drops its PostgreSQL schemas when it closes while a webhook handler hangs",
     async () => {

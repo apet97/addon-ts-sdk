@@ -857,18 +857,21 @@ describe("a number setting in the spec", () => {
     runtime: "node",
     store: "sqlite",
   };
-  const spec = (setting: object) => ({
-    settings: {
-      kind: "managed",
-      tabs: [
-        {
-          id: "general",
-          name: "General",
-          settings: [{ id: "limit", name: "Limit", type: "NUMBER", ...setting }],
-        },
-      ],
-    },
-  });
+  const spec = (setting: object, grouped = false) => {
+    const settings = [{ id: "limit", name: "Limit", type: "NUMBER", ...setting }];
+    return {
+      settings: {
+        kind: "managed",
+        tabs: [
+          {
+            id: "general",
+            name: "General",
+            ...(grouped ? { groups: [{ id: "more", title: "More", settings }] } : { settings }),
+          },
+        ],
+      },
+    };
+  };
 
   it(
     "takes whole numbers unless the spec allows fractions, and refuses a default that does not fit",
@@ -886,13 +889,13 @@ describe("a number setting in the spec", () => {
   it(
     "shows the approver which numbers the add-on takes",
     async () => {
-      const line = async (setting: object) => {
+      const line = async (setting: object, grouped?: boolean) => {
         const directory = await mkdtemp(join(tmpdir(), "creator-helpers-"));
         onTestFinished(() => rm(directory, { recursive: true, force: true }));
         await startAddonRequest({ directory, request: "Keep a limit." });
         await writeFile(
           join(directory, "addon.spec.json"),
-          JSON.stringify({ ...limits, ...spec(setting) }),
+          JSON.stringify({ ...limits, ...spec(setting, grouped) }),
         );
         await writeFile(join(directory, "workflow/invariants.ts"), oneInvariant);
         const { proposal } = await proposeAddon({ directory });
@@ -903,6 +906,10 @@ describe("a number setting in the spec", () => {
       );
       expect(await line({ value: 7, fractions: true })).toBe(
         '- `limit` "Limit" (NUMBER, fractions allowed, default 7)',
+      );
+      // A setting in a group is a setting that the approver accepts too.
+      expect(await line({ value: 7 }, true)).toBe(
+        '- `limit` "Limit" (NUMBER, whole numbers only, default 7)',
       );
     },
     timeoutMs,
