@@ -17,7 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
-import { placeholderKey } from "../create-clockify-addon/src/ready.mjs";
+import { placeholderKey } from "../create-clockify-addon/src/spec-rules.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";
 import { checkPairedPin, linkedSdk } from "./sdk-pin.mjs";
 import {
