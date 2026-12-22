@@ -682,6 +682,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The recipe `import-job.md` and `examples/migration-kit` no longer make a second entry when the answer to a create is lost
+  and a person edits the entry before the next run. The recipe leaves the event out and counts it as `unresolved` in each
+  run. The migration imports the other rows, then stops with `ENTRY_EDITED` and names the row.
 - The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
   rounds the time in reports. The hours beside them are rounded.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One

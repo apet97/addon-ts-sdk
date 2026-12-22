@@ -358,6 +358,61 @@ test("an entry whose create lost its answer is found again and followed", async 
   assert.deepEqual(entries(), []);
 });
 
+test("an entry that a person edits after its create lost the answer is not booked twice", async (t) => {
+  const { clock, entries, follow, undo, find, person } = await office(t);
+  const call = { ...fifth, uid: "call", title: "call" };
+  const other = { ...third, uid: "other", title: "other" };
+  const edits = [
+    { start: third.start, end: third.end, description: "mtg with Ann" },
+    { start: "2026-11-03T09:15:00Z", end: third.end, description: "mtg" },
+  ];
+  for (const edit of edits) {
+    clock.inject({ kind: "disconnect-after-write", operation: "timeEntries.createForUser", remaining: 1 });
+    assert.equal((await follow(third)).unresolved, 1);
+    await person("PUT", "/" + find("mtg"), edit);
+    const theirs = entries();
+    // Each run names it again, also when the event moves, and the other events go on.
+    for (const [mtg, created] of [[third, 1], [third, 0], [fifth, 0]] as const) {
+      const run = await follow(mtg, call, other);
+      assert.deepEqual([run.created, run.unresolved], [created * 2, 1]);
+    }
+    assert.equal(entries().length, 3);
+    // An undo takes back the others and leaves the entry of the person.
+    const undone = await undo();
+    assert.deepEqual([undone.removed, undone.unresolved], [2, 1]);
+    assert.deepEqual(entries(), theirs);
+    // The person deletes it: the event gets an entry again.
+    await person("DELETE", "/" + clock.state.entries[0]!.id);
+    assert.equal((await follow(third)).created, 1);
+    assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T10:00"]);
+    assert.equal((await undo()).removed, 1);
+  }
+});
+
+test("an entry without a title is not taken for the one of an untitled event", async (t) => {
+  const { clock, entries, follow, find, person } = await office(t);
+  const untitled = { ...third, title: "" };
+  clock.inject({ kind: "disconnect-after-write", operation: "timeEntries.createForUser", remaining: 1 });
+  assert.equal((await follow(untitled)).unresolved, 1);
+  await person("DELETE", "/" + find(""));
+  await person("POST", "", { start: "2026-11-03T14:00:00Z", end: "2026-11-03T15:00:00Z", description: "" });
+  const { created, unresolved } = await follow(untitled);
+  assert.deepEqual([created, unresolved, entries().length], [1, 0, 2]);
+});
+
+test("a person who puts an edited entry back gives it to the import again", async (t) => {
+  const { clock, entries, follow, find, person } = await office(t);
+  clock.inject({ kind: "disconnect-after-write", operation: "timeEntries.createForUser", remaining: 1 });
+  await follow(third);
+  const times = { start: third.start, end: third.end };
+  await person("PUT", "/" + find("mtg"), { ...times, description: "mtg with Ann" });
+  assert.equal((await follow(third)).unresolved, 1);
+  await person("PUT", "/" + find("mtg with Ann"), { ...times, description: "mtg" });
+  assert.equal((await follow(third)).unresolved, 0);
+  await follow(fifth);
+  assert.deepEqual(entries(), ["mtg 11-05T09:00 11-05T10:00"]);
+});
+
 const until = (hour: string) => ({ ...third, end: \`2026-11-03T\${hour}:00:00Z\` });
 const lose = (clock: Awaited<ReturnType<typeof office>>["clock"], operation: string) =>
   clock.inject({ kind: "disconnect-after-write", operation, remaining: 1 });
