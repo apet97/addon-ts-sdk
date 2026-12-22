@@ -144,17 +144,27 @@ function lifecycleSource(builder) {
     async (request, claims, { eventType }) => {
       if (!idempotencyStore?.claimState || (!dependencies.onWebhook && !ephemeral)) return { status: 503 };
       const body = request.body;
-      const { id, timeInterval } = (body ?? {}) as {
-        readonly id?: unknown;
-        readonly timeInterval?: { readonly end?: unknown } | null;
-      };
+      const id = (body as { readonly id?: unknown } | null)?.id;
       if (typeof id !== "string" || !id.trim()) return { status: 400 };
-      // A stopped timer can run again and stop at another time, so its end is part of the key.
-      const key = JSON.stringify([claims.workspaceId, claims.addonId, eventType, id, timeInterval?.end]);
+      const key = JSON.stringify([claims.workspaceId, claims.addonId, eventType, id]);
+      const leaseMs = 30_000;
+      const work = async () => (await dependencies.onWebhook?.(body, claims)) ?? { status: 204 };
+      if (eventType === "TIMER_STOPPED") {
+        // A stopped timer can run again and stop with a body that was sent before, so every delivery reaches onWebhook.
+        // The lease only keeps two deliveries for one entry from running at the same time.
+        const owner = crypto.randomUUID();
+        if ((await idempotencyStore.claimState(key, owner, leaseMs)) !== "acquired") return { status: 503 };
+        try {
+          return await work();
+        } finally {
+          await idempotencyStore.release(key, owner);
+        }
+      }
+      // An entry is created once, so a second NEW_TIME_ENTRY for it is a repeated delivery.
       const result = await runClockifyIdempotentWebhook(
         idempotencyStore,
-        { key, leaseMs: 30_000, distinguishInProgress: true },
-        async () => (await dependencies.onWebhook?.(body, claims)) ?? { status: 204 },
+        { key, leaseMs, distinguishInProgress: true },
+        work,
       );
       if (result.status === "completed") return result.value;
       return { status: result.duplicateReason === "completed" ? 204 : 503 };
@@ -380,7 +390,7 @@ Choose a unique add-on key when generating this project (\`--key\`). If you kept
 ${
   all
     ? `- \`INSTALLED\` persists the installation credentials and signed Marketplace URL together.
-- \`NEW_TIME_ENTRY\` and \`TIMER_STOPPED\` report a finished time entry: Clockify sends only \`TIMER_STOPPED\` when a timer stops. Each route verifies the stored webhook token and claims a lease for the installation and time entry. A completed duplicate receives 204. A concurrent delivery receives 503.
+- \`NEW_TIME_ENTRY\` and \`TIMER_STOPPED\` report a finished time entry: Clockify sends only \`TIMER_STOPPED\` when a timer stops. Each route verifies the stored webhook token and claims a lease for the installation and time entry, and a concurrent delivery receives 503. A repeated \`NEW_TIME_ENTRY\` receives 204 and does not reach \`onWebhook\` again. Every \`TIMER_STOPPED\` reaches it, also when Clockify delivers one twice, because a timer can run again and stop with the same body: store what the entry is now, and do not add up deliveries.
 - \`DELETED\` removes the installation and invokes the optional cleanup hook.`
     : "Lifecycle and webhook routes were not generated for this minimal project."
 }

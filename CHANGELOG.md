@@ -110,7 +110,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
-- A project made without a spec also receives `TIMER_STOPPED`, at `/webhooks/timer-stopped`.
+- A project made without a spec also receives `TIMER_STOPPED`, at `/webhooks/timer-stopped`. Every such
+  delivery reaches `onWebhook`, also a repeated one: a timer can run again and stop with the same body.
 - The proposal no longer advises `mode: "once"` for a webhook without operations when a job of the
   add-on reads from Clockify: such a webhook starts the job, and `once` would drop a real change.
 - A page, view, action, link or feed whose Clockify call fails answers with a status and a text that

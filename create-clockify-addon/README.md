@@ -573,7 +573,9 @@ For an all-features deployment, supply:
   credential, webhook tokens, payload `apiUrl`, and signed `backendUrl` together.
 - `idempotencyStore` with an atomic `claimState` operation and owner-checked completion and release.
 - `onWebhook(payload, claims)` to finish or durably enqueue work within the 30-second lease.
-  A completed duplicate gets 204. A duplicate with work still in progress gets 503.
+  A repeated `NEW_TIME_ENTRY` gets 204 and does not run it again. Every `TIMER_STOPPED` runs it, because
+  a timer can run again and stop with the same body, so make that work safe to repeat. A delivery for an
+  entry whose work is still in progress gets 503.
 - Optional `onDeleted(payload, claims)` for repeatable cleanup after the installation row is deleted.
 
 Keep `ALLOW_EPHEMERAL_STORAGE=false` in production. Set it to `true` only for local
