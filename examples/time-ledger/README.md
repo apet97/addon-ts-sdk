@@ -68,7 +68,7 @@ fail.
 | Running entry (`end` null)           | a seeded running timer                       | match-with-Clockify invariant              | running entry recorded as 0 s                    |
 | Entry `userId`, users list           | every member of the twin                     | match-with-Clockify invariant              | wrong person                                     |
 | Entry `id`, webhook event            | created, changed, deleted; delivered or lost | total and match-with-Clockify invariants   | reconcile never removes; removal keeps the total |
-| Setting `minimumMinutes`             | 0, 5, 30                                     | match-with-Clockify and page invariants    | minimum ignored                                  |
+| Setting `minimumMinutes`             | 0, 5, 15.5, 30                               | match-with-Clockify and page invariants    | minimum ignored                                  |
 | Workspace `name`, lifecycle `status` | stored only; no output reads them            | —                                          | —                                                |
 
 ## Commands

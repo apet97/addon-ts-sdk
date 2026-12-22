@@ -310,7 +310,7 @@ export const ledgerInvariants = defineInvariants({
     {
       name: "an admin changes the minimum",
       async run(world) {
-        const value = world.random.pick([0, 0, 5, 30])!;
+        const value = world.random.pick([0, 0, 5, 15.5, 30])!;
         const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
           settings: [{ id: "minimumMinutes", name: "Minimum", value }],
         });
@@ -329,6 +329,7 @@ export const ledgerInvariants = defineInvariants({
     },
     { kind: "proxy-429", operation: "users.list" },
     { kind: "repeat-page", operation: "timeEntries.listForUser" },
+    { kind: "partial-page", operation: "users.list" },
     { kind: "webhook-repeat" },
   ],
   upgrade: {

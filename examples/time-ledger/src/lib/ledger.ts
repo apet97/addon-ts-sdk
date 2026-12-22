@@ -80,7 +80,8 @@ async function minimumSeconds(
       [workspaceId],
     ),
   );
-  return row ? sqlInt(row.minimum_minutes, "minimum_minutes") * 60 : 0;
+  // A NUMBER setting can hold a fraction, such as 15.5 minutes.
+  return Number(row?.minimum_minutes ?? 0) * 60;
 }
 
 /** The seconds and count that a stored entry already adds to the total, as SQL bound to workspace and entry. */
