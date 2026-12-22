@@ -297,7 +297,7 @@ export function outsideReader({
     return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
   };
   /** The IDs of the services that an expression can be, or undefined when the code does not show them. */
-  function servicesOf(input) {
+  function servicesOf(input, within = []) {
     const node = bare(ts, input);
     if (
       ts.isPropertyAccessExpression(node) ||
@@ -313,7 +313,15 @@ export function outsideReader({
     if (from && ts.isBindingElement(from) && holdsServices(typeOf(from.parent)))
       return [nameOf(from)];
     if (from && ts.isVariableDeclaration(from) && from.initializer)
-      return servicesOf(from.initializer);
+      return servicesOf(from.initializer, within);
+    if (!from || !ts.isParameter(from) || within.includes(from)) return;
+    // A function of the project gets the service from its callers.
+    const given = givenTo(from).map((value) =>
+      servicesOf(value, [...within, from]),
+    );
+    return given.length && given.every(Boolean)
+      ? [...new Set(given.flat())]
+      : undefined;
   }
 
   let given;
@@ -580,6 +588,27 @@ export function outsideReader({
       if (written) return { kind: "address", node: written };
     }
   };
+}
+
+/**
+ * The finding for a call of a service that the add-on reads, when its declaration has no example of an answer. Without
+ * one, the tests and the checks see only what the add-on does with an answer that it cannot read.
+ */
+export function readFinding(item, { kind, services, at }, outside = {}) {
+  if (kind !== "request") return;
+  const silent = services?.find(
+    (id) =>
+      outside[id]?.reads?.length &&
+      !Object.keys(outside[id].answers ?? {}).length,
+  );
+  return (
+    silent && {
+      code: "E_OUTSIDE_ANSWERS",
+      item,
+      at,
+      message: `${item} calls outside.${silent} at ${at}, and the spec has no example of what comes back. The tests, the local host and npm run ready then answer {"ok":true}, so nobody sees what the add-on does with a real answer. Write one for each path in \`outside.${silent}.answers\`, as text or JSON: { "": <the answer to every path> }.`,
+    }
+  );
 }
 
 /**

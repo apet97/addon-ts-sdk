@@ -1387,7 +1387,7 @@ function references(types, scripts, projects) {
         "| `ctx.outside.<id>.fetch(…)` in every handler | A read, and a call whose answer a person waits for. After an error the service may have the request, and nothing sends it again. |",
       ].join("\n"),
       "For a message that must arrive, read `send-message.md`. When a person types the address of the service, such as a chat webhook, read `typed-address.md`.",
-      "`npm run verify` rejects a call of `fetch` by itself or of a network module, and a message to a service that the spec does not declare (`E_OUTSIDE_UNDECLARED`). It also rejects an address in the code (`E_OUTSIDE_ADDRESS`), a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). No comment accepts any of these. The check does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.",
+      "`npm run verify` rejects a call of `fetch` by itself or of a network module, and a message to a service that the spec does not declare (`E_OUTSIDE_UNDECLARED`). It also rejects an address in the code (`E_OUTSIDE_ADDRESS`), a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`), a call of a service with `reads` but without an example answer (`E_OUTSIDE_ANSWERS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). No comment accepts any of these. The check does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.",
       "`npm run verify` also rejects a send with `ctx.outside` in a job, a webhook or a lifecycle hook, because nobody sees there that it failed (`E_RAW_SEND`). Use `ctx.deliver` from a job. When the handler needs the answer of the service, and a repeat does no harm, such as a search by POST, write `// raw-send: <reason>` above the call.",
       "## Who gives each value",
       "A value of the operator is a variable: it is the same for every installation, and the host keeps it. A secret of a person is in `ctx.secrets`: it belongs to one installation, and the kit keeps it.",
@@ -1403,12 +1403,13 @@ function references(types, scripts, projects) {
       "The add-on refuses to start while a variable is missing or malformed, and the message names it. `.env.example` lists the variables with their meaning. The kit encrypts each value in `ctx.secrets` with the key that protects the installation token, and uninstall deletes it. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Never log a value of either kind.",
       "## Test it",
       "Tests and local runs send nothing to the internet. `OUTSIDE_LOCAL_ORIGIN` holds one loopback origin that gets every call to an outside service, with the path and query of the real address. The generated tests set it, and `twin.outside` is the receiver there. In `workflow/invariants.ts` the same receiver is `world.outside`. The local host and `npm run ready` start one too. For a test that starts the add-on itself, `outsideReceiver` from `@apet97/clockify-addon-sdk/testing` gives one: pass its `variables` to the add-on.",
+      'For a service that the add-on reads, give an example of each answer in the spec, by a part of the path: `"answers": { "/rates": { "EUR": 0.92 }, "/team.ics": "BEGIN:VCALENDAR…" }`. The receiver answers with it. Without one it answers `{"ok":true}`, and every check sees only what the handler does with an answer that it cannot read.',
       block(
         "ts",
         `// The next calls get these answers, in this order. The last one is how the Slack Web API answers a failure.
 const failure = Response.json({ ok: false, error: "invalid_auth" });
 twin.outside.answerNext({ status: 429, retryAfter: 60 }, 504, "broken-body", "drop", "no-answer", failure);
-// Every other call gets this one. The default is HTTP 200 with {"ok":true}, a success of the Slack Web API.
+// Every other call gets this one. The default is the example in \`answers\`, or {"ok":true}, a success of the Slack Web API.
 twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json({ ok: true }));
 // Run the job, then read twin.outside.calls: method, path, headers and body of each call.`,
       ),

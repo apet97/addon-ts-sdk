@@ -340,7 +340,7 @@ it("names the address that a run needed, and does not call its failure a mistake
   });
 });
 
-it("does not call it a mistake when an action needs more than the empty answer of a declared service", async () => {
+it("does not call it a mistake when an action needs another answer of a declared service", async () => {
   const original = globalThis.fetch;
   onTestFinished(() => void (globalThis.fetch = original));
   const service = await outsideReceiver(undefined);
@@ -348,8 +348,10 @@ it("does not call it a mistake when an action needs more than the empty answer o
   keepLocal();
   const slots = [action("/actions/refresh")];
   const latest = async () => {
-    // The kit sends the call of a declared service to the receiver on this machine.
-    const reply = await fetch(service.origin + "/latest?base=EUR");
+    // The kit sends the call of a declared service to the receiver on this machine, with its name.
+    const reply = await fetch(service.origin + "/latest?base=EUR", {
+      headers: { "x-addon-outside-service": "rates" },
+    });
     const { rates } = (await reply.json()) as { rates?: { USD: number } };
     return rates ? Response.json({ rate: rates.USD }) : failed();
   };
@@ -358,7 +360,7 @@ it("does not call it a mistake when an action needs more than the empty answer o
   expect(found("routes.success")).toMatchObject({
     status: "warn",
     message: expect.stringContaining(
-      "it needs a real answer of an outside service (GET /latest), and got an empty one",
+      "it needs a real answer of outside.rates (GET /latest): give an example in `answers` of the service",
     ),
   });
 });

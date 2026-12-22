@@ -242,7 +242,11 @@
         },
         "reads": {
           "$ref": "#/definitions/names",
-          "description": "What the add-on reads there, in words."
+          "description": "What the add-on reads there, in words. Give an example in answers too."
+        },
+        "answers": {
+          "type": "object",
+          "description": "Example answers of the service, text or JSON, by a part of the path of a call, such as { \"/rates\": { \"EUR\": 0.92 } }. The longest part that the path holds counts, and \"\" is for every other path. The tests, the local host and --ready give them to the add-on, so a handler that reads the service needs one."
         },
         "variables": {
           "$ref": "#/definitions/variables",

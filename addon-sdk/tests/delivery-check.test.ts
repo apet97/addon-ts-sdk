@@ -496,7 +496,11 @@ import { dayOf, handOn, noted, timed } from "../lib/report.js";`,
         ...base,
         outside: {
           chat: outside.chat,
-          people: { address: { url: "https://people.example.com" }, reads: ["the holidays"] },
+          people: {
+            address: { url: "https://people.example.com" },
+            reads: ["the holidays"],
+            answers: { "": [] },
+          },
         },
         jobs: Object.fromEntries(Object.keys(calls).map((name) => [name, {}])),
         webhooks: { projects: { events: "NEW_PROJECT" } },
