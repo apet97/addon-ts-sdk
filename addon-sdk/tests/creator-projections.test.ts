@@ -1,68 +1,27 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { format } from "prettier";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   checkAddonReadiness,
   checkAddonScopes,
   checkGeneratedAddon,
   generateFromSpec,
-  type AddonSpec,
 } from "create-clockify-addon";
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
-import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { PROJECTION_EVENTS } from "../src/define/projections";
 import { INVARIANT_PROJECTION } from "../src/testing";
 import { run, script, verifyWithoutPlanted } from "./creator-projects";
-import { noWorker, tooOldFor } from "./node-needs";
-
-const base = {
-  specVersion: 2,
-  key: "entry-copy",
-  name: "Entry copy",
-  description: "Keeps a copy of the workspace's time entries.",
-  runtime: "node",
-  store: "sqlite",
-};
-const entries = { source: "timeEntries", running: true };
-const declared = { projections: { entries } };
-
-// A test here installs nothing, but it type-checks and runs a generated project in child processes.
-const timeoutMs = 600_000;
-// It uses AsyncDisposableStack, which came with Node 24.
-const noPostgres = tooOldFor("The generated test of a PostgreSQL project", projectNode);
-
-/** How many runs the generated test of the projection makes here. In the examples it makes 20 and more. */
-const RUNS = 3;
-
-/** A new add-on from these spec fields, with these files in place of what the generator wrote. */
-async function project(fields: object, files: Readonly<Record<string, string>> = {}) {
-  const directory = await mkdtemp(join(tmpdir(), "creator-projections-"));
-  onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await generateFromSpec({ directory, spec: { ...base, ...fields } as AddonSpec });
-  await symlink(
-    resolve(import.meta.dirname, "../../node_modules"),
-    join(directory, "node_modules"),
-    "junction",
-  );
-  for (const [name, source] of Object.entries(files))
-    await writeFile(join(directory, name), await format(source, { filepath: name }));
-  const rules = join(directory, "tests/projections.test.ts");
-  const written = await readFile(rules, "utf8").catch(() => undefined);
-  if (written) {
-    const shorter = written.replace(
-      /^( *)(faults: .*,)\n(?: *\/\/ .*\n *runs: 5,\n)?/m,
-      `$1$2\n$1runs: ${RUNS},\n`,
-    );
-    expect(shorter).toContain(`runs: ${RUNS},`);
-    await writeFile(rules, shorter);
-  }
-  return directory;
-}
+import { base, declared, entries, project, timeoutMs } from "./projection-project";
 
 const test = (directory: string, name: string) =>
   run(directory, process.execPath, ["--import", "tsx", "--test", `tests/${name}.test.ts`]);
+
+/** The readiness checks that only read the project. A drifted project skips the others, which run the add-on. */
+async function staticChecks(directory: string) {
+  await writeFile(join(directory, "src/generated/fixtures.ts"), "export {};\n");
+  return checkAddonReadiness({ directory, audit: false, planted: false });
+}
 
 describe("a spec with a projection", () => {
   it("adds the subscriptions, the hourly job and the scopes that the kit needs for the table", () => {
@@ -235,7 +194,12 @@ export default handler;`,
       );
       const verified = verifyWithoutPlanted(directory);
       expect(verified.status, verified.output).toBe(0);
-      const ready = await checkAddonReadiness({ directory, audit: false, planted: false });
+      const ready = await checkAddonReadiness({
+        directory,
+        audit: false,
+        invariants: false,
+        planted: false,
+      });
       expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({ status: "pass" });
 
       await write(
@@ -277,33 +241,6 @@ export default handler;`,
   );
 
   it(
-    "keeps the table on a Worker with D1",
-    async ({ skip }) => {
-      if (noWorker) return skip(noWorker);
-      const verified = verifyWithoutPlanted(
-        await project({
-          ...declared,
-          actions: { refresh: { start: "projection.entries", calledBy: "A script of the owner." } },
-          runtime: "worker",
-          store: "d1",
-        }),
-      );
-      expect(verified.status, verified.output).toBe(0);
-    },
-    timeoutMs,
-  );
-
-  it.skipIf(!process.env.CLOCKIFY_TEST_POSTGRES_URL)(
-    "keeps the table on Node with PostgreSQL",
-    async ({ skip }) => {
-      if (noPostgres) return skip(noPostgres);
-      const verified = verifyWithoutPlanted(await project({ ...declared, store: "postgres" }));
-      expect(verified.status, verified.output).toBe(0);
-    },
-    timeoutMs,
-  );
-
-  it(
     "needs the cron trigger of its Worker for the hourly job",
     { timeout: timeoutMs },
     async () => {
@@ -317,7 +254,7 @@ export default handler;`,
           .replace(/0{8}-0{4}-0{4}-0{4}-0{12}/, crypto.randomUUID())
           .replace(/^crons = .*$/m, ""),
       );
-      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
+      const { checks } = await staticChecks(directory);
       expect(checks.find(({ id }) => id === "deployment")?.message).toBe(
         "Before deployment, add the cron trigger to wrangler.toml.",
       );
@@ -352,7 +289,7 @@ export default handler;`,
         join(own, scope, sdk, "refusing.cjs"),
         `exports.canPerform = (operation) => operation === "users.list" ? { reason: "plan_feature_unavailable", requiredPlan: "PRO", requiredFeatures: ["listing"] } : {};`,
       );
-      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
+      const { checks } = await staticChecks(directory);
       expect(checks.find(({ id }) => id === "plan")).toMatchObject({
         status: "fail",
         message: expect.stringContaining("users.list needs PRO (listing)") as string,
