@@ -2027,7 +2027,10 @@ function readmeWithShapes() {
 export async function renderAgentDocs() {
   const projects = recipeProjects();
   const types = loadTypes(projects);
-  const scripts = JSON.parse(compile({})["package.json"]).scripts;
+  const { scripts } = JSON.parse(compile({})["package.json"]);
+  // npm runs these after typecheck and test, so they are no commands for the agent.
+  delete scripts.posttypecheck;
+  delete scripts.posttest;
   const files = {
     [`${skill}/SKILL.md`]: skillEntry(scripts),
     ...Object.fromEntries(

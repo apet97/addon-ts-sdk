@@ -6,7 +6,7 @@ import { expect, it, onTestFinished } from "vitest";
 
 const root = resolve(import.meta.dirname, "../..");
 
-it("starts no project with a build that is not of the source beside it", () => {
+it("starts no project with a build that is not of the source beside it, and links the packages", () => {
   const home = mkdtempSync(join(tmpdir(), "local-new-"));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const checkout = join(home, "addon-ts-sdk");
@@ -19,7 +19,11 @@ it("starts no project with a build that is not of the source beside it", () => {
     copyFileSync(join(root, name), join(checkout, name));
   }
   write("node_modules/.keep", "");
-  write("create-clockify-addon/bin/create-clockify-addon.mjs", 'console.log("created");\n');
+  // The creator asks for npm install where it finds no packages.
+  write(
+    "create-clockify-addon/bin/create-clockify-addon.mjs",
+    'import { existsSync } from "node:fs";\nconsole.log("created, packages:", existsSync("node_modules"));\n',
+  );
   write("addon-sdk/src/index.ts", "export const every = 1;\n");
 
   const node = (...args: string[]) => {
@@ -46,7 +50,14 @@ it("starts no project with a build that is not of the source beside it", () => {
   expect(existsSync(project)).toBe(false);
 
   build();
-  expect(start()).toEqual({ status: 0, output: expect.stringContaining("created") });
+  // A template needs an empty directory, so its packages come last. A spec does not.
+  expect(start()).toEqual({
+    status: 0,
+    output: expect.stringContaining("created, packages: false"),
+  });
+  expect(
+    node("scripts/local-new.mjs", join(home, "from-spec"), "--spec", "addon.spec.json"),
+  ).toEqual({ status: 0, output: expect.stringContaining("created, packages: true") });
   // What the editor or the system puts there is no source.
   write("addon-sdk/src/.DS_Store", "x");
   expect(start().status).toBe(0);

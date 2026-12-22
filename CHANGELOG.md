@@ -568,6 +568,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `@apet97/clockify115-sdk/behavior`. The waits are the same.
 - `npm run pair:build` accepts generated source that clockify-ts-sdk commits under
   `wrapper/generated`, as well as the built `version.ts`.
+- `npm run regenerate`, `npm run typecheck` and `npm test` of a generated project end with the line "The add-on is done
+  only when npm run verify passes." Agents built an add-on that did its work and stopped after one of these commands, and
+  most of these add-ons failed `npm run verify`: on the format, on an operation that no handler uses, or on a handler that
+  was still the stub. `--spec`, `--shape` and `--regenerate` also print the next steps before this line: the handlers
+  that are still stubs, `npm test`, `npm run format` and `npm run verify`. The line of the other two commands comes from
+  the new generated scripts `posttypecheck` and `posttest`. `npm run verify` and `npm run verify:fast` call both commands
+  with `--ignore-scripts`, so that the line does not appear in the middle of them. A `pretest` or `posttest` of your own
+  does not run there any more: put such a check into `test`. Run `npm run regenerate` in an existing project.
 
 ### Fixed
 
