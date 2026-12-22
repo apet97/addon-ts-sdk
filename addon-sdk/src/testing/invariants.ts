@@ -479,7 +479,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const errors: string[] = [];
     const events: AddonEvent[] = [];
     const storage = await open();
-    const outside = await outsideReceiver(options.addon.definition.outside);
+    const outside = await outsideReceiver(
+      options.addon.definition.outside,
+      options.addon.definition.variables,
+    );
     let app: AddonInstance | undefined;
     const inbound = { lose: 0, repeat: 0 };
     const drawn = setting(seed);

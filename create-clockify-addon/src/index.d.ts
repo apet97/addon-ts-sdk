@@ -252,6 +252,8 @@ interface Spec extends Pages {
   readonly decisions?: Readonly<Record<string, SpecDecision>>;
   /** Each service outside Clockify that the add-on talks to, by ID. */
   readonly outside?: Named<OutsideService>;
+  /** The variables that the operator sets for the add-on itself, by name. */
+  readonly variables?: Named<OperatorVariable>;
   readonly components?: Named<Component>;
   readonly webhooks?: Named<
     Hook & {
@@ -283,10 +285,13 @@ export interface OutsideService {
     | { readonly typedBy: "ADMINS" | "EVERYONE" };
   readonly sends?: readonly string[];
   readonly reads?: readonly string[];
-  readonly variables?: Named<{
-    readonly type: "secret" | "email" | "text";
-    readonly description: string;
-  }>;
+  readonly variables?: Named<OperatorVariable>;
+}
+
+/** A variable that the operator sets. The add-on does not start while it is missing or malformed. */
+export interface OperatorVariable {
+  readonly type: "secret" | "email" | "text";
+  readonly description: string;
 }
 
 /** One recorded answer. A default is the author's choice, not the requester's, and needs a reason. */
@@ -493,6 +498,7 @@ export interface ScopeFinding {
     | "E_OUTSIDE_UNDECLARED"
     | "E_OUTSIDE_ADDRESS"
     | "E_OUTSIDE_UNUSED"
+    | "E_OUTSIDE_SENDS"
     | "E_VARIABLE_UNDECLARED"
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
@@ -530,6 +536,8 @@ export interface ScopeReport {
     >
   >;
   readonly findings: readonly ScopeFinding[];
+  /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
+  readonly packages: readonly string[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, and each product of hours that a
@@ -559,7 +567,7 @@ export interface ScopeReport {
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
  * and the entry types that `timeEntriesIn` reads against `period.entryTypes`.
  * A call to a host that does not go through `ctx.outside` is the finding E_OUTSIDE_UNDECLARED, an address in the code
- * E_OUTSIDE_ADDRESS, a declared service without a use E_OUTSIDE_UNUSED, and a variable read from the environment
+ * E_OUTSIDE_ADDRESS, a body for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, and a variable read from the environment
  * E_VARIABLE_UNDECLARED.
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.

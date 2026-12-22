@@ -660,10 +660,15 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `outside` in the spec names each service outside Clockify that the add-on talks to: whose address it is (`url`, `variable`
   or `typedBy`), what the add-on `sends` or `reads`, and its operator `variables`. The proposal shows each service and lists
   the data that leaves Clockify as a risk. Handlers call a service with `ctx.outside.<id>.fetch()`. It has a deadline and a
-  size limit, follows no redirect, and calls a typed address only on a public https host.
+  size limit, follows no redirect, and calls a typed address only on a public https host. The deadline includes the lookup
+  of the host name. A query in the declared address stays in each call. A service without `sends` takes no body.
+- `variables` in the spec declares an operator variable that belongs to no outside service. A handler reads it on
+  `ctx.variables`.
 - `create-clockify-addon --check` reports a call that goes around `ctx.outside` (`E_OUTSIDE_UNDECLARED`), an address in the
-  code (`E_OUTSIDE_ADDRESS`), a declared service without a use (`E_OUTSIDE_UNUSED`) and a variable read from the environment
-  (`E_VARIABLE_UNDECLARED`). An add-on that calls another host must declare it.
+  code (`E_OUTSIDE_ADDRESS`), a body for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service without a use
+  (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). An add-on that calls another
+  host must declare it. `npm run ready` warns with the npm packages that the handlers use.
+- Regeneration refuses to replace an `.env.example` that the author wrote.
 - An add-on refuses to start with a missing or malformed operator variable. The message names the variable and never its
   value. `.env.example`, `npm run deploy`, the preview's deploy commands and `npm run ready` name the variables.
 - `OUTSIDE_LOCAL_ORIGIN` is the one variable that sends every call to an outside service to a loopback origin.

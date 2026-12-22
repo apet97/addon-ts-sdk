@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { AddonDefinitionError, defineAddon, OutsideAddressError } from "../src/define";
 import {
   openOutside,
@@ -8,7 +8,7 @@ import {
 } from "../src/define/outside";
 import { serve } from "../src/runtime/node";
 import { worker } from "../src/runtime/worker";
-import { checkInvariants, outsideReceiver } from "../src/testing";
+import { checkInvariants, outsideReceiver, type OutsideReceiver } from "../src/testing";
 
 const mail = {
   address: { variable: "MAIL_API_URL" },
@@ -26,11 +26,13 @@ const valid = {
   MAIL_FROM: "Reports <reports@example.com>",
 };
 
-async function open(outside: OutsideDeclarations, more: object = {}) {
+type Hooked = { hook: TypedOutsideService };
+
+async function open(outside: OutsideDeclarations, more: object = {}, values: object = {}) {
   const receiver = await outsideReceiver(outside);
   onTestFinished(() => receiver.close());
   const services = (await openOutside(outside, {
-    variables: { ...valid, OUTSIDE_LOCAL_ORIGIN: receiver.origin },
+    variables: { ...valid, ...values, OUTSIDE_LOCAL_ORIGIN: receiver.origin },
     ...more,
   })) as unknown as {
     mail: OutsideService;
@@ -48,6 +50,10 @@ const addon = (outside?: OutsideDeclarations) =>
     onInstalled: (ctx) =>
       (ctx.outside as { mail?: OutsideService }).mail
         ?.fetch("/messages", { method: "POST", body: "hello" })
+        .then(() => undefined),
+    onDeleted: (ctx) =>
+      (ctx.outside as { mail?: OutsideService }).mail
+        ?.fetch("/removed", { method: "POST", body: "bye" })
         .then(() => undefined),
   } as Parameters<typeof defineAddon>[0]);
 
@@ -99,12 +105,54 @@ describe("the operator's variables", () => {
   });
 });
 
+describe("a variable of the add-on itself", () => {
+  const variables = { LICENSE_KEY: { type: "secret", description: "The license." } } as const;
+  const licensed = (seen: unknown[] = []) =>
+    defineAddon({
+      key: "licensed",
+      name: "Licensed",
+      variables,
+      onInstalled: (ctx) => void seen.push(ctx.variables),
+      onDeleted: (ctx) => void seen.push(ctx.variables),
+    });
+
+  it("is needed at the start, and each handler reads it, the removal included", async () => {
+    await expect(
+      licensed().instantiate({ variables: {}, parentOrigin: "https://app.clockify.me" }),
+    ).rejects.toThrow("Set LICENSE_KEY: the add-on needs it.");
+    const seen: unknown[] = [];
+    const report = await checkInvariants({
+      addon: licensed(seen),
+      runs: 1,
+      length: 1,
+      steps: [{ name: "nothing", run: () => undefined }],
+      invariants: [{ name: "it runs", check: () => undefined }],
+    });
+    expect(report.failures).toEqual([]);
+    expect(seen).toEqual(seen.map(() => ({ LICENSE_KEY: "example-secret-value" })));
+    expect(seen.length).toBeGreaterThan(1);
+  });
+
+  it.each([
+    ["PORT", "the runtime uses"],
+    ["licenseKey", "capital letters"],
+  ])("has a name of its own: %s", async (name, reason) => {
+    const wrong = defineAddon({
+      key: "licensed",
+      name: "Licensed",
+      variables: { [name]: variables.LICENSE_KEY },
+    });
+    await expect(wrong.compile()).rejects.toThrow(reason);
+  });
+});
+
 describe("a declaration that contradicts itself", () => {
   it.each([
     [{ chat: { address: { url: "http://chat.example.com" }, sends: ["x"] } }, "address.url"],
     [{ chat: { address: { url: "https://chat.example.com" } } }, "neither what"],
     [{ mail: { ...mail, variables: { PORT: mail.variables.MAIL_FROM } } }, "the runtime uses"],
     [{ mail: { ...mail, variables: { MAIL_API_URL: mail.variables.MAIL_FROM } } }, "one type"],
+    [{ mail: { ...mail, variables: { mailKey: mail.variables.MAIL_FROM } } }, "capital letters"],
   ] as [OutsideDeclarations, string][])("is refused: %j", async (outside, reason) => {
     await expect(addon(outside).compile()).rejects.toThrow(reason);
   });
@@ -119,13 +167,109 @@ describe("a call to an outside service", () => {
       ["POST", "/v1/messages?draft=1", "hello"],
       ["GET", "/api/v2", ""],
     ]);
-    for (const path of ["https://other.example.com/", "../admin", "/%2e%2e/admin"])
+    for (const path of ["https://other.example.com/", "../admin", "/%2e%2e/admin", "x/../../admin"])
       await expect(services.chat.fetch(path), path).rejects.toBeInstanceOf(OutsideAddressError);
     expect(receiver.calls).toHaveLength(2);
     expect(services.mail.variables).toEqual({
       MAIL_API_KEY: "key-1",
       MAIL_FROM: "Reports <reports@example.com>",
     });
+  });
+
+  it("keeps the declared query, adds one without a slash and takes a colon in a path", async () => {
+    const { receiver, services } = await open(
+      { mail, chat },
+      {},
+      { MAIL_API_URL: "https://mail.example.com/run?sig=KEY&v=1" },
+    );
+    for (const path of ["", "/x", "/x?a=1", "?a=1"]) await services.mail.fetch(path);
+    for (const path of ["?a=1", "bot1:ABC/send", "users:batchGet", "//other.example.com/x"])
+      await services.chat.fetch(path);
+    expect(receiver.calls.map(({ path }) => path)).toEqual([
+      "/run?sig=KEY&v=1",
+      "/run/x?sig=KEY&v=1",
+      "/run/x?sig=KEY&v=1&a=1",
+      "/run?sig=KEY&v=1&a=1",
+      "/api/v2?a=1",
+      "/api/v2/bot1:ABC/send",
+      "/api/v2/users:batchGet",
+      "/api/v2/other.example.com/x",
+    ]);
+  });
+
+  it("takes no body for a service whose declaration sends nothing", async () => {
+    const reads = { sends: undefined, reads: ["holidays"] };
+    const { receiver, services } = await open({
+      chat: { ...chat, ...reads },
+      hook: { ...hook, ...reads },
+    });
+    const init = { method: "POST", body: "a name" };
+    await expect(services.chat.fetch("/x", init)).rejects.toThrow("outside.chat");
+    await expect(services.hook.fetch("https://hooks.example.com/a", init)).rejects.toThrow(
+      OutsideAddressError,
+    );
+    expect(receiver.calls).toEqual([]);
+    expect((await services.chat.fetch("/x", { method: "POST" })).status).toBe(200);
+  });
+
+  it("ends a call after 10 seconds, or 30 for a GET, the lookup of the host name included", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+    const never = () => new Promise<never>(() => undefined);
+    const sent = vi.fn(never);
+    vi.stubGlobal("fetch", sent);
+    const { hook: silent } = (await openOutside({ hook }, {})) as unknown as Hooked;
+    const { hook: unresolved } = (await openOutside(
+      { hook },
+      { resolveHost: never },
+    )) as unknown as Hooked;
+    for (const [service, method, ms, calls] of [
+      [silent, "POST", 10_000, 1],
+      [silent, "GET", 30_000, 1],
+      [unresolved, "POST", 10_000, 0],
+      [unresolved, "GET", 30_000, 0],
+    ] as const) {
+      sent.mockClear();
+      let ended = false;
+      const call = service
+        .fetch("https://hooks.example.com/a", { method })
+        .catch((error: Error) => {
+          ended = true;
+          return error;
+        });
+      await vi.advanceTimersByTimeAsync(ms - 1);
+      expect(ended, `${method} before ${ms}`).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await call).toBeInstanceOf(Error);
+      expect(sent).toHaveBeenCalledTimes(calls);
+    }
+  });
+
+  it("looks a host name up on Node", async () => {
+    let resolveHost: ((name: string) => Promise<readonly string[]>) | undefined;
+    const definition = addon({ hook });
+    const running = await serve(
+      {
+        ...definition,
+        compile: definition.compile,
+        instantiate: (env: NonNullable<Parameters<typeof definition.instantiate>[0]>) => {
+          ({ resolveHost } = env);
+          return definition.instantiate(env);
+        },
+      } as typeof definition,
+      {
+        env: { CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me" },
+        publicOrigin: "https://addon.example.com",
+        listener: false,
+        store: "memory",
+      },
+    );
+    onTestFinished(() => running.close());
+    const found = await resolveHost?.("localhost");
+    expect(found?.some((ip) => ["127.0.0.1", "::1"].includes(ip))).toBe(true);
   });
 
   it("sends a typed address to public https hosts only", async () => {
@@ -145,6 +289,9 @@ describe("a call to an outside service", () => {
     expect(services.hook.problem("https://hooks.example.com/a")).toBeUndefined();
     expect((await services.hook.fetch("https://hooks.example.com/a?b=1")).status).toBe(200);
     expect(receiver.calls[0]?.path).toBe("/a?b=1");
+    // The address of the receiver itself is the one exception, for the labs of an add-on.
+    expect(services.hook.problem(`${receiver.origin}/lab`)).toBeUndefined();
+    expect((await services.hook.fetch(`${receiver.origin}/lab`)).status).toBe(200);
   });
 
   it("refuses a public name that belongs to a private address, before it sends", async () => {
@@ -186,4 +333,16 @@ it("gives an invariant the calls to the outside services, and sends them nowhere
     ],
   });
   expect(report.failures).toEqual([]);
+});
+
+it("gives the handler of the removal the outside services too", async () => {
+  const receivers: OutsideReceiver[] = [];
+  await checkInvariants({
+    addon: addon({ mail }),
+    runs: 1,
+    length: 1,
+    steps: [{ name: "nothing", run: () => undefined }],
+    invariants: [{ name: "seen", check: ({ outside }) => void receivers.push(outside) }],
+  });
+  expect(receivers[0]?.calls.map(({ path }) => path)).toContain("/removed");
 });

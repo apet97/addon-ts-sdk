@@ -250,7 +250,7 @@ export function buildPlan(def: Definition, options: CompileOptions) {
   const baseUrl = options.publicOrigin ?? options.baseUrl ?? def.baseUrl ?? "https://addon.invalid";
   if (parseVerifiedHttpUrl(baseUrl).origin !== baseUrl)
     throw new AddonDefinitionError("Use a bare public origin as the add-on base URL.");
-  checkOutside(def.outside);
+  checkOutside(def.outside, def.variables);
   const { pages, subscriptions, components, settings, links } = routes(def);
   const machines = jobMachines(def.jobs);
   if (def.store === "memory" && machines.length)

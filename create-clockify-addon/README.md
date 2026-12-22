@@ -251,8 +251,9 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                             |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                   |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside` and call it with `ctx.outside.<id>.fetch()`. Keep its address out of the code.                                                                                |
+| `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A call with a body is refused without it.                                                                                             |
 | `E_OUTSIDE_UNUSED`                                 | Call the declared outside service, or remove it from `outside`.                                                                                                                                |
-| `E_VARIABLE_UNDECLARED`                            | Declare the variable in `outside.<id>.variables` and read `ctx.outside.<id>.variables`.                                                                                                        |
+| `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                    |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                          |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                               |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook. It keeps the files that you edited.                                                             |
@@ -266,7 +267,7 @@ runs `npm run verify` and refuses to deploy when it fails, unless you add
 `-- --force`. Then it creates the D1 database on the first deploy, applies a
 `migrations/` folder if the project has one, sets `ADDON_KEY` as a Worker secret
 when the Worker has none, takes the secrets and addresses of the services in
-`outside` from its environment, deploys with `wrangler deploy` to the Worker named in
+`outside` and in `variables` from its environment, deploys with `wrangler deploy` to the Worker named in
 `wrangler.toml`, and checks that the deployed `/manifest` answers 200 and
 validates. It prints the URL to install by URL in Clockify and never prints a
 secret. Wrangler must be logged in (`wrangler login`). The steps, and the same
@@ -309,8 +310,10 @@ that a tool can read. The checks are:
   a fraction fails with `E_HOURS_FRACTION`, unless a `// hours-fraction: <reason>`
   comment above it says why the number is whole or is no number of hours. It
   fails when it cannot run.
-- `outside`: for an add-on with `outside` in its spec, the services that it
-  talks to and the variables that the operator sets.
+- `outside`: for an add-on with `outside` or `variables` in its spec, the
+  services that it talks to and the variables that the operator sets.
+- `packages`: a warning that names the npm packages whose code the handlers run.
+  The check does not look inside them, so a person confirms that none calls a host.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its

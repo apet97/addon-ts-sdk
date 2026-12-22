@@ -98,11 +98,11 @@ export async function openHostSession({
     }
   }
   try {
-    // Stands in for the outside services, unless OUTSIDE_LOCAL_ORIGIN names a receiver of the developer.
-    if (addon.definition?.outside)
+    // Stands in for the outside services and gives each operator variable an example value, unless OUTSIDE_LOCAL_ORIGIN names a receiver of the developer.
+    if (addon.definition?.outside || addon.definition?.variables)
       outside = await (
         await load("@apet97/clockify-addon-sdk/testing")
-      ).outsideReceiver(addon.definition.outside);
+      ).outsideReceiver(addon.definition.outside, addon.definition.variables);
     emulator = emulateAddon({
       manifest: { ...manifest, baseUrl: origin },
       serviceOrigin: origin,

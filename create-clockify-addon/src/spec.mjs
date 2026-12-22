@@ -565,6 +565,16 @@ export async function generateFromSpec(options = {}) {
   const remove = await drift(directory, output);
   const record = await recordOf(before, plan);
   const now = await digests(plan);
+  if (
+    output[envExample] &&
+    (await exists(at(envExample))) &&
+    !isEnvExample(await readFile(at(envExample), "utf8"))
+  )
+    refuse(
+      "E_SPEC_TARGET",
+      envExample,
+      "This file is your own, and the generator writes one with this name. Declare its variables in `variables` in addon.spec.json, then delete or rename the file.",
+    );
   const switched =
     before &&
     (before.runtime !== plan.spec.runtime || before.store !== plan.spec.store);

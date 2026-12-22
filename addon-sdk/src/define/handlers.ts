@@ -9,6 +9,7 @@ import type { SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError, type Collection, type JsonValue } from "./common";
 import type { AddonJobs, JobOptions } from "./jobs";
 import type { AddonLinks, Link } from "./links";
+import type { Passed } from "./outside";
 import type { OperationList, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 import type { InputDeclaration, InputValues, PathParams, TimeWindow } from "./inputs";
@@ -41,7 +42,9 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   /** JSON storage confined to this installation. Uninstall deletes it. */
   readonly storage: WorkspaceData;
   /** The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call. */
-  readonly outside: never;
+  readonly outside: unknown;
+  /** The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one. */
+  readonly variables: Readonly<Record<string, string>>;
   /**
    * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
    * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
@@ -111,7 +114,7 @@ type RouteHandler<
   B = InputDeclaration,
 > = RouteOptions<U, P, Q, B> & {
   readonly handler: (
-    ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> &
+    ctx: Passed<ComponentContext<NoInfer<U>, S, NoInfer<Body>>> &
       RouteInputs<NoInfer<P>, NoInfer<Q>, NoInfer<B>>,
   ) => Reply;
 };
