@@ -1184,6 +1184,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `twin.open(link)` and `world.open(link)` open a link of `ctx.links.url` in a test, as a person without an account does.
+  `open(link, form)` sends the form of the page.
 - `twin.addPerson({ name, manages, role, left })` adds a person to the workspace of a test and returns the ID. `manages`
   takes the IDs of the people and the projects of a manager.
 - `npm run ready` (`settings.limited`) and the generated end-to-end test save other values of the managed settings while

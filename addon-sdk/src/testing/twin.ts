@@ -14,6 +14,7 @@ import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
 import { addPerson, type NewPerson } from "./new-person";
+import { openLink } from "./open-link";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { refusalLog } from "./refusals";
 import { watchUpdates, type UpdateLog } from "./updates";
@@ -91,6 +92,11 @@ export interface Twin<E extends TwinEmulator> {
   call(path: string, options?: Parameters<E["sendFromComponent"]>[1]): Promise<TwinReply>;
   /** Call the add-on with no token and no page headers, as a stranger does. */
   anonymous(path: string, init?: RequestInit): Promise<TwinReply>;
+  /**
+   * Open a link of `ctx.links.url`, a page or a feed, as a person without an account does, and return its content. With
+   * `form`, send the form of the page: the values that its `submit` handler gets.
+   */
+  open(link: string, form?: object): Promise<TwinReply>;
   /**
    * Act as the workspace owner on the emulated Clockify REST API, under `/workspaces/{id}`. The emulator sends the
    * webhooks of a change to the add-on before it answers.
@@ -287,6 +293,12 @@ export async function openTwin<E extends TwinEmulator>(
     },
     anonymous: async (path, init) =>
       reply(await time.run(() => running.fetchHandler(new Request(manifest.baseUrl + path, init)))),
+    open: async (link, form) =>
+      reply(
+        await time.run(() =>
+          openLink((request) => running.fetchHandler(request), manifest.baseUrl, link, form),
+        ),
+      ),
     async user(method, path, body) {
       const request = new Request(`${clock.url}/workspaces/${clock.workspaceId}${path}`, {
         method,

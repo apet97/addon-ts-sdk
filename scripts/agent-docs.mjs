@@ -1247,6 +1247,15 @@ function references(types, scripts, projects) {
       `The handler types are \`LinkHandler<"links.<id>">\` and \`LinkSubmitHandler<"links.<id>.submit">\`. The submit handler also gets \`body\`. A \`FormError\` from \`parseForm\` becomes HTTP 400 with the field errors. ${has("LinkContext")}`,
       stub("link", "links.decide"),
       stub("link", "links.decide.submit"),
+      "In a test, `open` of `startTwin` opens the link as the client does, and sends the form of the page. In an invariant suite, `world.open` does the same.",
+      block(
+        "ts",
+        `const page = await twin.open(link);
+assert.equal(page.status, 200);
+assert.match(page.body, /client-42/);
+// The values of the form, as the submit handler gets them in ctx.body.
+assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
+      ),
       "## A page for a client who comes back",
       [
         "| The request | Take | Why |",
@@ -1576,6 +1585,7 @@ return {
         '- `call(path, { method, body, role })`: calls the route as the add-on\'s page does, with a fresh signed viewer token in `x-addon-token` and the same-origin headers. `role: "member"` or `"admin"` signs it for another role.',
         "- `user(method, path, body)`: acts as the workspace owner on the emulated Clockify API, under `/workspaces/{id}`, to seed what the handler reads and to read back what it changed. The emulator sends the webhooks of a change to the add-on before it answers, so the next line can check what a webhook handler did.",
         "- `anonymous(path)`: calls without a token or page headers. Expect 401.",
+        "- `open(link, form)`: opens a [link page](link-page.md) or a feed as a person without an account does. With `form`, it sends the form of the page.",
         "- `addPerson({ name, manages, role, left })`: adds a person and returns the ID, for `user` of `call`. `manages` lists IDs of people and projects.",
         "- `runSchedules({ at })`: lets time pass until `at`, an ISO instant, then starts the scheduled jobs that are due, and a set-up that has not finished, and waits for each to end. It returns each job's `status`, `result` or `error`. Without `at`, one hour passes.",
         "- `advance(ms)` and `now()`: let time pass, and read the time that a handler gets from `ctx.now()`.",
