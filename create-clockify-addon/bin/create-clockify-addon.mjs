@@ -26,8 +26,8 @@ import {
 } from "../src/index.mjs";
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
-       create-clockify-addon [directory] --spec <file> [--regenerate | --check | --doctor]
-       create-clockify-addon [directory] --regenerate | --check | --doctor
+       create-clockify-addon [directory] --spec <file> [--regenerate | --check [--strict] | --doctor]
+       create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
        create-clockify-addon [directory] --ready [--plan PLAN] [--json]
        create-clockify-addon [directory] --deploy [--force]
        create-clockify-addon [directory] --studio [--port <port>]
@@ -41,6 +41,8 @@ Options:
   --regenerate                 Rebuild generated files and add missing handlers.
   --check                      Check the spec, handlers and generated files without writing,
                                and compare the Clockify calls in src with the declared uses and scopes.
+  --strict                     With --check: fail on a handler that is still the generated stub, instead of
+                               listing it as pending. npm run verify uses it.
   --doctor                     Check the spec and handler list without writing.
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
   --plan PLAN                  With --ready, check the operations against PLAN instead of minimalSubscriptionPlan.
@@ -241,6 +243,7 @@ try {
     options: {
       spec: { type: "string", multiple: true },
       check: { type: "boolean" },
+      strict: { type: "boolean" },
       doctor: { type: "boolean" },
       ready: { type: "boolean" },
       deploy: { type: "boolean" },
@@ -421,12 +424,14 @@ try {
       spec === "" ||
       [values.check, values.doctor, values.regenerate].filter(Boolean).length >
         1 ||
+      (values.strict && !values.check) ||
       Object.keys(values).some(
-        (key) => !["spec", "check", "doctor", "regenerate"].includes(key),
+        (key) =>
+          !["spec", "check", "strict", "doctor", "regenerate"].includes(key),
       )
     ) {
       throw new Error(
-        "Use one spec file, one spec command and at most one directory. Set runtime and features in the spec.",
+        "Use one spec file, one spec command and at most one directory. Use --strict only with --check. Set runtime and features in the spec.",
       );
     }
     const directory = positionals[0] ?? (spec ? dirname(spec) : ".");
@@ -440,8 +445,10 @@ try {
       values.check &&
       (await checkAddonScopes({ directory: result.directory, optional: true }));
     const findings = scopes ? scopes.findings : [];
-    const failed = findings.filter(({ stub }) => !stub);
-    for (const { code, message } of findings.filter(({ stub }) => stub))
+    // An unwritten handler is pending while the work goes on. The strict check, which npm run verify runs, fails on it.
+    const pending = values.strict ? [] : findings.filter(({ stub }) => stub);
+    const failed = findings.filter((finding) => !pending.includes(finding));
+    for (const { code, message } of pending)
       console.log(`pending ${code} ${message}`);
     for (const { code, message } of scopes ? scopes.escapes : [])
       console.log(`accepted ${code} ${message}`);

@@ -6,3 +6,6 @@ node_modules/
 coverage/
 dist/
 .planted/
+workflow/verified.json
+.workflow-invariants-*/
+.planted-*/

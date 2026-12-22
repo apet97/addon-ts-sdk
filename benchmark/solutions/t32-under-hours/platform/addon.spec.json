@@ -1,0 +1,43 @@
+{
+  "specVersion": 2,
+  "key": "under-hours",
+  "name": "Under hours",
+  "description": "Lists the users who logged less than a minimum in a week.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "minimumHours",
+            "name": "Minimum hours a week",
+            "type": "NUMBER",
+            "value": 30
+          }
+        ]
+      }
+    ]
+  },
+  "components": {
+    "under": {
+      "type": "sidebar",
+      "label": "Under hours",
+      "accessLevel": "ADMINS",
+      "path": "/under",
+      "views": {
+        "underHours": {
+          "path": "/api/under-hours",
+          "accessLevel": "ADMINS",
+          "query": { "weekStart": "date" },
+          "uses": ["users.list", "timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

@@ -11,17 +11,11 @@ const DAY = 86_400_000;
 
 /** Seconds of finished entries that start in [from, until), for each user who has any. */
 async function totals(api: Api, from: number, until: number) {
-  // Clockify reads the list bounds as wall-clock times in the caller's time zone (here the user who installed
-  // the add-on), so the week's own instants would shift the rows by that zone's offset. Ask for a day more on
-  // each side (more than any offset) and keep the entries whose start instant falls in the week.
-  const range = `start=${new Date(from - DAY).toISOString()}&end=${new Date(until + DAY).toISOString()}`;
   const sums = new Map<string, number>();
   for (const user of await api.all("{ws}/users"))
-    for (const row of await api.userEntries(user.id, range)) {
-      const begin = Date.parse(row.timeInterval.start);
-      if (row.timeInterval.end && begin >= from && begin < until)
+    for (const row of await api.userEntries(user.id, from, until))
+      if (row.timeInterval.end)
         sums.set(user.id, (sums.get(user.id) ?? 0) + seconds(row));
-    }
   return sums;
 }
 

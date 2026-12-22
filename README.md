@@ -24,12 +24,19 @@ Version 1.4 of the creator and the Clockify packages it uses are not on npm yet 
 1.3.1), so build them from source. You need Node 24.15 or newer, Git and Make.
 
 ```sh
-git clone https://github.com/apet97/clockify-ts-sdk
 git clone https://github.com/apet97/addon-ts-sdk
 cd addon-ts-sdk
-npm run local:setup   # install, build and link both checkouts (a few minutes)
+npm ci
+npm run local:setup   # fetch, build and link the pinned Clockify SDK (a minute or more the first time)
+npm run build
 npm run local:new -- ../my-addon --request "Tag time entries that have no project"
 ```
+
+`local:setup` fetches the `clockify-ts-sdk` commit that `.clockify-ts-sdk-ref` names into `.sdk/`,
+builds its SDK and testkit there and links them into `node_modules`. A second run changes nothing.
+Run it again after each `npm ci`, because `npm ci` removes the links. To work on both repositories
+at once, clone `clockify-ts-sdk` next to this checkout, or set `CLOCKIFY_TS_SDK_DIR` to its path:
+`local:setup` then links that checkout and fetches nothing.
 
 `local:new` writes a starter spec and invariants in `../my-addon` and links its `node_modules` to
 this checkout, so never run `npm install` there. Continue with the [quick start](docs/quick-start.md):
@@ -138,16 +145,20 @@ npm run ci:verify
 
 For a new version, maintainers run `npm run release:verify` before publication and `npm run verify:registry` after it. [Quality gates](docs/maintainers/quality-gates.md), [Release evidence](docs/maintainers/release-readiness.md) and [Marketplace coverage](docs/maintainers/marketplace-coverage.md) give the proof boundaries.
 
-## Contributing
+## Development
 
-Source development needs Node 22.13.0 or newer. Start with:
+The packages support Node 22.13.0 or newer. The examples and `npm run ci:verify` need Node 24.15 or newer. The Clockify client and the testkit come from the `clockify-ts-sdk` commit that `.clockify-ts-sdk-ref` names; [Build your first add-on](#build-your-first-add-on) shows the setup.
 
 ```bash
-npm ci
-npm run verify:fast
+npm run local:setup     # link the Clockify SDK: a checkout next to this one, else the pinned commit, fetched and built
+npm run verify:quick    # while you edit: only what the changed files can affect
+npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts   # one test file
+npm run verify:full     # before a push: every test project and the docs, generated and formal checks
 ```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before you change generated models or the public API. Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
+`npm run proofs` lists the checks with their purposes. [AGENTS.md](AGENTS.md) has the rules: the hard limits, the generated files and how a change is delivered.
+
+Issues and pull requests are welcome. Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
 
 ## License and project status
 

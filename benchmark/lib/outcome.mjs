@@ -90,6 +90,24 @@ export function allPassed(graded) {
   );
 }
 
+/**
+ * Whether `npm run verify` passed in a reference solution: the command ended by itself with exit
+ * code 0. The detail of a failure is the end of its output, where the failing step reports, without
+ * the notices npm prints last.
+ */
+export function verifyCheck(result) {
+  if (result.code === 0 && !result.timedOut) return { ok: true, detail: "" };
+  const reason = result.timedOut
+    ? "npm run verify timed out"
+    : `npm run verify exited with code ${result.code}`;
+  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`
+    .split("\n")
+    .filter((line) => line.trim() && !line.startsWith("npm notice"))
+    .join("\n")
+    .slice(-600);
+  return { ok: false, detail: `${reason}: ${output}` };
+}
+
 export function outcome(agent, graded) {
   if (agent?.outage) return "outage";
   if (agent?.timedOut) return "timeout";

@@ -1,0 +1,25 @@
+{
+  "specVersion": 2,
+  "key": "bench-admin-archive-tag",
+  "name": "Archive tags",
+  "description": "Lets admins archive a tag by name.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "tags": {
+      "type": "sidebar",
+      "label": "Archive tags",
+      "accessLevel": "ADMINS",
+      "actions": {
+        "archiveTag": {
+          "path": "/api/archive-tag",
+          "accessLevel": "ADMINS",
+          "body": { "name": "string" },
+          "uses": ["tags.list", "tags.update"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

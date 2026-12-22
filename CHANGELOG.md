@@ -88,6 +88,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
+  the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
+  `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
+  steps is not blocked. Before, a project with unwritten handlers passed `npm run verify`. A new
+  project therefore fails `npm run verify` until its handlers are written; the creator README now
+  starts with `npm run verify:fast`.
 - A generated handler stub shows the helper to use for an operation, where a package's
   `helper-operations.json` names one. For `timeEntries.listForUser` it shows `timeEntriesIn` with
   `dayWindow` in place of the direct call and its `start` and `end` parameters.
@@ -200,6 +206,37 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
+  `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
+  with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
+  now has two signatures: with the users named it needs only `timeEntries.listForUser`, and without
+  them it needs `users.list` too. A call that names no user on a client without `users.list` is now
+  a type error; before, it threw a `TypeError` when it ran.
+- An action with a declared `body` type-checks, and the declaration types `ctx.body`, as a declared
+  `query` types `ctx.query`. Before, `handlers.action({ body: {...}, handler })` typed `ctx.body` as
+  `unknown`, so the project that the creator generates for a spec with an action `body` failed
+  `tsc` with TS2322 in `src/generated/addon.ts`. `RouteInputs` takes the body declaration as its
+  third type argument.
+- The skill, the request-workflow recipe and the generated `AGENTS.md` of a spec project say how to
+  finish: run `npm run format`, then `npm run verify`, and the work is done only when
+  `npm run verify` passes. Before, no document named a command that fixes the format.
+- A folder that a killed run leaves in a spec project no longer fails `npm run format:check`.
+  `.workflow-invariants-*/` (the invariants run of `--workflow verify`) and `.planted-*/` (the
+  copies that a planted-bug test makes) are in the generated `.prettierignore` and `.gitignore`.
+  `--workflow verify` also removes its folder when SIGINT, SIGTERM or SIGHUP ends it.
+- The Claude Stop hook of a spec project runs `npm run format`, then `npm run verify:fast`, then
+  `npm run lint`. Before, it ran only `verify:fast`, so an agent could stop with code that failed
+  `npm run verify` on format or lint. The hook took 4.7 to 5.8 seconds on the largest example
+  of this repository.
+- Spec projects have `npm run format` (`prettier --write .`). When `npm run format:check` fails, in
+  `npm run verify` too, its last line says to run it. Before, a project had only the check, and
+  code that passed its tests failed `npm run verify` on format alone.
+- `create-clockify-addon --check` reports `E_GENERATED_DRIFT` when a spec project changes a script
+  that `npm run verify` or the Claude Stop hook runs, or the Stop hook in `.claude/settings.json`.
+  The message names each script. `--regenerate` restores them, keeps the other scripts and
+  settings of the project, and adds each generated line that `.gitignore` or `.prettierignore`
+  lacks. The `test` script stays the project's own. Before, a project could drop a check from
+  `verify` and still pass.
 - `create-clockify-addon --check` no longer reports `E_OPERATION_UNUSED` and `E_SCOPE_UNUSED` for a
   handler that reads through a kit or SDK helper, such as `timeEntriesIn` or `entriesStartingIn`.
   Each package now exports a `helper-operations.json` that lists the operations its helpers call
@@ -360,6 +397,22 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- Both CI workflows get the Clockify SDK with `npm run local:setup`, as a fresh clone does. The
+  `sdk-pin` step, the checkout of `clockify-ts-sdk`, the inline SDK build and the `ln -sfn` lines
+  are gone. Each job restores `.sdk/` from a cache keyed on the runner OS and the hash of
+  `.clockify-ts-sdk-ref` and saves it right after the setup, so only the first run after a pin
+  move builds the SDK. `pair:check` fails when a job differs from these steps.
+- `npm run pair:check`, `pair:build` and `verify:full` work in both SDK modes and print the mode.
+  In the fetched mode `pair:check` requires the checkout in `.sdk/<commit>/` to be clean, at the
+  pin and equal to its build record, and `pair:build` does what `local:setup` does. A sibling
+  `../clockify-ts-sdk` that is a link is accepted. `verify:scaffolds`, `verify:quick-start` and
+  the benchmark read the SDK checkout that `node_modules` links to, not `../clockify-ts-sdk`.
+- `npm run local:setup` needs no second checkout. Without `CLOCKIFY_TS_SDK_DIR` and without a
+  sibling `../clockify-ts-sdk`, it fetches exactly the commit in `.clockify-ts-sdk-ref` from GitHub
+  into `.sdk/<commit>/`, builds the SDK and testkit there and links them. A second run changes
+  nothing, a build that stopped or no longer matches its record is done again, and the build of an
+  earlier pin is removed. `local:setup` no longer runs `npm ci` or `npm run build` in this
+  repository: a fresh clone runs `npm ci`, `npm run local:setup` and `npm run build`.
 - The clockify-ts-sdk pin moved from `CLOCKIFY_TS_SDK_REF` in both workflows to one file, `.clockify-ts-sdk-ref`. `npm run pin:sdk` sets it from the clean paired checkout. Each workflow reads it in an `sdk-pin` step and checks out exactly that commit; `pair:build`, `pair:check` and `verify:quick-start` accept a pin that is the paired HEAD or one of its ancestors. A merge driver (`.gitattributes`, registered by `pin:sdk` and `pair:build`) resolves two moved pins to the newer one, or to the paired SDK HEAD when it contains both.
 - `npm run docs:agents` also writes `llms.txt`: an index of the skills, recipes, guides, SDK
   entry points and example specs, and the rules an agent must follow (AM-4 write repeats, retries,

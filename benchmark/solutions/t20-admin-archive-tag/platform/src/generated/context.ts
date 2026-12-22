@@ -5,15 +5,9 @@ import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
 export interface Context {
-  "lifecycle.installed": SDK.LifecycleContext<
-    import("@apet97/clockify-addon-sdk").ClockifyInstalledLifecyclePayload,
-    Uses<"lifecycle.installed">,
-    Settings
-  >;
-  "lifecycle.deleted": SDK.DeletedContext;
   "components.tags.actions.archiveTag": SDK.ComponentContext<
     Uses<"components.tags.actions.archiveTag">,
     Settings
-  >;
+  > & { readonly body: SDK.InputValues<{ name: "string" }> };
   "components.tags": SDK.ComponentContext<Uses<"components.tags">, Settings>;
 }

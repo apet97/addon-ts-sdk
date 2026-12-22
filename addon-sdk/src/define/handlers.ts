@@ -72,16 +72,20 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
 /** One query value after a declaration converts it. */
 export type QueryValue = string | number | boolean | string[];
 
-/** What a route's `path` and `query` declaration add to the handler context. */
-export type RouteInputs<P extends string = string, Q = InputDeclaration> = (string extends P
-  ? unknown
-  : { readonly params: PathParams<P> }) &
-  (InputDeclaration extends Q ? unknown : { readonly query: InputValues<Q> });
+/** What a route's `path`, `query` and `body` declaration add to the handler context. */
+export type RouteInputs<
+  P extends string = string,
+  Q = InputDeclaration,
+  B = InputDeclaration,
+> = (string extends P ? unknown : { readonly params: PathParams<P> }) &
+  (InputDeclaration extends Q ? unknown : { readonly query: InputValues<Q> }) &
+  (InputDeclaration extends B ? unknown : { readonly body: InputValues<B> });
 
 type RouteOptions<
   U extends Uses,
   P extends string = string,
   Q = InputDeclaration,
+  B = InputDeclaration,
 > = OperationList<U> & {
   readonly id?: string;
   /** The URL path. A view or action path can have `:name` segments, which arrive in `ctx.params`. */
@@ -90,7 +94,7 @@ type RouteOptions<
   /** Declared query parameters, checked before the handler runs; a bad request gets HTTP 400. */
   readonly query?: Q;
   /** Declared JSON body fields of an action, checked before the handler runs; a bad body gets HTTP 400. */
-  readonly body?: InputDeclaration;
+  readonly body?: B;
 };
 type RouteHandler<
   U extends Uses,
@@ -99,9 +103,11 @@ type RouteHandler<
   Reply extends Result,
   P extends string = string,
   Q = InputDeclaration,
-> = RouteOptions<U, P, Q> & {
+  B = InputDeclaration,
+> = RouteOptions<U, P, Q, B> & {
   readonly handler: (
-    ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> & RouteInputs<NoInfer<P>, NoInfer<Q>>,
+    ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> &
+      RouteInputs<NoInfer<P>, NoInfer<Q>, NoInfer<B>>,
   ) => Reply;
 };
 
@@ -126,7 +132,8 @@ type Action<
   Wire,
   P extends string = string,
   Q = InputDeclaration,
-> = RouteHandler<U, S, Body, Reply, P, Q> & ActionBody<Body, Wire>;
+  B = InputDeclaration,
+> = RouteHandler<U, S, Body, Reply, P, Q, B> & ActionBody<Body, Wire>;
 
 export type Route<U extends Uses, S> = RouteOptions<U> & {
   handler(ctx: ComponentContext<U, S>): Result;
@@ -287,10 +294,11 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     Wire = Body,
     const P extends string = string,
     const Q extends InputDeclaration = InputDeclaration,
+    const B extends InputDeclaration = InputDeclaration,
   >(
-    spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q>,
+    spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q, B>,
   ): Action<NoInfer<U>, S, Body, Reply, Wire> {
-    // The runtime checks the path and query that typed the handler, so the route joins any collection.
+    // The runtime checks the path, query and body that typed the handler, so the route joins any collection.
     return spec as unknown as Action<NoInfer<U>, S, Body, Reply, Wire>;
   }
 

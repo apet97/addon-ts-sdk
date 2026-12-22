@@ -593,6 +593,9 @@ describe("documentation verification", () => {
       ".remember/now.md": "# Local memory\n\n[Local only](missing.md)\n",
       ".superpowers/sdd/task-3-brief.md": "# Task\n\n[Local only](missing.md)\n",
       ".worktrees/other/docs/guide.md": "# Other worktree\n",
+      // The clockify-ts-sdk commit that `npm run local:setup` fetched: another repository's documents.
+      ".sdk/0123456789abcdef0123456789abcdef01234567/clockify-ts-sdk/README.md":
+        "# Fetched SDK\n\n[Its own link](missing.md)\n",
       "addon-java-sdk-main/readme.md": "# Upstream checkout\n",
       "GOAL.md": "# Local goal\n",
       "NEW_SESSION_PROMPT.md": "# Local prompt\n",

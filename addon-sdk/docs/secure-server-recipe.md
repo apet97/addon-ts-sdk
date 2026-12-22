@@ -148,8 +148,9 @@ const userToken = await client.exchangeUserToken(userId);
 ```
 
 The client sends `X-Addon-Token`, encodes each caller-provided path segment, retries safe requests under
-its bounded policy, and never sends a mutation again. Do not use the transient
-component `auth_token` as the installation credential.
+its bounded policy, and sends a mutation again only after Clockify's own rate-limit refusal (a
+`429` that Clockify answers before it applies the write). Do not use the transient component
+`auth_token` as the installation credential.
 
 ## Handle DELETED
 

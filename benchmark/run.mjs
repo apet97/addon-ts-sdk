@@ -19,6 +19,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { linkedSdk } from "../scripts/sdk-pin.mjs";
 import { buildToolkit, CONDITION_PACKAGES } from "./lib/toolkit.mjs";
 import {
   endProcessesIn,
@@ -32,15 +33,15 @@ import {
   declaredTestCount,
   gradingProblems,
   outcome,
+  verifyCheck,
 } from "./lib/outcome.mjs";
 
 const here = import.meta.dirname;
 const repo = resolve(here, "..");
-const sibling = resolve(repo, "..", "clockify-ts-sdk");
 /**
  * The checkout whose install the toolkits are copied from. BENCH_TOOLKIT_FROM names another built checkout of
- * this repository (with its own paired clockify-ts-sdk beside it), to measure an older kit with today's tasks,
- * hidden tests and grader.
+ * this repository (set up with its own clockify-ts-sdk), to measure an older kit with today's tasks, hidden
+ * tests and grader.
  */
 const toolkitRepo = resolve(process.env.BENCH_TOOLKIT_FROM ?? repo);
 /** Every condition; `--conditions all` selects them, the default is platform and raw. */
@@ -198,22 +199,16 @@ function userTempDir() {
 }
 
 /**
- * Folders no agent may read or write: every checkout of this repository and its sibling (and the
+ * Folders no agent may read or write: every checkout of this repository and of its clockify-ts-sdk (and the
  * folders that hold them, which hold the mission notes and other branches), the git stores, the
  * results folder, the whole bench work root (other runs, other toolkits, grading), /tmp and the
  * runner's temp folder (unless that is the per-user temp folder above), other Claude/Codex
  * sessions, and whatever --deny or BENCH_DENY adds.
  */
 function deniedRoots(ctx) {
-  const roots = [
-    repo,
-    sibling,
-    ctx.out,
-    ctx.workRoot,
-    "/private/tmp",
-    tmpdir(),
-  ];
-  for (const checkout of [repo, sibling].filter(existsSync)) {
+  const sdk = linkedSdk(repo);
+  const roots = [repo, sdk, ctx.out, ctx.workRoot, "/private/tmp", tmpdir()];
+  for (const checkout of [repo, sdk]) {
     const common = gitLines(
       checkout,
       "rev-parse",
@@ -369,7 +364,7 @@ async function prepareScratch(task, condition, scratch, toolkits) {
     cpSync(join(repo, "MARKETPLACE_DOCS"), join(scratch, "docs/marketplace"), {
       recursive: true,
     });
-    const official = join(sibling, "spec/official");
+    const official = join(linkedSdk(repo), "spec/official");
     const openapi = readdirSync(official)
       .filter((name) => name.endsWith(".openapi.json"))
       .sort()
@@ -558,6 +553,23 @@ async function dryRunOne(task, ctx) {
       condition === "platform" ? join(paths.scratch, "addon") : paths.scratch,
       { recursive: true },
     );
+    // Before the grading, so that verify sees the solution as it is committed, as an agent's last step does.
+    if (kind === "platform") {
+      const invocation = agentInvocation("npm run verify", ctx, paths);
+      const verified = verifyCheck(
+        await runCommand(invocation.command, {
+          cwd: join(paths.scratch, "addon"),
+          env: invocation.env,
+          timeoutMs: 10 * 60_000,
+        }),
+      );
+      endProcessesIn(paths.scratch, paths.tmp);
+      record(
+        "the platform reference solution passes its own verify",
+        verified.ok,
+        verified.detail,
+      );
+    }
     const graded = await grade(task, paths, ctx);
     record(
       kind === "wrong"
@@ -899,7 +911,7 @@ async function main() {
       sandbox: ctx.sandboxed
         ? "sandbox-exec per run (only its own folder, temp and toolkit readable; add-on offline while graded)"
         : "none",
-      toolkit: `addon-ts-sdk ${commitOf(toolkitRepo)}, clockify-ts-sdk ${commitOf(resolve(toolkitRepo, "..", "clockify-ts-sdk"))}`,
+      toolkit: `addon-ts-sdk ${commitOf(toolkitRepo)}, clockify-ts-sdk ${commitOf(linkedSdk(toolkitRepo))}`,
       tasks: tasks.map((task) => task.id),
       conditions,
       repeat,

@@ -25,7 +25,7 @@ and pages return. They never read its code.
 ## Run it
 
 ```sh
-npm run pair:build && npm run build      # once: the SDK, the Clockify SDK and the testkit
+npm run local:setup && npm run build     # once: the Clockify SDK and the testkit, then the SDK
 npm run bench:agents                     # the default 5-task sample, platform and raw
 npm run bench:agents -- --tasks all --jobs 4
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3
@@ -61,8 +61,8 @@ claude -p {prompt} --model claude-sonnet-5-5 --effort medium --permission-mode b
 
 ### Measuring an older kit
 
-`BENCH_TOOLKIT_FROM=<checkout>` copies each toolkit from another built checkout of this repository, with its
-own paired `clockify-ts-sdk` beside it, in place of this one. The tasks, the hidden tests and the grader's twin
+`BENCH_TOOLKIT_FROM=<checkout>` copies each toolkit from another built checkout of this repository, set up
+with its own `clockify-ts-sdk` (`npm run local:setup`), in place of this one. The tasks, the hidden tests and the grader's twin
 stay those of this checkout, so two runs differ only in what the agent was given. `results.md` names the
 commits in its "Toolkit built from" line.
 
@@ -207,13 +207,13 @@ and `other`.
 
 | Path                                                        | Contents                                                                                           |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `tasks/<id>/request.md`, `task.json`                        | The 30 requests and their categories. This is all the agent sees of a task.                        |
+| `tasks/<id>/request.md`, `task.json`                        | The 32 requests and their categories. This is all the agent sees of a task.                        |
 | `CONTRACT.md`                                               | How the add-on is started and called. Appended to every request.                                   |
 | `hidden/<id>.test.mjs`                                      | The hidden acceptance tests.                                                                       |
 | `grader/`                                                   | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
 | `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper.       |
 | `solutions/<id>/platform`, `raw`, `wrong`                   | Reference solutions, and a deliberately wrong one for `t10`.                                       |
-| `lib/`                                                      | Toolkit builder, results table and statistics (with `results.test.mjs`) and a fake agent.          |
+| `lib/`                                                      | Toolkit builder, results table, statistics, run outcomes, process cleanup, tests and a fake agent. |
 
 ## The dry run
 
@@ -221,12 +221,15 @@ and `other`.
 
 - checks the files;
 - grades the stub add-on: the hidden tests must run against the twin without a harness error, and must fail;
+- runs `npm run verify` in every platform reference solution, in its scratch folder under the run sandbox, as an
+  agent does. It must pass, so a correct add-on made with the kit passes the kit's own checks;
 - grades every reference solution, which must pass under the run sandbox, and the wrong one, which must fail.
 
-Reference solutions exist for t01, t10, t11, t13, t20, t24 and t26–t30 (platform) and for t11, t12, t17, t19, t23
-and t26–t30 (raw). So the dry run shows that both conditions can pass. This includes t12 and t19,
+A platform reference solution exists for each of the 32 tasks, and a raw one for t11, t12, t17, t19, t23 and
+t26–t32. So the dry run shows that both conditions can pass. This includes t12 and t19,
 which depend most on twin gaps: the ranged entry list for a user outside UTC, and a 404 for an
-unknown project. The dry run also runs the isolation probe above. It builds the raw-twin toolkit
+unknown project. One hidden test of t09 cannot pass at the pinned twin: it expects a tag name with a space in
+front, and the twin stores a tag name trimmed. The dry run also runs the isolation probe above. It builds the raw-twin toolkit
 and checks that its twin helper starts the stub add-on, installs it and opens its page. It writes
 `dry-run.md` and `dry-run.json`. It exits non-zero when a check fails.
 
@@ -244,9 +247,11 @@ those gaps, and `CONTRACT.md` tells agents to try another endpoint on a 501. Mea
 building the tasks: creating a time entry without a description, with a project or tags, or as a
 running timer answers 501, as does changing an entry's project or tags and creating a project with
 a client or a rate. Detailed and summary reports answer 501 for a workspace whose currency is not
-USD, and listing a user's entries with a `start`/`end` filter answers 501 when the user's profile
-time zone is not UTC. Updating an entry's description, billable flag or times, creating tags,
-clients, projects and tasks, archiving and renaming tags, deleting entries and paged reads work.
+USD. Updating an entry's description, billable flag or times, creating tags, clients, projects and
+tasks, archiving and renaming tags, deleting entries and paged reads work. Since then the twin
+reads the `start` and `end` of an entry list in the caller's time zone, as Clockify does. It
+answers 501 there only when the caller has no known zone and an entry starts within 14 hours of a
+bound.
 
 ## The twin's clock while grading
 

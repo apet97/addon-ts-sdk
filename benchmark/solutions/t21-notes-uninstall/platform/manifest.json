@@ -1,0 +1,24 @@
+{
+  "key": "workspace-notes",
+  "name": "Workspace notes",
+  "schemaVersion": "1.3",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": [],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Notes",
+      "path": "/notes",
+      "accessLevel": "EVERYONE"
+    }
+  ],
+  "webhooks": [],
+  "description": "A shared notepad for the workspace. Uninstalling the add-on deletes the notes."
+}

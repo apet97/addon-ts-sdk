@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -412,6 +412,41 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
   );
 
   it(
+    "removes the folder of its invariants run when a signal ends the verification",
+    { timeout: 300_000 },
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "workflow-killed-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await cp(join(repository, "examples/short-entries"), directory, {
+        recursive: true,
+        filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
+      });
+      await symlink(modules, join(directory, "node_modules"), "dir");
+      const left = async () =>
+        (await readdir(directory)).filter((name) => name.startsWith(".workflow-invariants-"));
+
+      const child = spawn(
+        process.execPath,
+        [creatorBin, directory, "--workflow", "verify", "--no-offline"],
+        { stdio: "ignore" },
+      );
+      const closed = new Promise<{ code: number | null; signal: string | null }>((done) =>
+        child.once("close", (code, signal) => done({ code, signal })),
+      );
+      // The folder exists while the workflow runs the approved invariants.
+      let seen: string[] = [];
+      while (!seen.length && child.exitCode === null && child.signalCode === null) {
+        seen = await left();
+        await new Promise((wait) => setTimeout(wait, 10));
+      }
+      expect(seen).toHaveLength(1);
+      child.kill("SIGTERM");
+      expect(await closed).toEqual({ code: null, signal: "SIGTERM" });
+      expect(await left()).toEqual([]);
+    },
+  );
+
+  it(
     "fails verify when the code breaks an approved invariant, even with a neutered invariants test and verify script",
     { timeout: 300_000 },
     async () => {
@@ -436,11 +471,11 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
         await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");
       }
-      await edit(
-        "package.json",
-        '"verify": "npm run verify:fast',
-        '"verify": "true || npm run verify:fast',
-      );
+      // The whole verify script is replaced. A script that still reaches the spec check fails there, because the
+      // check compares the verify scripts with the generated ones.
+      const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+      pkg.scripts.verify = "true";
+      await writeFile(join(directory, "package.json"), JSON.stringify(pkg));
 
       const result = await verifyAddon({ directory, offline: false });
       expect(result.ok).toBe(false);

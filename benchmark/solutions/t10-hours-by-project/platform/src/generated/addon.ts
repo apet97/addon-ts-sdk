@@ -4,15 +4,11 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import lifecycle$installed from "../handlers/lifecycle.installed.js";
-import lifecycle$deleted from "../handlers/lifecycle.deleted.js";
 import components$hours$views$hoursByProject from "../handlers/components.hours.views.hoursByProject.js";
 import components$hours from "../handlers/components.hours.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  onInstalled: { handler: lifecycle$installed },
-  onDeleted: lifecycle$deleted,
   components: {
     hours: handlers.component.sidebar({
       label: "Hours by project",
@@ -21,6 +17,7 @@ export const addon = defineAddon({
         hoursByProject: handlers.view({
           path: "/api/hours-by-project",
           accessLevel: "ADMINS",
+          query: { start: "date", end: "date" },
           uses: operations["components.hours.views.hoursByProject"],
           handler: components$hours$views$hoursByProject,
         }),

@@ -21,10 +21,6 @@ export function deliveryKey(payload: unknown) {
 }
 
 export const handlers = handlersFor(settings);
-export type LifecycleHandler<
-  K extends
-    "lifecycle.installed" | "lifecycle.settingsUpdated" | "lifecycle.deleted",
-> = (ctx: Context[K]) => HandlerResponse | Promise<HandlerResponse>;
 export type WebhookHandler<K extends "webhooks.entries"> = (
   ctx: Context[K],
 ) => HandlerResponse | Promise<HandlerResponse>;

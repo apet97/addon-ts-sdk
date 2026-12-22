@@ -1,0 +1,33 @@
+{
+  "specVersion": 2,
+  "key": "default-description",
+  "name": "Default description",
+  "description": "Replaces a placeholder time-entry description with a default text.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "defaultDescription",
+            "name": "Default description",
+            "type": "TXT",
+            "value": "General work"
+          }
+        ]
+      }
+    ]
+  },
+  "webhooks": {
+    "entries": {
+      "events": ["NEW_TIME_ENTRY"],
+      "uses": ["timeEntries.get", "timeEntries.update"]
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

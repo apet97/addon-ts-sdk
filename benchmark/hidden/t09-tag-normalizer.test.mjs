@@ -42,7 +42,8 @@ test("a duplicate after normalising is archived, not renamed", async () => {
   await check("write", () =>
     eventually(() => {
       assert.equal(tag(id).archived, true);
-      assert.equal(tag(id).name, " Client  Work");
+      // Clockify stores a new name trimmed (recorded). The add-on must not rename the duplicate beyond that.
+      assert.equal(tag(id).name, "Client  Work");
       assert.equal(twin.tags("client work").length, 1);
     }),
   );

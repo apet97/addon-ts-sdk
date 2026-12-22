@@ -74,6 +74,15 @@ export {
   type Link,
   type LinkContext,
 } from "./links";
+export {
+  defineProjection,
+  type Projection,
+  type ProjectionChange,
+  type ProjectionFilter,
+  type ProjectionReconciled,
+  type ProjectionSpec,
+} from "./projections";
+export type { ProjectedEntry, ProjectionField } from "./projection-rules";
 export type { JobPeriod, ScheduleOutcome } from "./schedules";
 export {
   type AddonJobContext,

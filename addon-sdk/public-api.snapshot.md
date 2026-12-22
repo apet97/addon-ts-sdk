@@ -8362,6 +8362,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 ```ts
 export * from "./requests.js";
 export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_PROJECTION } from "./projections.js";
 ```
 
 ### testing/requests.d.ts
@@ -8417,6 +8418,16 @@ export interface InvariantEmulator {
     /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
     readonly state: Readonly<Record<string, unknown>>;
     readonly fetch: typeof globalThis.fetch;
+    /** What the twin holds now: the caller's role and zone, the plan and the currencies. */
+    environment(): {
+        readonly role: string;
+        readonly plan: string;
+        readonly timeZone: string | null;
+        readonly currencies: readonly {
+            readonly code: string;
+            readonly isDefault: boolean;
+        }[];
+    };
     /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
     inject(fault: InvariantFault): void;
     /** Drop the queued twin faults that match and return how many were dropped. */
@@ -8496,10 +8507,11 @@ export interface InvariantWorld {
     /** The seed of this run. Pass it as `seed` with `runs: 1` to replay the run. */
     readonly seed: number;
     /**
-     * The time zone of the user who installed the add-on, which the seed chooses. Clockify reads the `start` and `end`
-     * of a time-entry list in it, whoever the listed user is.
+     * The world of this run, as the twin and the process hold it: what the seed chose, unless the suite's `setting` or
+     * `emulator` options replaced it. Clockify reads the `start` and `end` of a time-entry list in `timeZone`, the
+     * installing user's zone, whoever the listed user is.
      */
-    readonly timeZone: string;
+    readonly setting: InvariantSetting;
     /**
      * The add-on's clock: what a handler reads from `ctx.now()` at this instant. It is the twin's clock (`clock.now()`)
      * plus the real time the run has taken, since the add-on's clock also ticks, plus each `laterMs` of a restart. A
@@ -8616,31 +8628,64 @@ export interface CheckInvariantsOptions {
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
     /**
-     * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed and
-     * of what the seed chose (`timeZone` and `now`) that returns them, for example records dated around `now`.
+     * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
+     * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
+     * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's.
      * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
      * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
      * allow only recorded answers.
-     *
-     * Each run's seed also chooses `timeZone`, the installing user's time zone (UTC, America/New_York,
-     * America/Los_Angeles, Europe/Belgrade, Asia/Kolkata or Pacific/Chatham, in turn), and `now`, where the twin's
-     * clock starts: within three hours of a Monday 00:00 UTC or of a daylight-saving change of that zone. Clockify reads
-     * the `start` and `end` of a time-entry list in the installing user's zone, so a window sent as UTC instants is
-     * wrong in every zone but UTC; `timeEntriesIn` is right in all. Set `timeZone` or `now` here to pin one.
      */
     readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
+    /**
+     * Hold a part of the world at one value in every run. Without it, each run's seed chooses the whole
+     * {@link InvariantSetting}, and a failure names it. Hold a value only when the add-on does not claim to support
+     * the others, or to replay one world.
+     */
+    readonly setting?: Partial<InvariantSetting>;
     /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
     database?(): Promise<{
         readonly db: SqlDatabase;
         close?(): unknown;
     }>;
 }
-/** What a run's seed chooses for the Clockify twin. */
+/**
+ * The world of one run, which the run's seed chooses. Consecutive seeds take the values of each part in turn, each
+ * part in its own order, so a mistake that shows for one value only is found within as many runs as the part has
+ * values.
+ */
 export interface InvariantSetting {
-    /** The installing user's IANA time zone. */
+    /**
+     * The installing user's IANA time zone: UTC, America/New_York, America/Los_Angeles, Europe/Belgrade, Asia/Kolkata
+     * or Pacific/Chatham. Clockify reads the `start` and `end` of a time-entry list in it, so a window sent as UTC
+     * instants is wrong in every zone but UTC; `timeEntriesIn` is right in all.
+     */
     readonly timeZone: string;
-    /** Where the twin's clock starts, as an ISO instant. */
+    /**
+     * Where the twin's clock starts, as an ISO instant: within three hours of a Monday 00:00 UTC or of a
+     * daylight-saving change of `timeZone`.
+     */
     readonly now: string;
+    /** The role of the installing user, who is the workspace owner or an admin. Only they can install an add-on. */
+    readonly role: "owner" | "admin";
+    /**
+     * The workspace's plan: FREE, BASIC, STANDARD, PRO or ENTERPRISE, or TRIAL, which has the features of PRO. Only
+     * plans at or above the manifest's `minimalSubscriptionPlan` are chosen.
+     */
+    readonly plan: string;
+    /** The code of the workspace's default currency: USD, EUR or JPY, which has no decimals. */
+    readonly currency: string;
+    /**
+     * The installing user's first day of the week (`settings.weekStart` of `users.getCurrentUser`): MONDAY, SUNDAY or
+     * SATURDAY. The workspace's own `weekStart` setting stays as the twin has it.
+     */
+    readonly weekStart: "MONDAY" | "SUNDAY" | "SATURDAY";
+    /**
+     * The time zone of the process that runs the add-on (`TZ`): UTC, America/Los_Angeles, Europe/Belgrade or
+     * Asia/Kolkata. It decides what `getHours()`, `getDay()` and `toLocaleDateString()` answer. The harness sets it
+     * for the run and restores it. A worker thread cannot change its zone; there this is the zone the process has.
+     * Run one `checkInvariants` at a time in a process.
+     */
+    readonly processTimeZone: string;
 }
 export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
 export interface InvariantFailure {
@@ -8648,10 +8693,8 @@ export interface InvariantFailure {
     readonly phase: InvariantPhase;
     /** Replay with `seed` and `runs: 1`. */
     readonly seed: number;
-    /** The installing user's time zone in the failing run. */
-    readonly timeZone: string;
-    /** Where the twin's clock started in the failing run, as an ISO instant. */
-    readonly startedAt: string;
+    /** The world of the failing run. */
+    readonly setting: InvariantSetting;
     /** The step index within the run, from 0, when a step was the last thing that happened. */
     readonly step?: number;
     readonly message: string;
@@ -8679,7 +8722,8 @@ export declare function seededRandom(seed: number): InvariantRandom;
 export declare function migrationTables(migrations?: readonly SqlMigration[]): string[];
 /**
  * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
- * Each run's seed also chooses the installing user's time zone and where the twin's clock starts; see `emulator`.
+ * Each run's seed also chooses the run's world: the installing user's role, time zone and week start, the plan, the
+ * currency, where the twin's clock starts and the process's time zone; see {@link InvariantSetting}.
  * Each run checks every invariant after each step once the world has settled, and the built-in removal rules at the end.
  * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
  * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also
@@ -8687,10 +8731,35 @@ export declare function migrationTables(migrations?: readonly SqlMigration[]): s
  * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
  */
 export declare function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport>;
-/** Readable text for a report: each violation, the seed that replays it and its trace. */
+/** Readable text for a report: each violation, the seed that replays it with the run's world in words, and its trace. */
 export declare function formatInvariantReport(report: InvariantReport): string;
 /** Throw with the formatted report unless every invariant held. */
 export declare function assertInvariants(report: InvariantReport): void;
+```
+
+### testing/projections.d.ts
+
+```ts
+import { type DeclaredProjection } from "../define/projections.js";
+import type { InvariantWorld } from "./invariants.js";
+/**
+ * The rule that `checkInvariants` adds for each projection the add-on declares: once the world is quiet and the
+ * reconcile job has run, the projection's table equals the time entries that Clockify holds.
+ */
+export declare const INVARIANT_PROJECTION = "a projection equals Clockify's time entries";
+/**
+ * Make the world quiet for the projections: drop the faults that are still queued, then let scheduled hours pass until
+ * the reconcile job of each projection has succeeded once. Returns a message when one did not.
+ *
+ * The faults go first because the rule is about a quiet world. A fault that the add-on cannot see, such as a short
+ * page that loses rows, makes one reconcile wrong and the next one right.
+ */
+export declare function reconcileProjections(world: InvariantWorld, projections: readonly DeclaredProjection[]): Promise<string | undefined>;
+/**
+ * Compare a projection's table with the twin's entries. Returns a message that names the first differences, or
+ * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
+ */
+export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
 ```
 
 ## clockify115
@@ -10129,6 +10198,8 @@ export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext,
 export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type QueryValue, type RouteInputs, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
+export { defineProjection, type Projection, type ProjectionChange, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
+export type { ProjectedEntry, ProjectionField } from "./projection-rules.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
@@ -10337,12 +10408,20 @@ export interface EntryOptions {
     /** Include running timers (their `timeInterval.end` is null). Off by default. */
     readonly running?: boolean;
 }
+/** Entry options that name the users, so that `timeEntriesIn` does not list them. */
+type NamedUsers = EntryOptions & ({
+    readonly userId: string;
+} | {
+    readonly userIds: readonly string[];
+});
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. By default it reads every user's entries (`users.list` and
- * `timeEntries.listForUser` in `uses`) and skips running timers. A list that comes back incomplete throws.
+ * the bounds in, each once. It skips running timers by default. With `userId` or `userIds` it needs only
+ * `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
+ * `users.list`. A list that comes back incomplete throws.
  */
-export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & Partial<UserReader>, window: TimeWindow, options?: EntryOptions): AsyncGenerator<E, void, void>;
+export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
+export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options?: EntryOptions): AsyncGenerator<E, void, void>;
 /** The milliseconds a finished entry lasted, or 0 for a running or malformed one. */
 export declare function entryMilliseconds(entry: Entry): number;
 /** The hours a finished entry lasted, unrounded. */
@@ -10680,6 +10759,7 @@ import type { Preset } from "../jobs/preset.js";
 import { type JobDefinition } from "./jobs.js";
 import type { Link } from "./links.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
+import { type DeclaredProjection } from "./projections.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type Store = "memory" | SqlDialect;
 export declare function checkTarget(runtime?: unknown, store?: Store): void;
@@ -10727,6 +10807,8 @@ interface Metadata extends PolicyInput {
     readonly migrations?: readonly SqlMigration[];
     /** Data migrations that each installation runs once, in version order: at install, and at startup for existing installations. */
     readonly installMigrations?: readonly InstallMigration[];
+    /** Local copies of Clockify records that the SDK keeps correct. Make each with `defineProjection`. They need an SQL store. */
+    readonly projections?: readonly DeclaredProjection[];
     /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
     onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
@@ -10859,13 +10941,15 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
 };
 /** One query value after a declaration converts it. */
 export type QueryValue = string | number | boolean | string[];
-/** What a route's `path` and `query` declaration add to the handler context. */
-export type RouteInputs<P extends string = string, Q = InputDeclaration> = (string extends P ? unknown : {
+/** What a route's `path`, `query` and `body` declaration add to the handler context. */
+export type RouteInputs<P extends string = string, Q = InputDeclaration, B = InputDeclaration> = (string extends P ? unknown : {
     readonly params: PathParams<P>;
 }) & (InputDeclaration extends Q ? unknown : {
     readonly query: InputValues<Q>;
+}) & (InputDeclaration extends B ? unknown : {
+    readonly body: InputValues<B>;
 });
-type RouteOptions<U extends Uses, P extends string = string, Q = InputDeclaration> = OperationList<U> & {
+type RouteOptions<U extends Uses, P extends string = string, Q = InputDeclaration, B = InputDeclaration> = OperationList<U> & {
     readonly id?: string;
     /** The URL path. A view or action path can have `:name` segments, which arrive in `ctx.params`. */
     readonly path?: P;
@@ -10873,10 +10957,10 @@ type RouteOptions<U extends Uses, P extends string = string, Q = InputDeclaratio
     /** Declared query parameters, checked before the handler runs; a bad request gets HTTP 400. */
     readonly query?: Q;
     /** Declared JSON body fields of an action, checked before the handler runs; a bad body gets HTTP 400. */
-    readonly body?: InputDeclaration;
+    readonly body?: B;
 };
-type RouteHandler<U extends Uses, S, Body, Reply extends Result, P extends string = string, Q = InputDeclaration> = RouteOptions<U, P, Q> & {
-    readonly handler: (ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> & RouteInputs<NoInfer<P>, NoInfer<Q>>) => Reply;
+type RouteHandler<U extends Uses, S, Body, Reply extends Result, P extends string = string, Q = InputDeclaration, B = InputDeclaration> = RouteOptions<U, P, Q, B> & {
+    readonly handler: (ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> & RouteInputs<NoInfer<P>, NoInfer<Q>, NoInfer<B>>) => Reply;
 };
 export type View<U extends Uses, S, Body = unknown, Reply extends Result = Result, P extends string = string, Q = InputDeclaration> = RouteHandler<U, S, Body, Reply, P, Q> & {
     readonly parseBody?: never;
@@ -10887,7 +10971,7 @@ type ActionBody<Body, Wire> = [Wire] extends [Body] ? {
 } : {
     readonly parseBody: (input: Wire) => Body;
 };
-type Action<U extends Uses, S, Body, Reply extends Result, Wire, P extends string = string, Q = InputDeclaration> = RouteHandler<U, S, Body, Reply, P, Q> & ActionBody<Body, Wire>;
+type Action<U extends Uses, S, Body, Reply extends Result, Wire, P extends string = string, Q = InputDeclaration, B = InputDeclaration> = RouteHandler<U, S, Body, Reply, P, Q, B> & ActionBody<Body, Wire>;
 export type Route<U extends Uses, S> = RouteOptions<U> & {
     handler(ctx: ComponentContext<U, S>): Result;
     /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
@@ -10982,7 +11066,7 @@ export declare function handlersFor<const M extends ManagedSettings | undefined 
         invoicesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
         timeentriesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
     };
-    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = Body, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q>) => Action<NoInfer<U>, S, Body, Reply, Wire>;
+    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = Body, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>, const B extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q, B>) => Action<NoInfer<U>, S, Body, Reply, Wire>;
     view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: View<U, NoInfer<S>, Body, Reply, P, Q>) => View<NoInfer<U>, S, Body, Reply>;
     webhook: <const E extends WebhookEventName, const U extends Uses = never, S = SettingsValues<M>>(spec: Webhook<E, U, S>) => Webhook<NoInfer<E>, NoInfer<U>, S>;
     job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = string, const Slot extends NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
@@ -11002,7 +11086,7 @@ export declare const component: {
     timeentriesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
 };
 /** A same-origin POST handler authenticated with the component credential. */
-export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = Body, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q>) => Action<NoInfer<U>, S, Body, Reply, Wire, string, Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>;
+export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = Body, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>, const B extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q, B>) => Action<NoInfer<U>, S, Body, Reply, Wire, string, Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>, Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>;
 /** A same-origin GET handler authenticated with the component credential. */
 export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: View<U, NoInfer<S>, Body, Reply, P, Q>) => View<NoInfer<U>, S, Body, Reply, string, Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>;
 /** Reconcile entity notifications by default. Once-only work needs a stable business key. */
@@ -11183,6 +11267,264 @@ export declare function linkCredentials(routes: readonly LinkRoute[], codec: Clo
 /** Serve each link page: a static document without a credential, the content with one. Serve each feed to its current credential. */
 export declare function registerLinks(router: Router, services: Services): void;
 export {};
+```
+
+### define/projections.d.ts
+
+```ts
+import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import type { FencedAtomic } from "../jobs/fence.js";
+import { type SqlDatabase } from "../stores/sql.js";
+import { type Collection } from "./common.js";
+import type { WebhookContext, Webhook } from "./handlers.js";
+import type { AddonJobContext, JobDefinition } from "./jobs.js";
+import type { Uses } from "./policy.js";
+import { type EntryRow, type ProjectedEntry, type ProjectionField, type ProjectionFieldValues, type ProjectionScope } from "./projection-rules.js";
+import type { Values } from "./settings.js";
+/** The deliveries that tell a time-entry projection to read one entry again. */
+export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"];
+export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
+export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
+    /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
+    readonly name: string;
+    readonly source: "timeEntries";
+    /** Columns to keep besides the entry's ID, user, start and end. */
+    readonly fields?: readonly F[];
+    /** Keep a running timer as a row without an end. Without it, the table holds finished entries only. */
+    readonly running: boolean;
+    /** Keep entries that started in the last `days` days. Without it, every entry. */
+    readonly since?: {
+        readonly days: number;
+    };
+}
+/** What `changed` gets after a delivery: the stored row before and after it. A deleted or absent entry is undefined. */
+export interface ProjectionChange<F extends ProjectionField = never> {
+    readonly before: ProjectedEntry<F> | undefined;
+    readonly after: ProjectedEntry<F> | undefined;
+}
+/** What one complete reconcile did. `corrected` counts the rows it added, changed or marked deleted. */
+export interface ProjectionReconciled {
+    readonly users: number;
+    readonly entries: number;
+    readonly corrected: number;
+}
+/** What the read API needs from a handler context: a webhook, component, action, link or job context has both. */
+export interface ProjectionReader {
+    readonly db: SqlDatabase | undefined;
+    readonly workspaceId: string;
+}
+type FilterValues = ProjectionFieldValues & {
+    readonly userId: string;
+};
+export interface ProjectionFilter<F extends ProjectionField = never> {
+    /** Only entries that started at or after this instant, in epoch milliseconds. */
+    readonly startedFrom?: number;
+    /** Only entries that started before this instant, in epoch milliseconds. */
+    readonly startedBefore?: number;
+    /** Only entries whose user or declared field has this value, or one of these values. */
+    readonly where?: {
+        readonly [K in F | "userId"]?: FilterValues[K] | readonly FilterValues[K][];
+    };
+}
+interface ProjectionHooks<F extends ProjectionField, C extends Uses, R extends Uses> {
+    /**
+     * Runs after each delivery, when the table is already right. It also runs for a repeated delivery, so it must be safe
+     * to run twice. `ctx.clockify` has the operations in `uses`.
+     */
+    readonly changed?: {
+        readonly uses?: readonly C[];
+        handler(ctx: WebhookContext<ProjectionEvent, C>, change: ProjectionChange<F>): unknown;
+    };
+    /** Runs in the reconcile job after each complete reconcile. `ctx.clockify` has the operations in `uses`. */
+    readonly reconciled?: {
+        readonly uses?: readonly R[];
+        handler(ctx: AddonJobContext<R>, result: ProjectionReconciled): unknown;
+    };
+}
+/** A projection as `defineAddon` reads it. `defineProjection` makes one. */
+export interface DeclaredProjection {
+    readonly name: string;
+    /** The name of the hourly job that reconciles the table. `ctx.jobs.start(projection.job)` starts it now. */
+    readonly job: string;
+    readonly source: "timeEntries";
+    readonly fields: readonly ProjectionField[];
+    readonly running: boolean;
+    readonly since?: {
+        readonly days: number;
+    };
+    /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
+    rows(ctx: ProjectionReader): Promise<EntryRow[]>;
+    readonly changed?: {
+        readonly uses?: readonly Uses[];
+        handler(ctx: never, change: never): unknown;
+    };
+    readonly reconciled?: {
+        readonly uses?: readonly Uses[];
+        handler(ctx: never, result: ProjectionReconciled): unknown;
+    };
+}
+export interface Projection<F extends ProjectionField = never> extends DeclaredProjection {
+    readonly fields: readonly F[];
+    /** The rows of this workspace that pass the filter, by start and ID. A deleted entry is never among them. */
+    rows(ctx: ProjectionReader, filter?: ProjectionFilter<F>): Promise<ProjectedEntry<F>[]>;
+    /** The same projection with add-on code that runs after a delivery or after a reconcile. */
+    with<const C extends Uses = never, const R extends Uses = never>(hooks: ProjectionHooks<F, C, R>): Projection<F>;
+}
+/** Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. */
+export declare function migrateProjections(db: SqlDatabase | undefined, key: string, projections?: readonly DeclaredProjection[], now?: () => number): Promise<void>;
+interface DeliveryContext extends ProjectionReader {
+    /** The add-on's clock. It orders observations and bounds `since`. */
+    now(): number;
+    readonly clockify: {
+        readonly timeEntries: {
+            get(request: {
+                timeEntryId: string;
+            }): PromiseLike<unknown>;
+        };
+    };
+}
+type Page<Item> = PromiseLike<readonly Item[]>;
+interface ReconcileContext extends ProjectionReader {
+    /** The add-on's clock. It orders observations and bounds `since`. */
+    now(): number;
+    readonly clockify: {
+        readonly users: {
+            list(request: never): Page<{
+                readonly id: string;
+            }>;
+        };
+        readonly timeEntries: {
+            listForUser(request: never): Page<unknown>;
+        };
+    };
+    readonly fencedAtomic: FencedAtomic;
+    progress(report: {
+        readonly done: number;
+        readonly total: number;
+    }): Promise<void>;
+}
+/**
+ * Which entries a projection keeps at `now`, a reading of the add-on's clock (`ctx.now()`, or `world.now()` under
+ * `checkInvariants`). The rule that `checkInvariants` adds reads the window through it.
+ */
+export declare const scopeNow: (projection: DeclaredProjection, now: number) => ProjectionScope;
+/**
+ * Apply one webhook delivery: learn what it says about the entry, decide against the stored row and write the
+ * decision. Returns the stored row before and after.
+ */
+export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext, event: string, id: string): Promise<ProjectionChange<ProjectionField>>;
+/**
+ * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
+ * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ */
+export declare function reconcileProjection(projection: DeclaredProjection, ctx: ReconcileContext): Promise<ProjectionReconciled>;
+/**
+ * Declare a local copy of the workspace's time entries that the kit keeps correct: it owns the table, the webhooks, the
+ * order of changes, the hourly reconcile and the deletes. Pass it to `defineAddon` in `projections` and read it with
+ * `rows(ctx)`. The add-on needs an SQL store and does not subscribe to the time-entry events itself.
+ */
+export declare function defineProjection<const F extends ProjectionField = never>(spec: ProjectionSpec<F>): Projection<F>;
+type AnyWebhook = Webhook<WebhookEventName, Uses, Values>;
+type AnyJob = JobDefinition<Uses, Values>;
+/**
+ * Add what each projection needs to the add-on's own webhooks and jobs: one subscription for each event, on its own
+ * path, and one hourly job.
+ */
+export declare function withProjections(projections: readonly DeclaredProjection[] | undefined, own: {
+    readonly webhooks?: Collection<AnyWebhook>;
+    readonly jobs?: Readonly<Record<string, AnyJob>>;
+}): {
+    webhooks?: Collection<AnyWebhook>;
+    jobs?: Readonly<Record<string, AnyJob>>;
+};
+export {};
+```
+
+### define/projection-rules.d.ts
+
+```ts
+/**
+ * The pure rules of a projection of time entries: how a Clockify record becomes a row, and what one observation
+ * writes over the stored row. Nothing here calls Clockify or the database. See docs/maintainers/projections.md.
+ */
+/** The columns a projection can keep besides the entry's ID, user, start and end. */
+export declare const PROJECTION_FIELDS: readonly ["projectId", "taskId", "billable", "description"];
+export type ProjectionField = (typeof PROJECTION_FIELDS)[number];
+export interface ProjectionFieldValues {
+    /** The entry's project, or null without one. */
+    readonly projectId: string | null;
+    /** The entry's task, or null without one. */
+    readonly taskId: string | null;
+    readonly billable: boolean;
+    /** The description, or "" without one. */
+    readonly description: string;
+}
+/** One time entry as a projection keeps it, with the declared fields `F`. */
+export type ProjectedEntry<F extends ProjectionField = never> = {
+    readonly id: string;
+    readonly userId: string;
+    /** When the entry started, in epoch milliseconds. */
+    readonly startedAt: number;
+    /** When the entry ended, in epoch milliseconds, or null while its timer runs. */
+    readonly endedAt: number | null;
+} & {
+    readonly [K in F]: ProjectionFieldValues[K];
+};
+/** A row with any of the declared fields: the shape the rules work on. */
+export type EntryRow = ProjectedEntry & Partial<ProjectionFieldValues>;
+/** Which entries a projection keeps at one moment. */
+export interface ProjectionScope {
+    /** Keep a running timer. Without it, only finished entries. */
+    readonly running: boolean;
+    /** Keep entries that started at or after this instant, in epoch milliseconds. */
+    readonly from?: number;
+}
+/** What the table holds for one entry: a row or a tombstone, and when the read that gave it started. */
+export type StoredEntry = {
+    readonly at: number;
+    readonly gone: false;
+    readonly row: EntryRow;
+} | {
+    readonly at: number;
+    readonly gone: true;
+};
+/** What one read of Clockify said about an entry, and when that read started. */
+export type Observation = {
+    readonly at: number;
+    readonly kind: "present";
+    readonly row: EntryRow;
+} | {
+    readonly at: number;
+    readonly kind: "absent";
+};
+/** What to write for one observation. */
+export type ProjectionWrite = {
+    readonly kind: "keep";
+} | {
+    readonly kind: "put";
+    readonly at: number;
+    readonly row: EntryRow;
+} | {
+    readonly kind: "tombstone";
+    readonly at: number;
+};
+/** Parse a time entry that `timeEntries.get` or a list returned. Throws a TypeError for a record without ID, user or start. */
+export declare function entryRow(entry: unknown, fields: readonly ProjectionField[]): EntryRow;
+export declare function inScope(row: EntryRow, scope: ProjectionScope): boolean;
+/** Two rows parsed with the same fields hold the same values. */
+export declare function sameRow(a: EntryRow, b: EntryRow): boolean;
+/** What a webhook delivery learned: the entry it read, that the delivery reports a delete, or that Clockify refused the read. */
+export type DeliveryRead = EntryRow | "deleted" | "refused";
+/**
+ * What a webhook delivery says about its entry. A refused read says nothing, so the result is undefined: Clockify
+ * also refuses the read of an entry it has just created, so a refusal does not prove a delete.
+ */
+export declare function observe(read: DeliveryRead, scope: ProjectionScope, at: number): Observation | undefined;
+/**
+ * The one rule for every write. An observation that is older than the stored one changes nothing, so a late read
+ * never replaces a newer one and a tombstone keeps a deleted entry from coming back.
+ */
+export declare function decide(stored: StoredEntry | undefined, seen: Observation): ProjectionWrite;
 ```
 
 ### define/schedules.d.ts

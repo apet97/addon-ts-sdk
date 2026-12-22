@@ -1,0 +1,26 @@
+{
+  "specVersion": 2,
+  "key": "entry-count",
+  "name": "Entry count",
+  "description": "Counts the time entries of all users in a period.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "count": {
+      "type": "sidebar",
+      "label": "Entry count",
+      "accessLevel": "ADMINS",
+      "path": "/count",
+      "views": {
+        "entryCount": {
+          "path": "/api/entry-count",
+          "accessLevel": "ADMINS",
+          "query": { "start": "date", "end": "date" },
+          "uses": ["users.list", "timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

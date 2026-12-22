@@ -2,6 +2,7 @@ import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
@@ -865,6 +866,17 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         await options.settle(world);
       }
       await settled([...options.invariants, ...(options.settled ?? [])], "settled");
+      // Each projection the add-on declares gets its rule, with no rule or settle of the add-on's own.
+      const projections = options.addon.definition.projections ?? [];
+      if (projections.length) {
+        await builtIn(INVARIANT_PROJECTION, "settled", () =>
+          reconcileProjections(world, projections),
+        );
+        for (const projection of projections)
+          await builtIn(INVARIANT_PROJECTION, "settled", () =>
+            projectionDifference(world, projection),
+          );
+      }
       trace.push("uninstall");
       await expect(clock.sendLifecycle("DELETED"), "DELETED");
       if (options.cleanup !== false) {

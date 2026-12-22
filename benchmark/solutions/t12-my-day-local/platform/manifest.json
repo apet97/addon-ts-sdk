@@ -1,0 +1,24 @@
+{
+  "key": "my-day-local",
+  "name": "My day",
+  "schemaVersion": "1.3",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["TIME_ENTRY_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "My day",
+      "path": "/day",
+      "accessLevel": "EVERYONE"
+    }
+  ],
+  "webhooks": [],
+  "description": "Totals the viewer's time for one calendar day in the viewer's time zone."
+}

@@ -24,6 +24,7 @@ export const STALE_CLAIMS = Object.freeze([
 const SKIP_DIRECTORIES = new Set([
   ".git",
   ".remember",
+  ".sdk",
   ".superpowers",
   ".worktrees",
   "addon-java-sdk-main",

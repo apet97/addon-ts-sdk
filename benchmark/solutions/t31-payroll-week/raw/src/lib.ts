@@ -61,6 +61,7 @@ export function claimsOf(
   }
 }
 
+const DAY = 86_400_000;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 export class Api {
@@ -106,26 +107,18 @@ export class Api {
       if (batch.length < 50) return rows;
     }
   }
-  /** One user's entries; the twin cannot filter every range, so fall back to the full list. */
-  async userEntries(userId: string, range: string) {
-    try {
-      return await this.all(`{ws}/user/${userId}/time-entries?${range}`);
-    } catch (error) {
-      if ((error as { status?: number }).status !== 501) throw error;
-      return this.all(`{ws}/user/${userId}/time-entries`);
-    }
-  }
-  /** Finished entries of every user that start in [from, until). */
-  async entries(from: number, until: number) {
-    const users = await this.all("{ws}/users");
-    const range = `start=${new Date(from).toISOString()}&end=${new Date(until).toISOString()}`;
-    const rows = [];
-    for (const user of users)
-      for (const row of await this.userEntries(user.id, range))
-        rows.push({ ...row, userId: user.id });
+  /**
+   * One user's entries that start in [from, until). Clockify reads the bounds of this list as wall-clock times in
+   * the caller's time zone (for an add-on token, the user who installed the add-on) and ignores the Z, so the
+   * instants themselves would shift the rows by that zone's offset. Ask for a day more on each side, which is
+   * more than any offset, and keep the entries whose start instant is in the range.
+   */
+  async userEntries(userId: string, from: number, until: number) {
+    const range = `start=${new Date(from - DAY).toISOString()}&end=${new Date(until + DAY).toISOString()}`;
+    const rows = await this.all(`{ws}/user/${userId}/time-entries?${range}`);
     return rows.filter((row) => {
       const start = Date.parse(row.timeInterval.start);
-      return row.timeInterval.end && start >= from && start < until;
+      return start >= from && start < until;
     });
   }
 }

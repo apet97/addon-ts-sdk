@@ -4,15 +4,11 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import lifecycle$installed from "../handlers/lifecycle.installed.js";
-import lifecycle$deleted from "../handlers/lifecycle.deleted.js";
 import components$tags$actions$archiveTag from "../handlers/components.tags.actions.archiveTag.js";
 import components$tags from "../handlers/components.tags.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  onInstalled: { handler: lifecycle$installed },
-  onDeleted: lifecycle$deleted,
   components: {
     tags: handlers.component.sidebar({
       label: "Archive tags",
@@ -21,6 +17,7 @@ export const addon = defineAddon({
         archiveTag: handlers.action({
           path: "/api/archive-tag",
           accessLevel: "ADMINS",
+          body: { name: "string" },
           uses: operations["components.tags.actions.archiveTag"],
           handler: components$tags$actions$archiveTag,
         }),

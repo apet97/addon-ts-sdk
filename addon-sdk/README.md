@@ -204,8 +204,8 @@ For a plain Fetch handler, return `handleFetchRequest(addon, request)` from `fet
 ### Cloudflare Workers support
 
 Cloudflare Workers is a tested runtime: the `workers-compat/` CI gate runs the locally built SDK
-shape inside workerd on every push, covering the Fetch adapter, manifest serving, and RS256
-signature verification. The SDK uses only Web APIs on this path (Fetch, WebCrypto through `jose`),
+shape inside workerd on every push to `main` and every pull request, covering the Fetch adapter,
+manifest serving, and RS256 signature verification. The SDK uses only Web APIs on this path (Fetch, WebCrypto through `jose`),
 so **no `nodejs_compat` compatibility flag is required**. The Node and Express adapters live on
 separate subpaths and never enter a Worker bundle.
 

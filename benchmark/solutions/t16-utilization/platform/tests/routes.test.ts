@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startTwin } from "./twin.js";
+
+// The emulator's two seeded users. The owner installs the add-on and is the viewer.
+const OWNER = "000000000000000000000002";
+const OTHER = "0000000000000000000000b2";
+
+let serial = 0;
+/** A finished entry to seed the emulator with. Rates are in minor units. */
+function entry(
+  start: string,
+  hours: number,
+  more: {
+    userId?: string;
+    projectId?: string;
+    billable?: boolean;
+    rate?: number;
+    cost?: number;
+    currency?: string;
+  } = {},
+) {
+  const { rate, cost, currency = "USD", ...fields } = more;
+  const end = new Date(Date.parse(start) + hours * 3_600_000)
+    .toISOString()
+    .replace(".000Z", "Z");
+  return {
+    id: "5eed" + String(++serial).padStart(20, "0"),
+    userId: OWNER,
+    projectId: null,
+    billable: false,
+    description: "",
+    tagIds: [],
+    ...(rate !== undefined && { hourlyRate: { amount: rate, currency } }),
+    ...(cost !== undefined && { costRate: { amount: cost, currency } }),
+    timeInterval: { start, end, duration: `PT${hours * 3600}S` },
+    ...fields,
+  };
+}
+
+test("GET /api/utilization", async (t) => {
+  const twin = await startTwin(t, {
+    seed: {
+      entries: [
+        entry("2026-11-02T08:00:00Z", 10),
+        entry("2026-11-03T08:00:00Z", 2.5),
+        entry("2026-12-03T08:00:00Z", 6, { userId: OTHER }),
+      ],
+    },
+  });
+  const path = (capacityHours: number) =>
+    "/api/utilization?start=2026-11-01&end=2026-11-30&capacityHours=" +
+    capacityHours;
+  const { status, body } = await twin.call(path(40));
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(body, {
+    users: [
+      { userId: OWNER, name: "Mock User", hours: 12.5, utilization: 31.3 },
+      { userId: OTHER, name: "Other User", hours: 0, utilization: 0 },
+    ],
+  });
+  assert.equal((await twin.call(path(0))).status, 400);
+
+  // A person who was invited and never registered is not an active user.
+  const users = twin.clock.state.users as { id: string; status: string }[];
+  users.find((user) => user.id === OTHER)!.status = "NOT_REGISTERED";
+  assert.deepEqual((await twin.call(path(25))).body, {
+    users: [{ userId: OWNER, name: "Mock User", hours: 12.5, utilization: 50 }],
+  });
+
+  assert.equal((await twin.call(path(40), { role: "member" })).status, 403);
+  assert.equal((await twin.anonymous(path(40))).status, 401);
+});

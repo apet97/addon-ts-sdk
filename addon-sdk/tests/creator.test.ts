@@ -839,7 +839,7 @@ describe("spec project ownership", () => {
         onTestFinished(() => rm(project, { recursive: true, force: true }));
         await writeFile(
           join(project, "package.json"),
-          JSON.stringify({ scripts: { "verify:fast": verify } }),
+          JSON.stringify({ scripts: { format: "true", "verify:fast": verify, lint: "true" } }),
         );
         return spawnSync("sh", ["-c", command], { cwd: project, encoding: "utf8" });
       };
@@ -858,6 +858,13 @@ describe("spec project ownership", () => {
       ];
       for (const copy of copies) expect(await readFile(at(copy), "utf8")).toBe(skill);
       expect(await readFile(at("AGENTS.md"), "utf8")).toContain(copies[0]);
+      // The instructions and the skill say how to finish: format, then verify.
+      expect(await readFile(at("AGENTS.md"), "utf8")).toContain(
+        "After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes.",
+      );
+      expect(skill).toContain(
+        "6. Finish: run `npm run format`, then `npm run verify`. The add-on is done only when `npm run verify` passes.",
+      );
       await writeFile(at(copies[1]), "edited");
       const stale = await runCreator(["--check", "--spec", file]);
       expect(stale.stderr).toContain(`E_GENERATED_DRIFT ${copies[1]}`);
@@ -1105,6 +1112,61 @@ describe("spec project ownership", () => {
     expect(added.scripts.studio).toBe("create-clockify-addon --studio");
     expect(added.clockifyAddon.generated).toEqual(generated);
     await checkGeneratedAddon({ directory });
+  });
+
+  it("fails the check on a changed verify script or a missing Stop hook, and regenerates them beside the project's own entries", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: project });
+    const files = ["package.json", ".claude/settings.json", ".gitignore"].map(at);
+    const [pkg, settings, ignore] = files as [string, string, string];
+    const json = async (file: string) => JSON.parse(await readFile(file, "utf8"));
+    const generated = { pkg: await json(pkg), settings: await json(settings) };
+    const ignored = await readFile(ignore, "utf8");
+    // The project's own entries: a script of its own, a start command, test flags, a Claude permission and an ignored folder.
+    const own = {
+      report: "node report.js",
+      start: "node custom.js",
+      test: "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
+    };
+    const permissions = { allow: ["Bash(npm test)"] };
+    await writeFile(
+      pkg,
+      JSON.stringify({ ...generated.pkg, scripts: { ...generated.pkg.scripts, ...own } }),
+    );
+    await writeFile(settings, JSON.stringify({ ...generated.settings, permissions }));
+    await writeFile(ignore, "reports/\n" + ignored.replace("node_modules/\n", ""));
+    await checkGeneratedAddon({ directory });
+
+    // A verify script that skips its checks, a lint script that cannot fail, and no Stop hook.
+    const weakened = { verify: "npm run verify:fast", lint: "true" };
+    await writeFile(
+      pkg,
+      JSON.stringify({
+        ...generated.pkg,
+        scripts: { ...generated.pkg.scripts, ...own, ...weakened },
+      }),
+    );
+    await writeFile(settings, JSON.stringify({ permissions }));
+    const failed = await runCreator([directory, "--check"]);
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stderr).toContain("E_GENERATED_DRIFT");
+    for (const item of [
+      "package.json script verify",
+      "package.json script lint",
+      ".claude/settings.json Stop hook",
+      "create-clockify-addon --regenerate",
+    ])
+      expect(failed.stderr).toContain(item);
+    for (const name of Object.keys(own)) expect(failed.stderr).not.toContain(`script ${name}`);
+
+    expect((await runCreator([directory, "--regenerate"])).exitCode).toBe(0);
+    const checked = await runCreator([directory, "--check"]);
+    expect(checked.exitCode, checked.stderr).toBe(0);
+    expect((await json(pkg)).scripts).toEqual({ ...generated.pkg.scripts, ...own });
+    expect(await json(settings)).toEqual({ ...generated.settings, permissions });
+    expect((await readFile(ignore, "utf8")).split("\n").sort()).toEqual(
+      ["reports/", ...ignored.split("\n")].sort(),
+    );
   });
 
   it("refuses invalid inputs and foreign targets before changing any files", async () => {

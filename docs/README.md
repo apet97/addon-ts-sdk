@@ -28,9 +28,10 @@
 
 Each generated project has its own README with its local commands, configuration, request flow and production storage checklist.
 
-## Contributing and security
+## Development and security
 
-- [Contributor guide](../CONTRIBUTING.md): setup, focused verification, generated-file boundaries, documentation ownership, commit scope and publication limits.
+- [Development](../README.md#development): setup from a clone and the commands that run the checks.
+- [Repository rules](../AGENTS.md): hard limits, generated-file boundaries, documentation ownership, commit scope and publication limits.
 - [Security policy](../SECURITY.md): private reporting, supported releases, application-owned controls and security guidance.
 
 ## Maintainers

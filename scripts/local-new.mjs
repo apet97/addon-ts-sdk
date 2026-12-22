@@ -1,5 +1,5 @@
 // Start an add-on project that uses this checkout's packages: link its node_modules here, then run
-// create-clockify-addon in it, with --workflow start when the arguments give a --request. Run npm run local:setup first.
+// create-clockify-addon in it, with --workflow start when the arguments give a --request. Run npm run local:setup and npm run build first.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

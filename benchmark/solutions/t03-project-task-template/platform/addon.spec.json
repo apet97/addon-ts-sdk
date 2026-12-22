@@ -1,0 +1,33 @@
+{
+  "specVersion": 2,
+  "key": "project-task-template",
+  "name": "Project task template",
+  "description": "Adds the standard tasks to every new project.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "taskNames",
+            "name": "Task names (comma-separated)",
+            "type": "TXT",
+            "value": "Planning, Execution, Review"
+          }
+        ]
+      }
+    ]
+  },
+  "webhooks": {
+    "projects": {
+      "events": ["NEW_PROJECT"],
+      "uses": ["tasks.list", "tasks.create"]
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

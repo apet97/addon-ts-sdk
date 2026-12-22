@@ -29,12 +29,18 @@ handler together. The compiler reads the add-on definition API from
 The original templates do not need them.
 
 Until the versions that the generator writes to `package.json` are on npm, build
-them from source with `npm run local:setup` and start a project with
-`npm run local:new` (see the [repository README](https://github.com/apet97/addon-ts-sdk#build-your-first-add-on)).
+them from source as the [repository README](https://github.com/apet97/addon-ts-sdk#build-your-first-add-on)
+shows (`npm run local:setup`, then `npm run build`) and start a project with `npm run local:new`.
 Regeneration keeps
 dependency specs that you changed. It does not add back a generated dependency
 or script that you removed. `clockifyAddon.generated` in `package.json` records
 the keys that the last generation wrote.
+
+The generator owns the scripts that `npm run verify` and the Claude Stop hook
+run, except `test`, and the Stop hook in `.claude/settings.json`.
+`npm run spec:check` fails with `E_GENERATED_DRIFT` when one of them differs,
+and regeneration restores them. It keeps your other scripts and settings, and
+it adds each generated line that `.gitignore` or `.prettierignore` lacks.
 
 Save this as `addon.spec.json`.
 
@@ -68,9 +74,13 @@ Save this as `addon.spec.json`.
 npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json
 cd entry-audit
 npm install
-npm run verify
+npm run verify:fast
 npm run studio
 ```
+
+A new project passes `npm run verify:fast`. It prints a `pending` line for each
+handler that lists operations in `uses` and is still the generated stub.
+`npm run verify` fails on those handlers until you write them.
 
 With no directory argument, `--spec` generates beside the input file. A spec
 inside the target directory must be named `addon.spec.json`. The project
@@ -109,19 +119,21 @@ handlers run after those steps. The deletion hook has no Clockify client.
 
 After you change the spec, run `npm run regenerate`, implement the new handler
 files, review the files that `npm run doctor` reports as unused, run
-`npm install` if `package.json` changed, then run `npm run verify`.
+`npm install` if `package.json` changed, then run `npm run format` and
+`npm run verify`.
 
-| Command               | Behavior                                                                                                          |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json` and creates missing handler files. It keeps existing handlers.      |
-| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                   |
-| `npm run spec:check`  | Also reports missing, extra or edited generated files. Both checks are read-only.                                 |
-| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs it until it passes.                 |
-| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                             |
-| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                             |
-| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                        |
-| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).             |
-| `npm run deploy`      | Worker projects only: verifies, deploys with Wrangler and checks the deployed `/manifest`. See [Deploy](#deploy). |
+| Command               | Behavior                                                                                                                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json` and creates missing handler files. It keeps existing handlers.                             |
+| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                          |
+| `npm run spec:check`  | Also reports missing, extra or edited generated files, verify scripts and Stop hook. Both checks are read-only.                          |
+| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass. |
+| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler that lists `uses` is still the generated stub.               |
+| `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                |
+| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                    |
+| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                               |
+| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).                                    |
+| `npm run deploy`      | Worker projects only: verifies, deploys with Wrangler and checks the deployed `/manifest`. See [Deploy](#deploy).                        |
 
 The generator owns `src/generated/`, `manifest.json` and the
 `build-clockify-addon` skill in `.claude/skills` and `.agents/skills`. The skill
@@ -202,7 +214,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
-| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files.                                                                              |
+| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                          |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                  |
 
@@ -548,6 +560,6 @@ four variants, installs the packed SDK, executes the Node scaffolds and real loc
 and separately Wrangler-dry-runs both Worker entry points. Generated projects do not rely on
 monorepo source imports.
 
-With the built client and testkit in a sibling `clockify-ts-sdk` checkout, the
+With the built client and testkit that `npm run local:setup` links, the
 same gate also packs both peers and exercises all five spec targets. The
 PostgreSQL run requires a PostgreSQL 16 test database.

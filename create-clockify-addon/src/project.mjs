@@ -17,6 +17,54 @@ export const dependencyOptions = {
   testkitSpec: kit,
   creatorSpec: pkg.name,
 };
+export const settingsFile = ".claude/settings.json";
+/**
+ * Ignore lines for the folders that a run writes into the project root and removes when it ends: the invariants
+ * run of --workflow verify, and the copies of src that a planted-bug test makes. A killed run leaves its folder.
+ */
+const temporaryFolders = ".workflow-invariants-*/\n.planted-*/\n";
+/**
+ * The Stop hooks of the generated Claude settings. The hook formats the files that the agent wrote, then checks
+ * them. Exit code 2 sends the output back to the agent. Prettier lists every file unless it logs warnings only.
+ */
+const stopHooks = [
+  {
+    hooks: [
+      {
+        type: "command",
+        command:
+          "(npm run --silent format -- --log-level warn && npm run --silent verify:fast && npm run --silent lint) 1>&2 || exit 2",
+      },
+    ],
+  },
+];
+
+/** The npm scripts that a command runs, with the scripts that those run, by name in the order reached. */
+export function reachedScripts(scripts, command, found = new Map()) {
+  for (const [, name] of command.matchAll(
+    /\bnpm (?:run )?(?:-\S+ )*([\w:-]+)/g,
+  )) {
+    if (found.has(name) || scripts[name] === undefined) continue;
+    found.set(name, scripts[name]);
+    reachedScripts(scripts, scripts[name], found);
+  }
+  return found;
+}
+
+/**
+ * The names of the generated scripts that a project keeps as written: each script that `npm run verify` or the
+ * Stop hook runs. `test` is not one of them, because a project can add flags to its test command.
+ */
+export function pinnedScripts(scripts) {
+  const reached = reachedScripts(
+    scripts,
+    [
+      "npm run verify",
+      ...stopHooks[0].hooks.map(({ command }) => command),
+    ].join("\n"),
+  );
+  return [...reached.keys()].filter((name) => name !== "test");
+}
 
 const codec = `import {createClockifyAesGcmTokenCodec, type ClockifyTokenCodec} from "${sdk}";
 
@@ -75,11 +123,16 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       studio: "create-clockify-addon --studio",
       regenerate: "create-clockify-addon --regenerate",
       lint: "eslint src tests --max-warnings=0",
-      "format:check": "prettier --check .",
+      format: "prettier --write .",
+      // The hint has no quotes, so that sh and cmd.exe print the same line.
+      "format:check":
+        "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
       test: "node --import tsx --test tests/*.test.ts",
       "verify:fast": "npm run typecheck && npm run spec:check",
+      // verify:fast lists an unwritten handler as pending, so that the Stop hook passes while the work goes on.
+      // verify runs the same checks and fails on it.
       verify:
-        "npm run verify:fast && npm test && npm run lint && npm run format:check",
+        "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check",
       ...(worker && { deploy: "create-clockify-addon --deploy" }),
     },
     dependencies: {
@@ -140,7 +193,7 @@ function instructions({ runtime, store }, routes) {
 
 Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.md, also in .agents/skills. It covers the spec, the handlers, offline tests, readiness and deployment. Its recipes are in node_modules/create-clockify-addon/skill/references.
 
-Edit addon.spec.json, run npm run regenerate and write the new files in src/handlers. Keep shared code in src/lib. The generator owns src/generated, manifest.json and the skill copies. After each change, run npm run verify. Before you submit a version for review, run npm run ready.
+Edit addon.spec.json, run npm run regenerate and write the new files in src/handlers. Keep shared code in src/lib. The generator owns src/generated, manifest.json and the skill copies. After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
 ${routes ? "\nTest each view and action in tests/routes.test.ts, which the generator writes once the spec has one: seed the emulated workspace with twin.user, call the route with a signed token with twin.call and check the reply and the workspace. npm test runs it with no Clockify account.\n" : ""}
 This project runs on ${runtime} with the ${store} store. For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
 
@@ -168,6 +221,8 @@ export function project(plan, options, previous) {
       "clockify-addon");
   const start = worker ? "worker" : "serve";
   const routeTested = routeSamples(slots).length > 0;
+  // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.
+  const harness = routeTested || slots.some((s) => s.type === "Webhook");
   const modules = [
     sdk + "/define",
     sdk + "/runtime/" + spec.runtime,
@@ -179,20 +234,6 @@ export function project(plan, options, previous) {
     client + "/webhook-codecs",
     kit + "/addon",
   ];
-  const agent = {
-    hooks: {
-      Stop: [
-        {
-          hooks: [
-            {
-              type: "command",
-              command: "npm run --silent verify:fast 1>&2 || exit 2",
-            },
-          ],
-        },
-      ],
-    },
-  };
   return {
     "addon.spec.json": JSON.stringify({
       ...spec,
@@ -214,9 +255,8 @@ export function project(plan, options, previous) {
         : tsconfig,
     ),
     "eslint.config.mjs": lint,
-    ".gitignore":
-      "node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n",
-    ".prettierignore": "package-lock.json\n",
+    ".gitignore": `node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n${temporaryFolders}`,
+    ".prettierignore": `package-lock.json\n${temporaryFolders}`,
     "AGENTS.md": instructions(spec, !worker && !postgres),
     "CLAUDE.md": "@AGENTS.md\n",
     "llms.txt": modules.join("\n") + "\n",
@@ -226,7 +266,7 @@ export function project(plan, options, previous) {
         readFileSync(new URL("../skill/SKILL.md", import.meta.url), "utf8"),
       ]),
     ),
-    ".claude/settings.json": JSON.stringify(agent),
+    [settingsFile]: JSON.stringify({ hooks: { Stop: stopHooks } }),
     ...(worker && {
       "wrangler.toml": `name = "${name}"
 main = "src/index.ts"
@@ -252,8 +292,8 @@ crons = ["*/5 * * * *"]
       ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
     ...(!memory && { "src/generated/codec.ts": header + codec }),
     "tests/addon.e2e.test.ts": e2e(spec),
+    ...(harness && { "tests/twin.ts": twinHelper(spec) }),
     ...(routeTested && {
-      "tests/twin.ts": twinHelper(spec),
       "tests/routes.test.ts": routeTests(routeSamples(slots)),
     }),
     ...(plan.icon && { [plan.icon.file]: plan.icon.body }),

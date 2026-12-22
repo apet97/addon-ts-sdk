@@ -16,47 +16,85 @@ source build uses the peer's declarations and integration tests use its fixtures
 and drop schemas. Tests that need it fail without it. SQLite and Miniflare D1 use disposable local
 databases.
 
-To verify an exact pair, use sibling Git checkouts, Node 22.13 or newer and Make.
-Run `npm ci` in both. Check out the Clockify commit named in `.clockify-ts-sdk-ref`,
-or one that contains it. With the peer directory named `clockify-ts-sdk`, run these
-commands from the add-on repository root after a fresh install.
+Both packages come from `clockify-ts-sdk`, at the commit that `.clockify-ts-sdk-ref` names.
+You need Node 22.13 or newer, Git and Make. Start from one command after the install:
 
 ```sh
-ln -s ../../../clockify-ts-sdk/wrapper node_modules/@apet97/clockify115-sdk
-ln -s ../../../clockify-ts-sdk/testkit node_modules/@apet97/clockify115-testkit
-npm run pair:build
+npm ci
+npm run local:setup
+npm run build
+```
+
+`local:setup` prints its mode and the reason for it.
+
+- **Fetched mode.** `CLOCKIFY_TS_SDK_DIR` is not set and there is no sibling `../clockify-ts-sdk`.
+  `local:setup` fetches exactly the pinned commit from GitHub into a temporary folder under
+  `.sdk/`. There it runs `npm ci`, `make sdk-wrapper-build` and the testkit build, writes the
+  build record `build.json` and renames the folder to `.sdk/<commit>/`. The checkout is
+  `.sdk/<commit>/clockify-ts-sdk`. git ignores `.sdk/`. A later run changes nothing when the
+  checkout is clean, at the pin and equal to its record. Otherwise it fetches and builds again.
+  It removes every other entry of `.sdk/`: the build of an earlier pin, or a run that stopped.
+- **Paired mode**, for work on both repositories at once. The checkout is the folder that
+  `CLOCKIFY_TS_SDK_DIR` names, else the sibling `../clockify-ts-sdk`. `local:setup` builds it
+  only when it has no build. It does not check the commit.
+
+In both modes `local:setup` links `node_modules/@apet97/clockify115-sdk` and
+`node_modules/@apet97/clockify115-testkit` to the `wrapper` and `testkit` folders of the
+checkout. `npm ci` removes the links, so run `local:setup` again after it.
+
+To verify the exact pair, run these commands.
+
+```sh
 npm run pair:check
 npm run verify:fast
 npm run verify:examples
 npm run pair:check
 ```
 
-`pair:build` rebuilds the client and testkit from a clean checkout. It records the
-commit and hashes of the generated sources and both distributions in
-`node_modules/.clockify-pair.json`. `pair:check` reads these files without rebuilding.
-A missing Git checkout, changed source, a pin the checkout does not contain, wrong link or
-stale build fails verification. Run `npm run pair:test` to reproduce these failures safely.
+`pair:check` prints the mode and repairs nothing. A missing Git checkout, changed source, wrong
+commit, wrong link or a build that differs from its record fails verification. The record holds
+the commit and hashes of the generated sources and both distributions.
+
+- In the fetched mode the checkout must be at the pin. The record is `.sdk/<commit>/build.json`.
+  `pair:build` does what `local:setup` does.
+- In the paired mode the pin must be the checkout's HEAD or one of its ancestors. The record is
+  `node_modules/.clockify-pair.json`. `pair:build` writes it: it rebuilds the client and testkit
+  from the clean checkout.
+
+Run `npm run pair:test` to reproduce these failures, and the fetched setup, safely.
 
 The SDK pin has one source, `.clockify-ts-sdk-ref`: one 40-character clockify-ts-sdk commit.
-`npm run pin:sdk` writes it from the clean paired checkout's HEAD. Locally `pair:build`,
-`pair:check` and `verify:quick-start` accept the pin when it is the paired HEAD or one of its
-ancestors; CI checks out exactly the pin. So a branch that did not move the pin stays valid
-after the SDK merges ahead of it. When two merged branches both moved it, the
-`clockify-ts-sdk-ref` merge driver in `.gitattributes` (registered in the clone's Git config by
-`pin:sdk` and `pair:build`) resolves it with no edit: to the newer pin when one contains the
-other, otherwise to the paired SDK HEAD when that contains both (merge clockify-ts-sdk first).
-Anything else stays a conflict; resolve it with `npm run pin:sdk`. A `merge=ours` rule was
-rejected because it can keep the older commit and silently drop the other branch's SDK change.
+`npm run pin:sdk` writes it from the clean paired checkout's HEAD. In the paired mode
+`pair:build`, `pair:check` and `verify:quick-start` accept the pin when it is the paired HEAD
+or one of its ancestors; the fetched mode and CI use exactly the pin. So a branch that did not
+move the pin stays valid after the SDK merges ahead of it. When two merged branches both moved
+it, the `clockify-ts-sdk-ref` merge driver in `.gitattributes` (registered in the clone's Git
+config by `pin:sdk` and a paired `pair:build`) resolves it with no edit: to the newer pin when
+one contains the other, otherwise to the paired SDK HEAD when that contains both (merge
+clockify-ts-sdk first). Anything else stays a conflict; resolve it with `npm run pin:sdk`. The
+driver and `pin:sdk` need the paired mode, because a fetched checkout has no history. A
+`merge=ours` rule was rejected because it can keep the older commit and silently drop the other
+branch's SDK change.
 
-Each workflow job reads the pin in one canonical `sdk-pin` step and checks out
-`clockify-ts-sdk` at `${{ steps.sdk-pin.outputs.ref }}`. Keep the pin out of the workflow
-files, and keep writes to the environment file through `GITHUB_ENV`, `github.env` or
-`github['env']` after checkout. Action names are case insensitive.
-The local check reads the workflow declarations and cannot predict changes made
-by external actions. Inspect a directory or link at the receipt path before rebuilding.
-For a missing generated tree, rebuild the pair. Each run publishes its local
+Each workflow job gets the SDK as a fresh clone does: it runs `npm ci` and
+`npm run local:setup`. No job checks out `clockify-ts-sdk`, so CI runs in the fetched mode, at
+exactly the pin. Around the setup, an `actions/cache/restore` step with the id `sdk-cache`
+restores `addon-ts-sdk/.sdk`, and an `actions/cache/save` step saves it when the key was new.
+The key holds the runner OS and the hash of `.clockify-ts-sdk-ref`. So the first run after the
+pin moves builds the SDK, and later runs restore it. `local:setup` checks a restored build
+against its record, as it checks any build. The save step comes right after the setup, so a job
+that fails later still leaves the build for the next run.
+
+`pair:check` reads both workflow files and fails when a job differs from this. Keep the pin and
+`CLOCKIFY_TS_SDK_DIR` out of the workflow files. Keep a checkout of `clockify-ts-sdk` out of
+them: a checkout beside this one would switch the setup to the paired mode. Keep writes to the
+environment file through `GITHUB_ENV`, `github.env` or `github['env']` after the setup. Action
+names are case insensitive. The check reads the workflow declarations and cannot predict
+changes made by external actions.
+
+In the paired mode, inspect a directory or link at the receipt path before rebuilding.
+For a missing generated tree, rebuild the pair. Each paired `pair:build` publishes its
 attestation by renaming a unique temporary file after the build checks pass.
-The ordinary CI build does not by itself attest a local pairing.
 
 For day-to-day SDK hacking, use **`npm run verify:fast`** from the repo root. It runs type-check,
 generated drift, the local Clockify replay tests, build, and `verify:dist` without pack, package
@@ -103,7 +141,7 @@ The full `npm run ci:verify` sequence runs in this order.
     `create-clockify-addon/`, and `workers-compat/`. Vendored
     Marketplace docs, manifest schemas, generated Clockify models, build output, coverage, and
     tarballs are ignored.
-13. **`npm run verify:public-api`** — compares the built ESM declarations for all 19
+13. **`npm run verify:public-api`** — compares the built ESM declarations for all 20
     [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) against
     `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported
     base interfaces, including inherited runtime options. Intentional public API changes must run
@@ -114,7 +152,7 @@ The full `npm run ci:verify` sequence runs in this order.
     green `build` alone does not prove the package imports.
 15. **`npm run pack:dry-run`** — lists the package contents for inspection. The expected SDK contents include its built output, docs, vendored
     schemas, third-party notices, license, and README, while the creator tarball contains its bin, typed source export,
-    add-on spec schema, license, and README.
+    add-on spec schema, the `skill` folder, license, and README.
 16. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
     `publint --strict` and Are The Types Wrong against each tarball. The dual-format SDK uses the
     Node16 profile; the ESM-only creator uses the `esm-only` profile. Node10 findings are not release
@@ -135,14 +173,16 @@ The full `npm run ci:verify` sequence runs in this order.
     and production configuration failure. Separate Wrangler dry-runs bundle both Worker entry
     points.
 
-    With a sibling `../clockify-ts-sdk` checkout, the gate also packs the built `wrapper` and
-    `testkit` from disposable copies. It generates and installs five spec projects covering
+    The gate also packs the built `wrapper` and `testkit` of the clockify-ts-sdk checkout that
+    `local:setup` linked, from disposable copies. It generates and installs five spec projects covering
     Node with memory, SQLite or PostgreSQL and Workers with memory or D1. It regenerates after
-    edits, checks handlers, resolves installed exports and runs each project's `npm run verify`.
+    edits, checks handlers and resolves installed exports. Most handlers of these projects stay
+    generated stubs, so the gate requires `npm run verify` to fail on them, and then runs each
+    project's `verify:fast`, `test`, `lint` and `format:check`.
     Signed tests exercise all component types and webhook events across the projects.
     Both Worker bundles pass a Wrangler dry-run, AST inspection and a real `workerd` startup.
     PostgreSQL requires version 16 and a clean temporary schema. The gate fails without the
-    sibling checkout or `CLOCKIFY_TEST_POSTGRES_URL`, and prints five `PASS` lines when it
+    linked checkout or `CLOCKIFY_TEST_POSTGRES_URL`, and prints five `PASS` lines when it
     succeeds. In the SQLite project it also replaces the generated job start with a plain reply
     and requires the generated test to fail.
 
@@ -152,8 +192,9 @@ The full `npm run ci:verify` sequence runs in this order.
     tests.
 
 20. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
-    `wrapper` and `testkit` of the sibling `../clockify-ts-sdk` from disposable copies. The
-    checkout must be at the commit in `.clockify-ts-sdk-ref` or a descendant of it. A
+    `wrapper` and `testkit` of the clockify-ts-sdk checkout that `local:setup` linked, from
+    disposable copies. The checkout must be at the commit in `.clockify-ts-sdk-ref` or a
+    descendant of it. A
     local registry serves each tarball as the latest version of its package, beside the versions
     on npm, so npm resolves every documented range as it will after publication. In a temporary
     folder, the gate runs each fenced block marked `quick-start=<flow>` in the README files, the
@@ -291,7 +332,8 @@ request and an active installation. Webhooks require the matching stored credent
 and event. Neither the selector nor the private storage directory has a public route.
 
 Run `npm run harness:receipt` to validate the redacted installation and refresh
-observation under the mission's runs directory. An accepted observation returns
+observation. The receipt is the file that `scripts/harness/receipt.ts` names: it is
+outside this repository, in a `mission/runs/` folder next to the checkout. An accepted observation returns
 0, missing or invalid evidence returns 1 and an explicit blocker returns 2.
 The check requires a signed install and component, encrypted readback, a logged
 manifest fetch, a reload and at least one minute before checking the label.
@@ -308,8 +350,9 @@ The local adapter binds 127.0.0.1. GET and HEAD on either manifest path use no-s
 revision is selected locally. The HTTP test checks signature and event rejection,
 deletion, the checkbox and the hashes of the responses actually served.
 
-Start `npm run harness:serve` in the mission checkout with
-`CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized developer workspace. It verifies
+Start `npm run harness:serve` from the repository root, in a checkout that has that
+`mission/` folder next to it, with `CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized
+developer workspace. It verifies
 the configured ID against the pinned hash before opening private storage. Only this
 entry point writes a live receipt. Keep the process running through the observation.
 

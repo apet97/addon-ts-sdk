@@ -11,6 +11,7 @@ import {
   linkPage,
   managedSettings,
   number,
+  timeEntriesIn,
   type AddonDefinition,
   type ComponentContext,
 } from "../../src/define";
@@ -619,3 +620,39 @@ defineAddon({
   actions: { save: plain.action({ handler: untagged }) },
   views: { read: plain.view({ handler: untagged }) },
 });
+
+// A declared body types ctx.body, as a declared query types ctx.query. The creator generates a handler
+// whose context has the declared fields, and that handler must fit the action.
+const declaredBody = { start: "date", text: "string", note: "string?" } as const;
+type DeclaredBodyContext = ComponentContext<never, Values> & {
+  readonly body: { readonly start: string; readonly text: string; readonly note?: string };
+};
+const generatedHandler = (ctx: DeclaredBodyContext) => ({ text: ctx.body.text });
+action({ path: "/api/fill", body: declaredBody, handler: generatedHandler });
+action({
+  body: declaredBody,
+  handler: (ctx) => {
+    expectTypeOf(ctx.body.start).toEqualTypeOf<string>();
+    expectTypeOf(ctx.body.note).toEqualTypeOf<string | undefined>();
+    // @ts-expect-error A field that the body does not declare is not on ctx.body.
+    void ctx.body.missing;
+    return {};
+  },
+});
+// @ts-expect-error Without a declared body, a handler cannot require body fields.
+action({ path: "/api/fill", handler: generatedHandler });
+
+// timeEntriesIn needs users.list only when it has to find the users itself.
+declare const ownEntries: BridgeWorkspace<"users.getCurrentUser" | "timeEntries.listForUser">;
+declare const everyEntry: BridgeWorkspace<"users.list" | "timeEntries.listForUser">;
+declare const entriesOnly: BridgeWorkspace<"timeEntries.listForUser">;
+const week = { start: "2026-11-02T00:00:00Z", end: "2026-11-09T00:00:00Z" };
+void timeEntriesIn(ownEntries, week, { userId: "user" });
+void timeEntriesIn(ownEntries, week, { userIds: ["user"], running: true });
+void timeEntriesIn(entriesOnly, week, { userId: "user" });
+void timeEntriesIn(everyEntry, week);
+void timeEntriesIn(everyEntry, week, { running: true });
+// @ts-expect-error Without userId or userIds the helper lists the users, which needs users.list.
+void timeEntriesIn(ownEntries, week);
+// @ts-expect-error The running option names no user, so the helper still needs users.list.
+void timeEntriesIn(entriesOnly, week, { running: true });

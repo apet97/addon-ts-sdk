@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -16,7 +16,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { format } from "prettier";
 import { compileSpec, peer } from "./compile.mjs";
-import { project } from "./project.mjs";
+import { project, reachedScripts } from "./project.mjs";
 import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
@@ -902,15 +902,6 @@ async function verifiedRecord(directory, digest) {
   }
 }
 
-/** The npm scripts that `npm run verify` reaches, as the generator writes them for this spec. */
-function verifyScripts(scripts, name = "verify", found = new Map()) {
-  if (found.has(name) || scripts[name] === undefined) return found;
-  found.set(name, scripts[name]);
-  for (const [, next] of scripts[name].matchAll(/\bnpm (?:run )?([\w:-]+)/g))
-    verifyScripts(scripts, next, found);
-  return found;
-}
-
 /** Check that package.json still runs the generated verify chain, so a script cannot skip a check. */
 async function pinnedScripts(directory, spec) {
   const plan = compileSpec(spec, {
@@ -918,8 +909,10 @@ async function pinnedScripts(directory, spec) {
     source: directory,
     operations: catalogFor(directory).operations,
   });
-  const expected = verifyScripts(
+  // The npm scripts that `npm run verify` reaches, as the generator writes them for this spec.
+  const expected = reachedScripts(
     JSON.parse(project(plan, {})["package.json"]).scripts,
+    "npm run verify",
   );
   const scripts =
     JSON.parse((await read(directory, "package.json")) ?? "{}").scripts ?? {};
@@ -951,6 +944,13 @@ async function approvedInvariants(directory, state) {
     };
   // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
   const folder = await mkdtemp(join(directory, ".workflow-invariants-"));
+  // A signal ends the process before the finally block runs, so remove the folder when one arrives.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const interrupted = (signal) => {
+    rmSync(folder, { recursive: true, force: true });
+    if (!process.listenerCount(signal)) process.kill(process.pid, signal);
+  };
+  for (const signal of signals) process.once(signal, interrupted);
   try {
     const file = join(folder, "approved.invariants.ts");
     await writeFile(file, invariantsTestSource(state.current.spec.store));
@@ -968,6 +968,7 @@ async function approvedInvariants(directory, state) {
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
+    for (const signal of signals) process.off(signal, interrupted);
     await rm(folder, { recursive: true, force: true });
   }
 }

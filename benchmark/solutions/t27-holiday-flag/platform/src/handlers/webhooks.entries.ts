@@ -33,11 +33,10 @@ function covers(holiday: Holiday, day: string) {
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const id = (ctx.payload as { id?: string }).id;
   if (!id) return;
-  const read = async () =>
-    (await ctx.clockify.timeEntries.get({ timeEntryId: id })) as any;
+  const read = () => ctx.clockify.timeEntries.get({ timeEntryId: id });
   let entry = await read();
   const userId: string | undefined = entry.userId;
-  if (!userId || !entry.timeInterval?.end) return;
+  if (!userId || !entry.timeInterval.end) return;
   let timeZone = "UTC";
   for await (const { items } of iterPages(
     (page: PaginatedRequest) =>
@@ -49,7 +48,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
     {},
     { pageSize: 50, maxPages: 1000 },
   ))
-    for (const user of items as any[])
+    for (const user of items)
       if (user.id === userId) timeZone = user.settings?.timeZone || "UTC";
   const day = localDay(entry.timeInterval.start, timeZone);
   const holidays = (await ctx.clockify.holidays.list({})) as Holiday[];
@@ -77,7 +76,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
         ...(entry.projectId && { projectId: entry.projectId }),
         ...(entry.taskId && { taskId: entry.taskId }),
         ...(entry.tagIds?.length && { tagIds: entry.tagIds }),
-        ...(entry.type && { type: entry.type }),
+        type: entry.type,
       } as never),
     );
     entry = await read();

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { format } from "prettier";
 import {
   approveAddon,
+  checkAddonReadiness,
   checkAddonScopes,
   generateApprovedAddon,
   generateFromSpec,
@@ -80,6 +81,17 @@ const addon = (uses: readonly string[], handler?: string) =>
 /** The project's own `npm run verify:fast`: the type check, then `create-clockify-addon --check`. */
 const verify = (directory: string) =>
   spawnSync("npm", ["run", "--silent", "verify:fast"], { cwd: directory, encoding: "utf8" });
+
+/** One of the project's npm scripts, with its output. */
+const script = (directory: string, name: string) => {
+  // Prettier and ESLint colour their output when CI is set. The assertions read the plain text.
+  const result = spawnSync("npm", ["run", "--silent", name], {
+    cwd: directory,
+    encoding: "utf8",
+    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined },
+  });
+  return { status: result.status, output: result.stdout + result.stderr };
+};
 
 const findings = async (directory: string) =>
   (await checkAddonScopes({ directory })).findings.map(({ code, item }) => [code, item]);
@@ -166,6 +178,87 @@ describe("operations that a kit or SDK helper calls", () => {
         ["E_OPERATION_UNUSED", view],
         ["E_SCOPE_UNUSED", "TIME_ENTRY_READ"],
       ]);
+    },
+    timeoutMs,
+  );
+});
+
+describe("the format of a generated project", () => {
+  it(
+    "fails verify on a badly formatted handler, names npm run format, and passes after it",
+    async () => {
+      // This handler is correct, but Prettier wraps its long import line.
+      const source = withKitHelper(", { userId: ctx.userId }");
+      const directory = await addon([entryList], source);
+      const failed = script(directory, "verify");
+      expect(failed.status).not.toBe(0);
+      expect(failed.output).toContain(`[warn] src/handlers/${view}.ts`);
+      expect(failed.output).toContain("npm run format");
+
+      expect(script(directory, "format")).toMatchObject({ status: 0 });
+      expect(await readFile(join(directory, `src/handlers/${view}.ts`), "utf8")).toBe(
+        await format(source, { parser: "typescript" }),
+      );
+      expect(script(directory, "format:check")).toMatchObject({ status: 0 });
+      const passed = script(directory, "verify");
+      expect(passed.status, passed.output).toBe(0);
+    },
+    timeoutMs,
+  );
+});
+
+describe("temporary folders in a generated project", () => {
+  it(
+    "passes the format check and lint when a killed run left its folder behind",
+    async () => {
+      const directory = await addon(
+        [entryList],
+        await format(withKitHelper(", { userId: ctx.userId }"), { parser: "typescript" }),
+      );
+      // A killed --workflow verify and a killed planted-bug test each leave a folder of TypeScript files in the
+      // project root. Neither Prettier nor ESLint accepts this file.
+      for (const folder of [".workflow-invariants-Ab12Cd", `.planted-${crypto.randomUUID()}`]) {
+        await mkdir(join(directory, folder, "src"), { recursive: true });
+        await writeFile(join(directory, folder, "src/left.ts"), "const   unused = 1\n");
+      }
+      const checked = script(directory, "format:check");
+      expect(checked.status, checked.output).toBe(0);
+      const linted = script(directory, "lint");
+      expect(linted.status, linted.output).toBe(0);
+      const ignored = (await readFile(join(directory, ".gitignore"), "utf8")).split("\n");
+      expect(ignored).toEqual(expect.arrayContaining([".workflow-invariants-*/", ".planted-*/"]));
+    },
+    timeoutMs,
+  );
+});
+
+describe("the Stop hook of a generated project", () => {
+  it(
+    "formats the project, then reports a lint error on stderr with exit code 2",
+    async () => {
+      // This handler passes the type check. Prettier wraps its long import line, and ESLint rejects the unused variable.
+      const source = withKitHelper(", { userId: ctx.userId }").replace(
+        "  let hours = 0;\n",
+        "  let hours = 0;\n  const unused = 1;\n",
+      );
+      expect(source).toContain("const unused = 1;");
+      const directory = await addon([entryList], source);
+      const file = join(directory, `src/handlers/${view}.ts`);
+      const settings = JSON.parse(await readFile(join(directory, ".claude/settings.json"), "utf8"));
+      const { command } = settings.hooks.Stop[0].hooks[0] as { command: string };
+      const stop = () => spawnSync("sh", ["-c", command], { cwd: directory, encoding: "utf8" });
+
+      const blocked = stop();
+      expect(blocked.status, blocked.stderr).toBe(2);
+      expect(blocked.stdout).toBe("");
+      expect(blocked.stderr).toContain(`src/handlers/${view}.ts`);
+      expect(blocked.stderr).toContain("@typescript-eslint/no-unused-vars");
+      const formatted = await format(source, { parser: "typescript" });
+      expect(formatted).not.toBe(source);
+      expect(await readFile(file, "utf8")).toBe(formatted);
+
+      await writeFile(file, formatted.replace("  const unused = 1;\n", ""));
+      expect(stop()).toMatchObject({ status: 0, stdout: "" });
     },
     timeoutMs,
   );
@@ -340,6 +433,14 @@ describe("a direct call of an operation whose time window Clockify reads on the 
       expect(result.stdout).toContain(
         `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
       );
+      // The readiness report passes the scope check and shows the accepted call to the person who reads it.
+      const ready = await checkAddonReadiness({ directory, audit: false });
+      expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({
+        status: "pass",
+        message: expect.stringContaining(
+          `Accepted E_RAW_TIME_WINDOW: ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
+        ),
+      });
       // The comment also counts above the statement when the call starts on a later line.
       const wrapped = direct(
         window,
@@ -434,6 +535,41 @@ export const invariants = defineInvariants({
           item: sdkManifest,
           reason: expect.stringContaining("Install a build that exports helper-operations.json."),
         });
+    },
+    timeoutMs,
+  );
+});
+
+describe("a handler that is still the generated stub", () => {
+  it(
+    "is pending in verify:fast, fails verify and the readiness check by name, and passes both once written",
+    async () => {
+      const directory = await addon([entryList]);
+      const unwritten = `E_OPERATION_UNUSED ${view} lists ${entryList} in uses, but its handler is still the generated stub.`;
+      // The Stop hook runs verify:fast after each step of the work, so an unwritten handler must not block it.
+      const fast = script(directory, "verify:fast");
+      expect(fast.status, fast.output).toBe(0);
+      expect(fast.output).toContain(`pending ${unwritten}`);
+      const full = script(directory, "verify");
+      expect(full.status).not.toBe(0);
+      expect(full.output).toContain(unwritten);
+      expect(full.output).not.toContain(`pending ${unwritten}`);
+      const ready = await checkAddonReadiness({ directory, audit: false });
+      expect(ready.ready).toBe(false);
+      expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({
+        status: "fail",
+        message: expect.stringContaining(unwritten),
+      });
+
+      await writeFile(
+        join(directory, `src/handlers/${view}.ts`),
+        await format(withKitHelper(", { userId: ctx.userId }"), { parser: "typescript" }),
+      );
+      for (const name of ["verify:fast", "verify"]) {
+        const written = script(directory, name);
+        expect(written.status, written.output).toBe(0);
+        expect(written.output).not.toContain("pending");
+      }
     },
     timeoutMs,
   );
@@ -616,6 +752,61 @@ describe("the recipes", () => {
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(await findings(directory)).toEqual([]);
+    },
+    timeoutMs,
+  );
+});
+
+describe("the test harness of a project that has only webhooks", () => {
+  const entries = "webhooks.entries";
+  const mark = `import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
+import type { WebhookHandler } from "../generated/handlers.js";
+const handler: WebhookHandler<"${entries}"> = async (ctx) => {
+  const timeEntryId = ctx.payload.id;
+  const entry = await ctx.clockify.timeEntries.get({ timeEntryId });
+  if (entry.description === "seen") return;
+  const body = timeEntryUpdate.body(entry, { description: "seen" });
+  await ctx.clockify.timeEntries.update({ timeEntryId, body });
+};
+export default handler;
+`;
+  // The test acts as a person and reads the result on the next line. It does not touch the emulator's clock.
+  const test = `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startTwin } from "./twin.js";
+test("the add-on marks a new entry", async (t) => {
+  const twin = await startTwin(t);
+  const entry = { start: "2026-11-02T09:00:00Z", end: "2026-11-02T10:00:00Z", description: "todo" };
+  const created = await twin.user("POST", "/time-entries", entry);
+  const read = await twin.user("GET", "/time-entries/" + created.body.id);
+  assert.equal(read.body.description, "seen");
+});
+`;
+
+  it(
+    "starts the add-on, and its user helper returns after the add-on handled the webhooks of the change",
+    async () => {
+      const directory = await project(
+        {
+          webhooks: {
+            entries: {
+              events: ["NEW_TIME_ENTRY"],
+              uses: ["timeEntries.get", "timeEntries.update"],
+            },
+          },
+        },
+        { [entries]: mark },
+      );
+      expect(existsSync(join(directory, "tests/routes.test.ts"))).toBe(false);
+      await writeFile(join(directory, "tests/webhook.test.ts"), test);
+      const run = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "--test", "tests/webhook.test.ts"],
+        { cwd: directory, encoding: "utf8" },
+      );
+      expect(run.status, run.stdout + run.stderr).toBe(0);
+      const checked = verify(directory);
+      expect(checked.status, checked.stdout + checked.stderr).toBe(0);
     },
     timeoutMs,
   );

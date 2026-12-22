@@ -1,18 +1,12 @@
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
+import type { Context } from "../generated/context.js";
 
 export const STANDARD = ["Billable-Review", "Overtime", "On-call", "Travel"];
 
-type Tag = { id: string; name: string; archived?: boolean };
-type TagClient = {
-  list(request: PaginatedRequest): Promise<Tag[]>;
-  create(request: { name: string }): Promise<Tag>;
-  update(request: {
-    tagId: string;
-    name: string;
-    archived: boolean;
-  }): Promise<Tag>;
-};
+/** The client of the two lifecycle handlers. Both list the same three tag operations. */
+type Clockify = Context["lifecycle.installed"]["clockify"];
+type Tag = Awaited<ReturnType<Clockify["tags"]["list"]>>[number];
 
 const PASSES = 5;
 const normal = (name: string) => name.trim().toLowerCase();
@@ -28,7 +22,7 @@ export const extraTags = (value: unknown) =>
 /** Make sure each tag exists and is active, one run at a time per workspace. */
 export function ensureTags(
   workspaceId: string,
-  tags: TagClient,
+  clockify: Clockify,
   names: string[],
 ) {
   const wanted = new Map<string, string>();
@@ -37,7 +31,7 @@ export function ensureTags(
   const todo = async () => {
     const byName = new Map<string, Tag>();
     for await (const { items } of iterPages(
-      (page: PaginatedRequest) => tags.list({ ...page }),
+      (page: PaginatedRequest) => clockify.tags.list({ ...page }),
       {},
       { pageSize: 50, maxPages: 1000 },
     ))
@@ -54,8 +48,12 @@ export function ensureTags(
       for (const { name, tag } of left)
         await writeOnce(() =>
           tag
-            ? tags.update({ tagId: tag.id, name: tag.name, archived: false })
-            : tags.create({ name }),
+            ? clockify.tags.update({
+                tagId: tag.id,
+                name: tag.name,
+                archived: false,
+              })
+            : clockify.tags.create({ name }),
         );
       left = await todo();
     }

@@ -1,0 +1,30 @@
+{
+  "specVersion": 2,
+  "key": "utilization",
+  "name": "Utilization",
+  "description": "Compares each active person's logged hours in a date range with a capacity.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "utilization": {
+      "type": "sidebar",
+      "label": "Utilization",
+      "accessLevel": "ADMINS",
+      "path": "/utilization",
+      "views": {
+        "utilization": {
+          "path": "/api/utilization",
+          "accessLevel": "ADMINS",
+          "query": {
+            "start": "date",
+            "end": "date",
+            "capacityHours": "number"
+          },
+          "uses": ["users.list", "timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

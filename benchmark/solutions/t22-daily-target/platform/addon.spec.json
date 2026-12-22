@@ -1,0 +1,43 @@
+{
+  "specVersion": 2,
+  "key": "daily-target",
+  "name": "Daily target",
+  "description": "Shows the viewer how far a day's logged hours are from the daily target.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "dailyTargetHours",
+            "name": "Daily target, in hours",
+            "type": "NUMBER",
+            "value": 8
+          }
+        ]
+      }
+    ]
+  },
+  "components": {
+    "target": {
+      "type": "sidebar",
+      "label": "Daily target",
+      "accessLevel": "EVERYONE",
+      "path": "/target",
+      "views": {
+        "target": {
+          "path": "/api/target",
+          "accessLevel": "EVERYONE",
+          "query": { "date": "date" },
+          "uses": ["timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

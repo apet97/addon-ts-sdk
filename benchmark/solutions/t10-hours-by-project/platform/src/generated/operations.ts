@@ -3,15 +3,13 @@ export const metadata = {
   key: "bench-hours-by-project",
   name: "Hours by project",
   description: "Totals the hours of all users per project for a date range.",
-  schemaVersion: "1.6",
+  schemaVersion: "1.3",
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
   scopes: ["PROJECT_READ", "TIME_ENTRY_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "lifecycle.installed": [],
-  "lifecycle.deleted": [],
   "components.hours.views.hoursByProject": [
     "users.list",
     "projects.list",

@@ -51,43 +51,31 @@ jobs:
         with:
           path: addon-ts-sdk
 
-      - name: Read the clockify-ts-sdk pin
-        id: sdk-pin
-        working-directory: addon-ts-sdk
-        run: |
-          ref="$(tr -d '[:space:]' < .clockify-ts-sdk-ref)"
-          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::.clockify-ts-sdk-ref must hold one 40-character commit"; exit 1; }
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout clockify-ts-sdk
-        uses: actions/checkout@v7
-        with:
-          repository: apet97/clockify-ts-sdk
-          ref: ${{ steps.sdk-pin.outputs.ref }}
-          path: clockify-ts-sdk
-          persist-credentials: false
-
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-          cache-dependency-path: |
-            addon-ts-sdk/package-lock.json
-            clockify-ts-sdk/package-lock.json
+          cache-dependency-path: addon-ts-sdk/package-lock.json
 
-      - name: Build the Clockify SDK and testkit
-        working-directory: clockify-ts-sdk
+      - name: Restore the built Clockify SDK
+        id: sdk-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: addon-ts-sdk/.sdk
+          key: clockify-sdk-${{ runner.os }}-${{ hashFiles('addon-ts-sdk/.clockify-ts-sdk-ref') }}
+
+      - name: Install dependencies and the pinned Clockify SDK
         run: |
           npm ci
-          make sdk-wrapper-build
-          npm run build -w @apet97/clockify115-testkit
+          npm run local:setup
 
-      - name: Install dependencies
-        run: |
-          npm ci
-          ln -sfn ../../../clockify-ts-sdk/wrapper node_modules/@apet97/clockify115-sdk
-          ln -sfn ../../../clockify-ts-sdk/testkit node_modules/@apet97/clockify115-testkit
+      - name: Save the built Clockify SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: addon-ts-sdk/.sdk
+          key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
 
       - name: Install pinned TLC
         if: matrix.gate == 'full'

@@ -106,14 +106,9 @@ export class Api {
       if (batch.length < 50) return rows;
     }
   }
-  /** One user's entries; the twin cannot filter every range, so fall back to the full list. */
-  async userEntries(userId: string, range: string) {
-    try {
-      return await this.all(`{ws}/user/${userId}/time-entries?${range}`);
-    } catch (error) {
-      if ((error as { status?: number }).status !== 501) throw error;
-      return this.all(`{ws}/user/${userId}/time-entries`);
-    }
+  /** One user's entries between the bounds in `range`, which Clockify reads in the caller's time zone. */
+  userEntries(userId: string, range: string) {
+    return this.all(`{ws}/user/${userId}/time-entries?${range}`);
   }
   /** Finished entries of every user that start in [from, until). */
   async entries(from: number, until: number) {

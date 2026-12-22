@@ -1,0 +1,13 @@
+{
+  "specVersion": 2,
+  "key": "tag-normalizer",
+  "name": "Tag normalizer",
+  "description": "Normalises the name of each new tag and archives a duplicate.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "webhooks": {
+    "tags": { "events": ["NEW_TAG"], "uses": ["tags.list", "tags.update"] }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

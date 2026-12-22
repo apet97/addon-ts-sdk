@@ -7,6 +7,8 @@ addon-sdk/coverage/
 .remember/
 .superpowers/
 .worktrees/
+# The clockify-ts-sdk commit of .clockify-ts-sdk-ref, fetched and built by npm run local:setup.
+.sdk/
 
 # Local working notes & third-party reference material — kept on disk, out of the repo.
 /GOAL.md

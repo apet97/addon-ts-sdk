@@ -1,9 +1,15 @@
 // The clockify-ts-sdk commit this repository is built against lives in one file,
-// .clockify-ts-sdk-ref. Both CI workflows read it, pair:build and pair:check read it,
-// and `npm run pin:sdk` writes it from the paired checkout.
+// .clockify-ts-sdk-ref. `npm run local:setup` fetches that commit when no checkout is
+// paired, in CI too. pair:build and pair:check read it, and `npm run pin:sdk` writes it
+// from the paired checkout.
+//
+// locateSdk() says where the checkout of that SDK is. A checkout that the developer
+// owns (CLOCKIFY_TS_SDK_DIR, else the sibling ../clockify-ts-sdk) is the paired mode.
+// Without one, `npm run local:setup` fetches exactly the pin into .sdk/<pin>/: the
+// fetched mode.
 //
 // Merge rule: locally the pin must be an ancestor of, or equal to, the paired
-// clockify-ts-sdk HEAD; CI checks out exactly the pin. A branch that did not move the
+// clockify-ts-sdk HEAD; CI fetches exactly the pin. A branch that did not move the
 // pin therefore stays valid after the SDK merges ahead of it. When two branches both
 // moved it, the merge driver below resolves the pin without an edit: to the newer of
 // the two when one contains the other, else to the paired HEAD when it contains both
@@ -13,13 +19,12 @@
 //   node scripts/sdk-pin.mjs set                  (npm run pin:sdk)
 //   node scripts/sdk-pin.mjs merge %O %A %B       (git merge driver, installed by pin:sdk and pair:build)
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const PIN_FILE = ".clockify-ts-sdk-ref";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const clientRoot = resolve(repoRoot, "../clockify-ts-sdk");
 const COMMIT = /^[0-9a-f]{40}$/;
 const DRIVER = "clockify-ts-sdk-ref";
 
@@ -38,6 +43,58 @@ export function readPin(root = repoRoot) {
   if (!existsSync(file))
     throw new Error(`Missing ${PIN_FILE}. Run npm run pin:sdk.`);
   return parsePin(readFileSync(file, "utf8"));
+}
+
+/** The developer's own clockify-ts-sdk checkout, when there is one. */
+function pairedSdk(root, env) {
+  const named = env.CLOCKIFY_TS_SDK_DIR;
+  const dir = resolve(named || join(root, "../clockify-ts-sdk"));
+  if (!named && !existsSync(dir)) return undefined;
+  if (!existsSync(join(dir, "wrapper/package.json")))
+    throw new Error(
+      `${dir} is not a clockify-ts-sdk checkout: it has no wrapper/package.json. ` +
+        (named
+          ? "Correct CLOCKIFY_TS_SDK_DIR."
+          : "Clone https://github.com/apet97/clockify-ts-sdk there, or remove the folder to fetch the pinned commit."),
+    );
+  return {
+    mode: "paired",
+    why: named
+      ? "CLOCKIFY_TS_SDK_DIR names the checkout"
+      : "the sibling checkout ../clockify-ts-sdk exists",
+    dir,
+    record: join(root, "node_modules/.clockify-pair.json"),
+  };
+}
+
+/**
+ * The clockify-ts-sdk checkout of the repository at `root`: the mode and its reason, the
+ * folder, and the file that records the build. In the fetched mode both are in .sdk/<pin>/,
+ * which exists only when the build is complete.
+ */
+export function locateSdk(root = repoRoot, env = process.env) {
+  const paired = pairedSdk(root, env);
+  if (paired) return paired;
+  const home = join(root, ".sdk", readPin(root));
+  return {
+    mode: "fetched",
+    why: "CLOCKIFY_TS_SDK_DIR is not set and there is no sibling checkout ../clockify-ts-sdk",
+    dir: join(home, "clockify-ts-sdk"),
+    record: join(home, "build.json"),
+  };
+}
+
+/**
+ * The clockify-ts-sdk checkout that the install of the repository at `root` links to. This
+ * is what its tests run against, so a script that packs or reads the SDK starts here.
+ */
+export function linkedSdk(root = repoRoot) {
+  const link = join(root, "node_modules/@apet97/clockify115-sdk");
+  if (!existsSync(link))
+    throw new Error(
+      `${root} has no linked @apet97/clockify115-sdk. Run npm ci, then npm run local:setup.`,
+    );
+  return dirname(realpathSync(link));
 }
 
 const git = (cwd, ...args) =>
@@ -62,7 +119,7 @@ export function contains(client, commit, ancestor) {
 }
 
 /** The pin must be the paired HEAD or one of its ancestors. */
-export function checkPairedPin(head, client = clientRoot, root = repoRoot) {
+export function checkPairedPin(head, client, root = repoRoot) {
   const pin = readPin(root);
   if (pin !== head && !contains(client, head, pin))
     throw new Error(
@@ -93,7 +150,7 @@ export function installMergeDriver(root = repoRoot) {
 }
 
 /** Resolve two pins that both moved. Returns the merged pin, or undefined for a conflict. */
-export function mergePins(ours, theirs, client = clientRoot) {
+export function mergePins(ours, theirs, client) {
   if (ours === theirs) return ours;
   if (contains(client, theirs, ours)) return theirs;
   if (contains(client, ours, theirs)) return ours;
@@ -102,15 +159,26 @@ export function mergePins(ours, theirs, client = clientRoot) {
     return head;
 }
 
+// The pin moves with a checkout that has the SDK history. A fetched SDK has one commit: the pin.
+function pairedRoot() {
+  const paired = pairedSdk(repoRoot, process.env);
+  if (!paired)
+    throw new Error(
+      "This needs a paired clockify-ts-sdk checkout: clone it to ../clockify-ts-sdk or set CLOCKIFY_TS_SDK_DIR.",
+    );
+  return paired.dir;
+}
+
 function main([command, ...args]) {
   if (command === "set") {
-    if (!existsSync(join(clientRoot, ".git")))
-      throw new Error(`No clockify-ts-sdk checkout at ${clientRoot}.`);
-    if (git(clientRoot, "status", "--porcelain", "--untracked-files=all"))
+    const client = pairedRoot();
+    if (!existsSync(join(client, ".git")))
+      throw new Error(`No clockify-ts-sdk checkout at ${client}.`);
+    if (git(client, "status", "--porcelain", "--untracked-files=all"))
       throw new Error(
         "Commit the clockify-ts-sdk changes first: the pin names a commit.",
       );
-    const head = git(clientRoot, "rev-parse", "HEAD");
+    const head = git(client, "rev-parse", "HEAD");
     const file = join(repoRoot, PIN_FILE);
     const before = existsSync(file)
       ? readFileSync(file, "utf8").trim()
@@ -125,6 +193,7 @@ function main([command, ...args]) {
     const merged = mergePins(
       parsePin(readFileSync(ours, "utf8")),
       parsePin(readFileSync(theirs, "utf8")),
+      pairedRoot(),
     );
     if (!merged) {
       console.error(

@@ -21,13 +21,17 @@ addon.registerHandler("invalid", "GET", () => ({ status: 200 })); // Throws Vali
 ## Route Matching
 
 The core router matches exact `method + path` keys after trimming one trailing slash from the
-incoming request path. It does not support wildcard routes or parameterized path segments.
+incoming request path. A registered path can name segments, such as `/api/sweeps/:jobId`. Each
+`:name` matches one non-empty segment, and the handler reads the decoded values from
+`request.params`. An exact path always wins over a path with named segments. The router does not
+support wildcard or prefix routes.
 
 - A request to `/hooks/abc-123` does not match a handler registered at `/hooks`.
 - A request to `/hooks/abc-123/` only trims the final slash; it still does not match `/hooks`.
+- A request to `/hooks/abc-123` matches a handler registered at `/hooks/:id`.
 
-If you need variable path segments, route or normalize them in your host framework before calling
-the SDK handler, then dispatch to a concrete SDK path.
+If you need a wildcard or a prefix, route or normalize the path in your host framework before
+calling the SDK handler, then dispatch to a registered SDK path.
 
 ## 404, 405, HEAD, and OPTIONS
 
