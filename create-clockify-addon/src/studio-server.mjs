@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
-import { capture, database, stopSignals } from "./probe.mjs";
+import { capture, database } from "./probe.mjs";
+import { stopSignals } from "./project-tools.mjs";
 import { operationsOf } from "./compile.mjs";
 import {
   HOST_PLANS,

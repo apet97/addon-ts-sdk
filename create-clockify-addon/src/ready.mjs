@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -14,6 +13,7 @@ import { decisionsRule } from "./open-questions.mjs";
 import { againCheck, outsideCheck, packageCheck } from "./outside.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
+import { run } from "./project-tools.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -214,50 +214,6 @@ function deployment(target, files, spec) {
   ];
 }
 
-/**
- * The environment for a command that checks a project. `node --test` marks its own processes with NODE_TEST_CONTEXT,
- * and a `node --test` that inherits the mark skips every file and exits with 0.
- */
-export const checkEnvironment = (extra = {}) => ({
-  ...process.env,
-  NODE_TEST_CONTEXT: undefined,
-  NO_COLOR: "1",
-  ...extra,
-});
-
-function run(command, args, cwd, timeout, signal, env) {
-  return new Promise((done) => {
-    const started = Date.now();
-    const child = spawn(command, args, {
-      cwd,
-      timeout,
-      signal,
-      env: checkEnvironment(env),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", (error) => {
-      if (child.pid === undefined)
-        done({ status: "did not start", stdout, stderr: error.message });
-    });
-    child.on("close", (code, signal) =>
-      done({
-        status:
-          signal === null
-            ? `exited with code ${code}`
-            : Date.now() - started >= timeout
-              ? `ran longer than ${timeout / 1000} seconds`
-              : `was stopped by ${signal}`,
-        stdout,
-        stderr,
-      }),
-    );
-  });
-}
-
 /** Say why the add-on cannot run locally from this project, or return undefined. */
 export async function blocked(directory, store) {
   const project = createRequire(join(directory, "package.json"));
@@ -326,8 +282,7 @@ async function runtime(directory, store, signal, again) {
         ...(again ? [JSON.stringify(again)] : []),
       ],
       directory,
-      probeTimeoutMs,
-      signal,
+      { timeout: probeTimeoutMs, signal },
     );
     const checks = await readFile(output, "utf8").catch(() => undefined);
     if (checks) return JSON.parse(checks);
@@ -372,14 +327,11 @@ const rulesHeld = /\bcheckInvariants: [1-9]\d* rules? held in [1-9]\d* runs?\./;
 
 /** Run test files of the project. */
 const projectTests = (directory, files, timeout, signal, env) =>
-  run(
-    process.execPath,
-    ["--import", "tsx", "--test", ...files],
-    directory,
+  run(process.execPath, ["--import", "tsx", "--test", ...files], directory, {
     timeout,
     signal,
     env,
-  );
+  });
 
 /** Run the project's own rules in random workspaces, from its invariant test. */
 async function invariants(directory, signal, env) {
@@ -500,8 +452,7 @@ async function audit(directory, signal) {
     "npm",
     ["audit", "--omit=dev", "--json"],
     directory,
-    auditTimeoutMs,
-    signal,
+    { timeout: auditTimeoutMs, signal },
   );
   const report = parsed(stdout);
   const counts = report?.metadata?.vulnerabilities;

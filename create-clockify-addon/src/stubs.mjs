@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadTypeScript, parse, tokens } from "./code.mjs";
+import { parse, tokens } from "./code.mjs";
+import { loadTypeScript } from "./project-tools.mjs";
 import { routeTests } from "./e2e.mjs";
 import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";

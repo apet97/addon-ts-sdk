@@ -12,6 +12,7 @@ import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
 import { cloneOf } from "./planted/clone.mjs";
 import { otherWorkspace, secondWorkspace } from "./second-workspace.mjs";
+import { stopSignals } from "./project-tools.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 import { addPeople, countedDatabase } from "./worker-load.mjs";
 
@@ -23,9 +24,6 @@ const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/;
 const refusedInstallation = /^INSTALLED answered (\d+)\.(?: (.*))?$/s;
 /** Longer than the second in which the kit counts the requests to Clockify, so that no request waits for an earlier one. */
 const betweenRequestsMs = 2_000;
-/** Signals after which a local add-on process closes its store before it ends. */
-export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
-
 /**
  * A local budget for the add-on's own work on one request, with its pauses. Marketplace guidance asks for timely answers
  * without a number.

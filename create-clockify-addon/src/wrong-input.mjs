@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { loadTypeScript, parse } from "./code.mjs";
+import { parse } from "./code.mjs";
+import { loadTypeScript } from "./project-tools.mjs";
 import { bare } from "./syntax.mjs";
 
 /** Longer than every text that Clockify or a form of an add-on takes. */
