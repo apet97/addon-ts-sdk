@@ -8856,6 +8856,8 @@ export interface InvariantReport {
      * a run made is here too. With one, `ok` is false.
      */
     readonly untried: readonly string[];
+    /** Why the emulator refused a write that a handler tried and that no run made, for lack of a measured answer. */
+    readonly refusedWrites: Readonly<Record<string, string>>;
 }
 /** Built-in rules, also reported by name. */
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";

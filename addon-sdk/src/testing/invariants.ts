@@ -599,6 +599,8 @@ export interface InvariantReport {
    * a run made is here too. With one, `ok` is false.
    */
   readonly untried: readonly string[];
+  /** Why the emulator refused a write that a handler tried and that no run made, for lack of a measured answer. */
+  readonly refusedWrites: Readonly<Record<string, string>>;
 }
 
 /** Built-in rules, also reported by name. */
@@ -930,14 +932,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const missing = new Map<string, string>();
   /** The delivery that the add-on handles. */
   const handled = followed<Row | undefined>();
+  /** The declared write that the add-on makes. */
+  const writing = followed<string>();
+  const refusedWrites = new Map<string, string>();
   /** The deliveries of a run by their text, because the add-on can store one and handle it later. */
   let rows = new Map<string, Row>();
   const textOf = (event: unknown, payload: unknown) =>
     `${String(event)} ${JSON.stringify(payload)}`;
   const { addon, declared: writes } = await watchWrites(options.addon, {
     took: (write) => count(writeCounts, write),
-    during: ({ event, payload }, call) =>
-      handled.run(rows.get(textOf(event, payload)) ?? handled.getStore(), call),
+    during: ({ event, payload }, call, write) =>
+      handled.run(rows.get(textOf(event, payload)) ?? handled.getStore(), () =>
+        writing.run(write, call),
+      ),
   });
   const writeCounts = names(writes.map((name) => ({ name })));
   const untriedWrites = options.untriedWrites ?? {};
@@ -1168,7 +1175,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       scheduled?.(request, scheduledRuns);
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
-      if (inDefault && isRefusal(response)) refused ??= `the ${await reasonOf(response)}`;
+      if (isRefusal(response)) {
+        const why = `the ${await reasonOf(response)}`;
+        const write = writing.getStore();
+        if (write) refusedWrites.set(write, why);
+        if (inDefault) refused ??= why;
+      }
       return response;
     };
     const observe = options.env?.observe;
@@ -1936,6 +1948,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       unproved,
       writes: writeCounts,
       untried,
+      refusedWrites: Object.fromEntries(
+        [...refusedWrites].filter(([write]) => !writeCounts[write]),
+      ),
     };
   };
   for (let run = 0; run < runs; run++) {
@@ -2042,6 +2057,12 @@ export function formatInvariantReport(report: InvariantReport): string {
     ),
     ...report.untried.map((write) => {
       const [handler, operation] = write.split(" ");
+      const refused = report.refusedWrites[write];
+      if (refused)
+        return (
+          `${handler} tried its write ${operation}, but ${refused}. So no rule saw what the write does, and more steps ` +
+          `do not change that. Say so in the suite: untriedWrites: { ${JSON.stringify(write)}: "<reason>" }.`
+        );
       return report.writes[write]
         ? `untriedWrites says that no run makes the write ${operation} of ${handler}, but Clockify took it ${report.writes[write]} times. Remove the line.`
         : `${handler} never made its write ${operation} in ${report.runs} runs, so no rule saw what it does. Add a step or a ` +

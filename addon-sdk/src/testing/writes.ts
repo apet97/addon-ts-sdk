@@ -32,8 +32,8 @@ const through = (
 export interface WriteWatch {
   /** Clockify took this write, such as `jobs.close timeEntries.update`. */
   took(write: string): void;
-  /** Make a write of a handler. A webhook handler has the event and the payload of its delivery. */
-  during(context: Part, call: () => unknown): unknown;
+  /** Make this write of a handler. A webhook handler has the event and the payload of its delivery. */
+  during(context: Part, call: () => unknown, write: string): unknown;
 }
 
 /** Each write that a handler declares in `uses`, and the same add-on, which tells `watch` about them. */
@@ -60,9 +60,10 @@ export async function watchWrites(
       if (typeof handle !== "function") continue;
       part[key] = (context: Part, ...more: unknown[]): unknown => {
         const clockify = through(context.clockify as object, writes, (operation, call) => {
-          const answer = watch.during(context, call);
+          const write = `${place} ${operation}`;
+          const answer = watch.during(context, call, write);
           void Promise.resolve(answer).then(
-            () => watch.took(`${place} ${operation}`),
+            () => watch.took(write),
             () => undefined,
           );
           return answer;

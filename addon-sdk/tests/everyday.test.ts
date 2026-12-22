@@ -343,14 +343,23 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
         }),
       },
     });
-    const report = await checkInvariants({
-      addon: copier,
-      invariants: [],
-      steps: [nothing],
-      emulator: { decisions: "recorded" },
-      // The emulator refuses every copy, so no run makes this write.
-      untriedWrites: { "webhooks.entries timeEntries.create": "The emulator cannot answer it" },
-    });
+    const write = "webhooks.entries timeEntries.create";
+    const check = (more: object) =>
+      checkInvariants({
+        addon: copier,
+        invariants: [],
+        steps: [nothing],
+        emulator: { decisions: "recorded" },
+        ...more,
+      });
+    const silent = await check({});
+    expect(silent).toMatchObject({ ok: false, untried: [write] });
+    expect(formatInvariantReport(silent)).toMatch(
+      /^webhooks\.entries tried its write timeEntries\.create, but the emulator cannot answer timeEntries\.create/m,
+    );
+    expect(formatInvariantReport(silent)).not.toContain("never made its write");
+    // The emulator refuses every copy, so no run makes this write.
+    const report = await check({ untriedWrites: { [write]: "The emulator cannot answer it" } });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     expect(report.refusals).toEqual([]);
     expect(report.leftOut.map(({ name, reason }) => `${name}: ${reason}`).join("\n")).toMatch(
