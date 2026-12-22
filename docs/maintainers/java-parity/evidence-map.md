@@ -1,16 +1,9 @@
 # Evidence Map: Java to TypeScript
 
-This maintainer map ties the Java reference implementation and Marketplace contracts to their
-TypeScript counterparts. Preserve its cited baseline and update mappings only with reviewed parity
-evidence.
+This map ties the Java reference and the Marketplace contracts to their TypeScript counterparts. Keep the cited baseline, and change a mapping only with reviewed parity evidence.
 
-This file documents the mapping from the official Clockify Java add-on SDK to the TypeScript SDK
-port. The original comparison used `clockify/addon-java-sdk` main commit
-`1b3a60d17a12adf28ae37ede687558fd50e0a33c` (2025-08-22) and the local
-`addon-java-sdk-main/` snapshot. The schema update compares upstream Java SDK 1.5.8 at
-`906d596f62398d14e65b792359f01fed6bb02c7e`. Its 1.5.1 resource supplies the pinned input
-for `ClockifyManifest.v1_5_1Builder()` and `generated.v1_5_1`. It introduces
-`TIME_OFF_REQUEST_STARTED` between schema 1.5 and 1.6.
+- Original comparison: `clockify/addon-java-sdk` main commit `1b3a60d17a12adf28ae37ede687558fd50e0a33c` (2025-08-22), and the local, ignored `addon-java-sdk-main/` snapshot.
+- Schema comparison: Java SDK 1.5.8 at `906d596f62398d14e65b792359f01fed6bb02c7e`. Its 1.5.1 resource is the pinned input of `ClockifyManifest.v1_5_1Builder()` and `generated.v1_5_1`, and adds `TIME_OFF_REQUEST_STARTED` between 1.5 and 1.6.
 
 | Java Source File                                          | TypeScript Target File                                                                                                                                                              | Notes / Parity Level                                                                                                                                                                                                                                                               |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -35,29 +28,18 @@ for `ClockifyManifest.v1_5_1Builder()` and `generated.v1_5_1`. It introduces
 | `annotation-processor/.../EnumConstantsProcessor.java`    | `addon-sdk/scripts/generate-clockify-manifest.ts`                                                                                                                                   | Emits enum constants as `as const` objects plus literal-union types.                                                                                                                                                                                                               |
 | `annotation-processor/.../Utils.java`                     | `addon-sdk/scripts/naming.ts`                                                                                                                                                       | Java method/class-name derivation is ported, including Unicode uppercase splitting behavior guarded by tests.                                                                                                                                                                      |
 
-The listed verification-helper layer covers inbound request authentication. The
-`ClockifyAddonClient` row covers token exchange, settings, and generic authenticated transport;
-both are exported from the root aggregate, while `/clockify` and `/client` keep the layers
-independently importable.
+The listed verification-helper layer covers inbound request authentication. The `ClockifyAddonClient` row covers token exchange, settings, and generic authenticated transport. The root aggregate exports both, and `/clockify` and `/client` keep the layers importable alone.
 
-## Schema Provenance
+## Schema provenance
 
-- `schemas/clockify-manifests/1.2.json`, `1.3.json`, and `1.4.json` are byte-identical to the Java SDK resources under `annotation-processor/src/main/resources/clockify-manifests/`.
-- `schemas/clockify-manifests/1.5.json` and `1.6.json` come from Clockify's live schema endpoint.
-- `npm run verify:schema-live` compares all six versions in the provenance inventory structurally with
-  `https://api.clockify.me/api/addons/manifest-schema`. Clockify documents the developer host;
-  `verify-live-schemas.mjs` uses the API host that serves the schema payloads.
-- Generated files under `src/clockify/generated/**` are reproducible with `npm run generate` and
-  guarded by the check-only `npm run verify:generated` drift gate. The generated manifest
-  validators are internal implementation, not public generated-model exports.
+- `schemas/clockify-manifests/1.2.json`, `1.3.json` and `1.4.json` are byte-identical to the Java resources under `annotation-processor/src/main/resources/clockify-manifests/`.
+- `1.5.json` and `1.6.json` come from Clockify's live schema endpoint.
+- `npm run verify:schema-live` compares all six versions structurally with `https://api.clockify.me/api/addons/manifest-schema`. Clockify documents the developer host, and `verify-live-schemas.mjs` uses the API host that serves the payloads.
+- `npm run generate` reproduces the files under `src/clockify/generated/**`, and `npm run verify:generated` checks for drift. The generated manifest validators are internal, not public model exports.
 
-## Marketplace Docs Coverage
+## Marketplace documentation coverage
 
-- Token validation follows the Marketplace guidance: `RS256`, issuer `clockify`, type `addon`,
-  manifest key as JWT subject, and expiry enforcement.
-- Webhook helpers cover `clockify-signature`, `clockify-webhook-event-type`, event matching, and
-  workspace/add-on claim matching.
-- Lifecycle helpers cover `X-Addon-Lifecycle-Token` through the same verifier plus payload types for
-  the documented lifecycle events.
-- Environment/region handling stays claim-driven (`backendUrl`, `reportsUrl`, `locationsUrl`,
-  `screenshotsUrl`) with no hardcoded production fallback.
+- Token validation: `RS256`, issuer `clockify`, type `addon`, manifest key as subject, expiry enforced.
+- Webhooks: `clockify-signature`, `clockify-webhook-event-type`, event match and workspace and add-on claim match.
+- Lifecycle: `X-Addon-Lifecycle-Token` through the same verifier, plus payload types of the documented events.
+- Environments: claim-driven `backendUrl`, `reportsUrl`, `locationsUrl`, `screenshotsUrl`, with no production fallback.

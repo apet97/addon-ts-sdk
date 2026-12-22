@@ -1,3 +1,4 @@
+import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
 import {
   sql,
   sqlText,
@@ -5,7 +6,6 @@ import {
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { policy } from "@apet97/clockify115-sdk/behavior";
-import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import {
   entryLacks,
   type RequiredEntryField,
@@ -54,7 +54,7 @@ export async function readEntry(
       timeInterval: entry.timeInterval ?? reported.timeInterval,
     };
   } catch (error) {
-    if (classifyClockifyError(error)?.code === "not_found") return undefined;
+    if (await isClockifyNotFound(error)) return undefined;
     throw error;
   }
 }

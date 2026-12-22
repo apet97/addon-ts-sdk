@@ -40,12 +40,7 @@ export {
 } from "./reports";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers";
 export { projectManagers, teamManagers, type Managers, type Person } from "./people";
-export {
-  currentRecord,
-  deliveredEntries,
-  type DeliveredEntry,
-  type EntryDelivery,
-} from "./deliveries";
+export { currentRecord, deliveredEntry, type EntryDelivery } from "./deliveries";
 export type { Deliver, DeliveryMessage, DeliveryResult, LostAnswer } from "./deliver";
 export {
   planImport,

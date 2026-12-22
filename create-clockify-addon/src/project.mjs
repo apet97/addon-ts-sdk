@@ -174,21 +174,51 @@ function packageJson({ name, worker, postgres, once, store }, options) {
 }
 
 function instructions({ runtime, store }, routes, variables) {
-  const config = {
-    memory: "Memory storage is for local use only.",
-    sqlite: "Set DATABASE_PATH to the SQLite file.",
-    postgres:
-      "Set DATABASE_URL for the service. Use a separate CLOCKIFY_TEST_POSTGRES_URL for tests. The test user needs permission to create and drop schemas.",
-    d1: "Replace the D1 database ID in wrangler.toml and bind the database as DB.",
+  const database = {
+    sqlite: ["DATABASE_PATH: the SQLite file."],
+    postgres: ["DATABASE_URL: the PostgreSQL database of the service."],
   };
+  const settings = [
+    "PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN: exact HTTPS origins.",
+    "DEVELOPER_MODE=true: with the parent origin https://developer.clockify.me, and only with it.",
+    ...(database[store] ?? []),
+    ...(store === "memory"
+      ? []
+      : [
+          "ADDON_KEY: 32 random bytes in base64. Keep it stable, in the host secret store.",
+        ]),
+    ...(variables
+      ? [
+          "The variables in .env.example, which the generator writes from the spec.",
+        ]
+      : []),
+  ];
+  const note = {
+    memory: "Memory storage is for local use only.",
+    postgres:
+      "For tests, set a separate CLOCKIFY_TEST_POSTGRES_URL. Its user needs permission to create and drop schemas.",
+    d1: "Replace the D1 database ID in wrangler.toml and bind the database as DB.",
+  }[store];
   return `# Clockify add-on
 
-Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.md, also in .agents/skills. It covers the spec, the handlers, offline tests, readiness and deployment. Its recipes are in node_modules/create-clockify-addon/skill/references.
+Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.md (copy in .agents/skills). Its recipes are in node_modules/create-clockify-addon/skill/references.
 
-Edit addon.spec.json, run npm run regenerate and write the new files in src/handlers. Keep shared code in src/lib. The generator owns src/generated, manifest.json and the skill copies. It also updates its other files, such as tests/twin.ts, until you edit them. After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
-${routes ? "\nTest each view and action in tests/routes.test.ts, which the generator writes once the spec has one: seed the emulated workspace with twin.user, call the route with a signed token with twin.call and check the reply and the workspace. npm test runs it with no Clockify account.\n" : ""}
-This project runs on ${runtime} with the ${store} store. For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}${variables ? " The add-on also needs the variables in .env.example, which the generator writes from the spec." : ""}
+## Change the add-on
 
+1. Edit addon.spec.json.
+2. Run npm run regenerate.
+3. Write the new files in src/handlers. Keep shared code in src/lib.
+
+After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
+
+Do not edit src/generated, manifest.json or the skill copies: the generator owns them. It also updates its other files, such as tests/twin.ts, until you edit them.
+${routes ? "\nTest each view and action in tests/routes.test.ts, which the generator writes once the spec has one. Seed the emulated workspace with twin.user. Call the route with a signed token with twin.call. Check the reply and the workspace. npm test needs no Clockify account.\n" : ""}
+## Run the add-on
+
+This project runs on ${runtime} with the ${store} store. For npm start, set these in ${runtime === "node" ? ".env" : ".dev.vars"} or in the host environment:
+
+${settings.map((setting) => `- ${setting}`).join("\n")}
+${note ? `\n${note}\n` : ""}
 Keep credentials and tokens out of logs and browser responses.
 `;
 }

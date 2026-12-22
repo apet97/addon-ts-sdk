@@ -6,6 +6,7 @@ import { runWrite } from "@apet97/clockify115-sdk/write-outcome";
 import type { Context } from "../generated/context.js";
 import type { JobHandler } from "../generated/handlers.js";
 import {
+  existingEntries,
   FAILURES,
   failureText,
   findEntries,
@@ -17,12 +18,13 @@ import {
   database,
   importStatus,
   moveImport,
+  recordExisting,
   recordRow,
   rowsWith,
   type ImportRef,
   type WriteRow,
 } from "../lib/imports.js";
-import { MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
+import { entryKey, MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
 
 const MAX_SENDS_PER_ROW = policy.addon.csvAttempts;
 const MAX_PAGES = Math.ceil((MAX_ROWS * MAX_SENDS_PER_ROW) / PAGE_SIZE);
@@ -95,6 +97,32 @@ async function sendKey(ctx: Ctx, row: WriteRow): Promise<string> {
       return key;
   }
   return `${row.rowNumber}/${row.attempt}`;
+}
+
+/**
+ * Mark the rows whose entry came to Clockify after the preview: a person added it, or another import of the same rows
+ * did. A row that this import may have sent keeps its outcome from the ledger.
+ */
+async function markExisting(ctx: Ctx, ref: ImportRef): Promise<void> {
+  const db = owned(ctx);
+  const unsent: WriteRow[] = [];
+  for (const row of await rowsWith(db, ref, "pending", MAX_ROWS)) {
+    const sent = await ctx.store.getRow(ctx.subjectId, await sendKey(ctx, row));
+    if (!sent || (sent.status === "pending" && sent.attempt === "unsent"))
+      unsent.push(row);
+  }
+  const existing = await existingEntries(
+    ctx.clockify.timeEntries,
+    unsent.map(({ entry }) => entry),
+  );
+  await recordExisting(
+    db,
+    ref,
+    unsent.flatMap((row) => {
+      const entryId = existing.get(entryKey(row.entry));
+      return entryId ? [{ row, entryId }] : [];
+    }),
+  );
 }
 
 type Attempt =
@@ -183,7 +211,7 @@ function unresolvedText(rows: readonly number[]) {
   return `Clockify may have added ${named}, but the add-on did not find exactly one matching entry. It does not send ${rows.length === 1 ? "this row" : "these rows"} again. Check the entries in Clockify, then press Start to look for them again.`;
 }
 
-const handler: JobHandler<"jobs.import"> = async (ctx) => {
+async function importRows(ctx: Ctx) {
   const db = owned(ctx);
   const ref = {
     workspaceId: ctx.workspaceId,
@@ -202,6 +230,7 @@ const handler: JobHandler<"jobs.import"> = async (ctx) => {
   const due = new Map<number, number>();
   const unresolved = new Set<number>();
   try {
+    await markExisting(ctx, ref);
     for (let step = 0; step < MAX_PAGES + MAX_SETTLE_TICKS; step++) {
       if ((await importStatus(db, ref)) !== "importing")
         return { status: "stopped" };
@@ -270,5 +299,12 @@ const handler: JobHandler<"jobs.import"> = async (ctx) => {
     if (message === undefined) throw error;
     return { status: "failed" };
   }
+}
+
+const handler: JobHandler<"jobs.import"> = async (ctx) => {
+  const result = await importRows(ctx);
+  // The next import can start only after this job, and it looks for the new entries in Clockify's list.
+  await ctx.sleep(policy.lag.newEntry);
+  return result;
 };
 export default handler;

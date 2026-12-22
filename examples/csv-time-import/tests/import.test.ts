@@ -95,8 +95,7 @@ for (const store of stores) {
     await reached(held.held, "time entry write 2");
     assert.deepEqual(await run.action("/actions/start"), {
       status: "refused",
-      reason: "already-running",
-      message: "The import runs.",
+      message: "This import runs already.",
     });
     held.release("forward");
     assert.equal(await run.settled(preview.importId), "completed");

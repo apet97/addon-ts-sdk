@@ -26,16 +26,10 @@ const handler: ComponentHandler<"components.flagged"> = async (ctx) => {
         A new threshold decides for each entry when it is next saved. Until
         then, the entry keeps the flag it has.
       </p>`,
-      ...(entries.length > MAX_ROWS
-        ? [
-            html`<p>
-              Only the ${String(MAX_ROWS)} longest entries are listed.
-            </p>`,
-          ]
-        : []),
       blocks({
         label: "Flagged entries",
         items: entries.slice(0, MAX_ROWS),
+        total: entries.length,
         empty: "No flagged entries this week.",
         key: (entry) => entry.entryId,
         order: (a, b) => b.seconds - a.seconds,

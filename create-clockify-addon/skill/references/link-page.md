@@ -118,7 +118,15 @@ const client = text({
 });
 
 const handler: ComponentHandler<"components.clients"> = async (ctx) => {
-  const links = await ctx.storage.list<{ endsAt: number }>("links");
+  const links = [];
+  let after: string | undefined;
+  do {
+    const found = await ctx.storage.list<{ endsAt: number }>("links", {
+      after,
+    });
+    links.push(...found.items);
+    after = found.next;
+  } while (after);
   return defineComponent({
     ...page("components.clients"),
     body: [
@@ -131,7 +139,7 @@ const handler: ComponentHandler<"components.clients"> = async (ctx) => {
       }),
       table({
         caption: "Links",
-        rows: links.items,
+        rows: links,
         key: ({ key }) => key,
         empty: "No link yet.",
         columns: [

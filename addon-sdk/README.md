@@ -1,29 +1,21 @@
 # @apet97/clockify-addon-sdk
 
-A TypeScript SDK for the server side of a Clockify add-on: typed manifest builders, a request
-router, runtime adapters, Clockify request verification, installation storage contracts, and
-Marketplace-specific client helpers.
+A TypeScript SDK for the server side of a Clockify add-on. It builds and serves the manifest, routes Clockify's requests and verifies component, lifecycle and webhook context. `ClockifyAddonClient` handles add-on token exchange, settings and authenticated transport. The package is not a general Clockify entity REST SDK.
 
 > Independent, unofficial project. Not affiliated with, endorsed by, or supported by Clockify or
 > CAKE.com. "Clockify" is referenced only to describe what this library is compatible with.
 
-It builds and serves an add-on manifest, routes the requests Clockify sends to it, and verifies
-component, lifecycle, and webhook context. `ClockifyAddonClient` handles add-on token exchange,
-settings, and authenticated transport; the package is not a general Clockify entity REST SDK.
-
 ## Install
-
-Install the public package from npm:
 
 ```bash quick-start=install
 npm install @apet97/clockify-addon-sdk
 ```
 
-Ships ESM and CommonJS builds with type declarations. You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
+The package ships ESM and CommonJS builds with type declarations. You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
 
 ## Imports
 
-The root entry point is runtime-neutral and supports both ESM and CommonJS:
+The root entry point is runtime-neutral:
 
 ```typescript
 import { ClockifyAddon, ClockifyManifest } from "@apet97/clockify-addon-sdk";
@@ -35,45 +27,7 @@ const { ClockifyAddon, ClockifyManifest } = require("@apet97/clockify-addon-sdk"
 const { ClockifyAddonClient } = require("@apet97/clockify-addon-sdk/client");
 ```
 
-Import host integrations from the granular subpath for the runtime you use:
-
-| Import path                                   | Purpose                                  |
-| --------------------------------------------- | ---------------------------------------- |
-| `@apet97/clockify-addon-sdk/clockify`         | Clockify builders, models, and verifiers |
-| `@apet97/clockify-addon-sdk/client`           | `ClockifyAddonClient`                    |
-| `@apet97/clockify-addon-sdk/ui`               | Browser bridge and preference helpers    |
-| `@apet97/clockify-addon-sdk/adapters/node`    | Node `http` adapter                      |
-| `@apet97/clockify-addon-sdk/adapters/express` | Express adapter                          |
-| `@apet97/clockify-addon-sdk/adapters/fetch`   | Standard Fetch adapter                   |
-| `@apet97/clockify-addon-sdk/testing`          | Test keys and signed-token helpers       |
-
-The [API reference](docs/api-reference.md#defining-and-running-an-add-on) shows how to declare
-handlers, derive scopes, and run a definition with SQL storage on Node or Workers. See the
-[optional peers](docs/dependency-strategy.md#optional-peers) for client and database requirements.
-
-### Contributing or testing unreleased changes
-
-Use the repository checkout when contributing or testing a change that has not been released:
-
-```bash
-# Clone the source repository.
-git clone https://github.com/apet97/addon-ts-sdk.git
-cd addon-ts-sdk
-npm ci
-
-# Verify and inspect the package contents without leaving a tarball.
-npm run ci:verify
-npm pack --dry-run -w @apet97/clockify-addon-sdk
-
-# When another local project needs an unreleased package, create and install a tarball intentionally.
-cd addon-sdk
-npm pack
-npm install "/absolute/path/to/apet97-clockify-addon-sdk-<version>.tgz"
-```
-
-Do not use the repo-root Git URL as an npm package dependency: npm installs the private workspace
-root rather than this SDK package. Pack a tarball from `addon-sdk/` when another project needs to
-consume unreleased code.
+Import each host adapter from its own subpath. [Entry points](docs/api-reference.md#entry-points) lists every subpath. See [Defining and running an add-on](docs/api-reference.md#defining-and-running-an-add-on) to declare handlers, derive scopes and use SQL storage. See [optional peers](docs/dependency-strategy.md#optional-peers) for client and database requirements.
 
 ## Quick start
 
@@ -132,39 +86,28 @@ server.listen(8080, () => {
 });
 ```
 
-Clockify fetches `${baseUrl}/manifest` over public HTTPS — it cannot reach `localhost`. During
-development, expose your server with a tunnel (`npx ngrok http 8080` or
-`npx cloudflared tunnel --url http://localhost:8080`) and use the printed tunnel URL as `baseUrl`.
+Clockify fetches `${baseUrl}/manifest` over public HTTPS. It cannot reach `localhost`. For development, start a tunnel (`npx ngrok http 8080` or `npx cloudflared tunnel --url http://localhost:8080`) and use its URL as `baseUrl`.
 
 ## Product surface
 
-- **Manifest builders** for schema versions 1.2–1.6. Required fields are enforced at the type
-  level: the chain will not expose `.build()` until every required step is set.
-- **Router** that serves `/manifest`, trims one trailing slash before matching, returns 404 when no
-  route owns a path, returns 405 with `Allow` when the path exists for another method, and contains
-  handler failures as 500 responses.
-- **Clockify token helpers** — built-in platform public key, parser factory, RS256 JWT
-  verification, component `auth_token` and lifecycle-header helpers, admin-role checks, and
-  environment URL normalization.
-- **Verified handler wrappers** that compose the token helpers into small route handlers returning
-  `401 Unauthorized` for failed component, lifecycle, installed lifecycle, and webhook checks.
-- **Lifecycle payload guards** that validate documented lifecycle bodies and narrow verified claims
-  before persisting installation or webhook-token data, plus stable webhook-path normalization for
-  storage and lookup.
-- **Structured setting helpers** for common setting types, keeping value types paired with
-  `TXT`, `NUMBER`, `CHECKBOX`, `LINK`, dropdown, and user dropdown settings.
-- **Adapters** for Node `http`, Express, and the Fetch API (Hono, Cloudflare Workers, Bun, Deno).
-- **`ClockifyAddonClient`** for add-on token exchange, structured settings, and authenticated
-  server-side requests with encoded path/query input and `X-Addon-Token`, with fail-closed redirect
-  handling.
+- **Manifest builders** for schema versions 1.2–1.6. `.build()` exists only after every required step is set.
+- **Router.** It serves `/manifest` and trims one trailing slash before it matches. It returns 404 when no route owns a path, 405 with `Allow` when the path exists for another method, and 500 when a handler fails.
+- **Token helpers:** the built-in platform public key, a parser factory, RS256 JWT verification, component `auth_token` and lifecycle-header helpers, admin-role checks and environment URL normalization.
+- **Verified handler wrappers** that return `401 Unauthorized` for a failed component, lifecycle, installed-lifecycle or webhook check.
+- **Lifecycle payload guards** that validate documented lifecycle bodies and narrow verified claims before you store installation or webhook-token data, with stable webhook-path normalization.
+- **Setting helpers** that pair value types with `TXT`, `NUMBER`, `CHECKBOX`, `LINK`, dropdown and user dropdown settings.
+- **Storage contracts:** installation-store encryption and webhook idempotency leases. Deletion is generation-aware only when you supply `installedAt`. The documented Clockify `DELETED` payload has no generation, so unqualified cleanup is unconditional.
+- **`validateClockifyManifest()`** validates runtime objects against the embedded draft-04 schemas.
+- **`createClockifyHtmlResponse()` and `createClockifyJsonResponse()`** apply the browser response security baseline.
+- **`ClockifyAddonClient`** for token exchange, structured settings and server-side requests with encoded path and query input, `X-Addon-Token` and fail-closed redirect handling.
+- **`@apet97/clockify-addon-sdk/ui`** for exact-origin iframe messaging, admin-role checks, theme, language and date helpers.
+- **`create-clockify-addon`** scaffolds Node or Worker projects. They fail closed until you configure the production origin, parent origin, persistence and webhook processing.
 
 ## Node and Express runtimes
 
-The quick start uses `createNodeHttpAddonServer` from the Node-only adapter subpath. It applies the
-SDK's request-body limit before dispatch and leaves process startup with the application.
+`createNodeHttpAddonServer` applies the SDK's request-body limit before dispatch. Your application starts the process.
 
-Express applications use the structurally typed optional adapter and configure their own body
-parser limit:
+For Express, use the structurally typed optional adapter and set your own body parser limit:
 
 ```typescript
 import express from "express";
@@ -177,9 +120,7 @@ app.use(createExpressAddonHandler(addon));
 
 ## Fetch and edge runtimes
 
-`handleFetchRequest()` adapts the framework-free router to standard Fetch `Request` and `Response`
-objects. In Hono, Cloudflare Workers, Bun, Deno, or another Fetch-compatible runtime, keep the addon
-instance outside the request callback and pass each incoming request through the adapter:
+`handleFetchRequest()` adapts the router to Fetch `Request` and `Response` objects. In Hono, Cloudflare Workers, Bun or Deno, create the addon outside the request callback and pass each request to the adapter:
 
 ```typescript
 import { Hono } from "hono";
@@ -203,17 +144,11 @@ For a plain Fetch handler, return `handleFetchRequest(addon, request)` from `fet
 
 ### Cloudflare Workers support
 
-Cloudflare Workers is a tested runtime: the `workers-compat/` CI gate runs the locally built SDK
-shape inside workerd on every push to `main` and every pull request, covering the Fetch adapter,
-manifest serving, and RS256 signature verification. The SDK uses only Web APIs on this path (Fetch, WebCrypto through `jose`),
-so **no `nodejs_compat` compatibility flag is required**. The Node and Express adapters live on
-separate subpaths and never enter a Worker bundle.
+Cloudflare Workers is a tested runtime. The `workers-compat/` CI job runs the built SDK inside workerd on every push to `main` and every pull request: the Fetch adapter, manifest serving and RS256 verification. This path uses only Web APIs, so **no `nodejs_compat` compatibility flag is required**. The Node and Express adapters are on separate subpaths and never enter a Worker bundle.
 
 ## Testing helpers
 
-The `@apet97/clockify-addon-sdk/testing` subpath exports `generateTestKeys()` and `signTestToken()`
-for signing RS256 add-on JWTs in your own tests, so you can exercise the verification helpers without
-a live Clockify environment:
+Sign test tokens to run the verification helpers without a live Clockify environment. [Testing](docs/api-reference.md#testing) lists the other helpers.
 
 ```typescript
 import { ClockifySignatureParser } from "@apet97/clockify-addon-sdk";
@@ -225,60 +160,51 @@ const token = await signTestToken(privateKey, "my-addon-key", { workspaceId: "w-
 const claims = await new ClockifySignatureParser("my-addon-key", publicKey).parseClaims(token);
 ```
 
-## Complete toolkit
-
-- `validateClockifyManifest()` validates runtime objects against the embedded draft-04 schemas.
-- `createClockifyHtmlResponse()` and `createClockifyJsonResponse()` apply the browser response
-  security baseline.
-- `ClockifyAddonClient` provides claim-driven token exchange and structured-settings transport.
-- Installation-store encryption and webhook idempotency leases cover server credential workflows.
-  Generation-aware deletion applies only when the caller supplies `installedAt`; the documented
-  Clockify `DELETED` payload has no generation, so unqualified cleanup is unconditional.
-- `@apet97/clockify-addon-sdk/ui` provides exact-origin iframe messaging, admin-role checks, theme,
-  language, and date helpers.
-- `create-clockify-addon` scaffolds Node or Worker projects that fail closed until production origin,
-  parent-origin, persistence and webhook processing are configured.
-
 ## Snippets
 
-`snippets/*` are copy-in reference code, not standalone runnable projects — each imports `../../src`
-directly and has no `package.json` of its own. Copy the file you need into a project that depends on
-`@apet97/clockify-addon-sdk` and adjust the import path. This package's own test suite and
-`npm run dev:clockify-local` run them in place, inside this repository, as regression coverage; that
-in-repo execution is not a claim that the files work unmodified outside it.
+`snippets/*` in the repository are reference code to copy, not standalone projects: each imports `../../src` and has no `package.json`. Copy a file into a project that depends on `@apet97/clockify-addon-sdk` and change the import path. The tests run the snippets only inside this repository.
 
 ## Local Clockify replay
 
-Run the secure example as a local Clockify emulator/playground:
+In the repository, this command boots `snippets/secure-server` with fake signed test tokens, replays manifest, component, lifecycle and webhook requests, prints each status and keeps the server running:
 
 ```bash
 npm run dev:clockify-local
 ```
 
-The command boots `snippets/secure-server`, generates fake signed test tokens with the SDK testing
-helpers, replays manifest/component/lifecycle/webhook requests, prints the status transcript, and
-then keeps the server running for manual inspection. For automation, use:
+For automation, add `-- --once`. The replay does not call Clockify and does not produce usable credentials.
+
+## Unreleased changes
+
+To use unreleased code in another project, pack a tarball from the repository:
 
 ```bash
-npm run dev:clockify-local -- --once
-npm run verify:fast
+git clone https://github.com/apet97/addon-ts-sdk.git
+cd addon-ts-sdk
+npm ci
+
+# Check the package and list its contents.
+npm run ci:verify
+npm pack --dry-run -w @apet97/clockify-addon-sdk
+
+cd addon-sdk
+npm pack
+npm install "/absolute/path/to/apet97-clockify-addon-sdk-<version>.tgz"
 ```
 
-The replay uses local-only keys and tokens. It does not call Clockify and does not produce usable
-Clockify credentials.
+Do not use the Git URL of the repository root as a dependency. npm then installs the private workspace root, not this package.
 
 ## Schema versions
 
-The SDK supports six manifest schemas from 1.2 through 1.6. Versions 1.2–1.4 and 1.5.1
-come from Java SDK resources. Versions 1.5 and 1.6 come from the Clockify schema endpoint.
-`ClockifyManifest.v1_5_1Builder()` emits the exact patch version and `generated.v1_5_1`
-exposes its types and enums, including the webhook event `TIME_OFF_REQUEST_STARTED`.
-Version 1.6 adds the component location `timeentries.action.uiblocks`. The unversioned
-`ClockifyManifest.builder()` still builds 1.5. Run `npm run verify:schema-live` to compare
-every version in the provenance inventory with the live endpoint.
+The SDK supports six manifest schemas: 1.2, 1.3, 1.4, 1.5, 1.5.1 and 1.6. Versions 1.2–1.4 and 1.5.1 come from Java SDK resources. Versions 1.5 and 1.6 come from the Clockify schema endpoint.
 
-The packaged tarball intentionally exposes the vendored schema JSON files. ESM consumers can
-import a schema or the provenance file directly:
+- `ClockifyManifest.builder()` builds 1.5.
+- `ClockifyManifest.v1_5_1Builder()` emits the exact patch version. `generated.v1_5_1` has its types and enums, including the webhook event `TIME_OFF_REQUEST_STARTED`.
+- Version 1.6 adds the component location `timeentries.action.uiblocks`.
+
+`npm run verify:schema-live` compares every version in the provenance inventory with the live endpoint.
+
+The package exports the vendored schema JSON files and the provenance file:
 
 ```typescript
 import manifestSchema15 from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.json" with { type: "json" };
@@ -288,9 +214,7 @@ console.log(manifestSchema15.version);
 console.log(schemaProvenance.supportedVersions);
 ```
 
-These direct JSON imports are untyped data (`any`) — no `.d.ts` is generated for them. For a typed
-manifest shape, use the generated TS models (`ClockifyManifest`, `ClockifyManifest.v1_5Builder()`,
-etc.) instead of reading the schema JSON directly.
+These imports are untyped (`any`). For a typed manifest, use the generated models and builders.
 
 ## Documentation
 

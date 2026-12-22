@@ -1,14 +1,10 @@
 # Secure Server Recipe
 
-This reference follows one add-on from schema declaration through verified teardown. The
-[builder guides](https://github.com/apet97/addon-ts-sdk/blob/main/docs/getting-started.md) own the step-by-step tutorial; this page keeps the
-security-sensitive server flow together.
+The security-sensitive server flow of one add-on, from registration to `DELETED`. The [builder guides](https://github.com/apet97/addon-ts-sdk/blob/main/docs/getting-started.md) have the step-by-step tutorial.
 
 ## Build and register schema 1.5 descriptors
 
-Use the explicit schema 1.5 builders for the manifest and every descriptor. Validate the base
-manifest before serving it, then bind descriptors through `registerComponent()`,
-`registerLifecycleEvent()`, and `registerWebhook()` so the route and manifest stay synchronized.
+Register each descriptor with `registerComponent()`, `registerLifecycleEvent()` or `registerWebhook()`, so that the route and the manifest stay in step. Use the matching `v1_5Builder()` factories. See [Routing](./routing.md#path-constraints) for path rules.
 
 ```typescript
 const manifest = ClockifyManifest.v1_5Builder()
@@ -21,21 +17,11 @@ const addon = createValidatedClockifyAddon(manifest);
 const parser = createClockifySignatureParser(manifest.key);
 ```
 
-Registration paths must start with `/` and must not end with `/`. Use the matching
-`v1_5Builder()` factories for components, lifecycle events, and webhooks.
-
 ## Verify and store INSTALLED
 
-`withClockifyInstalledLifecycleRequest()` and the registration shortcut below verify the single
-`X-Addon-Lifecycle-Token` JWT and match its workspace and add-on IDs to the payload.
-Like `verifyClockifyLifecycleRequest()`, both accept a missing header `exp` by default
-(`requireExpiration: false`), reject an expired supplied value, and accept
-`{ requireExpiration: true }` for deployments that require it. Component verification defaults
-to `requireExpiration: true`.
+`withClockifyInstalledLifecycleRequest()` and the registration shortcut below verify the single `X-Addon-Lifecycle-Token` JWT and match its workspace and add-on IDs to the payload. See [Token signature validation](./token-validation.md) for the `exp` rules.
 
-Keep the payload `authToken`, its nested webhook tokens, and the service URLs server-side.
-Have the durable store commit the complete record atomically. The encrypted store wrapper makes
-one underlying save with the matched payload’s `apiUrl`, the signed `backendUrl`, and ciphertext.
+Keep the payload `authToken`, its webhook tokens and the service URLs on the server. The durable store must commit the whole record atomically. The encrypted store wrapper makes one save with the payload's `apiUrl`, the signed `backendUrl` and ciphertext.
 
 ```typescript
 const installationStore = wrapClockifyInstallationStoreWithEncryption(durableStore, codec);
@@ -56,9 +42,7 @@ addon.registerVerifiedInstalledLifecycle(
 
 ## Render a verified component
 
-Use `withClockifyVerifiedComponentRequest()` so the component's single `auth_token` query value
-is verified before authorization or rendering. Return browser-facing HTML through
-`createClockifyHtmlResponse()` with the exact configured Clockify parent origin.
+`withClockifyVerifiedComponentRequest()` verifies the single `auth_token` query value before your code authorizes or renders. Return HTML with `createClockifyHtmlResponse()` and the exact Clockify parent origin.
 
 ```typescript
 addon.registerComponent(
@@ -79,14 +63,11 @@ addon.registerComponent(
 );
 ```
 
-The transient component token must not enter logs, persistence, rendered HTML, redirects, analytics,
-or browser storage.
+Never put the component token in logs, persistence, rendered HTML, redirects, analytics or browser storage.
 
 ## Verify stored-token webhooks
 
-Persist each webhook token from `INSTALLED` by workspace, add-on, event type, and registered path.
-The webhook wrapper requires one token source. A lookup runs only after the signature, event, and
-nonblank signed installation context pass the first verification stage.
+Store each webhook token from `INSTALLED` by workspace, add-on, event type and registered path. The webhook wrapper requires exactly one token source, fixed or lookup. A lookup runs only after the signature, the event and a nonblank signed installation context pass.
 
 ```typescript
 addon.registerVerifiedWebhook(
@@ -96,19 +77,15 @@ addon.registerVerifiedWebhook(
 );
 ```
 
-The registration derives the expected event and path from the descriptor. For a wrapper with
-an explicit lookup, pass `getExpectedWebhookAuthToken: createClockifyInstallationWebhookTokenLookup(installationStore, path)`.
-
-`verifyClockifyWebhookRequest()` is the lower-level fixed-token API. Dynamic per-installation
-lookup belongs in `withClockifyVerifiedWebhookRequest()`, which accepts exactly one fixed or lookup
-token source.
+The registration takes the expected event and path from the descriptor. For a wrapper with an explicit lookup, pass `getExpectedWebhookAuthToken: createClockifyInstallationWebhookTokenLookup(installationStore, path)`. `verifyClockifyWebhookRequest()` is the lower-level fixed-token API. For a lookup per installation, use `withClockifyVerifiedWebhookRequest()`.
 
 ## Make webhook work idempotent
 
-Authentication and idempotency are separate. Inside the verified handler, derive a stable key from
-verified installation context, event type, and a provider event identifier; give each processing
-attempt a unique owner by omitting `owner`. Use a store implementing `claimState` to
-distinguish completed work from an active attempt.
+Authentication does not make work idempotent. Inside the verified handler:
+
+- Build a stable key from the verified installation context, the event type and a provider event identifier.
+- Omit `owner`, so that each attempt has a unique owner.
+- Use a store with `claimState` to tell completed work from an active attempt.
 
 ```typescript
 const result = await runClockifyIdempotentWebhook(
@@ -129,14 +106,11 @@ if (result.status === "duplicate") {
 return result.value;
 ```
 
-Production `claim`, `complete`, and `release` operations must be durable, atomic, and conditional
-on the current owner. Exceptions, 429 and 5xx results release the lease so a later delivery can
-retry; completed work stays claimed.
+In production, `claim`, `complete` and `release` must be durable, atomic and conditional on the current owner. An exception, a 429 or a 5xx result releases the lease, so a later delivery can retry. Completed work stays claimed. See [Webhooks and idempotency](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).
 
 ## Call Marketplace endpoints
 
-Load the decrypted installation token and its verified `backendUrl` only inside server-side work,
-then construct `ClockifyAddonClient`.
+Load the decrypted installation token and its verified `backendUrl` only in server-side work:
 
 ```typescript
 const record = await installationStore.load(workspaceId, addonId);
@@ -147,16 +121,11 @@ const settings = await client.getSettings(record.workspaceId);
 const userToken = await client.exchangeUserToken(userId);
 ```
 
-The client sends `X-Addon-Token`, encodes each caller-provided path segment, retries safe requests under
-its bounded policy, and sends a mutation again only after Clockify's own rate-limit refusal (a
-`429` that Clockify answers before it applies the write). Do not use the transient component
-`auth_token` as the installation credential.
+The client sends `X-Addon-Token` and encodes each path segment you supply. It retries safe requests within its limits. It sends a mutation again only after Clockify's own rate-limit refusal (a `429` that Clockify answers before it applies the write). Do not use the component `auth_token` as the installation credential. See [Calling Clockify](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/calling-clockify.md).
 
 ## Handle DELETED
 
-Register `DELETED` with `withClockifyDeletedLifecycleRequest()`, await application cleanup, and
-make the cleanup idempotent. The documented payload has no `installedAt` generation, so passing
-only its `workspaceId` and `addonId` requests an unconditional delete of that installation.
+Register `DELETED` with `withClockifyDeletedLifecycleRequest()`, await your cleanup and make it idempotent. The documented payload has no `installedAt`, so `workspaceId` and `addonId` delete the installation unconditionally. Do not take a generation from the request time.
 
 ```typescript
 addon.registerLifecycleEvent(
@@ -172,28 +141,12 @@ addon.registerLifecycleEvent(
 );
 ```
 
-Do not invent an installation generation from request time. If the application has a trusted
-correlation mechanism, it may qualify cleanup itself; the platform payload alone cannot.
-
-After all routes are registered, call `finalizeClockifyAddon(addon)` before handing the add-on
-to the runtime adapter. This validates the manifest including its registered descriptors.
+After you register all routes, call `finalizeClockifyAddon(addon)` before you pass the add-on to the runtime adapter. It validates the manifest with its descriptors.
 
 ## Run locally and deploy
 
-`npm run dev:clockify-local -- --once` signs local test tokens and replays the secure example.
-Before deployment, use durable encrypted storage and durable idempotency leases, configure an
-explicit HTTPS `PUBLIC_BASE_URL` and exact `CLOCKIFY_PARENT_ORIGIN`, and choose the granular Node
-or Fetch adapter for the host runtime. Probe the deployed `/manifest` and exercise the complete
-flow in an authenticated Clockify developer workspace; local replay and CI are not live proof.
-
-Continue with the canonical guides for
-[installation and storage](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/installation-and-storage.md),
-[webhooks and idempotency](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md),
-[calling Clockify](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/calling-clockify.md), and
-[deployment and operations](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/deployment-and-operations.md).
+`npm run dev:clockify-local -- --once` signs local test tokens and replays the secure example. Before you deploy, follow [Deployment and operations](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/deployment-and-operations.md). Then probe `/manifest` and run the full flow in an authenticated Clockify developer workspace. Local replay and CI are not live proof.
 
 ## Boundary
 
-`ClockifyAddonClient` covers Marketplace-specific token exchange, structured settings, and generic
-authenticated requests; entity-specific REST clients remain outside this SDK. Database drivers,
-queue implementations, hosted infrastructure, and business workflows also remain application-owned.
+`ClockifyAddonClient` covers Marketplace-specific token exchange, structured settings and generic authenticated requests. This SDK has no entity-specific REST clients, database drivers, queues, hosting or business workflows.

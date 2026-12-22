@@ -661,7 +661,7 @@ test("The preview names a skipped person's row and a changed row, not an unchang
   const read = await app.post(
     "/actions/read",
     file([
-      THREE[0],
+      THREE[0]!,
       `2,${THEIRS},${PUBLIC_PROJECT.name},Morning,2026-12-01 09:00,2026-12-01 12:00,,no,,`,
       `8,Someone Else,else@example.com,,Not ours,2026-12-03 09:00,2026-12-03 10:00,,no,,`,
     ]),

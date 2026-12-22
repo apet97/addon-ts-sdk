@@ -32,6 +32,17 @@ type Role = { readonly role?: unknown; readonly entities?: unknown };
 const ADMIN_ROLES: ReadonlySet<unknown> = new Set(["WORKSPACE_OWN", "OWNER", "WORKSPACE_ADMIN"]);
 
 const rolesOf = (user: UserRow) => (Array.isArray(user.roles) ? (user.roles as Role[]) : []);
+/** The IDs of the projects that a "project manager" role names. */
+function projectsOf({ entities }: Role): string[] {
+  const ids = Array.isArray(entities)
+    ? entities.map((item: { readonly id?: unknown } | null) => item?.id)
+    : [undefined];
+  if (!ids.every((id) => typeof id === "string"))
+    throw new Error(
+      "Clockify's user list has a project manager without the projects of the role, so it does not say who manages a project.",
+    );
+  return ids;
+}
 const active = (user: UserRow) => user.status !== "INACTIVE";
 
 function person({ id, name, email }: UserRow): Person {
@@ -62,21 +73,27 @@ const activeUsers = async (clockify: UserLister) =>
  * `managersOf(projectId)`. It reads the people once, so ask for as many projects as you like. The managers are the
  * active people whose role "project manager" names the project. For a project without one, and for a project ID that
  * nobody manages, the owner and the admins stand in and `standIn` is true, so a message always has a receiver.
+ *
+ * No recording shows the projects of the role: the official API text says that the list has them, and the emulator gives
+ * them as `entities: [{ id, name }]`. A role in another form throws, because "nobody manages it" would be a guess.
  */
 export async function projectManagers(
   clockify: UserLister,
 ): Promise<(projectId: string) => Managers> {
   const everyone = await activeUsers(clockify);
-  const manages = (user: UserRow, projectId: string) =>
-    rolesOf(user).some(
-      ({ role, entities }) =>
-        role === "PROJECT_MANAGER" &&
-        Array.isArray(entities) &&
-        entities.some((item: { readonly id?: unknown } | null) => item?.id === projectId),
-    );
+  const managed = new Map(
+    everyone.map((user) => [
+      user,
+      new Set(
+        rolesOf(user)
+          .filter(({ role }) => role === "PROJECT_MANAGER")
+          .flatMap(projectsOf),
+      ),
+    ]),
+  );
   return (projectId) =>
     managers(
-      everyone.filter((user) => manages(user, projectId)),
+      everyone.filter((user) => managed.get(user)?.has(projectId)),
       everyone,
     );
 }

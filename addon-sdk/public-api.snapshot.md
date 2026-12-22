@@ -8776,7 +8776,7 @@ import { ClockifySignatureParser } from "../clockify/clockify-signature-parser.j
 import { type ClockifyFailure } from "./failures.js";
 import { type BridgeGuardOptions, type ManifestScopeGuard, type ManifestScopeOptions, type OperationsForScopes } from "./guard.js";
 import { type ServiceOriginOptions, type ServiceOrigins } from "./origins.js";
-export { classifyClockifyFailure, type ClockifyFailure } from "./failures.js";
+export { classifyClockifyFailure, isClockifyNotFound, type ClockifyFailure } from "./failures.js";
 export { BridgeGuardError, compileManifestScopeGuard, createBridgeGuard, type BridgeGuardOptions, type ManifestScopeGuard, type ManifestScopeOptions, type OperationsForScopes, } from "./guard.js";
 export { serviceOrigins, type ServiceOriginInput, type ServiceOriginOptions, type ServiceOrigins, } from "./origins.js";
 export type TokenSource = {
@@ -10194,7 +10194,7 @@ export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
 export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
-export { currentRecord, deliveredEntries, type DeliveredEntry, type EntryDelivery, } from "./deliveries.js";
+export { currentRecord, deliveredEntry, type EntryDelivery } from "./deliveries.js";
 export type { Deliver, DeliveryMessage, DeliveryResult, LostAnswer } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
 export type { AddonSecrets } from "./secrets.js";
@@ -10594,6 +10594,9 @@ type ManagerReader = UserLister & {
  * `managersOf(projectId)`. It reads the people once, so ask for as many projects as you like. The managers are the
  * active people whose role "project manager" names the project. For a project without one, and for a project ID that
  * nobody manages, the owner and the admins stand in and `standIn` is true, so a message always has a receiver.
+ *
+ * No recording shows the projects of the role: the official API text says that the list has them, and the emulator gives
+ * them as `entities: [{ id, name }]`. A role in another form throws, because "nobody manages it" would be a guess.
  */
 export declare function projectManagers(clockify: UserLister): Promise<(projectId: string) => Managers>;
 /**
@@ -10612,13 +10615,6 @@ export {};
 ### define/deliveries.d.ts
 
 ```ts
-type Interval = {
-    readonly start?: string | null;
-    readonly end?: string | null;
-};
-type EntryRecord = {
-    readonly timeInterval?: Interval | null;
-};
 type EntryGetter<E> = {
     readonly timeEntries: {
         get(request: {
@@ -10626,44 +10622,37 @@ type EntryGetter<E> = {
         }): PromiseLike<E>;
     };
 };
-type EntryLister = {
-    readonly timeEntries: {
-        listForUser(request: never): PromiseLike<unknown>;
-    };
-};
 /** The parts of a time-entry delivery that say which entry to read: a webhook handler passes its whole `ctx`. */
-export interface EntryDelivery<Event extends string = string> {
-    readonly event: Event;
+export interface EntryDelivery {
+    readonly event: string;
     readonly payload: {
         readonly id: string;
-        readonly userId: string;
     };
 }
-/** One entry that a delivery is about, as Clockify has it now. */
-export interface DeliveredEntry<E> {
-    readonly id: string;
-    /** Undefined when Clockify has no entry with this ID: remove what the add-on keeps for it. */
-    readonly entry: E | undefined;
-}
 /**
- * The record that `read` returns, or undefined when Clockify has none with that ID: it was deleted before the handler
- * read it. Clockify says so with HTTP 400 "Time entry doesn't belong to Workspace", and only rarely with 404. Another
- * failure is thrown, so that Clockify sends a webhook delivery again.
+ * The record of a delivery as `read` returns it now, or undefined when Clockify no longer has it:
+ * `currentRecord(ctx, () => ctx.clockify.projects.get({ projectId: id }))`.
+ *
+ * Clockify says "not found" with HTTP 400 "Time entry doesn't belong to Workspace", or with 404. It can say the same for
+ * a short time about a record that it has just created. So the read is repeated after a pause. A record that is still
+ * not there is gone, except for an event that reports a new record: that failure is thrown, so that Clockify sends the
+ * delivery again. A deletion is read once, without a pause: a person can undo it before its delivery arrives. Each other
+ * failure is thrown too, because it does not say that the record is gone.
  */
-export declare function currentRecord<T>(read: () => PromiseLike<T>): Promise<T | undefined>;
+export declare function currentRecord<T>(delivery: {
+    readonly event: string;
+}, read: () => PromiseLike<T>): Promise<T | undefined>;
 /**
- * The entries that a time-entry delivery is about, each as Clockify has it now: `for (const { id, entry } of await
- * deliveredEntries(ctx.clockify, ctx))`. Store `entry`, not the payload, and remove what you keep for `id` when `entry`
- * is undefined: the entry was deleted, by this event or since.
+ * The time entry of a delivery as Clockify has it now: `const entry = await deliveredEntry(ctx.clockify, ctx)`. Store
+ * it, not the payload, and remove what you keep for `ctx.payload.id` when it is undefined. See `currentRecord` for an
+ * entry that Clockify does not show yet.
  *
- * `TIME_ENTRY_SPLIT` names one entry, and the split makes a second one that no event names. The answer holds the
- * second one too: each finished entry of the same person that ends where the named one starts, or starts where it
- * ends. So a webhook with that event also needs `timeEntries.listForUser` in `uses`.
- *
- * A bulk edit can send one event for each entry, or none, and a read just after a create can miss the new entry. A
- * scheduled job that reads the entries again repairs both.
+ * Each event names one entry, and one is enough. A split sends `TIME_ENTRY_UPDATED` for the first part and
+ * `NEW_TIME_ENTRY` for the second. `NEW_TIME_ENTRY` can also name an entry that still runs, or one that the add-on
+ * already knows, after an undo. A bulk edit can send one event for each entry, or none: a scheduled job that reads the
+ * entries again repairs that.
  */
-export declare function deliveredEntries<E extends EntryRecord, const Event extends string>(clockify: EntryGetter<E> & ("TIME_ENTRY_SPLIT" extends Event ? EntryLister : unknown), delivery: EntryDelivery<Event>): Promise<DeliveredEntry<E>[]>;
+export declare function deliveredEntry<E>(clockify: EntryGetter<E>, delivery: EntryDelivery): Promise<E | undefined>;
 export {};
 ```
 
@@ -10790,10 +10779,11 @@ export declare function deliveries({ db, now, workspaceId, addonId, atomic, lost
 /** One piece of time that the source has now. An event of several days has one piece for each day. */
 export interface ImportPiece<T> {
     /**
-     * The same for the same piece in every read of the source: the source's ID of the event, the original start of the
-     * occurrence for an event that repeats, and the day. Never a row number or a day alone.
+     * The event that the piece belongs to, the same in every read of the source, also after the event moves: the source's
+     * ID of the event and, for an event that repeats, the original start of the occurrence. Never a row number or a time
+     * that changes when the event moves.
      */
-    readonly key: string;
+    readonly occurrence: string;
     /** The day of the piece, as YYYY-MM-DD. */
     readonly day: string;
     /** The entry that Clockify should have for this piece. */
@@ -10801,23 +10791,26 @@ export interface ImportPiece<T> {
 }
 /** What the add-on stored for a piece when it last wrote it to Clockify. */
 export interface ImportedPiece {
-    readonly key: string;
+    readonly occurrence: string;
     readonly day: string;
     readonly entryId: string;
     /** `fingerprint` of the entry that the add-on wrote. */
     readonly written: string;
 }
 export interface ImportPlanInput<T> {
-    /** The first and the last day that the complete read of the source covers, as YYYY-MM-DD. */
+    /** The first and the last day to write, as YYYY-MM-DD. */
     readonly window: {
         readonly from: string;
         readonly to: string;
     };
-    /** Every piece of the source in the window. An incomplete read removes entries, so throw instead of passing one. */
+    /**
+     * Every piece of each event that has a day in the window. Pass its days outside the window too: they show that the
+     * event still covers them and did not move. An incomplete read removes entries, so throw instead of passing one.
+     */
     readonly source: readonly ImportPiece<T>[];
-    /** Every piece that the add-on stored. Those of other days stay as they are. */
+    /** Every piece that the add-on stored, of all days. */
     readonly stored: readonly ImportedPiece[];
-    /** The entries that Clockify has now, by entry ID. An ID that is missing was deleted in Clockify. */
+    /** The entries that Clockify has now in the window, by entry ID. An ID that is missing was deleted in Clockify. */
     readonly current: ReadonlyMap<string, T>;
     /** A text that is equal for two entries exactly when the fields that the add-on writes are equal. */
     fingerprint(entry: T): string;
@@ -10834,14 +10827,19 @@ export interface ImportPlan<T> {
     readonly left: readonly (ImportedPiece & {
         readonly by: "changed" | "deleted";
     })[];
+    /**
+     * The event moved here from a day whose entry stays: a person changed or deleted it, or the day is outside the window.
+     * To create this piece would book the event twice, so write nothing, and say so on the page.
+     */
+    readonly held: readonly ImportPiece<T>[];
 }
 /**
  * What to write so that Clockify follows a source outside it, such as a calendar. It only decides; the add-on writes.
  *
- * It matches by `key`, so a piece that moves, becomes longer or shorter is an update, a day that an event lost is a
- * removal and a day that it gained is a create. An entry that a person changed or deleted in Clockify is left alone,
- * also when the source changes later or loses the piece. Keep the stored row of such a piece: without it, the next
- * run creates the entry again. Stored pieces outside `window` are not touched, because the source was not read there.
+ * It matches by `occurrence` and `day`, so a piece that becomes longer or shorter is an update, a day that an event lost
+ * is a removal and a day that it gained is a create. An entry that a person changed or deleted in Clockify is left
+ * alone, also when the source changes later or loses the piece, and an event that moves away from it is `held`. Keep the
+ * stored row of such a piece: without it, the next run creates the entry again. Entries outside `window` are not touched.
  */
 export declare function planImport<T>(input: ImportPlanInput<T>): ImportPlan<T>;
 ```

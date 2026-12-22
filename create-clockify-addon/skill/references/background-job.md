@@ -10,9 +10,15 @@ Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.
       "uses": ["workspaces.get", "users.list", "timeEntries.listForUser"]
     }
   },
-  "actions": {
-    "backfill": {
-      "start": "backfill"
+  "components": {
+    "panel": {
+      "type": "sidebar",
+      "accessLevel": "ADMINS",
+      "actions": {
+        "backfill": {
+          "start": "backfill"
+        }
+      }
     }
   }
 }

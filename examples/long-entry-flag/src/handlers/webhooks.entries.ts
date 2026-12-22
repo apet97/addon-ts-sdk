@@ -3,7 +3,7 @@ import { createClockifyLag } from "@apet97/clockify115-sdk/lag";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
-import { currentRecord, writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { writeOnce } from "@apet97/clockify-addon-sdk/define";
 import type { WebhookHandler } from "../generated/handlers.js";
 import { TAG, database, forget, isLong, remember } from "../lib/flags.js";
 
@@ -28,16 +28,12 @@ async function current(ctx: Context) {
   const read = () =>
     ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id });
   try {
-    return await currentRecord(() =>
-      deleted ? read() : lag.readJustCreated(read),
-    );
+    return await (deleted ? read() : lag.readJustCreated(read));
   } catch (error) {
+    const failure = classifyClockifyError(error);
+    if (failure?.code === "not_found") return;
     // The emulator refuses the read of a deleted entry with its own 501, where Clockify answers "not found".
-    if (
-      deleted &&
-      classifyClockifyError(error)?.serverCode === "emulator_unknown"
-    )
-      return;
+    if (deleted && failure?.serverCode === "emulator_unknown") return;
     throw error;
   }
 }

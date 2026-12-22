@@ -62,24 +62,27 @@ export async function forget(
   );
 }
 
-/** At most `limit` finished entries shorter than the minimum, shortest first. */
+/** The finished entries shorter than the minimum, shortest first: at most `limit` of them, and how many there are. */
 export async function shortEntries(
   db: SqlDatabase,
   workspaceId: string,
   minimumMinutes: number,
   limit: number,
-): Promise<ShortEntry[]> {
+): Promise<{ entries: ShortEntry[]; total: number }> {
   // 8.3 * 60 is 498.00000000000006, so cut off what lies behind the sixth decimal.
   const minimumSeconds = Number((minimumMinutes * 60).toFixed(6));
   const rows = await db.run(
     sql(
-      "SELECT entry_id, user_id, user_name, seconds FROM entry_lengths WHERE workspace_id = ? AND seconds < ? ORDER BY seconds, entry_id LIMIT ?",
+      "SELECT entry_id, user_id, user_name, seconds, COUNT(*) OVER () AS total FROM entry_lengths WHERE workspace_id = ? AND seconds < ? ORDER BY seconds, entry_id LIMIT ?",
       [workspaceId, minimumSeconds, limit],
     ),
   );
-  return rows.map((row) => ({
-    entryId: String(row.entry_id),
-    person: String(row.user_name) || String(row.user_id),
-    seconds: Number(row.seconds),
-  }));
+  return {
+    entries: rows.map((row) => ({
+      entryId: String(row.entry_id),
+      person: String(row.user_name) || String(row.user_id),
+      seconds: Number(row.seconds),
+    })),
+    total: Number(rows[0]?.total ?? 0),
+  };
 }

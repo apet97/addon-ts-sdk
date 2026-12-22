@@ -10,11 +10,9 @@ Declare the subscription in `webhooks`. The generator adds `src/handlers/webhook
         "NEW_TIME_ENTRY",
         "TIMER_STOPPED",
         "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_SPLIT",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED"
+        "TIME_ENTRY_DELETED"
       ],
-      "uses": ["timeEntries.get", "timeEntries.listForUser"]
+      "uses": ["timeEntries.get"]
     }
   },
   "migrations": [
@@ -53,39 +51,48 @@ The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` 
 
 Call an operation with its parameters by name and without `workspaceId`, such as `ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id })`. The new handler stub lists the parameters of each operation in `uses`. A PUT replaces the whole entity, so build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`, keeps every field you do not change. Do not cast a request with `as never`: a cast hides a wrong parameter name until the call fails.
 
-For time entries, read through `deliveredEntries(ctx.clockify, ctx)`. A handler for another record uses `currentRecord(() => ctx.clockify.projects.get({ projectId: id }))` with the `id` of the payload. The generated stub starts with the one that fits.
+For time entries, read through `deliveredEntry(ctx.clockify, ctx)`. A handler for another record uses `currentRecord(ctx, () => ctx.clockify.projects.get({ projectId: id }))` with the `id` of the payload. The generated stub starts with the one that fits.
 
-| What happens                                   | What the handler gets                                                                                                                                                         | What to do                                                                                                               |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| The record is gone when the handler reads it   | Clockify answers 400 `Time entry doesn't belong to Workspace`, rarely 404. Both helpers return `undefined`. Another failure is thrown, and Clockify sends the delivery again. | Remove what you keep for the ID.                                                                                         |
-| A person splits an entry                       | One `TIME_ENTRY_SPLIT` with one ID. No event names the second entry.                                                                                                          | `deliveredEntries` returns both parts. It needs `timeEntries.listForUser` in `uses`, and `E_SPLIT_SECOND_ENTRY` says so. |
-| A person edits or deletes many entries at once | One event for each entry, or none.                                                                                                                                            | Add a job with `every` that reads the entries again. The proposal names a webhook without one.                           |
-| The handler reads right after a create         | Clockify can answer for a short time that the new record does not exist: 17 of about 6,600 reads in one import.                                                               | The same job finds the entry.                                                                                            |
+| What happens                                   | What the handler gets                                                                                                                                                                                                                           | What to do                                                                                                                         |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| The record is gone when the handler reads it   | Clockify answers 400 `Time entry doesn't belong to Workspace`, or 404. Both helpers return `undefined`. Another failure is thrown, and Clockify sends the delivery again.                                                                       | Remove what you keep for the ID.                                                                                                   |
+| A new record is not readable yet               | Clockify can give the same answers right after a create: 17 of about 6,600 reads in one import. Both helpers read again after a pause, for up to 4 seconds. For an event that reports a new record they then throw, so Clockify sends it again. | Nothing. Do not catch the error: the record would be lost.                                                                         |
+| A person splits an entry                       | `TIME_ENTRY_UPDATED` for the first part, which keeps the ID, and `NEW_TIME_ENTRY` for the second. `TIME_ENTRY_SPLIT` names the first part again.                                                                                                | Follow `NEW_TIME_ENTRY` and `TIME_ENTRY_UPDATED`. `E_SPLIT_WITHOUT_NEW_ENTRY` refuses `TIME_ENTRY_SPLIT` without `NEW_TIME_ENTRY`. |
+| A person splits a running timer                | The same three events and no `TIMER_STOPPED`. `NEW_TIME_ENTRY` names the part that still runs.                                                                                                                                                  | Follow `TIME_ENTRY_UPDATED` too, not only `TIMER_STOPPED`. Expect an entry without an end.                                         |
+| A person undoes a deletion                     | `TIME_ENTRY_RESTORED` and `NEW_TIME_ENTRY`, both with the old ID. The delivery of the deletion can arrive after them, so both helpers read the record for a deletion too.                                                                       | Store by ID. Do not count events, and do not remove a record because of the event name.                                            |
+| A person edits or deletes many entries at once | One event for each entry, or none.                                                                                                                                                                                                              | Add a job with `every` that reads the entries again. The proposal names an add-on without one.                                     |
 
-The rows about splits and bulk edits describe the emulator and Clockify's event list. No live delivery of them is recorded, so check them in a developer workspace when the add-on depends on them.
+The rows about splits and undo are measured in a developer workspace. The row about bulk edits is not: check it there when the add-on depends on it. The emulator sends only `TIME_ENTRY_SPLIT` for a split and only `TIME_ENTRY_RESTORED` for an undo, so send the other events with `clock.sendWebhook` in a test.
+
+Take the tags and the task from the entry that you read. The payload of a time entry has `tags` and `task`. It has no `tagIds` and no `taskId`, although the types and the emulator show them; only `TIME_ENTRY_SPLIT` has both.
 
 ```ts
-import { deliveredEntries } from "@apet97/clockify-addon-sdk/define";
+import { deliveredEntry } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { WebhookHandler } from "../generated/handlers.js";
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   if (!ctx.db) throw new Error("The add-on needs its SQL store.");
-  // Each entry as Clockify has it now. For a split it is both parts, although the event names one.
-  for (const { id, entry } of await deliveredEntries(ctx.clockify, ctx)) {
-    const start = entry?.timeInterval.start;
-    await ctx.db.run(
-      start
-        ? sql(
-            "INSERT INTO seen_entries (workspace_id, entry_id, start_at, end_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at",
-            [ctx.workspaceId, id, start, entry.timeInterval.end ?? null],
-          )
-        : sql(
-            "DELETE FROM seen_entries WHERE workspace_id = ? AND entry_id = ?",
-            [ctx.workspaceId, id],
-          ),
-    );
-  }
+  const { id } = ctx.payload;
+  // The entry as Clockify has it now, or undefined when it is gone.
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  await ctx.db.run(
+    entry
+      ? sql(
+          // An entry that still runs has no end. An entry that is back after an undo has the ID that it had before.
+          "INSERT INTO seen_entries (workspace_id, entry_id, start_at, end_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at",
+          [
+            ctx.workspaceId,
+            id,
+            entry.timeInterval.start,
+            entry.timeInterval.end ?? null,
+          ],
+        )
+      : sql(
+          "DELETE FROM seen_entries WHERE workspace_id = ? AND entry_id = ?",
+          [ctx.workspaceId, id],
+        ),
+  );
 };
 export default handler;
 ```
