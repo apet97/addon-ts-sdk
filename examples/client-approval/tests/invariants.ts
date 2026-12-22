@@ -28,6 +28,7 @@ const ORIGIN = /value="(https?:\/\/[^"/]+)[^"]*\/links\/review#link=([^"]+)"/g;
 
 interface Entry {
   readonly id: string;
+  readonly userId: string;
   readonly projectId: string;
   readonly timeInterval: { start: string; end: string; duration: string };
 }
@@ -47,12 +48,17 @@ const runs = new WeakMap<object, Run>();
 
 const entriesOf = (world: InvariantWorld) =>
   world.clock.state.entries as Entry[];
+/** The entries of the person who submitted the timesheet. */
+const sheetOf = (world: InvariantWorld) =>
+  entriesOf(world).filter(
+    ({ userId }) => userId === runOf(world).request.owner.userId,
+  );
 const clientOf = ({ projectId }: Entry) =>
   PROJECTS.find(({ id }) => id === projectId)!.client;
 /** All that one client's approver decides on. */
 const partOf = (world: InvariantWorld, client: string) =>
   JSON.stringify(
-    entriesOf(world)
+    sheetOf(world)
       .filter((entry) => clientOf(entry) === client)
       .map(({ id, timeInterval }) => [
         id,
@@ -80,7 +86,7 @@ function runOf(world: InvariantWorld): Run {
         run.wrong.push("The add-on rejected a timesheet that nobody rejected.");
       return;
     }
-    for (const client of new Set(entriesOf(world).map(clientOf)))
+    for (const client of new Set(sheetOf(world).map(clientOf)))
       if (!client || run.approved.get(client) !== partOf(world, client))
         run.wrong.push(
           `The add-on approved the timesheet, but ${client || "nobody"} approved ${run.approved.get(client)} and it holds ${partOf(world, client)}.`,
@@ -213,7 +219,12 @@ export const approvalInvariants = defineInvariants({
   transport: (request, _next, world) => runOf(world).standIn.fetch(request),
   async setup(world) {
     // The twin has entries of its own, on projects without a client.
-    (world.clock.state.entries as unknown[]).splice(0);
+    const entries = world.clock.state.entries as { id: string }[];
+    entries.splice(
+      0,
+      Infinity,
+      ...entries.filter(({ id }) => world.everyday(id)),
+    );
     await save(world, "Bob Roe");
     add(world, PROJECTS[0].id);
     add(world, PROJECTS[1].id);
@@ -235,9 +246,7 @@ export const approvalInvariants = defineInvariants({
         const client = text.includes("Project 1") ? ACME : BETA;
         const seen = partOf(world, client);
         // Sometimes the timesheet changes while the page is open.
-        const entry = entriesOf(world).find(
-          (item) => clientOf(item) === client,
-        );
+        const entry = sheetOf(world).find((item) => clientOf(item) === client);
         if (entry && world.random.chance(0.2)) {
           entry.timeInterval.end = new Date(
             Date.parse(entry.timeInterval.end) + 60_000,
@@ -265,7 +274,7 @@ export const approvalInvariants = defineInvariants({
       name: "the person changes a submitted entry",
       weight: 2,
       run(world) {
-        const entry = world.random.pick(entriesOf(world));
+        const entry = world.random.pick(sheetOf(world));
         if (!entry) return;
         entry.timeInterval.end = new Date(
           Date.parse(entry.timeInterval.end) + 60_000,
@@ -283,10 +292,11 @@ export const approvalInvariants = defineInvariants({
     {
       name: "the person deletes an entry",
       run(world) {
+        const entry = world.random.pick(sheetOf(world));
+        if (!entry) return;
         const entries = entriesOf(world);
-        if (!entries.length) return;
-        const [entry] = entries.splice(world.random.int(entries.length), 1);
-        return told(world, "TIME_ENTRY_DELETED", entry!);
+        entries.splice(entries.indexOf(entry), 1);
+        return told(world, "TIME_ENTRY_DELETED", entry);
       },
     },
     {
@@ -330,18 +340,26 @@ export const approvalInvariants = defineInvariants({
     {
       name: "the page answers in every world",
       async check(world) {
-        await page(world);
+        world.compared((await page(world)).length, "a page");
       },
     },
     {
       name: "Clockify gets only the decision that the approvers made on what the timesheet holds",
       immediate: true,
-      check: (world) => runOf(world).wrong.join("\n"),
+      check(world) {
+        const { standIn, wrong } = runOf(world);
+        world.compared(
+          standIn.patches.length,
+          "a timesheet that every client approved or one rejected",
+        );
+        return wrong.join("\n");
+      },
     },
     {
       name: "a link that decided does not open again",
       async check(world) {
         for (const used of runOf(world).used) {
+          world.compared(1, "a link that decided");
           const [origin, link] = used.split(" ");
           const { status } = await open(world, origin!, link!);
           if (status !== 401) return `A used link answers ${status}.`;

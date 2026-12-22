@@ -55,9 +55,9 @@ for (const store of stores) {
     assert.match(content, /Kick-off &lt;b&gt;call&lt;\/b&gt;/);
     assert.match(content, /Acme &lt;site&gt;/);
     assert.match(content, /\(no description\)/);
-    assert.match(content, /Site review<\/td><td>Running</);
     assert.match(content, /Total: 5:00/);
-    assert.doesNotMatch(content, /Beta work|Internal work|<b>call/);
+    // Clockify leaves the timer that runs on Site review out of the request.
+    assert.doesNotMatch(content, /Beta work|Internal work|Site review|<b>call/);
     const decisions = await Promise.all([
       it.decide(link, { decision: "Approve", note: "Looks right." }),
       it.decide(link, { decision: "Approve", note: "Looks right." }),
@@ -82,6 +82,50 @@ for (const store of stores) {
       approved: 1,
       "not-applied": 1,
     });
+  });
+
+  test(`${store}: the page lists the links as its table does, and what came of a decision above the decision`, async (t) => {
+    const it = await lab(t, store, { beta: "Ben Roe", without: ["internal"] });
+    await it.deliver();
+    // The IDs are random. Give Beta the first one, and later all events one time and IDs in the order of their names.
+    const first = sql(
+      "SELECT review_id FROM reviews ORDER BY client_name DESC LIMIT 1",
+    );
+    const [beta] = await it.db.run(first);
+    await it.db.run(
+      sql("UPDATE audit SET review_id = '0' WHERE review_id = ?", [
+        sqlText(beta?.review_id, "review_id"),
+      ]),
+    );
+    await it.db.run(
+      sql("UPDATE reviews SET review_id = '0' WHERE review_id = ?", [
+        sqlText(beta?.review_id, "review_id"),
+      ]),
+    );
+    const approvers = ["Acme: Jane Doe", "Beta: Ben Roe"];
+    assert.deepEqual([...(await it.links()).keys()], approvers);
+    for (const approver of approvers)
+      assert.equal((await it.answer(approver, "Approve")).status, 200);
+    await it.db.run(
+      sql("UPDATE audit SET at = 0, audit_id = event || review_id"),
+    );
+    const page = await it.page("/components/reviews");
+    assert.deepEqual(
+      [...page.matchAll(/<li>[^<]+?: (Acme|Beta), [^<]+?: ([^<]+)<\/li>/g)].map(
+        ([, client, said]) => `${client}: ${said}`,
+      ),
+      [
+        "Acme: the decision is applied in Clockify.",
+        "Beta: the decision is applied in Clockify.",
+        "Acme: Approved by 1 of 2 clients; waiting for: Beta.",
+        "Acme: Jane Doe approved.",
+        "Beta: Ben Roe approved.",
+        "Acme: Jane Doe opened the link.",
+        "Beta: Ben Roe opened the link.",
+        "Acme: prepared a link for Jane Doe.",
+        "Beta: prepared a link for Ben Roe.",
+      ],
+    );
   });
 
   test(`${store}: two decisions that pass the page checks at the same time record one`, async (t) => {
@@ -473,6 +517,33 @@ for (const store of stores) {
         assert.equal(await it.count(table), 0, table);
     });
 
+  test(`${store}: the audit trail names the manager who made a new link`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver();
+    await it.db.run(sql("UPDATE reviews SET expires_at = 0"));
+    const renewed = await it.clock.sendFromComponent("/actions/renew", {
+      method: "POST",
+      body: {},
+      role: "admin",
+    });
+    assert.equal(renewed.status, 200);
+    const { users } = it.clock.state as unknown as {
+      users: { name: string; email: string }[];
+    };
+    const manager = users.find(({ name }) => name === "Local admin")!;
+    // Clockify lists the users by email. This is the last one, so a list without its end would not name the manager.
+    manager.email = "zoe@example.com";
+    assert.match(
+      await it.page("/components/reviews"),
+      /: Local admin made a new link\./,
+    );
+    users.splice(users.indexOf(manager), 1);
+    assert.match(
+      await it.page("/components/reviews"),
+      /: Someone who left the workspace made a new link\./,
+    );
+  });
+
   test(`${store}: duplicate, repeated and late deliveries change nothing twice`, async (t) => {
     const it = await lab(t, store);
     await it.deliver("NEW_APPROVAL_REQUEST", "first");
@@ -730,6 +801,13 @@ for (const store of stores) {
     }
   });
 
+  test(`${store}: a new timesheet is read once, and again only when the clients of a request changed`, async (t) => {
+    const it = await lab(t, store, { beta: "Ben Roe", without: ["beta"] });
+    await it.deliver();
+    assert.deepEqual(await it.phases(), [`${ACME}:open`]);
+    assert.equal(it.standIn.reads, 1);
+  });
+
   test(`${store}: the reviews page shows its times in the profile's zone when the token names none, and names the zone`, async (t) => {
     const it = await lab(t, store);
     await it.deliver();
@@ -748,6 +826,15 @@ for (const store of stores) {
   test(`${store}: the settings page names one approver for each client`, async (t) => {
     const it = await lab(t, store);
     const html = await it.page("/settings");
+    const { clients } = it.clock.state as unknown as {
+      clients: { id: string }[];
+    };
+    assert.deepEqual(
+      [...html.matchAll(/id="approvers-client-(\w+)"/g)]
+        .map(([, id]) => id)
+        .toSorted(),
+      clients.map(({ id }) => id).toSorted(),
+    );
     assert.match(
       html,
       new RegExp(`<label for="approvers-client-${ACME}">Acme</label>`),

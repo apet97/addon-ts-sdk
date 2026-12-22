@@ -306,7 +306,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
         `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
       );
       // The readiness report passes the scope check and shows the accepted call to the person who reads it.
-      const ready = await checkAddonReadiness({ directory, audit: false });
+      const ready = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({
         status: "pass",
         message: expect.stringContaining(
@@ -446,7 +446,7 @@ export default handler;
 /** The smallest invariants file that a proposal accepts. */
 const oneInvariant = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "the view answers", description: "The view never fails.", check: () => undefined }],
+  invariants: [{ name: "the view answers", description: "The view never fails.", check: (world) => world.compared(1, "an answer") }],
   steps: [{ name: "a user opens the page", run: () => undefined }],
 });
 `;

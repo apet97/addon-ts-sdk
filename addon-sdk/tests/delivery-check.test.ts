@@ -462,7 +462,7 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
       join(directory, "workflow/invariants.ts"),
       `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "a report is posted once", check: () => undefined }],
+  invariants: [{ name: "a report is posted once", check: (world) => world.compared(1, "a report") }],
   steps: [{ name: "the schedule runs", run: () => undefined }],
 });
 `,

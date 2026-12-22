@@ -2,16 +2,16 @@
 
 Use this workflow when someone describes an add-on in plain language. It turns the request into a spec, invariants and a plan of API effects for a person to approve. Then it generates, completes, verifies, audits and packages the add-on. Each step is one command. `create-clockify-addon <dir> --workflow run` runs the steps in order, stops at the first step that is not done and prints the next command. Add `--json` to any step for a machine-readable report. No step contacts Clockify or deploys.
 
-| Step     | Command                                                                                                    | Done when                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| -------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| start    | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`)                   | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. You read the list of shapes that it prints, and started from the one that fits, or without one.                                                                                                                                                                                                                                   |
-| propose  | `create-clockify-addon <dir> --workflow propose`                                                           | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. After an approval it also lists what changed since then.                                                                                                                                                                         |
-| approve  | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed.                                                                                                                                                                                                                                                                          |
-| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install`                                      | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist.                                                                                                                                                                                                                                                                                                                                                                   |
-| complete | Write the handlers it lists                                                                                | No handler that calls Clockify, or handles a webhook, job, action, view, link or projection, is still the generated stub.                                                                                                                                                                                                                                                                                                                               |
-| verify   | `create-clockify-addon <dir> --workflow verify`                                                            | `package.json` keeps the generated verify scripts, `npm run verify` passes (types, spec, scope declarations, lint, format and the project's tests), the approved `workflow/invariants.ts` holds against the twin with faults when the workflow runs it itself, and the local host installs, opens and screenshots each page, uninstalls and finds no data left, offline. The `twin` check fails when the twin refused a request of the add-on with 501. |
-| audit    | `create-clockify-addon <dir> --workflow audit`                                                             | The readiness audit (`--ready`) has no failed check, including the static scope check and the project's invariants. Its `approval` check warns when the approval was recorded unattended.                                                                                                                                                                                                                                                               |
-| preview  | `create-clockify-addon <dir> --workflow preview --dry-run`                                                 | Verify and the audit have passed for the approved files and the current code; `dist/preview` holds the bundle and `preview.json` with the exact deploy commands; the dry run started the bundle offline and it served the generated manifest.                                                                                                                                                                                                           |
+| Step     | Command                                                                                                    | Done when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| start    | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`)                   | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. You read the list of shapes that it prints, and started from the one that fits, or without one.                                                                                                                                                                                                                                                                    |
+| propose  | `create-clockify-addon <dir> --workflow propose`                                                           | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. After an approval it also lists what changed since then.                                                                                                                                                                                                          |
+| approve  | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed.                                                                                                                                                                                                                                                                                                           |
+| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install`                                      | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| complete | Write the handlers it lists                                                                                | No handler that calls Clockify, or handles a webhook, job, action, view, link or projection, is still the generated stub.                                                                                                                                                                                                                                                                                                                                                                |
+| verify   | `create-clockify-addon <dir> --workflow verify`                                                            | `package.json` keeps the generated verify scripts, `npm run verify` passes (types, spec, scope declarations, lint, format and the project's tests), a test notices each planted bug, the approved `workflow/invariants.ts` holds against the twin with faults when the workflow runs it itself, and the local host installs, opens and screenshots each page, uninstalls and finds no data left, offline. The `twin` check fails when the twin refused a request of the add-on with 501. |
+| audit    | `create-clockify-addon <dir> --workflow audit`                                                             | The readiness audit (`--ready`) has no failed check, including the static scope check and the project's invariants. Its `approval` check warns when the approval was recorded unattended.                                                                                                                                                                                                                                                                                                |
+| preview  | `create-clockify-addon <dir> --workflow preview --dry-run`                                                 | Verify and the audit have passed for the approved files and the current code; `dist/preview` holds the bundle and `preview.json` with the exact deploy commands; the dry run started the bundle offline and it served the generated manifest.                                                                                                                                                                                                                                            |
 
 ## 1. Write the spec
 
@@ -33,12 +33,13 @@ In the `uses` list of each handler, put exactly the Clockify operations that it 
 
 ## 2. Write the invariants
 
-`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise in the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the add-on tables (`world.db`). It returns a message when the rule is broken. Do not read the add-on code or its stored settings to decide what is correct. Keep what the steps did in a `WeakMap` keyed by `world.clock`.
+`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise in the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the add-on tables (`world.db`). It returns a message when the rule is broken. It says how many records it looked at with `world.compared(count, "the record that the rule needs")`: a rule that never had one fails the run, and `propose` refuses a rule that never says it. Do not read the add-on code or its stored settings to decide what is correct. Keep what the steps did in a `WeakMap` keyed by `world.clock`.
 
 Steps act as users and Clockify do:
 
 | Call                                                          | Does                                                                                                                                                                                                                                                                                   |
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `world.people()`                                              | The IDs of the people who can log time now.                                                                                                                                                                                                                                            |
 | `world.userFetch(userId)`                                     | Calls the twin as a person. The twin delivers the matching webhooks. It throws when the twin has no measured answer, so the run names the request. Round the start and the end of an entry down to the second: the clock can stand between two seconds, and the twin takes whole ones. |
 | `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting. Draw 0 for a number too: an emptied field arrives as 0.                                                                                                                                                                                                             |
 | `world.runSchedules()`                                        | Moves the twin clock, which is also `ctx.now()`, an hour ahead and runs the jobs that are due.                                                                                                                                                                                         |
@@ -46,7 +47,9 @@ Steps act as users and Clockify do:
 | `world.action(path)`                                          | Presses a page button.                                                                                                                                                                                                                                                                 |
 | `world.finished(subjectId)`                                   | Waits until a job has ended and gives its last state. A button that starts a job answers before the job ends, so call it at the end of that step.                                                                                                                                      |
 
-The harness injects faults between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on's own requests, never the `world.userFetch` or `world.clock.fetch` calls of a step. So a step can treat any error as a broken test. To aim a fault at people too, set `caller: "user"` or `"any"` on it. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.
+The harness adds the records of an ordinary workspace, and steps and faults that follow from the spec. `offline-test.md` lists them. Let your steps change only the records that they made. Leave a default out only with a reason in `defaults`, which the reviewer reads in the proposal.
+
+The harness also injects the faults that you list, between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on's own requests, never the `world.userFetch` or `world.clock.fetch` calls of a step. So a step can treat any error as a broken test. To aim a fault at people too, set `caller: "user"` or `"any"` on it. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.
 
 The twin starts with a small seeded workspace, which `offline-test.md` lists. To add the records that a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`. Seeded IDs must not repeat the default IDs.
 
@@ -84,14 +87,21 @@ interface TwinEntry {
   };
 }
 
-/** What the steps did in one run: the minimum the admin set and the entries users saved. */
-const runs = new WeakMap<object, { minimum: number; touched: Set<string> }>();
+/** What the steps did in one run: the minimum the admin set, the entries users saved, and those from before. */
+const runs = new WeakMap<
+  object,
+  { minimum: number; touched: Set<string>; before: Set<string> }
+>();
 function run(world: InvariantWorld) {
   let state = runs.get(world.clock);
   if (!state)
     runs.set(
       world.clock,
-      (state = { minimum: DEFAULT_MINIMUM, touched: new Set() }),
+      (state = {
+        minimum: DEFAULT_MINIMUM,
+        touched: new Set(),
+        before: new Set(),
+      }),
     );
   return state;
 }
@@ -185,7 +195,20 @@ function finishedTouched(world: InvariantWorld) {
     .filter((entry): entry is TwinEntry => Boolean(entry?.timeInterval.end));
 }
 
+/** The finished entries that somebody saved since the installation, in a step of this file or of the harness. */
+function finishedSaved(world: InvariantWorld) {
+  const { before, touched } = run(world);
+  return [...twin(world).values()].filter(
+    ({ id, timeInterval }) =>
+      timeInterval.end &&
+      (touched.has(id) || (world.everyday(id) && !before.has(id))),
+  );
+}
+
 export const invariants = defineInvariants({
+  setup(world) {
+    run(world).before = new Set(twin(world).keys());
+  },
   invariants: [
     {
       name: "only entries shorter than the minimum are listed",
@@ -193,7 +216,9 @@ export const invariants = defineInvariants({
         "Every listed entry still exists in Clockify, is finished, has the listed duration and is shorter than the current minimum.",
       async check(world) {
         const entries = twin(world);
-        for (const row of await listed(world)) {
+        const rows = await listed(world);
+        world.compared(rows.length, "an entry on the list");
+        for (const row of rows) {
           const entry = entries.get(row.id);
           if (!entry)
             return `Entry ${row.id} is listed but was deleted in Clockify.`;
@@ -212,9 +237,14 @@ export const invariants = defineInvariants({
         "A finished entry saved during the run and shorter than the minimum appears on the page, once.",
       async check(world) {
         const ids = new Set((await listed(world)).map(({ id }) => id));
-        const missing = finishedTouched(world).filter(
-          (entry) => secondsOf(entry) < limit(world) && !ids.has(entry.id),
+        const short = finishedSaved(world).filter(
+          (entry) => secondsOf(entry) < limit(world),
         );
+        world.compared(
+          short.length,
+          "a saved entry that is shorter than the minimum",
+        );
+        const missing = short.filter((entry) => !ids.has(entry.id));
         if (missing.length)
           return `${missing.length} short entries are missing from the list, such as ${missing[0]!.id}.`;
       },
@@ -240,7 +270,7 @@ export const invariants = defineInvariants({
           id: string;
           name: string;
         }[];
-        const expected = finishedTouched(world)
+        const expected = finishedSaved(world)
           .map((entry) => ({ ...entry, length: secondsOf(entry) }))
           .filter(({ length }) => length < limit(world))
           .sort((a, b) => a.length - b.length)
@@ -248,6 +278,7 @@ export const invariants = defineInvariants({
             const person = people.find(({ id }) => id === userId)?.name;
             return `${person} · ${Math.floor(length / 60)} min ${length % 60} s`;
           });
+        world.compared(expected.length, "a short entry on the page");
         // Entries of the same length have no order among them.
         const lengths = (rows: string[]) =>
           rows.map((row) => row.split("·")[1]);
@@ -264,9 +295,7 @@ export const invariants = defineInvariants({
       name: "a user saves a finished entry",
       weight: 4,
       async run(world) {
-        const userId = world.random.pick(
-          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
-        )!;
+        const userId = world.random.pick(world.people())!;
         const start = Date.UTC(
           2026,
           0,
@@ -305,9 +334,7 @@ export const invariants = defineInvariants({
     {
       name: "a user starts a timer and stops it",
       async run(world) {
-        const userId = world.random.pick(
-          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
-        )!;
+        const userId = world.random.pick(world.people())!;
         const length = seconds(world);
         const end = Math.floor(world.now() / MINUTE) * MINUTE;
         const response = await send(world, userId, "POST", "/time-entries", {
@@ -379,12 +406,13 @@ export const invariants = defineInvariants({
 
 ## 3. Answer the open questions
 
-A request such as "Show managers who logged under their expected hours last week" has more than one valid reading. Whose time zone? Which day starts the week? Do running timers count? Who is a manager? Whose hours? An add-on built on the wrong reading passes its own tests. Run `--workflow propose` as soon as the spec names its operations. It prints the open questions, also before you write the invariants, and the proposal shows each one with example data and with what each option does to it.
+A request such as "Show managers who logged under their expected hours last week" has more than one valid reading. Whose time zone? Which day starts the week? Do running timers count? Who is a manager? Whose hours? What if somebody logs time for last week tomorrow? An add-on built on the wrong reading passes its own tests. Run `--workflow propose` as soon as the spec names its operations. It prints the open questions, also before you write the invariants, and the proposal shows each one with example data and with what each option does to it.
 
 1. Look for the answer in the request. If the request states it, record it as `answered` and give the words of the request as the `reason`.
-2. The proposal offers a usual value for `period.runningTimers`, `period.entryTypes`, `period.rounding` and `records.deletedEntries`. When the request says nothing about one of them, you may take that value: record it as `defaulted` with its `reason`. Ask the person every other question, in one message. Copy the example and the options from the proposal.
-3. Record what they say as `answered`. The choice `custom` needs a `reason` that states the rule. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. The proposal shows the reviewer which answers are yours. Never record a guess as `answered`.
+2. The proposal offers a usual value for `period.runningTimers`, `period.entryTypes`, `period.rounding`, `records.deletedEntries` and `limits.budget`. When the request says nothing about one of them, you may take that value: record it as `defaulted` with its `reason`. Ask the person every other question, in one message. Copy the example and the options from the proposal.
+3. Record what they say as `answered`. Some choices, such as `custom`, need a `reason` that states the rule. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. The proposal shows the reviewer which answers are yours. Never record a guess as `answered`.
 4. Read "Not asked" in the proposal. Only a word in the request is missing for those questions. `propose` prints them too. The words are English, so read this list with care for a request in another language. Record an answer when the add-on does one of those things.
+5. Look for words that need a figure, such as "far below", "forgotten" or "a normal working day". `request.measure` asks about the common ones when no number setting of the spec gives the figure. Ask about each other one yourself.
 
 Write the answers in `addon.spec.json`:
 
@@ -409,7 +437,7 @@ The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. 
 - `period.entryTypes` with the `types` of `timeEntriesIn`. For `work`, code that reads the rows of a detailed report must look at their `type`.
 - `period.rounding` and `records.archivedProjects` with `rounding` and `archived` of a report request.
 
-It judges what the code writes out, and not a value that the code gets later. It cannot check the other answers, so write an invariant for each one that changes a result. Its steps need the record that tells the answers apart: an entry that still runs for `period.runningTimers`, an archived project for `records.archivedProjects`. `propose` prints each answer that no rule and no step tries, with the record that is missing. `npm run ready` warns while no test has it either.
+It judges what the code writes out, and not a value that the code gets later. It cannot check the other answers, so write an invariant for each one that changes a result. Its steps need the record that tells the answers apart: an entry that still runs for `period.runningTimers`, an archived project for `records.archivedProjects`, an entry for a period that has ended for `period.lateTime`, new settings while a message waits for `settings.change`. `propose` prints each answer that no rule and no step tries, with the record that is missing. `npm run ready` warns while no test has it either.
 
 ## 4. Propose, then stop for approval
 
@@ -434,7 +462,7 @@ The approval covers exactly the reviewed files. If the request, the spec or the 
 `--workflow verify` does these steps in order:
 
 1. It checks that `package.json` still holds the generated verify scripts.
-2. It runs `npm run verify`.
+2. It runs `npm run verify`. Its last step, `npm run planted -- --within 60`, changes one thing in a copy of the project and runs the tests on it: the period one week early, the last entry lost, a length that is always 0. A bug that no test notices fails the `planted` check of the workflow, which tries the bugs that the time limit left out. Write the check that the message names, with expected values that the test works out itself. Do not weaken a test. List bugs of your own in `tests/planted.json` as `{ bug, file, from, to }`.
 3. It runs the approved `workflow/invariants.ts` from a runner that it writes from the generator template. So an edited `tests/invariants.test.ts` cannot hide a broken rule. The hash of the file must still match the approval.
 4. It runs the local host with `--offline`.
 
@@ -453,6 +481,7 @@ In an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation 
 | install     | The SDK, client or testkit does not load                                     | `npm install`.                                                                                                                                                                                                                                                 |
 | complete    | A handler is still the generated stub                                        | Write it.                                                                                                                                                                                                                                                      |
 | verify      | `npm run verify`, the approved invariants or the local host failed           | Fix the code; the message has the output. Never edit the invariants test or the verify scripts to pass.                                                                                                                                                        |
+| verify      | `planted`: no test notices a planted bug                                     | Write the check that the message names. An invariant that you change needs a new approval.                                                                                                                                                                     |
 | verify      | `scripts`: package.json changes the generated verify scripts                 | Restore the scripts the message names.                                                                                                                                                                                                                         |
 | verify      | The host says `sandbox-exec could not apply the offline profile`             | Run again with `--no-offline`.                                                                                                                                                                                                                                 |
 | verify      | The trace says `twin has no recording for <operation>`                       | Neither a recording nor the behaviour model decides that request (or the invariants set `decisions: "recorded"`). Use a request the twin answers if one does the job; otherwise keep the invariant, test that path with a wrapped `fetch`, and report the gap. |

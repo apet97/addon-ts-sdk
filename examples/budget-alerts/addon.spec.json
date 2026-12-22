@@ -148,6 +148,21 @@
       "choice": "follow",
       "by": "defaulted",
       "reason": "The delivery of a deletion takes the entry out at once. A restored entry counts again, and the hourly job makes the copy equal to Clockify's entries."
+    },
+    "limits.budget": {
+      "choice": "part",
+      "by": "defaulted",
+      "reason": "The estimate that a person typed for the project, with its reset and its option for time that is not billable. The add-on skips an estimate that Clockify adds up from the tasks, and counts no expenses."
+    },
+    "period.lateTime": {
+      "choice": "follow",
+      "by": "defaulted",
+      "reason": "The next recompute evaluates each ended period whose entries changed, however long ago it ended."
+    },
+    "settings.change": {
+      "choice": "custom",
+      "by": "defaulted",
+      "reason": "A new time zone and new thresholds count from the next recompute, and raise no alert for a threshold that use has already reached. An alert that waits goes to the address of the last save. An alert that was sent stays as it is."
     }
   }
 }

@@ -1,19 +1,28 @@
 // Usage: node scripts/verify-examples.mjs verify|planted <part>/<parts> [--list]
-// Runs one part of the examples, or lists them.
-//   verify   each project's `npm run verify`, without its step for planted bugs. That step ends after a time limit.
-//   planted  all planted bugs of each project whose verify has that step.
-// One list comes from the other, so no project can lose its planted bugs between the two jobs.
-// A project only warns about a planted bug that no test notices. The examples show how to check an add-on, so here such
-// a warning fails.
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+// Runs one part of the projects, or lists them.
+//   verify   each example's `npm run verify`, without its step for planted bugs. That step ends after a time limit.
+//   planted  all planted bugs of each example whose verify has that step, and of a new project from each shape.
+//            addon-sdk/tests/shapes.test.ts runs the rest of a shape's verify.
+// The folders decide what is in the lists, so no project can lose its planted bugs between two jobs.
+// A project only warns about a planted bug that no test notices. The examples and the shapes show how to check an
+// add-on, so here such a warning fails.
+import { execFileSync, spawn } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { divide } from "./by-time.mjs";
 
 /**
- * How many seconds an example took in a CI job: its verify without the planted bugs, and all its planted bugs. Each job
- * prints its times. A new example needs no entry. A wrong number only makes the parts uneven.
+ * How many seconds a project took in a CI job: its verify without the planted bugs, and all its planted bugs. Each job
+ * prints its times. A new project needs no entry. A wrong number only makes the parts uneven.
  */
 const seconds = {
   "approval-payroll": { verify: 32, planted: 165 },
@@ -34,6 +43,7 @@ const seconds = {
 };
 const usual = { verify: 30, planted: 120 };
 const plantedStep = /^npm run planted(?: |$)/;
+const shapes = "create-clockify-addon/shapes";
 
 const [mode, share = "", option] = process.argv.slice(2);
 const [part, parts] = share.split("/").map(Number);
@@ -48,7 +58,7 @@ if (
   process.exit(2);
 }
 
-const examples = readdirSync("examples")
+const projects = readdirSync("examples")
   .filter((name) => existsSync(join("examples", name, "package.json")))
   .map((name) => {
     const file = join("examples", name, "package.json");
@@ -63,17 +73,47 @@ const examples = readdirSync("examples")
     return { name, command };
   })
   .filter(({ command }) => command);
+// A shape has no package.json. The creator writes it into each project, always with the step for planted bugs.
+if (mode === "planted")
+  for (const shape of readdirSync(shapes))
+    projects.push({
+      name: `shapes/${shape}`,
+      command: "npm run planted",
+      shape,
+    });
 const mine = divide(
-  examples,
+  projects,
   parts,
   ({ name }) => (seconds[name] ?? usual)[mode],
   ({ name }) => name,
 )[part - 1];
 
-/** Run the command in the example's folder. Returns what is wrong, or undefined. */
-async function problemOf({ name, command }) {
+/** A new project from a shape, made with the command that a person uses. */
+function projectFrom(shape, directory) {
+  symlinkSync(resolve("node_modules"), join(directory, "node_modules"), "dir");
+  const creator = "create-clockify-addon/bin/create-clockify-addon.mjs";
+  execFileSync(process.execPath, [creator, directory, "--shape", shape], {
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+}
+
+/** Run the project's command. Returns what is wrong, or undefined. */
+async function problemOf({ name, command, shape }) {
+  if (!shape) return problemIn(join("examples", name), command);
+  const directory = mkdtempSync(join(tmpdir(), "shape-"));
+  try {
+    projectFrom(shape, directory);
+    return await problemIn(directory, command);
+  } catch (error) {
+    return error.message;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+async function problemIn(cwd, command) {
   const child = spawn(command, {
-    cwd: join("examples", name),
+    cwd,
     shell: true,
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -95,16 +135,16 @@ async function problemOf({ name, command }) {
 if (option === "--list")
   console.log(mine.map(({ name }) => name + "\n").join(""));
 else {
-  if (!mine.length) console.log(`No example of this part has a ${mode} step.`);
+  if (!mine.length) console.log(`No project of this part has a ${mode} step.`);
   const times = [];
   const problems = [];
-  for (const example of mine) {
-    console.log(`\n${example.name}: ${example.command}`);
+  for (const project of mine) {
+    console.log(`\n${project.name}: ${project.command}`);
     const started = Date.now();
-    const problem = await problemOf(example);
-    if (problem) problems.push(`${example.name}: ${problem}`);
+    const problem = await problemOf(project);
+    if (problem) problems.push(`${project.name}: ${problem}`);
     times.push(
-      `${example.name} ${Math.round((Date.now() - started) / 1000)} s`,
+      `${project.name} ${Math.round((Date.now() - started) / 1000)} s`,
     );
   }
   if (times.length) console.log(`\nTimes: ${times.join(", ")}`);

@@ -11,7 +11,7 @@
       "type": "approvals.tab",
       "label": "Client approval",
       "accessLevel": "ADMINS",
-      "uses": ["users.getCurrentUser"]
+      "uses": ["users.getCurrentUser", "users.list"]
     }
   },
   "settings": { "kind": "hosted", "uses": ["clients.list"] },
@@ -61,17 +61,22 @@
     "period.runningTimers": {
       "choice": "skipped",
       "by": "defaulted",
-      "reason": "A running entry is listed on the review page as Running and adds nothing to the total."
+      "reason": "Clockify leaves a running timer out of the approval request, also after it stops. It is in the request when the user submits the week again."
     },
     "period.entryTypes": {
       "choice": "all",
       "by": "defaulted",
-      "reason": "The review lists every entry of the approval request, whatever its type, and the total adds each finished one."
+      "reason": "The review lists every entry of the approval request, whatever its type, and the total adds them up."
     },
     "people.viewers": {
       "choice": "recipients",
       "by": "defaulted",
       "reason": "Only admins open the reviews page. The holder of a review link sees one client's entries of one period and approves them."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "The audit trail reads the names of users with status ALL, so it still names a deactivated manager who made a new link. Only a person who was removed from the workspace has no name there."
     },
     "records.deletedEntries": {
       "choice": "follow",

@@ -25,11 +25,11 @@ async function empty() {
   return directory;
 }
 
-function npm(directory: string, ...args: string[]) {
+function run(directory: string, command: string) {
   return new Promise<{ code: number | null; output: string }>((done) => {
     // The variables of this test run make a nested node --test report to its parent.
     const { NODE_TEST_CONTEXT: _context, NODE_OPTIONS: _options, ...env } = process.env;
-    const child = spawn("npm", args, { cwd: directory, env });
+    const child = spawn(command, { cwd: directory, env, shell: true });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
@@ -47,7 +47,7 @@ async function answerAll(directory: string) {
 }
 
 describe("a new add-on from a shape", { timeout: 300_000 }, () => {
-  // npm run verify runs the invariants and tests/planted.test.ts, where each planted bug must break one.
+  // The last step of verify plants the bugs of tests/planted.json, and the CI jobs verify:planted try them all.
   it.concurrent.each(names)(
     "%s passes verify as it is, and ready with its answers",
     async (shape) => {
@@ -64,13 +64,15 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
             ...Object.keys(spec.questions).map((id) => `questions.${id}`),
           ].sort(),
         );
-        const verify = await npm(directory, "run", "verify");
+        const { scripts } = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+        const steps: string[] = scripts.verify.split(" && ");
+        expect(steps.pop()).toMatch(/^npm run planted /);
+        const verify = await run(directory, steps.join(" && "));
         expect(verify.code, verify.output).toBe(0);
-        expect(verify.output).toMatch(/the invariants find an add-on that/);
         expect(verify.output).toContain(`open ${open.length} questions`);
         await answerAll(directory);
-        const ready = await npm(directory, "run", "ready");
-        expect(ready.code, ready.output).toBe(0);
+        const ready = await checkAddonReadiness({ directory, planted: false });
+        expect(ready.ready, JSON.stringify(ready.checks, undefined, 2)).toBe(true);
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
@@ -94,6 +96,7 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
       directory,
       audit: false,
       invariants: false,
+      planted: false,
     });
     expect(ready).toBe(false);
     const failed = checks.filter(({ status }) => status === "fail");
@@ -103,7 +106,8 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
     const listed = [...message.matchAll(/^- (?:decisions\[")?([\w.]+)(?:"\])?: /gm)];
     expect(listed.map(([, id]) => id).sort()).toEqual([...open].sort());
     expect(message).toContain('- decisions["delivery.lostAnswer"]: send-again | leave (now leave)');
-    expect(message).toContain("- questions.late: month | none | other (now month)");
+    expect(message).toContain('- decisions["period.lateTime"]: follow | days | closed (now days)');
+    expect(message).toContain("- questions.again: no | yes (now no)");
     // The author may take a usual default. Only the requester knows the rest.
     const [ask, take] = message.split("You may decide");
     expect(take).toContain(

@@ -297,6 +297,8 @@ test("an amount is rounded once for all entries, not entry by entry", async (t) 
   // 30 entries of 20 s are 10 minutes, and 33.33 / 6 = 5.555. Each entry alone is 0.185: 30 times 0.19 would be 5.70.
   const { message } = await ask(twin, "Wrong amounts", mira, "2026-10-27");
   assert.match(message, /would come to 5\.56 USD\./);
+  // Rounded one by one, each of them is 0 minutes long.
+  assert.match(message, /took 10 min show as 0 min in a rounded report/);
 });
 
 test("an entry across midnight at the end of a month and week belongs whole to the member's day it started", async (t) => {

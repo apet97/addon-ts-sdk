@@ -513,7 +513,7 @@ test("a manager and a payroll officer see each person's hours on the page before
 });
 
 test("each person's hours add up to the hours of the week", async (t) => {
-  // Three people with 20 minutes each: one hour, although a third of an hour alone is 0.33.
+  // Three people with 20 minutes each, one of them 10 s more: 1.00 hours, although a third of an hour alone is 0.33.
   const office = await open(
     t,
     [MILO, WES, WREN].map((user, index) =>
@@ -522,7 +522,7 @@ test("each person's hours add up to the hours of the week", async (t) => {
         user,
         SITE,
         "2026-12-01T08:00:00Z",
-        "2026-12-01T08:20:00Z",
+        user === WREN ? "2026-12-01T08:20:10Z" : "2026-12-01T08:20:00Z",
       ),
     ),
   );
@@ -539,7 +539,7 @@ test("each person's hours add up to the hours of the week", async (t) => {
   await office.confirm();
   assert.deepEqual(
     office.payroll.posts[0]?.body.lines.map(({ seconds }) => seconds),
-    [1200, 1200, 1200],
+    [1200, 1200, 1210],
   );
 });
 

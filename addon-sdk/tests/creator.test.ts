@@ -1133,7 +1133,7 @@ describe("spec project ownership", () => {
   function olderFiles(files: Record<string, string>) {
     for (const name of writtenOnce)
       files[name] = name.endsWith(".json")
-        ? files[name]!.replace("ES2022", "ES2021")
+        ? files[name]!.replace("ES2025", "ES2021")
         : name.endsWith("s") // .ts and .mjs
           ? `${files[name]}\nexport const older = {written: "by an older generator", list: [1, 2]};\n`
           : `${files[name]}\nolder line\n`;
@@ -1784,7 +1784,7 @@ describe("spec project ownership", () => {
         const { directory, at } = await fixture();
         await generateFromSpec({ directory, spec });
         await change?.(at);
-        const report = await checkAddonReadiness({ directory, audit: false });
+        const report = await checkAddonReadiness({ directory, audit: false, planted: false });
         const found = (id: string) => report.checks.find((check) => check.id === id);
         return {
           report,
@@ -1879,7 +1879,7 @@ describe("spec project ownership", () => {
       const key = async (spec: object) => {
         const { directory } = await fixture();
         await generateFromSpec({ directory, spec });
-        const report = await checkAddonReadiness({ directory, audit: false });
+        const report = await checkAddonReadiness({ directory, audit: false, planted: false });
         return report.checks.find((check) => check.id === "key");
       };
       expect(await key({ ...project, key: "replace-with-your-unique-addon-key" })).toMatchObject({

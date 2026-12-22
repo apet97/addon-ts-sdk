@@ -19,16 +19,16 @@ const HOUR = 3_600_000;
 const LONGEST = 14_400;
 /** A new entry starts at most this many hours before the twin's time, so a short window has entries in and out. */
 const OLDEST_HOURS = 240;
-/** A change picks one of this many latest entries, so it hits an entry that the add-on already knows. */
+/** A change picks one of this many latest entries of these steps, so it hits an entry that the add-on already knows. */
 const RECENT = 8;
 
 /** The deleted entries of each run that a later step can restore. */
 const deleted = new WeakMap<InvariantEmulator, string[]>();
 
-const entriesOf = (world: InvariantWorld) => world.clock.state.entries as readonly TwinEntry[];
+/** The entries of these steps and of the suite. A default step of the harness counts on its own entries. */
+const entriesOf = (world: InvariantWorld) =>
+  (world.clock.state.entries as readonly TwinEntry[]).filter(({ id }) => !world.everyday(id));
 const recent = (world: InvariantWorld) => entriesOf(world).slice(-RECENT);
-const memberOf = (world: InvariantWorld) =>
-  world.random.pick(world.clock.state.users as readonly { readonly id: string }[])!.id;
 /** Clockify keeps the start and the end of an entry in whole seconds. */
 const iso = (ms: number) => new Date(Math.floor(ms / SECOND) * SECOND).toISOString();
 /** Clockify refuses a billable entry on the plan FREE. */
@@ -71,7 +71,8 @@ export const timeEntrySteps: readonly InvariantStep[] = [
     name: "a user logs an entry",
     weight: 3,
     async run(world) {
-      const userId = memberOf(world);
+      const userId = world.random.pick(world.people());
+      if (!userId) return;
       const start = world.clock.now() - (5 + world.random.int(OLDEST_HOURS)) * HOUR;
       const id = await create(world, userId, {
         start: iso(start),
@@ -85,9 +86,8 @@ export const timeEntrySteps: readonly InvariantStep[] = [
   {
     name: "a user starts a timer",
     async run(world) {
-      const userId = memberOf(world);
-      if (entriesOf(world).some((entry) => entry.userId === userId && !entry.timeInterval.end))
-        return;
+      const userId = world.random.pick(world.people());
+      if (!userId) return;
       const start = iso(world.clock.now());
       world.note(
         `${userId} started ${await create(world, userId, { start, description: "Timer" })}`,
@@ -150,13 +150,10 @@ export const timeEntrySteps: readonly InvariantStep[] = [
     name: "an entry moves to another user",
     async run(world) {
       const entry = world.random.pick(recent(world).filter((item) => item.timeInterval.end));
-      const others = (world.clock.state.users as readonly { readonly id: string }[]).filter(
-        ({ id }) => id !== entry?.userId,
-      );
-      const to = world.random.pick(others);
+      const to = world.random.pick(world.people().filter((id) => id !== entry?.userId));
       if (!entry || !to) return;
-      world.note(`${entry.id} moved from ${entry.userId} to ${to.id}`);
-      Object.assign(entry, { userId: to.id });
+      world.note(`${entry.id} moved from ${entry.userId} to ${to}`);
+      Object.assign(entry, { userId: to });
     },
   },
   {

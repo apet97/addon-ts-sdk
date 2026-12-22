@@ -12,6 +12,13 @@ const entryOf = (userId: string) => ({ id: userId.replace(/^0/, "e"), userId, de
 
 type Choose = (table?: string) => string | undefined;
 type Call = { ok: boolean; by: string; operation: string; request: string };
+interface Field {
+  readonly name: string;
+  readonly kind: string;
+  readonly values: readonly string[];
+  readonly options?: readonly { readonly value: string }[];
+}
+type Body = Readonly<Record<string, readonly string[]>>;
 type Entry = ReturnType<typeof entryOf>;
 interface World {
   readonly entries: Entry[];
@@ -20,20 +27,26 @@ interface World {
   read(entry: Entry, by: string): void;
 }
 
-/** Try one action that every member can call. `act` is what the add-on does for the ID that it gets. */
+/**
+ * Try one action that every member can call. `act` is what the add-on does for the ID that it gets. It can return the
+ * answer to the request.
+ */
 async function access(
-  act: (id: string | undefined, world: World) => unknown,
+  act: (id: string | undefined, world: World, body: Body) => unknown,
   {
     field,
     db,
     slot,
     code = "",
+    forms = [],
   }: {
     /** The table of the emulator to which the name of the action's ID belongs, or null for an ID of the add-on. */
     field?: string | null;
     db?: ReturnType<typeof createSqliteDatabase>;
     slot?: object;
     code?: string;
+    /** The fields of each form that the owner's pages have for the action. */
+    forms?: readonly (readonly Field[])[];
   } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), "access-"));
@@ -42,16 +55,15 @@ async function access(
   await writeFile(join(directory, "src/handlers/actions.act.ts"), code);
   const entries = [owner, member, left].map(entryOf);
   const tried: (string | undefined)[] = [];
+  const action = {
+    id: "actions.act",
+    type: "Action",
+    route: { method: "POST", path: "/actions/act", admin: false },
+    descriptor: {},
+    ...slot,
+  };
   const result = await memberAccess({
-    slots: [
-      {
-        id: "actions.act",
-        type: "Action",
-        route: { method: "POST", path: "/actions/act", admin: false },
-        descriptor: {},
-        ...slot,
-      },
-    ],
+    slots: [action],
     clock: {
       workspaceId,
       userId: owner,
@@ -65,6 +77,7 @@ async function access(
         approvals: [{ id: "f".repeat(24), owner: { userId: member } }],
       },
     },
+    member,
     db,
     directory,
     isWrite: (operation: string) => operation !== "timeEntries.get",
@@ -73,20 +86,32 @@ async function access(
       tried.push(id);
       return { path: "/actions/act", body: { id } };
     },
-    call: async (_slot: object, { body }: { body: { id?: string } }, person: object) => {
+    async asOwner(first: (slot: object, form: object, request: object) => Promise<void>) {
+      for (const fields of forms)
+        await first(
+          action,
+          { fields },
+          {
+            path: "/actions/act",
+            body: Object.fromEntries(fields.map(({ name, values }) => [name, values])),
+          },
+        );
+    },
+    call: async (_slot: object, { body }: { body: { id?: string } & Body }, person: object) => {
       expect(person).toEqual({ user: member });
       const calls: Call[] = [];
       const send = (operation: string, { id }: Entry, by: string) =>
         calls.push({ ok: true, by, operation, request: `https://api.example/time-entries/${id}` });
-      await act(body.id, {
+      const world: World = {
         entries,
         update(entry, by) {
           entry.description += "x";
           send("timeEntries.update", entry, by);
         },
         read: (entry, by) => send("timeEntries.get", entry, by),
-      });
-      return { value: new Response(), calls };
+      };
+      const answer = await act([body.id].flat()[0], world, body);
+      return { value: answer instanceof Response ? answer : new Response(), calls };
     },
   });
   return { ...result, tried };
@@ -156,16 +181,107 @@ it("accepts a row about a record after Clockify answered for the member", async 
   expect((await access(vote(member), { field: "entries", db })).failures).toEqual([]);
 });
 
+const undeclared = "export default async (ctx) => ctx.body;";
+const hidden = (name: string, value: string): Field => ({ name, kind: "hidden", values: [value] });
+/** The form of a row about the owner's entry, as the owner's page has it. */
+const ownerForms = [[hidden("id", entryOf(owner).id)]];
+
+it("sends the forms of the owner's page when the spec does not declare the body", async () => {
+  const change = (id: string | undefined, { entries, update }: World) =>
+    update(
+      entries.find((entry) => entry.id === id)!,
+      owner,
+    );
+  expect(await access(change, { code: undeclared, forms: ownerForms })).toMatchObject({
+    failures: [done],
+    warnings: [],
+  });
+  const refuse = () => new Response(null, { status: 403 });
+  expect(await access(refuse, { code: undeclared, forms: ownerForms })).toMatchObject({
+    failures: [],
+    warnings: [],
+  });
+});
+
+it("enters other values than the owner, and the owner's when the add-on refuses the others", async () => {
+  const db = createSqliteDatabase(":memory:");
+  const run = (sql: string, ...params: string[]) => db.run({ sql, params });
+  const about = entryOf(owner).id;
+  await run("CREATE TABLE marks (entry_id TEXT, word TEXT, color TEXT)");
+  await run("INSERT INTO marks VALUES (?, 'example', 'red')", about);
+  const colors = [{ value: "" }, { value: "red" }, { value: "blue" }];
+  const forms = [
+    [
+      hidden("id", about),
+      { name: "word", kind: "text", values: ["example"] },
+      { name: "color", kind: "choice", values: ["red"], options: colors },
+    ],
+  ];
+  const seen: Body[] = [];
+  const mark =
+    (takes: (body: Body) => boolean) =>
+    async (_id: string | undefined, _world: World, body: Body) => {
+      seen.push(body);
+      if (!takes(body)) return new Response(null, { status: 400 });
+      await run("UPDATE marks SET word = ?, color = ?", body.word![0]!, body.color![0]!);
+      return undefined;
+    };
+  const failures = ["POST /actions/act (a row of marks)"];
+  // The same values again would change nothing, so nobody would see that the add-on took them.
+  expect(
+    await access(
+      mark(() => true),
+      { code: undeclared, db, forms },
+    ),
+  ).toMatchObject({ failures });
+  expect(seen.splice(0)).toEqual([{ id: [about], word: ["changed"], color: ["blue"] }]);
+  const only = mark(({ word }) => word![0] === "example");
+  expect(await access(only, { code: undeclared, db, forms })).toMatchObject({ failures });
+  expect(seen.map(({ word }) => word![0])).toEqual(["changed", "example"]);
+});
+
+it("does not take a number beside an ID for the ID of a row", async () => {
+  const db = createSqliteDatabase(":memory:");
+  const run = (sql: string, ...params: string[]) => db.run({ sql, params });
+  await run("CREATE TABLE notes (id INTEGER, author TEXT)");
+  await run("INSERT INTO notes VALUES (8, ?)", owner);
+  await run("CREATE TABLE counts (requests INTEGER)");
+  const forms = [[hidden("id", entryOf(owner).id), hidden("version", "8")]];
+  const count = async (id: string | undefined, { entries, read }: World) => {
+    read(
+      entries.find((entry) => entry.id === id)!,
+      member,
+    );
+    await run("INSERT INTO counts VALUES (8)");
+  };
+  expect(await access(count, { code: undeclared, db, forms })).toMatchObject({
+    failures: [],
+    warnings: [],
+  });
+  // Alone, it is the ID of a row, and the row belongs to somebody else.
+  const drop = (id = "") => run("DELETE FROM notes WHERE id = ?", id);
+  const alone = [[hidden("id", "8")]];
+  expect((await access(drop, { code: undeclared, db, forms: alone })).failures).toEqual([
+    "POST /actions/act (a row of notes)",
+  ]);
+});
+
 it("says which actions it could not try", async () => {
   const nothing = () => undefined;
   expect((await access(nothing, { field: null })).warnings).toEqual([
     "POST /actions/act (no record of another person has such an ID)",
   ]);
   expect((await access(nothing, { field: "approvals" })).warnings).toHaveLength(1);
-  const code = "export default async (ctx) => ctx.body;";
-  expect((await access(nothing, { code })).warnings).toEqual([
-    "POST /actions/act (the spec does not declare its body)",
+  expect((await access(nothing, { code: undeclared })).warnings).toEqual([
+    "POST /actions/act (the spec does not declare its body, and no page has a form for it)",
   ]);
+  const wrong = () => new Response(null, { status: 400 });
+  expect((await access(wrong, { code: undeclared, forms: ownerForms })).warnings).toEqual([
+    "POST /actions/act (it refused the values that this check entered in its form)",
+  ]);
+  // A form about no record of another person gives nothing to try.
+  const forms = [[hidden("id", entryOf(member).id)]];
+  expect((await access(wrong, { code: undeclared, forms })).warnings).toEqual([]);
   const slot = { route: { method: "POST", path: "/actions/act", admin: true } };
   expect((await access(nothing, { slot })).none).toBeDefined();
 });

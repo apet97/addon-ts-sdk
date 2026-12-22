@@ -7,6 +7,8 @@ export const decisions = {
   "period.entryTypes": "all",
   /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? The owner and the admins, for all records. Whoever holds a link or gets a message that an admin set up, for what it contains, also a person outside the workspace. */
   "people.viewers": "recipients",
+  /** Do deactivated users count? Deactivated users count like everyone else. */
+  "people.inactiveUsers": "included",
   /** What happens to the add-on's own record of a time entry that is deleted or restored in Clockify? The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. */
   "records.deletedEntries": "follow",
 } as const;

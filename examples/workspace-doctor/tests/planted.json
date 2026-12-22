@@ -1,0 +1,134 @@
+[
+  {
+    "bug": "a doctor that drops the records behind its findings",
+    "file": "src/lib/diagnose.ts",
+    "from": "evidence: [...evidence.values()],",
+    "to": "evidence: [],"
+  },
+  {
+    "bug": "a doctor that reads every clock time in UTC instead of the member's zone",
+    "file": "src/lib/read.ts",
+    "from": "const timeZone = subject.timeZone ?? \"UTC\";",
+    "to": "const timeZone = \"UTC\";"
+  },
+  {
+    "bug": "a doctor that asks for the right to change entries",
+    "file": "src/generated/operations.ts",
+    "from": "\"TIME_ENTRY_READ\", ",
+    "to": "\"TIME_ENTRY_READ\", \"TIME_ENTRY_WRITE\", "
+  },
+  {
+    "bug": "a doctor that shows an entry's start in UTC",
+    "file": "src/lib/diagnose.ts",
+    "from": "${when(entry.start, zone)}",
+    "to": "${when(entry.start, \"UTC\")}"
+  },
+  {
+    "bug": "a doctor that shows a project rate without its currency",
+    "file": "src/lib/diagnose.ts",
+    "from": "money(project.hourlyRate) + \"/h\"",
+    "to": "money(project.hourlyRate).slice(0, -4) + \"/h\""
+  },
+  {
+    "bug": "a doctor that shows durations without a leading zero",
+    "file": "src/lib/words.ts",
+    "from": "String(rest).padStart(2, \"0\")",
+    "to": "String(rest)"
+  },
+  {
+    "bug": "a doctor that shows durations truncated to the minute",
+    "file": "src/lib/words.ts",
+    "from": "Math.round(Math.abs(seconds) / 60)",
+    "to": "Math.floor(Math.abs(seconds) / 60)"
+  },
+  {
+    "bug": "a doctor that shows every amount in EUR",
+    "file": "src/lib/words.ts",
+    "from": "${toMajor(amount).toFixed(2)} ${currency}",
+    "to": "${toMajor(amount).toFixed(2)} EUR"
+  },
+  {
+    "bug": "a doctor that shows the rounding minutes as the mode",
+    "file": "src/lib/read.ts",
+    "from": "${text(record(settings.round).minutes) ?? \"?\"} minutes",
+    "to": "${text(record(settings.round).round) ?? \"?\"} minutes"
+  },
+  {
+    "bug": "a doctor that shows the settings read counted twice",
+    "file": "src/lib/read.ts",
+    "from": "log(\"workspaces.get\", \"workspace settings\", 1)",
+    "to": "log(\"workspaces.get\", \"workspace settings\", 2)"
+  },
+  {
+    "bug": "a doctor that shows a message that is not the answer",
+    "file": "src/handlers/actions.diagnose.ts",
+    "from": "return { message: diagnosis.answer,",
+    "to": "return { message: diagnosis.answer.split(\"\\n\\n\")[0],"
+  },
+  {
+    "bug": "a doctor that shows the record counts left off the page",
+    "file": "src/handlers/components.doctor.ts",
+    "from": "{ label: \"Records\", value: (read) => read.records }",
+    "to": "{ label: \"Records\", value: () => \"\" }"
+  },
+  {
+    "bug": "a doctor that shows the page's period ending a day early",
+    "file": "src/handlers/components.doctor.ts",
+    "from": "${diagnosis.window.to}",
+    "to": "${diagnosis.window.from}"
+  },
+  {
+    "bug": "a doctor that reads every entry as billable",
+    "file": "src/lib/read.ts",
+    "from": "billable: row.billable === true,",
+    "to": "billable: true,"
+  },
+  {
+    "bug": "a doctor that reads a billable entry without a rate as priced",
+    "file": "src/lib/diagnose.ts",
+    "from": "(entry) => entry.billable && entry.hourlyRate === null,",
+    "to": "(entry) => entry.billable && entry.hourlyRate === undefined,"
+  },
+  {
+    "bug": "a doctor that reads the project's rate where the member has their own",
+    "file": "src/lib/diagnose.ts",
+    "from": "project.memberRates[snapshot.subject.id] ??\n    project.hourlyRate ??",
+    "to": "project.hourlyRate ??"
+  },
+  {
+    "bug": "a doctor that reads the asking admin's time zone as UTC",
+    "file": "src/lib/diagnose.ts",
+    "from": "const theirs = viewer?.timeZone;",
+    "to": "const theirs = viewer?.timeZone && \"UTC\";"
+  },
+  {
+    "bug": "a doctor that reads timeRoundingInReports as always true",
+    "file": "src/lib/read.ts",
+    "from": "? settings.timeRoundingInReports\n",
+    "to": "? true\n"
+  },
+  {
+    "bug": "a doctor that reads every rounding step as 15 minutes",
+    "file": "src/lib/read.ts",
+    "from": "const step = Number(minutes);",
+    "to": "const step = 15;"
+  },
+  {
+    "bug": "a doctor that reads the period's first day as a fixed date",
+    "file": "src/lib/read.ts",
+    "from": "start: startOfDayIn(question.from, timeZone),",
+    "to": "start: startOfDayIn(\"2026-03-02\", timeZone),"
+  },
+  {
+    "bug": "a doctor that reads the period's last day as a fixed date",
+    "file": "src/lib/read.ts",
+    "from": "end: startOfDayIn(nextDay(question.to), timeZone),",
+    "to": "end: startOfDayIn(nextDay(\"2026-03-10\"), timeZone),"
+  },
+  {
+    "bug": "a list of reads that shows the ID of a project instead of its name",
+    "file": "src/lib/read.ts",
+    "from": "`project ${name}`",
+    "to": "`project ${projectId}`"
+  }
+]

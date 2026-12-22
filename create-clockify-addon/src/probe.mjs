@@ -76,20 +76,18 @@ export function capture(max = Infinity) {
 export async function database(store, load) {
   if (store === "memory") return {};
   if (store === "d1") {
-    const [{ Miniflare, convertV4MiniflareOptions }, { createD1Database }] =
-      await Promise.all([
-        load("miniflare"),
-        load("@apet97/clockify-addon-sdk/stores/d1"),
-      ]);
-    const worker = new Miniflare(
-      convertV4MiniflareOptions({
-        modules: true,
-        script: "export default {}",
-        d1Databases: ["DB"],
-      }),
-    );
+    const [
+      { Miniflare, convertV4MiniflareOptions },
+      { createD1Database },
+      { localD1, localD1Options },
+    ] = await Promise.all([
+      load("miniflare"),
+      load("@apet97/clockify-addon-sdk/stores/d1"),
+      load("@apet97/clockify-addon-sdk/testing"),
+    ]);
+    const worker = new Miniflare(convertV4MiniflareOptions(localD1Options));
     return {
-      db: createD1Database(await worker.getD1Database("DB")),
+      db: createD1Database(localD1(worker)),
       close: () => worker.dispose(),
     };
   }

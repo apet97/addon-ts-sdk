@@ -11,7 +11,8 @@ account. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spe
 3. A manager opens the **Client approval** tab, copies the link and sends it to the approver. The add-on sends no
    messages.
 4. The approver opens the link. The page shows the entries of that period for the projects of that client only.
-   The approver approves or rejects, with a note.
+   The approver approves or rejects, with a note. A timer that runs at the submission is not on the page: Clockify
+   adds its time to the request when the user stops it and submits the timesheet again.
 5. When the approvers of all clients approve, or one approver rejects, the add-on approves or rejects the request
    in Clockify, or shows on the tab why it did not.
 6. The audit trail on the tab records each step.
@@ -32,7 +33,9 @@ the `APPROVAL_WRITE` scope:
   end, and their links stop working.
 - A timesheet with time for no client, or for a client without an approver, has time that no approver checks. The
   add-on records the decisions, and a manager approves or rejects the request in Clockify.
-- A newer submission ends all links and decisions of the older one.
+- A newer submission ends all links and decisions of the older one. When the user submits a timesheet again that is
+  still pending, Clockify keeps the request and adds the new time to it. The links stay, and an approval of less time
+  counts as changed.
 - When an entry moves to another client, the add-on prepares a link for that client too.
 - When a timesheet has no time left for a client, the review of that client ends, also after its approval. When time
   for the client comes back, the add-on prepares a new link.
@@ -67,7 +70,6 @@ A link works once. It stops working when:
 - the timesheet has no time left for the client
 - it expires, 7 days after the add-on prepared it
 - a manager renews it
-- the user submits the timesheet again
 - the request is approved, rejected or withdrawn in Clockify, also when no webhook arrives
 - an admin removes the add-on from the workspace
 
@@ -128,8 +130,8 @@ CLOCKIFY_TEST_POSTGRES_URL=postgres://localhost:5432/test npm run verify -w clie
 The tests in `approval.test.ts` run each case on SQLite and on PostgreSQL. In them,
 [`tests/approvals-stand-in.ts`](tests/approvals-stand-in.ts) stands between the add-on and the Clockify emulator. It
 keeps each status change that the add-on sends, and it lets a test act as another person just before one. It also adds
-what no recording of Clockify shows: the running entry of a timesheet, the answer to a rejection, and the refusal for a
-request that is no longer pending. The emulator does not answer such a status change, so `npm run verify` prints
+what no recording of Clockify shows: the answer to a rejection, and the refusal for a request that is no longer pending.
+The emulator does not answer such a status change, so `npm run verify` prints
 `warning E_TWIN_REFUSAL approvals.updateStatus`. [`tests/independent.test.ts`](tests/independent.test.ts) runs on SQLite
 only. It has its own answers for the list and the status change, which check the token but not the scopes. A check
 against live Clockify is pending.

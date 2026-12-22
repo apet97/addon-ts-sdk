@@ -54,6 +54,15 @@ async function reason(response) {
     .slice(0, shownReason);
 }
 
+/** A person without a role who joins the workspace now. */
+function newcomer({ state: { users }, userId }) {
+  const plain = users.find(({ id, roles }) => id !== userId && !roles.length);
+  const person = { ...plain, name: "New Member", email: "new@example.com" };
+  return JSON.parse(
+    JSON.stringify(person).replaceAll(plain.id, "c".repeat(24)),
+  );
+}
+
 /** What a refusal says about each field of a form (`errors`), or about the whole request (`message`). */
 async function refusalOf(response) {
   const reply = await response
@@ -253,7 +262,11 @@ export function createExercise(options) {
   }
   const world = personIn(clock, typed);
   const secrets = watchSecrets(storage.db, typed);
-  const use = pageUse({
+  const actionAt = (path) =>
+    slots.find(
+      ({ type, route }) => type === "Action" && fits(route.path, path),
+    );
+  const owner = {
     pages,
     world,
     async visit(path) {
@@ -275,9 +288,7 @@ export function createExercise(options) {
       return refusalOf(response);
     },
     async send(form, { path, body }, guessed) {
-      const slot = slots.find(
-        ({ type, route }) => type === "Action" && fits(route.path, path),
-      );
+      const slot = actionAt(path);
       if (!slot) {
         strays.add(`"${form.button || form.id}" (${path})`);
         return {};
@@ -299,7 +310,8 @@ export function createExercise(options) {
         .push({ ok, path, body, response, calls, asked: asks(form) });
       return { ok, ...(await refusalOf(response)) };
     },
-  });
+  };
+  const use = pageUse(owner);
   /** What a form of a page sent to an action: the last request that the action took, or else the last one. */
   function formOf(slot) {
     const tries = sent.get(nameOf(slot));
@@ -775,22 +787,42 @@ export function createExercise(options) {
   }
 
   async function access() {
+    // The settings of an add-on can give people rights of their own, and this check gives them to everybody whom that
+    // page lists. So the person who asks is in the workspace only while the add-on answers.
+    const guest = newcomer(clock);
     const found = await memberAccess({
       slots,
       clock,
+      member: guest.id,
       db: storage.db,
       directory,
       isWrite: options.isWrite,
       sampleOf: (slot, recordId) => sampleOf(slot, clock, true, recordId),
       async call(slot, sample, person) {
         const from = traffic.jobs.length;
+        const { users } = clock.state;
+        users.push(guest);
         const { value } = await expecting(() =>
           runs.during(nameOf(slot), () => call(slot, sample, person)),
-        );
+        ).finally(() => users.splice(users.indexOf(guest), 1));
         // A run of a job keeps its calls to itself. Here they count for the request that started it.
         const started = traffic.jobs.slice(from).flatMap((run) => run.calls);
         return { ...value, calls: [...value.calls, ...started] };
       },
+      asOwner: (first) =>
+        expecting(async () => {
+          await pageUse({
+            ...owner,
+            async send(form, request, guessed) {
+              const slot = actionAt(request.path);
+              if (slot) await first(slot, form, request);
+              return owner.send(form, request, guessed);
+            },
+          }).walk({ all: true });
+          // A button can have removed what the forms saved, and the removal of the add-on needs it.
+          use.again();
+          await use.walk();
+        }),
     });
     checks.push(verdict("actions.access", found));
   }

@@ -1,4 +1,5 @@
 import type { IterOptions } from "@apet97/clockify115-sdk/iter";
+import { IncompleteResponseError } from "../clockify115/guard";
 import { startOfDayIn } from "./days";
 import { httpResponse, type HttpResult } from "./responses";
 import { windowOfDays, type TimeWindow } from "./inputs";
@@ -43,7 +44,7 @@ export const COMPLETE_LIST: IterOptions = Object.freeze({
     throw new Error(`The list has more than ${PAGE_SIZE * MAX_PAGES} rows.`);
   },
   onPartialPage({ page }: { page: number }) {
-    throw new Error(`Page ${page} of the list came back incomplete. Try again.`);
+    throw new IncompleteResponseError(`Page ${page} of the list came back incomplete. Try again.`);
   },
 });
 

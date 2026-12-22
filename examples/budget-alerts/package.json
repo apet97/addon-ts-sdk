@@ -8,7 +8,7 @@
     "name": "budget-alerts",
     "generated": {
       "files": {
-        "tsconfig.json": "cab4864c108cec9a",
+        "tsconfig.json": "2df88dedba9089b6",
         "eslint.config.mjs": "c23ee4da80c8118f",
         "AGENTS.md": "2378c3c5c2b9de80",
         "CLAUDE.md": "336cc4fbf19beaad",
@@ -37,9 +37,10 @@
         "lint": "b18c256e745fa757",
         "format": "f68b51ec231eb214",
         "format:check": "8544894d5c040153",
+        "planted": "b3b9b755b3a00d74",
         "test": "e399159c2bdba62d",
         "verify:fast": "a3e38728968c5d80",
-        "verify": "366503aa3989e2d2"
+        "verify": "8f97e4840c3cc575"
       },
       "dependencies": {
         "@apet97/clockify-addon-sdk": "243ca61ab5bda080",
@@ -98,8 +99,9 @@
     "format:check": "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
     "test": "node --import tsx --test tests/*.test.ts",
     "verify:fast": "npm run typecheck && npm run spec:check",
-    "verify": "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check",
-    "format": "prettier --write ."
+    "verify": "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check && npm run planted -- --within 60",
+    "format": "prettier --write .",
+    "planted": "create-clockify-addon --planted"
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^1.4.0",

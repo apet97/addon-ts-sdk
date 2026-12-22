@@ -35,6 +35,7 @@ it("does not ask the loader for a module on each request", { timeout: 60_000 }, 
     const { register } = require("node:module");
     const { currentRecord, defineAddon, job, json, listAll, webhook } = require(${source("define/index.ts")});
     const { checkInvariants } = require(${source("testing/index.ts")});
+    const { bareWorld } = require(${JSON.stringify(resolve("tests/bare-world.ts"))});
     const addon = defineAddon({
       key: "asking",
       name: "Asking",
@@ -70,6 +71,7 @@ it("does not ask the loader for a module on each request", { timeout: 60_000 }, 
     register("data:text/javascript," + ${JSON.stringify(encodeURIComponent(hook))});
     let deliveries = 0;
     checkInvariants({
+      ...bareWorld,
       addon,
       invariants: [],
       runs: 1,

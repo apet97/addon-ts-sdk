@@ -1,0 +1,44 @@
+[
+  {
+    "bug": "a minimum rounded to whole minutes",
+    "file": "src/lib/short.ts",
+    "from": "hoursToMilliseconds(minimumMinutes / 60) / 1000",
+    "to": "Math.round(minimumMinutes) * 60"
+  },
+  {
+    "bug": "a minimum of 498.00000000000006 seconds",
+    "file": "src/lib/short.ts",
+    "from": "hoursToMilliseconds(minimumMinutes / 60) / 1000",
+    "to": "minimumMinutes * 60"
+  },
+  {
+    "bug": "a page that names a rounded minimum",
+    "file": "src/handlers/components.review.ts",
+    "from": "String(ctx.settings.minimumMinutes)",
+    "to": "String(Math.round(ctx.settings.minimumMinutes))"
+  },
+  {
+    "bug": "a page that takes a minimum of 0 for the default",
+    "file": "src/handlers/components.review.ts",
+    "from": "String(ctx.settings.minimumMinutes)",
+    "to": "String(ctx.settings.minimumMinutes || 5)"
+  },
+  {
+    "bug": "a page without the shortest entry",
+    "file": "src/handlers/components.review.ts",
+    "from": "items: entries,",
+    "to": "items: entries.slice(1),"
+  },
+  {
+    "bug": "a page with the longest entry first",
+    "file": "src/handlers/components.review.ts",
+    "from": "a.seconds - b.seconds",
+    "to": "b.seconds - a.seconds"
+  },
+  {
+    "bug": "a page that shows an ID for the person",
+    "file": "src/handlers/components.review.ts",
+    "from": "${entry.person}",
+    "to": "${entry.entryId}"
+  }
+]
