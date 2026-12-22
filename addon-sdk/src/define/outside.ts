@@ -32,6 +32,11 @@ export interface OutsideDeclaration {
   readonly sends?: readonly string[];
   /** What the add-on reads there. */
   readonly reads?: readonly string[];
+  /**
+   * Example answers for the tests and the local host: text or JSON, by a part of the path of a call. The longest part
+   * that the path holds counts, and `""` is for every other path.
+   */
+  readonly answers?: Readonly<Record<string, unknown>>;
   readonly variables?: VariableDeclarations;
 }
 
@@ -103,6 +108,8 @@ export class OutsideAddressError extends Error {
  * to an outside service, with the path and query of the real address. Never set it in production.
  */
 export const OUTSIDE_LOCAL_ORIGIN = "OUTSIDE_LOCAL_ORIGIN";
+/** The header that names the service to the receiver at `OUTSIDE_LOCAL_ORIGIN`. It never goes to a service. */
+export const OUTSIDE_SERVICE_HEADER = "x-addon-outside-service";
 /** A read may bring a whole export or calendar. Another call must not hold up the work behind it. */
 const READ_DEADLINE_MS = 30_000;
 const SEND_DEADLINE_MS = 10_000;
@@ -385,6 +392,8 @@ export async function openOutside(
       async call(init, leaves, maxAnswerBytes = MAX_ANSWER_BYTES) {
         if (refused) throw refused;
         const url = new URL(href);
+        const headers = new Headers(init?.headers);
+        if (local) headers.set(OUTSIDE_SERVICE_HEADER, service);
         return boundedFetch({
           deadlineMs: /^(?:get|head)$/i.test(init?.method ?? "GET")
             ? READ_DEADLINE_MS
@@ -397,7 +406,11 @@ export async function openOutside(
             leaves?.();
             return transport(input, options);
           },
-        })(local ? local + url.pathname + url.search : url.href, { ...init, redirect: "manual" });
+        })(local ? local + url.pathname + url.search : url.href, {
+          ...init,
+          headers,
+          redirect: "manual",
+        });
       },
     };
   }

@@ -234,19 +234,26 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   rule (`compared`). `--workflow propose` refuses a rule that never says it with
   `E_INVARIANTS_NOT_COMPARED`. It follows the names of a rule to their code in the file, so a helper can make the
   call. Migration: add the call to the check of each rule.
+- `checkInvariants` counts how often Clockify took each write that a handler declares in `uses`
+  (`InvariantReport.writes`). A write that no run made fails the check (`untried`), because no rule saw what it does.
+  Migration: add the step or the record after which the add-on makes it. When no run can make it, give the reason:
+  `untriedWrites: { "jobs.close timeEntries.update": "The emulator has no answer to it" }`. The proposal shows it to
+  the person who approves.
 - `checkInvariants` adds records, steps and faults of its own to every suite. They follow from the
   operations, events, jobs and settings of the add-on.
   - Records: two people and two projects with one name, a person who left, a team manager, a running timer,
     a break, entries over midnight and over the end of a week, an archived project with time. One more run
     has 300 people, 5,000 entries, 500 of them alike, and more than one page of each list that the add-on reads.
   - Steps: a person logs, stops, splits, deletes and restores, duplicates, clears and moves an entry; a
-    rate goes to 0; the installing user changes the time zone and the week start; a week, a month and a year
-    end; the add-on is down for three weeks. An entry can be exactly as long as a number in the settings.
-  - Faults: one operation or one record fails for good, Clockify refuses a write or hangs on a read, a
-    delivery comes late, twice or never, two deliveries come in the wrong order or together, a new entry is not
-    found at first, a person edits the entry that the add-on writes, a record goes while a list is read, the
-    process stops in the middle of a job, and an outside service refuses a message, is down, asks to wait or loses
-    its answer.
+    rate goes to 0; a project loses its client, its task and its members; a new member joins; an admin saves the
+    settings without a change; the installing user changes the time zone and the week start; a week, a month and a
+    year end; the add-on is down for three weeks. An entry can be exactly as long as a number in the settings.
+  - Faults: one operation or one record fails for good, Clockify refuses a write, limits the rate of writes or hangs on
+    a read, a delivery comes late, twice or never, two deliveries come in the wrong order or together, a new entry is
+    not found at first, a person edits the entry that the add-on writes, also when the answer to the write got lost, a
+    record goes while a list is read, and the second look can fail, the process stops in the middle of a job, and an
+    outside service refuses a message, is down, asks to wait, loses its answer, or answers after a person changed an
+    entry.
 
   Each run has three of these steps, every second one with a fault. `defaults` of the suite weighs one or leaves it
   out with a reason. The proposal shows each reason to the person who approves, and refuses a reason or a weight that
@@ -266,8 +273,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
   `SKILL.md` has at most 8,000 bytes and says first when an add-on is done. A recipe has at most 10,000. The long recipes
   are split: `context.md`, `emulator.md`, `import-job.md`, `installation-job.md`, `invariants.md`, `invariants-world.md`,
-  `open-questions.md`, `send-message.md`, `spec-parts.md`, `time-checks.md`, `typed-address.md`, `view-action.md`,
-  `work-shifts.md` and `workflow-verify.md` are new. `npm run docs:agents:check` fails when a page is too long.
+  `open-questions.md`, `send-message.md`, `slack-message.md`, `spec-parts.md`, `time-checks.md`, `typed-address.md`,
+  `view-action.md`, `work-shifts.md` and `workflow-verify.md` are new. `npm run docs:agents:check` fails when a page is
+  too long.
 - `--ready` and `--workflow propose` refuse a webhook, a job, a lifecycle hook or a link page that adds
   or changes time entries when `minimalSubscriptionPlan` is FREE. These act for the whole workspace, and
   Clockify has adding and changing other people's time from BASIC. A page or an action with such an
@@ -1184,6 +1192,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `verify:scaffolds` starts each spec project and checks what it answers without a signature: a valid manifest, 404 for an
   unknown path, 401 for each page, and no service without `PUBLIC_BASE_URL`. Only the old templates had these checks.
   `npm run local:new` needs `--request`, `--shape`, `--spec` or `--workflow`.
+- `npm run release:preflight` refuses a version on the line of the last release when this changelog has breaking
+  changes, and a creator whose range does not accept the SDK. Before, it accepted 1.4.0 with all of them.
 - `ci:sdk` runs `pair:test` and `harness:test`, which no CI job ran. A test fails when a `:test` script of the root is in
   no job. The harness test expects the signed API URL of the developer environment, which has no version.
 - The lint reports a name in an `.mjs` file that no import and no global of Node gives.
@@ -1314,8 +1324,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   add-on is left out too, and the report names the operation.
 - The report of `checkInvariants` says how often each step ran (`steps`), how often a request or a delivery met
   each fault (`faults`) and what did not run (`leftOut`). The generated `tests/invariants.test.ts` prints it.
-- `checkInvariants` has three new built-in rules: every page answers, a record whose requests fail stops no
-  other record of a scheduled job, and an update after a 429 keeps what a person changed meanwhile.
+- `checkInvariants` has four new built-in rules: every page answers, a record whose requests fail stops no
+  other record of a scheduled job, an update after a 429 keeps what a person changed meanwhile, and a change of
+  the add-on does not lead to the next one without end.
 - A rule in `settled` with `delivered: true` is also checked before a scheduled job can repair what a late,
   repeated or reordered delivery broke.
 - `forEachRecord` (`/define`) does the work of a job for each record. An error of one record does not stop the
@@ -1357,14 +1368,18 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   query in the declared address stays in each call. A service without `sends` takes no body and no message.
 - `ctx.deliver` stores the exact body before the first send and posts the same text again under the same ID, signs it,
   follows `Retry-After` without waiting in the job, holds the other messages to an address that hangs and sends them
-  before the one that failed, keeps a message whose address was wrong until the address changes, limits the sends, and
-  reads a send that a restart cut off as a lost answer. With `send-again`, a person can start a message over after the
-  limit. `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
+  before the one that failed, sends a message again after a wrong address or wrong credentials, and at once when the
+  address changes, limits the sends, and reads a send that a restart cut off as a lost answer. A message that is too
+  large is refused and stops no other one. With `send-again`, a person can start a message over after the limit.
+  `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
   migration 4).
 - `readAnswer` of a message says what the body of a 2xx answer means, for a service that answers 200 for a failure too,
   such as the Slack Web API: accepted, refused, or `later`, after a fault of the service or with a wrong token. When
   nobody can read the answer, the message is `unknown` and is not sent again by itself. Without the function, each 2xx
   answer counts as delivered.
+- `answers` of a service in `outside` holds an example of each answer that the add-on reads there, by a part of the path.
+  `outsideReceiver()`, `twin.outside`, `checkInvariants`, the local host and `--ready` give it to the add-on. Without one
+  they answer `{"ok":true}`, which a handler that reads the service takes for a failure.
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer was lost. The
   proposal asks it when the spec has a job, and either a service in `outside` gets data or the request names another
   service. The generated `addon.ts` carries the answer.
@@ -1376,12 +1391,14 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   each `secret` form field and fails when a table holds it in plain text.
 - `create-clockify-addon --check` reports a call that goes around `ctx.outside` and `ctx.deliver`, or a message to a
   service that the spec does not declare (`E_OUTSIDE_UNDECLARED`), an address in the code (`E_OUTSIDE_ADDRESS`), a body or
-  a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service without a use (`E_OUTSIDE_UNUSED`), a
-  message to the Slack Web API without `readAnswer` (`E_ANSWER_UNREAD`) and a variable read from the environment
-  (`E_VARIABLE_UNDECLARED`). It also reports `ctx.deliver` without the decision (`E_DELIVERY_UNDECIDED`), or when
-  neither a job with `every` nor `reconciled` of a projection sends or starts the job that does
-  (`E_DELIVERY_UNSCHEDULED`). An add-on that calls another host must declare it. `npm run ready` warns with the npm
-  packages that the handlers use.
+  a message for a service without `sends` (`E_OUTSIDE_SENDS`), a call of a service with `reads` but without an example in
+  `answers` (`E_OUTSIDE_ANSWERS`), a declared service without a use (`E_OUTSIDE_UNUSED`), a message to the Slack Web API
+  without `readAnswer` (`E_ANSWER_UNREAD`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). It also
+  reports `ctx.deliver` without the decision (`E_DELIVERY_UNDECIDED`), or when neither a job with `every` nor
+  `reconciled` of a projection sends or starts the job that does (`E_DELIVERY_UNSCHEDULED`), a result of `ctx.deliver`
+  that the code drops (`E_RESULT_UNREAD`), and a message ID with the time or a random part, which is another one in each
+  call (`E_MESSAGE_ID`). An add-on that calls another host must declare it. `npm run ready` warns with the npm packages
+  that the handlers use.
 - `create-clockify-addon --check` reports a send with `ctx.outside` in a job, a webhook or a lifecycle hook, where nobody
   waits for the answer (`E_RAW_SEND`). `ctx.deliver` is the way there. A `// raw-send: <reason>` comment above the call
   accepts one whose answer the handler needs. The check, `npm run ready` and the verify step of the workflow list each
@@ -1397,11 +1414,14 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `ctx.deliver`, answer 5xx or 429, or take the message and lose the answer, as the seed chooses. Every service works
   again before the settled rules. When a job has several messages for a service, `checkInvariants` also refuses the first
   one and fails if the job does not send the others. `defaults` weighs each of these faults or leaves it out.
-  `create-clockify-addon --ready` shows the result as `jobs.messages`.
-- The recipe `outside-service.md` has a complete add-on that declares two services, sends them messages from a job and
-  lets a person type an address. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with
-  `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
-  settings, its secret and its messages: a new migration changes the tables, and the first run moves the secret out of them.
+  `create-clockify-addon --ready` shows the result as `jobs.messages`. It also warns about a job that gives no message an
+  `attempt`, because no person can send such a message again after its ten sends (`messages.again`).
+- The recipes `outside-service.md`, `send-message.md` and `typed-address.md` have one complete add-on. It declares two
+  services, sends them messages from a job and lets a person type an address. Its job reads each message and its address
+  again directly before the send, because a person can change them while the job sends, and an error at one message does
+  not stop the others. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with `ctx.deliver`, and
+  the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its settings, its secret and
+  its messages: a new migration changes the tables, and the first run moves the secret out of them.
 - `writeOnce` takes `read`, which runs directly before each send and gives the record to the write. When it returns
   `undefined`, nothing is sent and the status is `not-needed`. `beforeResend` accepts a job's `ctx.fence`. A handler passes
   no deadline: the kit knows how long somebody waits.
@@ -1934,6 +1954,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `RuntimeEnv.jobOptions`.
 
 ## 1.4.0 - 2026-11-30
+
+This version was never published. The first release with these changes is 2.0.0.
 
 ### Added
 

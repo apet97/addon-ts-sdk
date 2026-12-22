@@ -527,7 +527,7 @@ export default handler;
 });
 
 it.concurrent(
-  "send-message.md reads what Slack answers, and sends a message again that Slack did not take",
+  "slack-message.md reads what Slack answers, and sends a message again that Slack did not take",
   async () => {
     const field = (set: string) =>
       `secret({ id: "token", name: "Token of the Slack app", set: ${set} })`;
@@ -546,17 +546,17 @@ test("a 200 of Slack counts as its body says", async (t) => {
   outside.answer = ({ headers }) =>
     Response.json(headers.get("authorization") === "Bearer right" ? { ok: true } : { ok: false, error: "invalid_auth" });
   /** Slack did not take the message at its first send, and the next one is 5 minutes after it. */
-  const waits = (results: unknown, reason: string) => {
-    const [{ until, ...result }] = results as [{ until: number }];
+  const waits = (sent: unknown, reason: string) => {
+    const { until, ...result } = sent as { until: number };
     assert.deepEqual(result, { status: "waiting", reason, mayHaveArrived: false, sends: 1 });
     assert.ok(until > now() && until <= now() + 5 * 60_000, String(until));
   };
-  assert.deepEqual(await nextRun(), []);
+  assert.equal((await nextRun()) ?? undefined, undefined);
   await save("wrong");
   waits(await nextRun(), "Slack answered invalid_auth.");
   // The save starts the message over.
   await save("right");
-  assert.deepEqual(await nextRun(), [{ status: "delivered", sends: 1 }]);
+  assert.deepEqual(await nextRun(), { status: "delivered", sends: 1 });
   assert.deepEqual(
     outside.calls.map(({ path, body }) => [path, JSON.parse(body)]),
     Array.from({ length: 2 }, () => ["/api/chat.postMessage", { channel: "U0123456789", text: "Good morning" }]),
@@ -565,13 +565,15 @@ test("a 200 of Slack counts as its body says", async (t) => {
   // The next days: a short fault of Slack, a text that it does not want, and a fault after it perhaps posted the message.
   outside.answerNext(Response.json({ ok: false, error: "service_unavailable" }));
   waits(await nextRun(24), "Slack answered service_unavailable.");
-  assert.deepEqual(await nextRun(), [{ status: "delivered", sends: 2 }]);
+  assert.deepEqual(await nextRun(), { status: "delivered", sends: 2 });
   outside.answerNext(Response.json({ ok: false, error: "msg_too_long" }));
-  assert.deepEqual(await nextRun(24), [{ status: "refused", reason: "Slack answered msg_too_long.", sends: 1 }]);
+  assert.deepEqual(await nextRun(24), { status: "refused", reason: "Slack answered msg_too_long.", sends: 1 });
   outside.answerNext(Response.json({ ok: false, error: "internal_error" }));
-  const unknown = [
-    { status: "unknown", reason: "The receiver answered HTTP 200, but its answer does not tell whether it has the message.", sends: 1 },
-  ];
+  const unknown = {
+    status: "unknown",
+    reason: "The receiver answered HTTP 200, but its answer does not tell whether it has the message.",
+    sends: 1,
+  };
   assert.deepEqual(await nextRun(24), unknown);
   assert.deepEqual(await nextRun(), unknown);
   assert.equal(outside.calls.length, 6);
@@ -613,17 +615,17 @@ export default handler;
 );
 
 it.concurrent(
-  "typed-address.md sends the mail once when a person corrects the address of the chat",
+  "send-message.md and typed-address.md send each message once, to the address that is saved at its send",
   async () => {
     const directory = await recipe(
       "outside",
       `${imports}
 test("a corrected address gets the summary, and the mail goes out once", async (t) => {
-  const { call, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T09:00:00Z" });
+  const { call, now, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T09:00:00Z" });
   const connect = async (hook: string) =>
     (await call("/actions/connect", { method: "POST", role: "admin", body: { hook } })).status;
-  const nextRun = async () => {
-    const runs = await runSchedules();
+  const nextRun = async (hours = 1) => {
+    const runs = await runSchedules({ at: now() + hours * 3_600_000 });
     assert.deepEqual(runs.map(({ status, error }) => [status, error]), [["succeeded", undefined]]);
   };
   const summaries = () => outside.calls.filter(({ body }) => body.includes(" people on ")).map(({ path }) => path);
@@ -635,11 +637,21 @@ test("a corrected address gets the summary, and the mail goes out once", async (
   outside.answer = ({ path }) => (path === "/old" ? 404 : 200);
   await nextRun();
   await nextRun();
-  assert.deepEqual(summaries(), ["/messages", "/old"]);
+  assert.deepEqual(summaries(), ["/old", "/messages", "/old"]);
   assert.equal(await connect("https://chat.example.com/new"), 200);
   await nextRun();
   await nextRun();
-  assert.deepEqual(summaries(), ["/messages", "/old", "/new"]);
+  assert.deepEqual(summaries(), ["/old", "/messages", "/old", "/new"]);
+  // The next days: the chat is down, and then a person changes the address while the first of two messages goes out.
+  outside.answer = ({ path }) => (path === "/new" ? 503 : 200);
+  await nextRun(24);
+  assert.deepEqual(summaries().slice(4), ["/new", "/messages"]);
+  outside.answer = async ({ path }) => {
+    if (path === "/new") assert.equal(await connect("https://chat.example.com/last"), 200);
+    return 200;
+  };
+  await nextRun(24);
+  assert.deepEqual(summaries().slice(6), ["/new", "/last", "/messages"]);
 });`,
     );
     await passes(directory);

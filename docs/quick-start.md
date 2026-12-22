@@ -7,7 +7,7 @@ start from a working add-on, see [Getting started](getting-started.md).
 You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later. You need a Clockify developer workspace
 and a public HTTPS URL (a tunnel is fine) for the last step only. Everything before it runs offline.
 
-> **From source, until version 1.4 is on npm.** The `npx -p ...` commands below fetch 1.3.1, which
+> **From source, until version 2 is on npm.** The `npx -p ...` commands below fetch 1.3.1, which
 > has no `--workflow` or `--spec`. Set up a source checkout as the
 > [README](../README.md#build-your-first-add-on) shows instead. Then use
 > `npm run local:new -- ../my-addon --request "..."` for step 1

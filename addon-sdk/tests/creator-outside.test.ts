@@ -300,7 +300,11 @@ describe("the check of what the code does outside Clockify", () => {
         {
           outside: {
             ...outside,
-            people: { address: { url: "https://people.example.com" }, reads: ["holidays"] },
+            people: {
+              address: { url: "https://people.example.com" },
+              reads: ["holidays"],
+              answers: { "": [] },
+            },
           },
         },
       );
@@ -349,6 +353,52 @@ export const send = (service: TypedOutsideService, at: string) => service.fetch(
     );
     typeCheck(directory);
     expect(await codes(directory)).toEqual([["E_OUTSIDE_ADDRESS", `src/handlers/${slot}.ts:4`]]);
+  },
+  timeoutMs,
+);
+
+it(
+  "asks for an example of each answer that the add-on reads, and shows where the code asks for it",
+  async () => {
+    const reads = { address: { url: "https://rates.example.com" }, reads: ["the exchange rates"] };
+    const directory = await project(
+      handler(
+        `  await ctx.outside.rates.fetch("/latest");
+  await ctx.outside.known.fetch("/latest");
+  const service = ctx.workspaceId ? "known" : "empty";
+  await ctx.outside[service].fetch("/latest");
+  await ask(ctx.outside.known);
+  await ask(ctx.outside.passed);
+  // Nobody said that the add-on reads what this one answers.
+  await ctx.outside.mail.fetch("/messages");`,
+        'import { ask } from "../lib/send.js";',
+      ),
+      {
+        outside: {
+          rates: reads,
+          empty: { ...reads, answers: {} },
+          known: { ...reads, answers: { "/latest": { EUR: 0.92 } } },
+          passed: reads,
+          mail: outside.mail,
+        },
+      },
+      `import type { OutsideService } from "@apet97/clockify-addon-sdk/define";
+export const ask = (service: OutsideService) => service.fetch("/latest");
+`,
+    );
+    typeCheck(directory);
+    const { findings } = await checkAddonScopes({ directory });
+    expect(
+      findings.map(({ code, at, message }) => [
+        code,
+        at,
+        /calls outside\.(\w+)/.exec(message)?.[1],
+      ]),
+    ).toEqual([
+      ["E_OUTSIDE_ANSWERS", `src/handlers/${slot}.ts:4`, "rates"],
+      ["E_OUTSIDE_ANSWERS", `src/handlers/${slot}.ts:7`, "empty"],
+      ["E_OUTSIDE_ANSWERS", "src/lib/send.ts:2", "passed"],
+    ]);
   },
   timeoutMs,
 );

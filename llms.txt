@@ -95,6 +95,7 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
 - [scheduled-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/scheduled-job.md): Add a scheduled job
 - [send-message.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/send-message.md): Send a message from a job
 - [setting.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/setting.md): Add a setting
+- [slack-message.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/slack-message.md): Send to a service that answers 200 for a failure
 - [spec-parts.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec-parts.md): Spec fields: settings, links, data and decisions
 - [spec.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec.md): Spec fields
 - [stop-timer.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/stop-timer.md): Stop a running timer

@@ -162,7 +162,7 @@ it and to install it from `<preview-url>/manifest` in a developer workspace; see
 [`long-entry-flag`](../../examples/long-entry-flag/workflow/PROPOSAL.md) went through each step. Their
 `workflow/` folders hold the request, the proposal, the approval and the invariants.
 
-Until version 1.4 is on npm, work from source. Set up a checkout as the
+Until version 2 is on npm, work from source. Set up a checkout as the
 [README](../../README.md#build-your-first-add-on) shows: `npm run local:setup` builds and links the
 pinned `clockify-ts-sdk`. Then `npm run local:new -- ../my-addon --request "..."` runs
 `--workflow start` in a project whose `node_modules` links to the checkout. Do not run `npm install` in

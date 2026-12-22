@@ -1,4 +1,5 @@
 import {
+  forEachRecord,
   hoursToMilliseconds,
   projectNames,
 } from "@apet97/clockify-addon-sdk/define";
@@ -62,21 +63,23 @@ const handler: JobHandler<"jobs.check"> = async (ctx) => {
   }
   if (found.length) await ctx.fencedAtomic(found);
 
-  const { destination } = current;
-  const secret = await ctx.secrets.get(SIGNING_SECRET);
   const waiting = await alerts(database(ctx.db), workspaceId, {
     waiting: true,
   });
-  for (const alert of waiting) {
+  await forEachRecord(waiting, async (alert) => {
+    // An admin can save the settings while the job sends, so each message goes out with those that are saved now.
+    const saved = await stored<Settings>(ctx.storage, SETTINGS);
+    const destination = saved.at(-1)?.destination;
+    const secret = await ctx.secrets.get(SIGNING_SECRET);
     const result =
       destination && secret
         ? await ctx.deliver("alerts", {
             ...alertMessage(alert, destination, secret),
             // Each save of the settings starts a message over that the address did not take.
-            attempt: settings.length,
+            attempt: saved.length,
           })
         : ({ status: "unsent" } as const);
     await ctx.fencedAtomic([settle(workspaceId, alert.id, result)]);
-  }
+  });
 };
 export default handler;

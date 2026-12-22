@@ -19,7 +19,7 @@ export const metadata = {
 } as const;
 export const operations = {
   "lifecycle.deleted": [],
-  "actions.save": ["projects.get", "clients.get"],
+  "actions.save": ["projects.list", "clients.list"],
   "actions.remove": [],
   "components.overview": ["workspaces.get"],
   "components.retainers": ["workspaces.get"],

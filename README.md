@@ -20,7 +20,7 @@ API calls, and a generator for Node and Worker projects.
 
 ## Build your first add-on
 
-Version 1.4 of the creator and the Clockify packages it uses are not on npm yet (npm still has
+Version 2 of the creator and the Clockify packages it uses are not on npm yet (npm still has
 1.3.1), so build them from source with Git and Make.
 
 You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
@@ -94,7 +94,7 @@ The SDK root is runtime-neutral. Import the host integration explicitly:
 | Express | `@apet97/clockify-addon-sdk/adapters/express` |
 | Fetch / Workers | `@apet97/clockify-addon-sdk/adapters/fetch` |
 
-To add the SDK to an existing project:
+To add the SDK to an existing project, install it from npm. Until version 2 is on npm, this installs 1.3.1. To use what this page describes, [pack the source](addon-sdk/README.md#unreleased-changes) instead.
 
 ```bash quick-start=install
 npm install @apet97/clockify-addon-sdk
@@ -162,7 +162,7 @@ You need Node 24.15 or later to build an add-on: this repository, the creator an
 npm run local:setup     # link the Clockify SDK: a checkout next to this one, else the pinned commit, fetched and built
 npm run verify:quick    # while you edit: only what the changed files can affect
 npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts   # one test file
-npm run verify:full     # before a push: every test project and the docs, generated and formal checks
+npm run verify:full     # before a push: all tests except those of the examples, lint, and the docs, generated and formal checks
 ```
 
 `npm run proofs` lists the checks with their purposes. [AGENTS.md](AGENTS.md) has the rules: the hard limits, the generated files and how a change is delivered.

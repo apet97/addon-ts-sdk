@@ -225,7 +225,7 @@ When no work is pending:
 Steps: a morning passes for somebody; somebody books time off, and it is approved; a request for time off moves or is refused after all; an admin adds a holiday, which sends no event; an admin removes a holiday; an admin switches somebody off or on; somebody submits the timesheet of last week; an approver decides about a timesheet; an admin changes a profile, which sends no event about it; Slack answers the next message with 200, but not with a success; Slack gets a new token, and an admin saves it later or never; the Worker starts again.
 Faults: webhook-repeat; webhook-lost; clockify-429; server-error.
 The harness adds the records of an ordinary workspace, one big workspace, and the steps and faults that follow from the operations, events and jobs of the add-on.
-Built in: every page answers and shows names instead of IDs, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, and uninstall removes the installation and every row of the add-on's tables.
+Built in: every page answers and shows names instead of IDs, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, a change of the add-on does not lead to the next one without end, and uninstall removes the installation and every row of the add-on's tables.
 
 ## Risks to review
 

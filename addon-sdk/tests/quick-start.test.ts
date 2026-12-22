@@ -2,11 +2,10 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { releaseLine, releaseLineReport } from "../../scripts/release-preflight.mjs";
 import {
   manifestMismatches,
   quickStartFlows,
-  releaseLine,
-  releaseLineReport,
   runQuickStart,
 } from "../../scripts/verify-registry-consumer.mjs";
 import { parsePin, readPin } from "../../scripts/sdk-pin.mjs";

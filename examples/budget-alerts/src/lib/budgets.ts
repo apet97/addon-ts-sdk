@@ -769,20 +769,31 @@ export async function alerts(
 }
 
 /**
- * The oldest alerts after number `after` whose delivery is open: `pending` goes out when it is due, and `blocked`
- * after an admin corrects the address or saves the settings again.
+ * The oldest alert after number `after` whose delivery is open: `pending` goes out when it is due, and `blocked` after
+ * an admin corrects the address or saves the settings again.
  */
-export async function openAlerts(
+export async function openAlert(
   db: SqlDatabase,
   workspaceId: string,
-  after: number,
-  limit: number,
-): Promise<Alert[]> {
-  const rows = await db.run(
+  after = 0,
+): Promise<Alert | undefined> {
+  const [row] = await db.run(
     sql(
-      "SELECT * FROM alerts WHERE workspace_id = ? AND number > ? AND delivery IN ('pending', 'blocked') ORDER BY number LIMIT ?",
-      [workspaceId, after, limit],
+      "SELECT * FROM alerts WHERE workspace_id = ? AND number > ? AND delivery IN ('pending', 'blocked') ORDER BY number LIMIT 1",
+      [workspaceId, after],
     ),
   );
-  return rows.map(alertOf);
+  return row && alertOf(row);
+}
+
+/** Each of these alerts, oldest first. An alert is read when its turn comes. */
+export async function* openAlerts(
+  db: SqlDatabase,
+  workspaceId: string,
+): AsyncGenerator<Alert> {
+  let alert = await openAlert(db, workspaceId);
+  while (alert) {
+    yield alert;
+    alert = await openAlert(db, workspaceId, alert.number);
+  }
 }

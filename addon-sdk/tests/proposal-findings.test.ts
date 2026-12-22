@@ -465,6 +465,15 @@ const check = (world: InvariantWorld) => goals(world);`,
     ).toContain("leaveOut reason in words");
   });
 
+  it("shows the reviewer which write no run of the invariants makes, and why", async () => {
+    const options = `untriedWrites: {
+      "jobs.count projects.update": "Clockify refuses it on each plan of the emulator",
+    },`;
+    expect(await proposed(spec, suite({ options }))).toContain(
+      "- No run makes the write jobs.count projects.update. Reason: Clockify refuses it on each plan of the emulator",
+    );
+  });
+
   it.each([
     [
       "the reason",

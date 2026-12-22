@@ -701,6 +701,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
         ...bareWorld,
         addon: careless,
         ...suite,
+        untriedWrites: { "actions.peek timeEntries.update": "The twin refuses its milliseconds" },
       });
       expect(report.ok, formatInvariantReport(report)).toBe(true);
       expect(report.refusals).toEqual([

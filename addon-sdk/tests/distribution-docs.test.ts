@@ -28,7 +28,7 @@ describe("published distribution docs", () => {
     const lifecycle = readFileSync(resolve(repoRoot, "docs/how-an-addon-works.md"), "utf8");
 
     expect(rootReadme).toContain("docs/getting-started.md");
-    // Until 1.4 is on npm the README builds from source: local:setup, then local:new.
+    // Until version 2 is on npm the README builds from source: local:setup, then local:new.
     expect(rootReadme).toContain("npm run local:setup");
     expect(rootReadme).toContain("npm run local:new");
     expect(index).toContain("getting-started.md");
@@ -300,6 +300,62 @@ describe("published distribution docs", () => {
     expect(evidenceMap).toContain("clockify-request-verifiers.ts");
     expect(evidenceMap).toContain("clockify-request-handlers.ts");
     expect(evidenceMap).toContain("clockify-request-wire.ts");
+  });
+
+  it("has a row on the migration page for each breaking change since the last release", () => {
+    // A row names its changelog entries in comments with their first words, as the migration page of clockify-ts-sdk does.
+    const [newer = ""] = readFileSync(resolve(repoRoot, "CHANGELOG.md"), "utf8").split(
+      "\n## 1.3.1 ",
+    );
+    const changes = newer.split(/^#{2,3} /m).flatMap((part) =>
+      part
+        .split(/^- /m)
+        .slice(1)
+        .filter((entry) => part.startsWith("Breaking") || entry.includes("Migration:")),
+    );
+    const page = readFileSync(resolve(repoRoot, "docs/migration-2.0.md"), "utf8");
+    const marks = [...page.matchAll(/<!-- (.*?) -->/g)].map(([, mark = ""]) => mark);
+    expect(changes.length).toBeGreaterThan(30);
+    expect(
+      changes
+        .filter((entry) => !marks.some((mark) => entry.startsWith(mark)))
+        .map((entry) => entry.slice(0, 90)),
+      "changelog entries without a row",
+    ).toEqual([]);
+    expect(
+      marks.filter((mark) => changes.filter((entry) => entry.startsWith(mark)).length !== 1),
+      "comments that do not name exactly one entry",
+    ).toEqual([]);
+  });
+
+  it("says at the first npm command of a page that npm has an older version, until the release", () => {
+    const read = (page: string) => readFileSync(resolve(repoRoot, page), "utf8");
+    const note = /version 2\b[^.]*\bon npm\b/i;
+    const near = (page: string) => {
+      const command =
+        /npm create clockify-addon|npm install @apet97\/clockify-addon-sdk|npx -p create-clockify-addon/;
+      const text = read(page);
+      const start = text.search(command);
+      expect(start, page).toBeGreaterThan(0);
+      const before = text.slice(0, text.indexOf("\n", start));
+      const introduction = before.slice(0, before.indexOf("\n## "));
+      return introduction + before.slice(before.lastIndexOf("\n#"));
+    };
+    const pages = [
+      "README.md",
+      "addon-sdk/README.md",
+      "create-clockify-addon/README.md",
+      "create-clockify-addon/skill/SKILL.md",
+      "docs/getting-started.md",
+      "docs/quick-start.md",
+    ];
+    const guides = ["docs/guides/local-host.md", "docs/guides/request-to-addon.md"];
+    // The release gives the version its heading in the changelog. From then on no page may have the note.
+    const released = /^## 2\.0\.0\b/m.test(read("CHANGELOG.md"));
+    const wrong = released
+      ? [...pages, ...guides].filter((page) => note.test(read(page)))
+      : pages.filter((page) => !note.test(near(page)));
+    expect(wrong).toEqual([]);
   });
 
   it("numbers the ci:verify steps in the quality gates runbook in script order", () => {

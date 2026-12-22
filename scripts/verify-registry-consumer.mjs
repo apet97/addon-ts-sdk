@@ -25,8 +25,10 @@ import { placeholderKey } from "../create-clockify-addon/src/spec-rules.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";
 import { checkPairedPin, linkedSdk } from "./sdk-pin.mjs";
 import {
+  compareVersions,
   configuredRegistry,
   readReleasePackages,
+  releaseLineReport,
   waitForVersionsPublished,
 } from "./release-preflight.mjs";
 
@@ -228,53 +230,6 @@ export function quickStartFlows(documents) {
       flows.set(name, [...(flows.get(name) ?? []), ...steps]);
     }
   return flows;
-}
-
-const versionParts = (version) =>
-  version.split(/[.+-]/).slice(0, 3).map(Number);
-const compareVersions = (left, right) =>
-  versionParts(left)
-    .map((part, index) => part - versionParts(right)[index])
-    .find((difference) => difference !== 0) ?? 0;
-
-/** The release line of a version: 0.<minor> before 1.0.0, else its major. */
-export function releaseLine(version) {
-  const [major, minor] = versionParts(version);
-  return major === 0 ? `0.${minor}` : `${major}`;
-}
-
-/**
- * Describe a version against the versions on npm and the breaking changes in its changelog
- * sections [Unreleased] and [version]. Under the 0.x minor rule a breaking change needs a new
- * release line, so it refuses a breaking version on the line of an earlier published version.
- */
-export function releaseLineReport({ name, version, published, changelog }) {
-  const breaking = changelog
-    .split(/^## /m)
-    .filter(
-      (section) =>
-        section.startsWith("[Unreleased]") ||
-        section.startsWith(`[${version}]`),
-    )
-    .flatMap((section) => section.split(/^### /m))
-    .filter((part) => part.startsWith("Breaking changes"))
-    .flatMap((part) =>
-      part.split("\n").filter((line) => line.startsWith("- ")),
-    );
-  const earlier = published
-    .filter((other) => compareVersions(other, version) < 0)
-    .sort(compareVersions)
-    .at(-1);
-  const line = releaseLine(version);
-  const state = published.includes(version) ? "published" : "local candidate";
-  if (
-    breaking.length &&
-    (state === "published" || (earlier && releaseLine(earlier) === line))
-  )
-    throw new Error(
-      `${name} ${version} has ${breaking.length} breaking changes. Release them on a new line after ${state === "published" ? version : earlier}.`,
-    );
-  return `${name} ${version} (${state}, line ${line}): ${breaking.length} breaking changes; ${earlier ? `npm has ${earlier} on line ${releaseLine(earlier)}` : "no earlier version on npm"}.`;
 }
 
 /** List how a served manifest differs from the public base URL, from a unique key and, for a spec project, from the key fields of its spec. */

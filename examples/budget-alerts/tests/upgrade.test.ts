@@ -9,6 +9,8 @@ import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
 import { entry, HOUR, lab, SECRET, SITE, stores } from "./lab.js";
 
 const RAISED = Date.UTC(2026, 11, 1, 8);
+/** After this many sends to one address, an alert waits for an admin. */
+const SENDS = 10;
 const NEW_SECRET = "a-newer-secret-of-more-than-thirty-two-characters";
 const alertId = (number: number) =>
   `00000000-0000-4000-8000-00000000000${number}`;
@@ -91,7 +93,13 @@ for (const store of stores) {
       RAISED_BEFORE.map((alert, index) => [index + 1, ...alert]),
     );
     it.inbox.answer = () => 404;
-    await it.recompute();
+    for (let send = 0; send < SENDS; send++) {
+      await it.recompute();
+      await it.settled("alerts");
+      it.later(12 * HOUR);
+      // Clockify limits the requests of one second.
+      await it.clock.advance(12 * HOUR);
+    }
     const [, , , , waiting] = await it.alerts();
     assert.equal(
       waiting?.delivery,
@@ -122,7 +130,7 @@ for (const store of stores) {
     ]);
     assert.deepEqual(
       received(it, SECRET),
-      [alertId(5), alertId(5)],
+      Array.from({ length: SENDS + 1 }, () => alertId(5)),
       "Only the alert that waited goes out, signed with the secret of release 1.",
     );
   });

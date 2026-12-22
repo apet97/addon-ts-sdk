@@ -25,6 +25,42 @@ export const metadata = {
       reads: [
         "the people, projects and time entries of that account, with rates",
       ],
+      answers: {
+        "/users": {
+          users: [
+            {
+              id: 11,
+              first_name: "Ana",
+              last_name: "Example",
+              email: "ana@example.com",
+            },
+          ],
+          next_page: null,
+        },
+        "/projects": {
+          projects: [{ id: 21, name: "Website", code: "WEB", client: null }],
+          next_page: null,
+        },
+        "/time_entries": {
+          time_entries: [
+            {
+              id: 31,
+              spent_date: "2026-02-02",
+              hours: 1.5,
+              rounded_hours: 1.5,
+              notes: "Home page",
+              is_running: false,
+              billable: true,
+              billable_rate: 80,
+              cost_rate: null,
+              started_time: "9:00am",
+              user: { id: 11, name: "Ana Example" },
+              project: { id: 21, name: "Website" },
+            },
+          ],
+          next_page: null,
+        },
+      },
     },
   },
 } as const;

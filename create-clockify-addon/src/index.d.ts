@@ -320,6 +320,8 @@ export interface OutsideService {
     | { readonly typedBy: "ADMINS" | "EVERYONE" };
   readonly sends?: readonly string[];
   readonly reads?: readonly string[];
+  /** Example answers for the tests and the local host, as text or JSON, by a part of the path of a call. */
+  readonly answers?: Named<unknown>;
   readonly variables?: Named<OperatorVariable>;
 }
 
@@ -637,7 +639,10 @@ export interface ScopeFinding {
     | "E_OUTSIDE_ADDRESS"
     | "E_OUTSIDE_UNUSED"
     | "E_OUTSIDE_SENDS"
+    | "E_OUTSIDE_ANSWERS"
     | "E_ANSWER_UNREAD"
+    | "E_RESULT_UNREAD"
+    | "E_MESSAGE_ID"
     | "E_VARIABLE_UNDECLARED"
     | "E_RAW_SEND"
     | "E_DELIVERY_UNDECIDED"
@@ -696,6 +701,8 @@ export interface ScopeReport {
   readonly messages: readonly {
     readonly job: string;
     readonly service: string;
+    /** Whether a call can give `attempt`, with which a person sends a message again. */
+    readonly again: boolean;
   }[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
@@ -753,8 +760,11 @@ export interface ScopeReport {
  * the code gets later is not judged.
  * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
  * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
- * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, a message to the
- * Slack Web API without `readAnswer` E_ANSWER_UNREAD, and a variable read from the environment E_VARIABLE_UNDECLARED.
+ * for a service without `sends` E_OUTSIDE_SENDS, a call of a service with `reads` but without an example in `answers`
+ * E_OUTSIDE_ANSWERS, a declared service without a use E_OUTSIDE_UNUSED, a message to the Slack Web API without
+ * `readAnswer` E_ANSWER_UNREAD, and a variable read from the environment E_VARIABLE_UNDECLARED.
+ * A result of `ctx.deliver` that the code drops is the finding E_RESULT_UNREAD, and a message ID with the time or a
+ * random part, which is another one in each call, E_MESSAGE_ID.
  * An update that a resend helper sends again with an old body, or after another Clockify call that ran since the last
  * read of the record, is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.

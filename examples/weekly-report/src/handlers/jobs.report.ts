@@ -1,3 +1,4 @@
+import { forEachRecord } from "@apet97/clockify-addon-sdk/define";
 import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { Context } from "../generated/context.js";
 import type { JobHandler } from "../generated/handlers.js";
@@ -104,28 +105,25 @@ async function buildDue(
   } as const;
 }
 
-async function deliver(
-  ctx: Ctx,
-  db: SqlDatabase,
-  installation: Installation,
-  { destination, saves }: Saved,
-) {
-  const secret = await signingSecret(ctx);
+async function deliver(ctx: Ctx, db: SqlDatabase, installation: Installation) {
   const results: string[] = [];
-  for (const report of await unsent(db, installation)) {
+  await forEachRecord(unsent(db, installation), async (report) => {
+    // An admin can save other settings while the job sends, so each report goes out with those that are saved now.
+    const saved = await readSettings(db, installation);
+    const secret = await signingSecret(ctx);
     const state =
-      destination.kind === "none" || secret === undefined
+      saved?.destination.kind !== "url" || secret === undefined
         ? ({ delivery: "none" } as const)
         : sendState(
             await ctx.deliver("receiver", {
-              ...reportMessage(destination.url, secret, report),
+              ...reportMessage(saved.destination.url, secret, report),
               // Saving the settings again sends a report that the URL refused.
-              attempt: saves,
+              attempt: saved.saves,
             }),
           );
     await recordSend(owned(ctx), installation, report.firstDay, state);
     if (state.delivery !== "none") results.push(state.delivery);
-  }
+  });
   return results;
 }
 
@@ -135,8 +133,8 @@ const handler: JobHandler<"jobs.report"> = async (ctx) => {
   const saved = await readSettings(db, installation);
   if (!saved) return { status: "not-configured" };
   const built = await buildDue(ctx, db, installation, saved);
-  const sent = await deliver(ctx, db, installation, saved);
   await trim(owned(ctx), installation, KEEP_REPORTS);
+  const sent = await deliver(ctx, db, installation);
   return { status: "done", built, sent };
 };
 export default handler;

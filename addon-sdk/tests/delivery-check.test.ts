@@ -62,8 +62,8 @@ async function checked(next: object, files: Readonly<Record<string, string>>) {
     await mkdir(dirname(join(directory, name)), { recursive: true });
     await writeFile(join(directory, name), source);
   }
-  const { findings, escapes } = await checkAddonScopes({ directory });
-  return { directory, codes: findings.map(({ code }) => code), findings, escapes };
+  const { findings, escapes, messages } = await checkAddonScopes({ directory });
+  return { directory, codes: findings.map(({ code }) => code), findings, escapes, messages };
 }
 const handler = (type: string, id: string, body: string, imports = "") =>
   `import type { ${type}Handler } from "../generated/handlers.js";
@@ -142,7 +142,7 @@ export const report = (bring: Deliver<"chat">) => bring("chat", { id: "1", to: "
 
     // Without any declaration the types cannot know the service, so the check says what to add.
     const slack =
-      'await ctx.deliver("slack", { id: "1", to: "https://hooks.slack.com/x", body: {} });';
+      'return ctx.deliver("slack", { id: "1", to: "https://hooks.slack.com/x", body: {} });';
     const { findings: undeclared } = await check(undefined, slack);
     expect(undeclared.map(({ code, at }) => [code, at])).toEqual([
       ["E_OUTSIDE_UNDECLARED", "src/handlers/jobs.send.ts:4"],
@@ -151,7 +151,7 @@ export const report = (bring: Deliver<"chat">) => bring("chat", { id: "1", to: "
     expect(undeclared[0]!.message).toContain('Add "slack" to `outside` in addon.spec.json');
     const { findings: computed } = await check(
       undefined,
-      'await ctx.deliver(ctx.addonId, { id: "1", to: "", body: {} });',
+      'return ctx.deliver(ctx.addonId, { id: "1", to: "", body: {} });',
     );
     expect(computed.map(({ code }) => code)).toEqual(["E_OUTSIDE_UNDECLARED"]);
     expect(computed[0]!.message).toContain("Write the ID of the service in the call");
@@ -173,7 +173,7 @@ export const report = (bring: Deliver<"chat">) => bring("chat", { id: "1", to: "
     // A person approved only that the add-on reads there.
     const { findings: unapproved } = await check(
       { chat: { address: outside.chat.address, reads: ["the names of the channels"] } },
-      'await ctx.deliver("chat", { id: "1", to: "/messages", body: {} });',
+      'return ctx.deliver("chat", { id: "1", to: "/messages", body: {} });',
     );
     expect(unapproved.map(({ code, at }) => [code, at])).toEqual([
       ["E_OUTSIDE_SENDS", "src/handlers/jobs.send.ts:4"],
@@ -184,8 +184,8 @@ export const report = (bring: Deliver<"chat">) => bring("chat", { id: "1", to: "
     const { findings: made } = await check(
       outside,
       `const { deliver: bring } = ctx;
-  await bring(ctx.now() > 1 ? "hook" : "chat", message(ctx.now()));
-  await ctx["deliver"]("hook", message(ctx.now()));`,
+  const sent = await bring(ctx.now() > 1 ? "hook" : "chat", message(ctx.now()));
+  return [sent, await ctx["deliver"]("hook", message(ctx.now()))];`,
       `import type { DeliveryMessage } from "@apet97/clockify-addon-sdk/define";
 const to = "https://hooks.example.com/a";
 const base = (host: string) => ["https:/", host].join("/");
@@ -220,17 +220,18 @@ export const message = (now: number): DeliveryMessage =>
       {
         "src/handlers/jobs.send.ts": job(
           "send",
-          `const message = { id: "1", to: "", body: {} };
+          `const [message, sent] = [{ id: "1", to: "", body: {} }, [] as string[]];
   const readAnswer = () => "accepted" as const;
-  await ctx.deliver("slack", message);
-  await ctx.deliver("workspace", { ...message, readBack: "/x" });
-  await ctx.deliver("webhook", message);
-  await ctx.deliver("other", message);
-  await ctx.deliver("variable", message);
-  await ctx.deliver("slack", { ...message, readAnswer });
-  await ctx.deliver("slack", bot(message));
-  await ctx.deliver("slack", helper(message));
-  await ctx.deliver(ctx.now() > 1 ? "slack" : "other", message);`,
+  sent.push((await ctx.deliver("slack", message)).status);
+  sent.push((await ctx.deliver("workspace", { ...message, readBack: "/x" })).status);
+  sent.push((await ctx.deliver("webhook", message)).status);
+  sent.push((await ctx.deliver("other", message)).status);
+  sent.push((await ctx.deliver("variable", message)).status);
+  sent.push((await ctx.deliver("slack", { ...message, readAnswer })).status);
+  sent.push((await ctx.deliver("slack", bot(message))).status);
+  sent.push((await ctx.deliver("slack", helper(message))).status);
+  sent.push((await ctx.deliver(ctx.now() > 1 ? "slack" : "other", message)).status);
+  return sent;`,
           'import { bot, helper } from "../lib/slack.js";',
         ),
         // The type of the first helper does not say whether the message has the function, so only the second one counts.
@@ -247,7 +248,7 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
   });
 
   it("need a scheduled job that sends them or starts the job that does", async () => {
-    const send = `await ctx.deliver("chat", { id: "1", to: "/messages", body: {} });`;
+    const send = `return (await ctx.deliver("chat", { id: "1", to: "/messages", body: {} })).status;`;
     const jobs = (body: string) =>
       checked(
         {
@@ -279,7 +280,7 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
   });
 
   it("go out on time when the hourly job of a projection starts their job", async () => {
-    const send = `await ctx.deliver("chat", { id: "1", to: "/messages", body: {} });`;
+    const send = `return (await ctx.deliver("chat", { id: "1", to: "/messages", body: {} })).status;`;
     const started = (hook: "Changed" | "Reconciled") => {
       const name = hook.toLowerCase();
       const id = `projections.entries.${name}`;
@@ -305,11 +306,155 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
     expect(changed.codes).toEqual(["E_DELIVERY_UNSCHEDULED"]);
   });
 
+  it("have the same ID in each call, and code that reads the answer", async () => {
+    const send = 'ctx.deliver("chat", { id: "1", to: "", body: {} })';
+    const to = (id: string) => `return ctx.deliver("chat", { id: ${id}, to: "", body: {} });`;
+    const list = 'const items = ["1", "2"];';
+    const each = '(id) => ctx.deliver("chat", { id, to: "", body: {} })';
+    /** The code of a job, with what the check must find in it, or null. */
+    const cases: Record<string, [code: string, found: string | null]> = {
+      waits: [`await ${send};`, "E_RESULT_UNREAD"],
+      forgets: [`void ${send};`, "E_RESULT_UNREAD"],
+      catches: [`await ${send}.catch(() => undefined);`, "E_RESULT_UNREAD"],
+      inBlock: [
+        `${list}
+  for (const id of items) if (id) await ctx.deliver("chat", { id, to: "", body: {} });`,
+        "E_RESULT_UNREAD",
+      ],
+      together: [`${list}\n  await Promise.all(items.map(${each}));`, "E_RESULT_UNREAD"],
+      inList: [`await Promise.allSettled([${send}]);`, "E_RESULT_UNREAD"],
+      overRecords: [`${list}\n  await forEachRecord(items, ${each});`, "E_RESULT_UNREAD"],
+      maybe: [`if (ctx.now()) await (ctx.now() > 1 ? ${send} : undefined);`, "E_RESULT_UNREAD"],
+      byHelper: ["await handOn(ctx.deliver);", "E_RESULT_UNREAD"],
+      returns: [`return ${send};`, null],
+      assigns: [
+        `let last;
+  last = await ${send};
+  return last;`,
+        null,
+      ],
+      adds: [`const all = [];\n  all.push(await ${send});\n  return all;`, null],
+      reads: [`if ((await ${send}).status === "refused") throw new Error("refused");`, null],
+      returnsAll: [`${list}\n  return Promise.all(items.map(${each}));`, null],
+      readsInHelper: ["await noted(ctx.deliver);", null],
+      atNow: [to("`report-${ctx.now()}`"), "E_MESSAGE_ID"],
+      atInstant: [to('"report-" + new Date(ctx.now()).toISOString()'), "E_MESSAGE_ID"],
+      atClock: [to("String(ctx.now())"), "E_MESSAGE_ID"],
+      atRandom: [to("crypto.randomUUID()"), "E_MESSAGE_ID"],
+      atPart: [to('"report-" + crypto.randomUUID().slice(0, 8)'), "E_MESSAGE_ID"],
+      named: [`const id = \`report-\${ctx.now()}\`;\n  ${to("id")}`, "E_MESSAGE_ID"],
+      short: [
+        `const id = crypto.randomUUID();
+  return ctx.deliver("chat", { id, to: "", headers: { "x-id": id }, body: {} });`,
+        "E_MESSAGE_ID",
+      ],
+      inMessage: ['return ctx.deliver("chat", timed(ctx.now()));', "E_MESSAGE_ID"],
+      daily: [to("`report-${new Date(ctx.now()).toISOString().slice(0, 10)}`"), null],
+      weekly: [to('"week-" + Math.floor(ctx.now() / 604_800_000)'), null],
+      byDay: [to("dayOf(ctx.now())"), null],
+      stored: [
+        `const id = crypto.randomUUID();
+  await ctx.storage.put("messages", id, {});
+  return ctx.deliver("chat", { id, to: "", body: {} });`,
+        null,
+      ],
+    };
+    const { findings } = await checked(
+      {
+        ...spec("hour", lostAnswer("leave")),
+        jobs: Object.fromEntries(Object.keys(cases).map((name) => [name, { every: "hour" }])),
+      },
+      {
+        "src/lib/report.ts": `import type { Deliver, DeliveryMessage } from "@apet97/clockify-addon-sdk/define";
+type Send = Deliver<"chat">;
+export const handOn = (send: Send) => send("chat", { id: "1", to: "", body: {} });
+export async function noted(send: Send) {
+  const result = await send("chat", { id: "1", to: "", body: {} });
+  if (result.status === "refused") throw new Error(result.reason);
+  return result;
+}
+export const timed = (now: number): DeliveryMessage => ({ id: \`report-\${now * Math.random()}\`, to: "", body: {} });
+export const dayOf = (now: number) => new Date(now).toISOString().slice(0, 10);
+`,
+        ...Object.fromEntries(
+          Object.entries(cases).map(([name, [code]]) => [
+            `src/handlers/jobs.${name}.ts`,
+            job(
+              name,
+              code,
+              `import { forEachRecord } from "@apet97/clockify-addon-sdk/define";
+import { dayOf, handOn, noted, timed } from "../lib/report.js";`,
+            ),
+          ]),
+        ),
+      },
+    );
+    const found = Object.fromEntries(
+      Object.keys(cases).map((name) => [
+        name,
+        findings.filter(({ item }) => item === `jobs.${name}`).map(({ code }) => code),
+      ]),
+    );
+    expect(found).toEqual(
+      Object.fromEntries(
+        Object.entries(cases).map(([name, [, code]]) => [name, code ? [code] : []]),
+      ),
+    );
+    for (const { message } of findings) expect(message).toMatch(/ at src\/.*\.ts:\d+/);
+  });
+
+  it("can go out again when a person says so, as far as the code shows an attempt", async () => {
+    const message = 'id: "1", to: "", body: {}';
+    const helper = 'import { typed, plain } from "../lib/message.js";';
+    const jobs = {
+      never: [`const { status } = await ctx.deliver("chat", { ${message} });\n  return status;`],
+      saved: [`return (await ctx.deliver("chat", { ${message}, attempt: 2 })).status;`],
+      second: [
+        `await ctx.storage.put("sent", "1", (await ctx.deliver("chat", { ${message} })).status);\n  return (await ctx.deliver("chat", { ...plain, attempt: 2 })).status;`,
+        helper,
+      ],
+      typed: ['return (await ctx.deliver("chat", typed)).status;', helper],
+      plain: ['return (await ctx.deliver("chat", plain)).status;', helper],
+    } as const;
+    const { messages, codes } = await checked(
+      {
+        ...spec("hour", lostAnswer("leave")),
+        jobs: Object.fromEntries(
+          Object.keys(jobs).map((name) => [
+            name,
+            { concurrency: "one-per-workspace", every: "hour" },
+          ]),
+        ),
+      },
+      {
+        ...Object.fromEntries(
+          Object.entries(jobs).map(([name, [body, imports]]) => [
+            `src/handlers/jobs.${name}.ts`,
+            job(name, body, imports),
+          ]),
+        ),
+        "src/lib/message.ts": `import type { DeliveryMessage } from "@apet97/clockify-addon-sdk/define";
+export const plain = { ${message} };
+export const typed: DeliveryMessage = plain;
+`,
+      },
+    );
+    expect(codes).toEqual([]);
+    expect(Object.fromEntries(messages.map(({ job, again }) => [job, again]))).toEqual({
+      never: false,
+      saved: true,
+      second: true,
+      // The type has the field, so the check does not say that nobody can.
+      typed: true,
+      plain: false,
+    });
+  });
+
   it("are found when the code names ctx.deliver by a string", async () => {
     const byName = await checked(spec("hour"), {
       "src/handlers/jobs.send.ts": job(
         "send",
-        `await ctx["deliver"]("chat", { id: "1", to: "/messages", body: {} });`,
+        `return (await ctx["deliver"]("chat", { id: "1", to: "/messages", body: {} })).status;`,
       ),
     });
     expect(byName.codes).toEqual(["E_DELIVERY_UNDECIDED"]);
@@ -398,7 +543,11 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
         ...base,
         outside: {
           chat: outside.chat,
-          people: { address: { url: "https://people.example.com" }, reads: ["the holidays"] },
+          people: {
+            address: { url: "https://people.example.com" },
+            reads: ["the holidays"],
+            answers: { "": [] },
+          },
         },
         jobs: Object.fromEntries(Object.keys(calls).map((name) => [name, {}])),
         webhooks: { projects: { events: "NEW_PROJECT" } },

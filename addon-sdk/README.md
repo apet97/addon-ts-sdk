@@ -7,6 +7,8 @@ A TypeScript SDK for the server side of a Clockify add-on. It builds and serves 
 
 ## Install
 
+Until version 2 is on npm, this command installs 1.3.1. To use what this page describes, [pack the source](#unreleased-changes) instead.
+
 ```bash quick-start=install
 npm install @apet97/clockify-addon-sdk
 ```
