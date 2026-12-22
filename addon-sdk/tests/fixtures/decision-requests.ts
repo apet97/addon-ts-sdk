@@ -77,27 +77,19 @@ export const decisionRequests: readonly DecisionRequest[] = [
   { task: "t09-tag-normalizer", open: [], stated: [] },
   { task: "t10-hours-by-project", open: [types, viewers, archived], stated: allUsers },
   // The amounts are in the default currency. The request does not say what an amount in another one does.
-  {
-    task: "t11-billable-amount",
-    open: [types, viewers, currency],
-    stated: [...allUsers, amount, billable],
-  },
+  { task: "t11-billable-amount", open: [types, viewers, currency], stated: [...allUsers, amount] },
   { task: "t12-my-day-local", open: [types], stated: [zone, running, viewers] },
   { task: "t13-csv-export", open: [types, viewers, archived], stated: allUsers },
   { task: "t14-rounded-time", open: [types], stated: [zone, running, rounding, viewers] },
-  {
-    task: "t15-profit",
-    open: [types, currency],
-    stated: [...allUsers, viewers, amount, billable],
-  },
-  { task: "t16-utilization", open: [types, viewers], stated: [...allUsers, billable] },
+  { task: "t15-profit", open: [types, currency], stated: [...allUsers, viewers, amount] },
+  { task: "t16-utilization", open: [types, viewers], stated: allUsers },
   { task: "t17-week-total", open: [types], stated: [zone, week, running, viewers] },
   { task: "t18-client-hours", open: [types, viewers, archived], stated: allUsers },
   // The request covers all dates, so no day starts anywhere.
   {
     task: "t19-budget-burn",
     open: [types, viewers, currency],
-    stated: [running, covered, inactive, amount, billable, budget],
+    stated: [running, covered, inactive, amount],
   },
   { task: "t20-admin-archive-tag", open: [], stated: [viewers] },
   { task: "t21-notes-uninstall", open: [], stated: [] },
@@ -115,7 +107,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
   {
     task: "t29-invoice-preview",
     open: [types, running, archived],
-    stated: [zone, rounding, viewers, covered, inactive, amount, currency, billable],
+    stated: [zone, rounding, viewers, covered, inactive, amount, currency],
   },
   { task: "t30-standard-tags", open: [], stated: [] },
   { task: "t31-payroll-week", open: [types, viewers], stated: [...allUsers, week] },

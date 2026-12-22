@@ -35,10 +35,17 @@ const service = (parts: object) => ({
   outside: { mail: { address: { typedBy: "ADMINS" }, ...parts } },
 });
 const sends = service({ sends: ["the name of a project and its hours"] });
-const limit = { id: "limit", name: "Limit", type: "NUMBER", value: 75 };
-const form = {
-  settings: { kind: "managed", tabs: [{ id: "main", name: "Main", settings: [limit] }] },
+const kept = {
+  projections: { entries: { source: "timeEntries", fields: ["projectId"], running: false } },
 };
+const form = (id: string) => ({
+  settings: {
+    kind: "managed",
+    tabs: [
+      { id: "main", name: "Main", settings: [{ id, name: "Limit", type: "NUMBER", value: 75 }] },
+    ],
+  },
+});
 
 const states = (request: string, spec: object) =>
   decisionsOf({ ...base, ...spec }, compileSpec({ ...base, ...spec }), request);
@@ -70,10 +77,30 @@ const cases: readonly (readonly [
       [
         "Warn the manager when a project has used its budget.",
         job(["projects.list", "reports.summary"]),
-        '`jobs.check` calls `projects.list`; the request says "budget".',
+        '`jobs.check` calls `projects.list`; no setting and no input of the spec is a budget; the request says "budget".',
+      ],
+      // This figure is a part of the budget, not the budget.
+      [
+        "Warn the manager when a project has used its budget.",
+        {
+          ...job(["projects.list", "reports.summary"]),
+          ...page({}, { save: { body: { budgetPercent: "number" } } }),
+        },
+        '`jobs.check` calls `projects.list`; no setting and no input of the spec is a budget; the request says "budget".',
       ],
     ],
-    [["Show the hours of each project.", job(["projects.list", "reports.summary"])]],
+    [
+      ["Show the hours of each project.", job(["projects.list", "reports.summary"])],
+      // The caller hands over the budget, or an admin sets it, so the one in Clockify does not count.
+      ...(["number", "string"] as const).map((budget): Draft => [
+        "Show how much of its budget a project has used.",
+        page({ used: { query: { budget }, uses: ["projects.get", "reports.summary"] } }),
+      ]),
+      [
+        "Warn the manager when a project has used the budget that an admin sets.",
+        { ...job(["projects.list", "reports.summary"]), ...form("budgetHours") },
+      ],
+    ],
   ],
   [
     "period.billable",
@@ -99,6 +126,15 @@ const cases: readonly (readonly [
         ),
       ],
       ["Show the hours of each client.", page({ list: { uses: ["reports.summary"] } })],
+      // The request says which entries count.
+      [
+        "Show the billable amount of a period. Entries that are not billable add nothing.",
+        page({ list: { uses: ["reports.detailed"] } }),
+      ],
+      [
+        "Show the utilization of each person: all hours, divided by the capacity.",
+        page({ list: { uses: ["timeEntries.listForUser"] } }),
+      ],
     ],
   ],
   [
@@ -109,14 +145,10 @@ const cases: readonly (readonly [
         { ...job(["reports.summary"]), ...tables },
         '`jobs.check` calls `reports.summary`; the add-on has tables of its own; the request says "weekly" and "target".',
       ],
-      // The hourly job of a projection reads the entries too.
+      // This job reads the entries from a projection.
       [
         "Tell us when a client has used the hours of its monthly limit.",
-        {
-          projections: {
-            entries: { source: "timeEntries", fields: ["projectId"], running: false },
-          },
-        },
+        { ...kept, ...job(["clients.list"]) },
         '`projections.entries` calls `timeEntries.listForUser`; `projections.entries` is a table of the add-on; the request says "monthly".',
       ],
     ],
@@ -125,6 +157,12 @@ const cases: readonly (readonly [
       [
         "Show the hours of the last week.",
         { ...page({ list: { uses: ["reports.summary"] } }), ...tables },
+      ],
+      ["Show the hours of the last week.", { ...page({ list: {} }), ...kept }],
+      // This quarter is a part of an hour.
+      [
+        "Round each entry up to the next quarter hour.",
+        { ...job(["timeEntries.listForUser"]), ...tables },
       ],
       // A rule about each day has no end of a period.
       [
@@ -235,12 +273,17 @@ const cases: readonly (readonly [
         '`components.page.actions.load` calls `expenses.create`; the request says "duplicates".',
       ],
       [
-        "Put my calendar into Clockify. An event that was moved must not be there twice.",
-        page({}, { accept: { uses: ["timeEntries.create"] } }),
-        '`components.page.actions.accept` calls `timeEntries.create`; the request says "there twice".',
+        "Find the time that somebody saved twice.",
+        page({}, { remove: { uses: ["timeEntries.delete"] } }),
+        '`components.page.actions.remove` calls `timeEntries.delete`; the request says "saved twice".',
       ],
     ],
     [
+      // The request says it: an event stays the same when its time changes.
+      [
+        "Put my calendar into Clockify. An event that was moved must not be there twice.",
+        page({}, { accept: { uses: ["timeEntries.create"] } }),
+      ],
       // The add-on makes no record, so nothing can be there twice.
       [
         "Count each entry once, also when Clockify sends the event twice.",
@@ -274,9 +317,9 @@ const cases: readonly (readonly [
         'no number setting of the spec gives the figure; the request says "far below".',
       ],
       [
-        "Watch for forgotten timers, and stop each one at the cut-off.",
+        "Watch for forgotten timers, and tell the manager.",
         page({}),
-        'no number setting of the spec gives the figure; the request says "forgotten" and "cut-off".',
+        'no number setting of the spec gives the figure; the request says "forgotten".',
       ],
       [
         "Remind everybody on Monday morning. An event of a day becomes a normal working day.",
@@ -285,8 +328,10 @@ const cases: readonly (readonly [
       ],
     ],
     [
-      ["Tell us when somebody is far below the target.", form],
+      ["Tell us when somebody is far below the target.", form("limit")],
       ["Tell us when somebody has less than 30 hours in a week.", page({})],
+      // The request says who gives the figure.
+      ["Stop each timer at a cut-off that an admin sets.", page({})],
       ["List the large entries of the last 7 days.", page({})],
     ],
   ],

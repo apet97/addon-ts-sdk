@@ -366,7 +366,7 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
-  /** A job on a schedule calls Clockify, or one of these operations. */
+  /** A job on a schedule calls Clockify, or one of these operations, itself or through a projection. */
   readonly scheduled?: true | readonly string[];
   /** A webhook or a job on a schedule calls one of these operations, so nobody watches the call. */
   readonly unattended?: readonly string[];
@@ -378,6 +378,8 @@ export interface DecisionRule {
   readonly numberFields?: true;
   /** The settings form in Clockify has no such field, so no setting of the spec gives a figure. */
   readonly unmeasured?: true;
+  /** No number setting and no input of a view or an action is a budget, so nobody gives the add-on one. */
+  readonly noBudget?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
   readonly platform?: true;
   /** The request has one of the point's words. */

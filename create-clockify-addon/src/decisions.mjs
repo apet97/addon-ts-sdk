@@ -815,6 +815,7 @@ export const decisionPoints = Object.freeze([
     raisedBy: [
       {
         uses: ["projects.list", "projects.get", "projects.updateEstimate"],
+        noBudget: true,
         words: true,
       },
     ],
@@ -858,8 +859,9 @@ export const decisionPoints = Object.freeze([
     question: "Does time count that is not billable?",
     raisedBy: [{ uses: timeReads, words: true }],
     commonWords: true,
+    // Not "billable": a request with that word says what counts.
     words:
-      /\b(?:(?:non-?|un)?bill(?:able|ed) (?:hours?|time|amounts?|work|values?|totals?)|billing (?:cycle|period)s?|retainers?|(?:hours|time) (?:used|left|sold|bought)|(?:used|unused|sold|bought|prepaid) hours|utili[sz]ation|(?:clients?|customers?)(?:'s?)? (?:an? |the |their )?(?:\w+ )?(?:reports?|statements?)|(?:reports?|statements?) (?:to|for) (?:\w+ )?(?:clients?|customers?))\b/gi,
+      /\b(?:billing (?:cycle|period)s?|retainers?|(?:hours|time) (?:used|left|sold|bought)|(?:used|unused|sold|bought|prepaid) hours|(?:clients?|customers?)(?:'s?)? (?:an? |the |their )?(?:\w+ )?(?:reports?|statements?)|(?:reports?|statements?) (?:to|for) (?:\w+ )?(?:clients?|customers?))\b/gi,
     scene:
       "On the project of a client, Ana logs 10 billable hours, and 2 hours that are not billable for a meeting inside the company.",
     options: [
@@ -889,7 +891,7 @@ export const decisionPoints = Object.freeze([
     raisedBy: [{ scheduled: timeReads, stores: true, words: true }],
     commonWords: true,
     words:
-      /\b(?:weekly|monthly|quarterly|yearly|budgets?|retainers?|targets?|cycles?|periods?|(?:each|every|by|last|next|this|of the) (?:week|month|quarter|year)|(?:week|month|quarter|year)-?ends?|payroll|overtime)\b/gi,
+      /\b(?:weekly|monthly|quarterly|yearly|budgets?|retainers?|targets?|cycles?|(?:billing|budget|pay|payroll|reporting) periods?|(?:each|every|by|last|next|this|of the) (?:week|month|quarter(?![- ]?hour)|year)|(?:week|month|quarter|year)-?ends?|payroll|overtime)\b/gi,
     scene:
       "January is over, and the add-on has 40 hours for Ana. On 5 February Ana logs 3 more hours for 30 January.",
     options: [
@@ -1065,7 +1067,7 @@ export const decisionPoints = Object.freeze([
       },
     ],
     words:
-      /\b(?:duplicat(?:es?|ed|ion)|(?:there|in|imported|booked|entered|logged|saved|created) twice|twice (?:in|there)|same (?:time )?(?:entry|entries|event|expense|record|row)s? (?:twice|again)|already (?:there|exists?|imported))\b/gi,
+      /\b(?:duplicat(?:es?|ed|ion)|(?:imported|booked|entered|logged|saved|created) twice|same (?:time )?(?:entry|entries|expense|record|row)s? (?:twice|again)|already (?:there|exists?|imported))\b/gi,
     scene:
       'Ana has two bus tickets of 3 EUR on the same day. One has the note "Airport", and the other has no note.',
     options: [
@@ -1131,7 +1133,7 @@ export const decisionPoints = Object.freeze([
     unlisted: true,
     commonWords: true,
     words:
-      /\b(?:(?:far|much|way|well) (?:below|above|under|over|behind|ahead|beyond)|(?:too|very|unusually|suspiciously|abnormally|extremely) (?:long|short|late|early|high|low|many|much|few|little|large|big|often|old)|forgotten|cut-?offs?|(?:normal|usual|regular|standard|typical) (?:working |work |business )?(?:day|week|hours|shift)s?|suspicious(?:ly)?|unusual(?:ly)?|abnormal(?:ly)?|excessive(?:ly)?|recent(?:ly)?|for a (?:long )?while|for a long time|(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|in the|every|each) (?:morning|afternoon|evening)s?|(?:nearly|almost) (?:used|full|reached|empty|over))\b/gi,
+      /\b(?:(?:far|much|way|well) (?:below|above|under|over|behind|ahead|beyond)|(?:too|very|unusually|suspiciously|abnormally|extremely) (?:long|short|late|early|high|low|many|much|few|little|large|big|often|old)|forgotten|(?:normal|usual|regular|standard|typical) (?:working |work |business )?(?:day|week|hours|shift)s?|suspicious(?:ly)?|unusual(?:ly)?|abnormal(?:ly)?|excessive(?:ly)?|recent(?:ly)?|for a (?:long )?while|for a long time|(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|in the|every|each) (?:morning|afternoon|evening)s?|(?:nearly|almost) (?:used|full|reached|empty|over))\b/gi,
     scene:
       'A request asks for a message when somebody is "far below" the target. Ana has a target of 40 hours, and logs 33.',
     options: [
@@ -1267,6 +1269,12 @@ const inputs = (slots, accepts) =>
     return names.length ? [`${quoted(slot.id)} takes ${list(names)}`] : [];
   });
 
+/** The IDs of the number fields that people can change in the form that Clockify shows. */
+const numberSettings = ({ settings }) =>
+  (settings?.kind === "managed" ? settingFields(settings) : [])
+    .filter(({ field }) => field.type === "NUMBER" && !field.readOnly)
+    .map(({ field }) => field.id);
+
 /**
  * Each condition of a rule: the parts of the spec that meet it, as short phrases for the reviewer. An
  * empty list means that the condition does not hold. `words` is not here: it reads the request.
@@ -1327,28 +1335,36 @@ const conditions = {
     ...kept.map(({ id }) => `${quoted(id)} has an hourly job`),
   ],
   numberFields: (_, { spec }) => {
-    const fields =
-      spec.settings?.kind === "managed" ? settingFields(spec.settings) : [];
-    const ids = fields
-      .filter(({ field }) => field.type === "NUMBER" && !field.readOnly)
-      .map(({ field }) => quoted(field.id));
+    const ids = numberSettings(spec).map(quoted);
     return ids.length
       ? [
           `the setting${ids.length > 1 ? "s" : ""} ${list(ids)} ${ids.length > 1 ? "take" : "takes"} a number`,
         ]
       : [];
   },
+  // A budget that somebody types in the add-on, or hands over to a view, is the one that counts.
+  noBudget: (_, { spec, slots }) => {
+    const budget =
+      /(?:budget|estimate)(?:amount|hours|minutes|seconds|cents)?$/i;
+    return numberSettings(spec).some((id) => budget.test(id)) ||
+      inputs(
+        slots,
+        (name, type) => budget.test(name) && !type.startsWith("boolean"),
+      ).length
+      ? []
+      : ["no setting and no input of the spec is a budget"];
+  },
   // A number field of the settings form is the measure, and the proposal shows it.
   unmeasured: (_, facts) =>
     conditions.numberFields(true, facts).length
       ? []
       : ["no number setting of the spec gives the figure"],
-  // The hourly job of a projection reads the entries too. It is the kit's, so it uses no setting of the add-on.
+  // A job on a schedule can also read the entries from a projection. The projection alone finishes no period.
   scheduled: (operations, { spec, slots, kept }) => {
     const jobs = scheduledJobs(spec, slots);
     return operations === true
       ? jobs.map(({ id }) => `${quoted(id)} runs on a schedule`)
-      : calls([...jobs, ...kept], operations);
+      : calls(jobs.length ? [...jobs, ...kept] : [], operations);
   },
   unattended: (operations, { spec, slots }) =>
     calls(
