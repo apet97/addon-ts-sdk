@@ -69,11 +69,15 @@ export const helpersWithoutBug = {
     checkbox: declares,
     csv: carries,
     currentRecord: single,
+    dayOff:
+      "It compares a day with lists that the add-on read. Their bugs are tried where the add-on makes the day and reads the lists.",
     defineAddon:
       'It gets the bug "deletes" when the add-on receives delete events.',
     defineProjection:
       'The bug "deletes" of defineAddon also takes the delete events from a projection.',
     deliveredEntry: single,
+    distinctNames:
+      "It names the people of a list that the add-on read. A lost end is tried where the list is read.",
     dropdown: declares,
     dropdownMultiple: declares,
     entryFingerprint:
