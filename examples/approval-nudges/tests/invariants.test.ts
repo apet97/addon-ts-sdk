@@ -30,7 +30,20 @@ for (const [store, options] of [
     { addon: redefineAddon(addon, { runtime: "node", store: "sqlite" }) },
   ],
   // The Worker's own database takes about ten times as long, so it gets a few other seeds.
-  ["D1", { addon, database, seed: 101, runs: 3 }],
+  [
+    "D1",
+    {
+      addon,
+      database,
+      seed: 101,
+      runs: 3,
+      defaults: {
+        "one big workspace": {
+          leaveOut: "tests/worker.test.ts has 300 people in the built Worker.",
+        },
+      },
+    },
+  ],
 ] as const)
   test(
     `the rules hold across seeded runs with faults and removal, on ${store}`,

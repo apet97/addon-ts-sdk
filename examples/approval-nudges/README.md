@@ -120,7 +120,8 @@ To remove the add-on, uninstall it in Clockify, which deletes everything that it
 - [`tests/worker.test.ts`](tests/worker.test.ts) runs the built Worker in workerd on a Monday and a Wednesday with 300
   people, and counts the queries and requests of each run.
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the rules against the Clockify emulator with lost events, a
-  Slack that fails, and people in four time zones. [`tests/planted.json`](tests/planted.json) lists mistakes that the tests
-  must find.
+  Slack that fails, and people in four time zones.
+- [`tests/planted.json`](tests/planted.json) lists mistakes. `npm run planted` makes each of them in a copy of the app, and
+  warns when no test notices it.
 - [`tests/addon.e2e.test.ts`](tests/addon.e2e.test.ts), which the creator writes, installs the built Worker in workerd, sends
   each event and removes it.

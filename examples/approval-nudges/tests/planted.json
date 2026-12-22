@@ -84,6 +84,12 @@
     "to": "return sendReminder(ctx, { token, saves }, { id: `${id}+`, email, text });"
   },
   {
+    "bug": "an event about time off takes no waiting reminder back",
+    "file": "src/handlers/webhooks.timeOff.ts",
+    "from": "await makePlan(ctx, 0);",
+    "to": "await Promise.resolve(ctx.now());"
+  },
+  {
     "bug": "the tab hides that Slack refuses the token",
     "file": "src/handlers/components.reminders.ts",
     "from": "!slack.ok &&",

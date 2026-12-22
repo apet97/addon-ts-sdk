@@ -40,9 +40,7 @@ async function approvers(
     day === wednesday && (!reason || reason === UNREAD) ? [person] : [],
   );
   // Clockify can name the managers of one person only, and a person can have many open timesheets.
-  const sheets = new Map<string, Timesheet[]>();
-  for (const sheet of timesheets)
-    sheets.set(sheet.ownerId, [...(sheets.get(sheet.ownerId) ?? []), sheet]);
+  const sheets = Map.groupBy(timesheets, ({ ownerId }) => ownerId);
   const texts = new Map<string, string>();
   try {
     await forEachRecord(sheets, async ([ownerId, own]) => {
