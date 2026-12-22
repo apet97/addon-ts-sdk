@@ -259,6 +259,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - New projects set `noUncheckedIndexedAccess` in `tsconfig.json`, with and without a spec. A match
   or a list item that can be missing has `undefined` in its type. An existing project keeps its
   `tsconfig.json`; add the option there.
+- The `tsconfig.json` of a new spec project has the language level of its Node version: `target` and `lib` are `ES2025`.
+  Before, `findLast` or `Object.groupBy` failed the type check, and in `workflow/invariants.ts` they failed `propose`,
+  although Node and Workers have them. In an existing project `npm run regenerate` changes a `tsconfig.json` that you
+  did not edit.
 - The `eslint.config.mjs` of a new spec project no longer has the rule `no-unnecessary-condition`. The
   rule failed `npm run verify` on a guard such as `entry.timeInterval?.start`, because the types call
   the field never null. The types were wrong about some fields, in which Clockify sends null, so such
