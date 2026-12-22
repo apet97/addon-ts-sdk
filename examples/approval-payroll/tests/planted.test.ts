@@ -266,12 +266,12 @@ test("a line that counts a running timer up to now breaks an invariant whose sec
 });
 
 test("a line that sends the week's two instants to the entry list as they are breaks the approved-value invariant outside UTC", async () => {
-  // Clockify reads those bounds in the installing user's time zone. The line still keeps only entries that start in
-  // the week, as it did before it used timeEntriesIn, so in UTC nothing shows.
+  // Clockify reads those bounds in the installing user's time zone. The line still keeps only work that starts in the
+  // week, as it did before it used timeEntriesIn, so in UTC nothing shows.
   const report = await planted(
     "lib/time.ts",
     '  for await (const entry of timeEntriesIn(\n    clockify,\n    { start: new Date(from).toISOString(), end: new Date(to).toISOString() },\n    { userId: user.id, running: true, types: ["REGULAR"] },\n  )) {',
-    "  for (const entry of (await clockify.timeEntries.listForUser({ userId: user.id, start: new Date(from).toISOString(), end: new Date(to).toISOString(), 'page-size': 200 })).filter((item) => Date.parse(item.timeInterval.start) >= from && Date.parse(item.timeInterval.start) < to)) {",
+    "  for (const entry of (await clockify.timeEntries.listForUser({ userId: user.id, start: new Date(from).toISOString(), end: new Date(to).toISOString(), 'page-size': 200 })).filter((item) => (item.type ?? 'REGULAR') === 'REGULAR' && Date.parse(item.timeInterval.start) >= from && Date.parse(item.timeInterval.start) < to)) {",
   );
   broke(report, "an approved value never changes silently");
   // The user lives in another zone from the start, or a default step moved them there.

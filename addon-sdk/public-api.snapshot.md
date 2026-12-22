@@ -8374,14 +8374,16 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_JOB_PROGRESS, INVARIANT_REFUSED_MESSAGE, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_REFUSED_MESSAGE, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
+export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
+export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1.js";
 export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWorkspace, } from "./workspace.js";
 ```
 
@@ -8602,7 +8604,7 @@ export interface InvariantWorld {
     compared(count: number, what: string): void;
 }
 /** A step, a fault or a group of records that the harness adds to every suite. */
-export type DefaultName = "the ordinary records of a workspace" | "one big workspace" | "a person logs an entry" | "a person starts a timer and stops it" | "a person deletes an entry and restores it" | "a person splits an entry" | "a person edits an entry to nothing and back" | "a person duplicates an entry" | "a person moves an entry to another project and day" | "a person logs an entry over midnight" | "an admin sets a project's rate to 0 and back" | "the installing user changes the time zone and the week start" | "a week passes" | "a month passes" | "a year passes" | "the add-on is down for three weeks" | "one operation fails while the others work" | "the requests of one record fail" | "Clockify refuses a write" | "Clockify hangs on a read" | "a delivery comes late" | "a delivery comes twice" | "a delivery never comes" | "two deliveries come in the wrong order" | "two deliveries come at the same time" | "a new entry is not found at first" | "a person edits the entry before the add-on's write" | "a person edits the entry while a 429 is waited out" | "a record goes while a list is read" | "the process stops in the middle of a job" | "an outside service refuses a message" | "an outside service is down" | "an outside service asks to wait" | "the answer of an outside service gets lost" | "an outside service refuses the first of several messages";
+export type DefaultName = "the ordinary records of a workspace" | "one big workspace" | "a person logs an entry" | "a person starts a timer and stops it" | "a person deletes an entry and restores it" | "a person splits an entry" | "a person edits an entry to nothing and back" | "a person duplicates an entry" | "a person moves an entry to another project and day" | "a person logs an entry over midnight" | "an admin sets a project's rate to 0 or back" | "the installing user changes the time zone and the week start" | "a week passes" | "a month passes" | "a year passes" | "the add-on is down for three weeks" | "one operation fails while the others work" | "the requests of one record fail" | "Clockify refuses a write" | "Clockify hangs on a read" | "a delivery comes late" | "a delivery comes twice" | "a delivery never comes" | "two deliveries come in the wrong order" | "two deliveries come at the same time" | "a new entry is not found at first" | "a person edits the entry while its delivery is on the way" | "a person edits the entry while a 429 is waited out" | "a record goes while a list is read" | "the process stops in the middle of a job" | "an outside service refuses a message" | "an outside service is down" | "an outside service asks to wait" | "the answer of an outside service gets lost" | "an outside service refuses the first of several messages";
 /** What an author says about a default step or fault: how often it comes, or why it never does. */
 export type DefaultChoice = {
     /** How often it comes for each time that another default comes: a whole number from 1. */
@@ -8824,6 +8826,7 @@ export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the i
 export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
+export declare const INVARIANT_KEPT_FIELDS = "an update keeps the fields that it does not name";
 export declare const INVARIANT_REFUSED_MESSAGE = "a job goes on to its other messages when a service refuses one";
 export declare const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults.js";
@@ -8856,7 +8859,7 @@ export declare function migrationTables(migrations?: readonly SqlMigration[]): s
 export declare function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport>;
 /**
  * Readable text for a report: each violation, the seed that replays it, the simplest world that still fails in words,
- * and its trace. Then each operation that the twin refused.
+ * and its trace. Without a violation, what ran, in a few lines. Then each operation that the twin refused.
  */
 export declare function formatInvariantReport(report: InvariantReport): string;
 /** Throw with the formatted report unless every invariant held. */
@@ -8881,8 +8884,8 @@ export interface Trouble {
     deliver?(request: Request, next: Send): Promise<Response>;
     /** The fault ends: deliver what was held back. */
     end?(): Promise<void>;
-    /** A request of a scheduled job, while the fault lasts and in the runs after it. */
-    scheduled?(request: Request): void;
+    /** A request of a scheduled job, while the fault lasts and in the runs after it. `run` counts the runs of the jobs. */
+    scheduled?(request: Request, run: number): void;
     /** The built-in rule that the add-on broke, when it did what the fault does not excuse. */
     verdict?(): {
         readonly rule: string;
@@ -9084,6 +9087,8 @@ export declare function outsideReceiver(outside: OutsideDeclarations | undefined
 export declare const TWIN_HEADER = "X-Clockify-Emulator";
 /** The twin refused the request, because it has no measured answer. */
 export declare const isRefusal: (response: Response) => boolean;
+/** The header that an add-on's requests carry, and a person's do not. */
+export declare const TOKEN = "X-Addon-Token";
 /**
  * A request of the add-on that the Clockify twin refused with HTTP 501, because no recording and no rule says what
  * Clockify answers. An add-on that uses the operation was not tested there, whatever its tests say.
@@ -9115,6 +9120,39 @@ export declare function refusalLog(): RefusalLog;
 export declare function formatRefusal({ operation, method, path, reason }: TwinRefusal): string;
 ```
 
+### testing/updates.d.ts
+
+```ts
+/**
+ * An update that changes more than it says. A PUT of Clockify replaces the record, and some PATCHes replace a list or a
+ * group of fields: Clockify resets what the body leaves out, and its answer does not say so. The emulator holds the
+ * record before and after a write, so a test can.
+ */
+import type { Operation } from "@apet97/clockify115-sdk/operations";
+import type { TwinEmulator } from "./emulator.js";
+/**
+ * The code that builds the body of an operation from the record as it was read (`current`), so that the fields that do
+ * not change keep their values. Undefined for an operation that resets nothing. `updates` is the module
+ * `@apet97/clockify115-sdk/updates`. The handler stubs of `create-clockify-addon` and its `--check` show it too.
+ */
+export declare function updateBody(operation: Operation, updates: object): string | undefined;
+/** What the updates of an add-on changed and did not name. */
+export interface UpdateLog {
+    /** The number of records that updates of the add-on wrote and that were compared. With 0, an empty `lost` says nothing. */
+    readonly compared: number;
+    /**
+     * One text for each operation and the fields that it lost: the record, the values before and after, and the code that
+     * keeps them. It is empty when each update of the add-on named every field that it changed.
+     */
+    readonly lost: readonly string[];
+}
+/**
+ * Compare each update that the add-on sends with what it does to the record in the emulator. A field that changed
+ * although the body did not name it is lost. The emulator's `fetch` answers as before.
+ */
+export declare function watchUpdates(clock: TwinEmulator): UpdateLog;
+```
+
 ### testing/twin.d.ts
 
 ```ts
@@ -9123,6 +9161,7 @@ import type { AddonInstance } from "../define/instance.js";
 import type { SqlDatabase } from "../stores/sql.js";
 import { type TwinEmulator } from "./emulator.js";
 import { type OutsideReceiver } from "./outside.js";
+import { type UpdateLog } from "./updates.js";
 export interface TwinReply {
     readonly status: number;
     readonly body: any;
@@ -9173,6 +9212,11 @@ export interface Twin<E extends TwinEmulator> {
     readonly outside: OutsideReceiver;
     /** Errors that the add-on reported, as text without tokens. */
     readonly errors: readonly string[];
+    /**
+     * The updates of the add-on against the records of the emulator. `updates.lost` names each field that an update reset,
+     * because its body left it out. The generated `startTwin` fails the test when there is one.
+     */
+    readonly updates: UpdateLog;
     /**
      * The time that a handler reads from `ctx.now()`: the emulator's clock. It moves when something waits, not while
      * code runs. Each request adds one millisecond, so that no two come at the same time.
@@ -9270,6 +9314,33 @@ export declare const timeEntrySteps: readonly InvariantStep[];
  * a server error, and a list page that is short or comes twice.
  */
 export declare const timeEntryFaults: readonly InvariantFault[];
+```
+
+### testing/local-d1.d.ts
+
+```ts
+import type { D1DatabaseLike } from "../stores/d1.js";
+/** The part of a Miniflare instance that `localD1` uses. */
+export interface LocalD1Runtime {
+    dispatchFetch(url: string, init: {
+        method: string;
+        body: string;
+    }): Promise<{
+        json(): Promise<unknown>;
+    }>;
+}
+/** The options of the Miniflare instance for `localD1`: one D1 database, and a Worker that passes queries to it. */
+export declare const localD1Options: {
+    modules: true;
+    script: string;
+    d1Databases: string[];
+};
+/**
+ * The D1 database of a Miniflare instance with `localD1Options`, for tests. Each query is one request to the Worker, and
+ * so is each batch, which stays one transaction. The binding that Miniflare gives makes several requests for each query,
+ * so tests with many queries take about three times as long with it.
+ */
+export declare function localD1(runtime: LocalD1Runtime): D1DatabaseLike;
 ```
 
 ### testing/workspace.d.ts
@@ -12072,7 +12143,9 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     resumeSetup: (identity: {
         readonly workspaceId: string;
         readonly addonId: string;
-    }, waitUntil?: WaitUntil) => Promise<void>;
+    }, waitUntil?: WaitUntil) => Promise<(import("../jobs/index.js").JobStart<unknown> & {
+        readonly subjectId: string;
+    }) | undefined>;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
     linkContext: (request: ContextRequest, route: LinkRoute, credential: string, writes: SentWrites) => Promise<LinkContext<Uses> | undefined>;
     verification: {
@@ -12201,7 +12274,8 @@ export interface AddonDefinition<U extends Uses = Uses, S = Values, C extends U 
     readonly links?: Built<Readonly<Record<string, Link<U, S>>>, typeof linkPage>;
     /**
      * Runs after the SDK stored the installation. A handler has no Clockify client. With `{ start: "<job>" }` the SDK starts
-     * that job with its name as the subject ID, so it never runs twice at the same time for one installation.
+     * that job with its name as the subject ID, so it never runs twice at the same time for one installation. A run that
+     * fails starts again: first after about 5 minutes, then after pauses that double, at most once a day.
      */
     readonly onInstalled?: InstalledHook<S>;
     readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
@@ -12556,9 +12630,10 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
     readonly fetchHandler: (request: Request, waitUntil?: WaitUntil) => Promise<Response>;
     /**
-     * Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. When your
-     * own scheduler calls it, give `now`, the time for which it planned the call: then no job starts before its period
-     * ends. Without `now` a job can start up to a minute early, because such calls are late by a different time each time.
+     * Start each due scheduled job, and each set-up of an installation that has not finished. The Node runtime calls this
+     * on a timer and a Worker from its cron trigger. When your own scheduler calls it, give `now`, the time for which it
+     * planned the call: then no job starts before its period ends. Without `now` a job can start up to a minute early,
+     * because such calls are late by a different time each time.
      */
     runSchedules(options?: {
         readonly now?: number;
@@ -13094,7 +13169,7 @@ export {};
 import type { JobCompletion, JobRefusal } from "../jobs/runner.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Machine } from "./job-machines.js";
-import { type ScheduledJobs } from "./jobs.js";
+import { type ScheduledJobs, type StartedJob } from "./jobs.js";
 /**
  * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
  * period in minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a
@@ -13120,7 +13195,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-/** The result of one scheduled job for one installation. */
+/** The result of one scheduled job for one installation, or a set-up of an installation that the check started. */
 export type ScheduleOutcome = Identity & {
     readonly job: string;
 } & ({
@@ -13141,14 +13216,14 @@ export declare function checkSchedule(machine: Omit<Machine, "table">): void;
  * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
  * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
  * subject ID and expects the revision it judged due, so the processes start it once per period. `resume` first starts a
- * set-up that did not finish.
+ * set-up that did not finish. That run is an outcome too, so a caller that waits for all of them does not cut it off.
  */
 export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => ScheduledJobs, 
 /** The time of this check, and how long before the end of its period a job may start. */
 { at: checkedAt, marginMs }: {
     readonly at: number;
     readonly marginMs: number;
-}, resume?: (identity: Identity) => Promise<void>): Promise<ScheduleOutcome[]>;
+}, resume?: (identity: Identity) => Promise<StartedJob | undefined>): Promise<ScheduleOutcome[]>;
 export {};
 ```
 
@@ -13253,9 +13328,16 @@ export interface AddonJobs {
         readonly limit?: number;
     }): Promise<JobRow[]>;
 }
-/** The jobs of one installation for the kit's own schedule. */
+/** The answer to a start. */
+export type StartedJob = Awaited<ReturnType<AddonJobs["start"]>>;
+/** What the kit's own starts of a schedule and of a set-up add. */
+interface KitStart extends StartOptions, Scheduled {
+    /** Try once more after the lease of another process, also with `expectedRevision`. */
+    readonly afterLease?: boolean;
+}
+/** The jobs of one installation for the kit's own starts. */
 export interface ScheduledJobs extends AddonJobs {
-    start(name: string, options?: StartOptions & Scheduled): ReturnType<AddonJobs["start"]>;
+    start(name: string, options?: KitStart): ReturnType<AddonJobs["start"]>;
 }
 type Identity = {
     readonly workspaceId: string;
@@ -13276,7 +13358,9 @@ setup?: string): Promise<{
     setup: string | undefined;
     forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: WaitUntil, owner?: string, writes?: SentWrites) => ScheduledJobs;
     startSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
-    resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
+    resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<(JobStart<unknown> & {
+        readonly subjectId: string;
+    }) | undefined>;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;

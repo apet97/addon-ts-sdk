@@ -57,6 +57,11 @@ const records = {
     except: ["exact"],
     named: /(?<!Math\s*\.\s*)[Rr]ound(?!trip)/,
   },
+  "period.billable": {
+    needs: "an entry that is not billable",
+    except: ["all"],
+    named: /\bbillable\b(?!["']?\s*:\s*true\b)|[Nn]on[Bb]illable|NON_BILLABLE/,
+  },
   "people.viewers": {
     needs: "a person who may not see all of it",
     except: ["admins", "recipients", "everyone"],
@@ -81,6 +86,16 @@ const records = {
           .map(([, word]) => word)
           .filter((word) => currencies.has(word)),
       ).size > 1,
+  },
+  "money.rateSince": {
+    needs: "a rate that counts from another day",
+    except: ["from-now", "always"],
+    named: /\bsince\b/,
+  },
+  "limits.budget": {
+    needs: "a budget with an option set, such as one that counts expenses",
+    except: ["own"],
+    named: /include(?:Expenses|NonBillable)|resetOption|"AUTO"/,
   },
   "settings.zero": { needs: "the setting with the value 0", named: hasZero },
   "records.archivedProjects": {

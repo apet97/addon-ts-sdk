@@ -86,7 +86,7 @@
     "period.entryTypes": {
       "choice": "all",
       "by": "defaulted",
-      "reason": "The add-on filters no type: it adds the rows of the detailed report, which name no type."
+      "reason": "The add-on adds every row of the detailed report, whatever its type."
     },
     "period.rounding": {
       "choice": "exact",
@@ -127,6 +127,16 @@
       "choice": "included",
       "by": "defaulted",
       "reason": "No report request carries an archived filter, so archived projects keep their time and their names."
+    },
+    "period.lateTime": {
+      "choice": "closed",
+      "by": "defaulted",
+      "reason": "The add-on stores each report once. A later change in Clockify does not change it."
+    },
+    "settings.change": {
+      "choice": "custom",
+      "by": "defaulted",
+      "reason": "A week that has no report yet is built with the new settings. A report that is there keeps its figures, and goes to the new address when it is not delivered yet."
     }
   }
 }

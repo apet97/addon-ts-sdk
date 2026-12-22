@@ -366,10 +366,20 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** A job on a schedule calls Clockify, or one of these operations, itself or through a projection. */
+  readonly scheduled?: true | readonly string[];
+  /** A webhook or a job on a schedule calls one of these operations, so nobody watches the call. */
+  readonly unattended?: readonly string[];
   /** The add-on sends data to an outside service that it does not read. */
   readonly sends?: true;
+  /** People can change settings or records of the add-on: it has settings, or an action that does more than start a job. */
+  readonly saves?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
+  /** The settings form in Clockify has no such field, so no setting of the spec gives a figure. */
+  readonly unmeasured?: true;
+  /** No number setting and no input of a view or an action is a budget, so nobody gives the add-on one. */
+  readonly noBudget?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
   readonly platform?: true;
   /** The request has one of the point's words. */
@@ -388,13 +398,19 @@ export interface DecisionPoint {
     | "periods"
     | "people"
     | "money"
+    | "limits"
     | "settings"
     | "records"
-    | "delivery";
+    | "delivery"
+    | "request";
   readonly question: string;
   readonly raisedBy: readonly DecisionRule[];
   /** The English words of a request that touch the point. Without them it depends on the spec alone. */
   readonly words?: RegExp;
+  /** The words say nothing without the part of the spec that a rule names, so the proposal lists no risk for them. */
+  readonly commonWords?: true;
+  /** The proposal does not list the question among those that were not asked. */
+  readonly unlisted?: true;
   /** Fixed example data that each option's `example` refers to. */
   readonly scene: string;
   readonly options: readonly {
@@ -596,6 +612,8 @@ export interface ScopeFinding {
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
     | "E_STALE_RESEND"
+    | "E_PARTIAL_UPDATE"
+    | "E_FIRST_PAGE"
     | "E_HOURS_FRACTION"
     | "E_RECORD_UNNAMED"
     | "E_OTHER_STOPPED"
@@ -666,19 +684,22 @@ export interface ScopeReport {
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
    * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each sum
-   * or difference with the start of a day under `// raw-day-hour: <reason>`, and each send with `ctx.outside` under
-   * `// raw-send: <reason>`.
+   * or difference with the start of a day under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
+   * `// raw-send: <reason>`, each update under `// partial-update: <reason>`, and each list call under
+   * `// first-page: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
       | "E_RAW_TIME_WINDOW"
+      | "E_PARTIAL_UPDATE"
+      | "E_FIRST_PAGE"
       | "E_RAW_CLOCK"
       | "E_HOURS_FRACTION"
       | "E_ROUNDED_AMOUNT"
       | "E_RAW_DAY_HOUR"
       | "E_RAW_SEND";
     readonly item: string;
-    /** The operation of a time-window call. */
+    /** The operation of a Clockify call. */
     readonly operation?: string;
     readonly at: string;
     readonly reason: string;
@@ -714,6 +735,8 @@ export interface ScopeReport {
  * An update that a resend helper sends again with an old body, or after another Clockify call that ran since the last
  * read of the record, is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
+ * An update whose body leaves out a field that Clockify then resets is the finding E_PARTIAL_UPDATE, and a direct call
+ * that reads the first page of a list, when no code asks for the next one, E_FIRST_PAGE.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.

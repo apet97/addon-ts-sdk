@@ -42,6 +42,7 @@ Example: Ana logs 4 hours on Sunday 11 January 2026. Her Clockify profile starts
 - `sunday`: Every week runs from Sunday to Saturday. Ana's 4 hours open the week of 11 to 17 January, for everyone.
 - `profile`: The week start in the Clockify profile of the person whose time zone the period uses. On Ana's own page the 4 hours close the week of 5 to 11 January. On Mark's page the same Sunday opens the week of 11 to 17 January.
 - `workspace`: The week start in the Clockify settings of the workspace. With Sunday set for the workspace, Ana's 4 hours open the week of 11 to 17 January, although her own profile says Monday.
+- `setting`: The weekday that an admin sets in the add-on. With Thursday set, Ana's 4 hours belong to the week of 8 to 14 January, for everyone.
 - `no-weeks`: The add-on shows and totals no week. Ana's 4 hours appear under their day, their month or a range that the user picks, never under a week.
 
 ### `period.runningTimers`: Does a timer that is still running count?
@@ -106,6 +107,13 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 
 - `follow` (chosen): The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. The 3 hours go at the deletion and come back at the restore.
 - `keep`: The add-on keeps what it recorded, as a ledger or an audit log does. The 3 hours stay in the add-on's record after the deletion. The record can show that the entry was deleted.
+
+### Not asked
+
+Only a word in the request is missing for these questions. If the add-on does one of these things, or if the request is not in English, record the answer in `decisions`.
+
+- `records.handEdits`: The add-on writes a value that people can change in Clockify too. What happens to one that somebody set by hand?
+- `records.undo`: Somebody changed a record in Clockify after the add-on wrote it. What does taking back do with it?
 
 ## Add-on
 

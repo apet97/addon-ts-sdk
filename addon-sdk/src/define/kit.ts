@@ -650,19 +650,25 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         const expected = options.expectedRevision;
         checkRevision(expected);
         const text = encode(value);
-        const insert = `INSERT INTO clockify_addon_data
-            (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at)
-          SELECT ?, ?, ?, ?, ?, 1, ? WHERE ${own.exists}
-          ON CONFLICT (workspace_id, addon_id, collection, item_key) DO`;
-        const params = [...scope, collection, key, text, now(), ...own.params];
         const rows = await db.run(
-          expected === 0
-            ? sql(`${insert} NOTHING RETURNING revision`, params)
+          expected
+            ? sql(
+                `UPDATE clockify_addon_data SET value_json = ?, updated_at = ?, revision = revision + 1
+                WHERE ${where} AND collection = ? AND item_key = ? AND revision = ? AND ${own.exists}
+                RETURNING revision`,
+                [text, now(), ...scope, collection, key, expected, ...own.params],
+              )
             : sql(
-                `${insert} UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at,
-                  revision = clockify_addon_data.revision + 1
-                ${expected === undefined ? "" : "WHERE clockify_addon_data.revision = ?"} RETURNING revision`,
-                expected === undefined ? params : [...params, expected],
+                `INSERT INTO clockify_addon_data
+                  (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at)
+                SELECT ?, ?, ?, ?, ?, 1, ? WHERE ${own.exists}
+                ON CONFLICT (workspace_id, addon_id, collection, item_key) DO ${
+                  expected === 0
+                    ? "NOTHING"
+                    : `UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at,
+                  revision = clockify_addon_data.revision + 1`
+                } RETURNING revision`,
+                [...scope, collection, key, text, now(), ...own.params],
               ),
         );
         if (rows.length) return { ok: true, revision: sqlInt(rows[0].revision, "revision") };

@@ -191,7 +191,7 @@ void [CAST, CHECKED, UNIT];`;
     const lib = `type Entries = (typeof handler extends (ctx: infer C) => unknown ? C : never) extends {
   clockify: { timeEntries: infer T };
 } ? T : never;
-const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entries.listForUser({ userId });`;
+const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entries.listForUser({ userId, "page-size": 1 });`;
     // The check looks into this write, because it is not told what reads the record.
     const source = `await newest(ctx.clockify.timeEntries, userId);
   await writeOnce(async () => {
@@ -228,7 +228,7 @@ const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entrie
       // A read of other records in the write function.
       [
         "writeOnce",
-        `${body}\n  await writeOnce(async () => { await ctx.clockify.timeEntries.listForUser({ userId }); return ${update}; });`,
+        `${body}\n  await writeOnce(async () => { await ctx.clockify.timeEntries.listForUser({ userId, "page-size": 1 }); return ${update}; });`,
       ],
       // The write reaches the helper through a function of the project.
       [

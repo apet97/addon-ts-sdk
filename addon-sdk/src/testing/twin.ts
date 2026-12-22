@@ -9,6 +9,7 @@ import { finishedJob } from "./finished-job";
 import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { refusalLog } from "./refusals";
+import { watchUpdates, type UpdateLog } from "./updates";
 import { databaseOn, virtualTime, type VirtualTime } from "./virtual-time";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
@@ -69,6 +70,11 @@ export interface Twin<E extends TwinEmulator> {
   readonly outside: OutsideReceiver;
   /** Errors that the add-on reported, as text without tokens. */
   readonly errors: readonly string[];
+  /**
+   * The updates of the add-on against the records of the emulator. `updates.lost` names each field that an update reset,
+   * because its body left it out. The generated `startTwin` fails the test when there is one.
+   */
+  readonly updates: UpdateLog;
   /**
    * The time that a handler reads from `ctx.now()`: the emulator's clock. It moves when something waits, not while
    * code runs. Each request adds one millisecond, so that no two come at the same time.
@@ -160,6 +166,7 @@ export async function openTwin<E extends TwinEmulator>(
   aimFaults(clock);
   // Watch at the emulator itself, so that a transport hides no refusal of the add-on.
   Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
+  const updates = watchUpdates(clock);
   const time = await virtualTime(clock);
   runOn(time, clock, EMULATOR_CALLS);
   const next = letPeopleWait(clock, time);
@@ -244,6 +251,7 @@ export async function openTwin<E extends TwinEmulator>(
     db,
     outside,
     errors,
+    updates,
     now: () => env?.now?.() ?? time.addonNow(),
     async call(path, given) {
       knownOptions("twin.call", given, [
