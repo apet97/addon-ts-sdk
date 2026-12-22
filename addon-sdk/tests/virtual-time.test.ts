@@ -11,6 +11,7 @@ import { defineAddon, job, json, writeOnce } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { sql } from "../src/stores/sql";
 import { checkInvariants, formatInvariantReport, type InvariantWorld } from "../src/testing";
+import { bareWorld } from "./bare-world";
 import { databaseOn, virtualTime, type DrivenClock } from "../src/testing/virtual-time";
 
 /** The real timer, also while a clock has replaced the global one. */
@@ -350,6 +351,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
     let page = 0;
     const began = performance.now();
     const report = await checkInvariants({
+      ...bareWorld,
       addon: pausing,
       emulator: { seed: { tags: [{ id: TAG, name: "Plain", archived: false }] } },
       transport: async (request, next) => {
@@ -403,6 +405,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
 
   it("ends ctx.sleep with the reason when the add-on's clock stands still", async () => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon: pausing,
       env: { now: () => START },
       invariants: [],
@@ -427,6 +430,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
   it("lets a person of a test send more requests than the emulator allows in one second", async () => {
     let sent = 0;
     const report = await checkInvariants({
+      ...bareWorld,
       addon: pausing,
       invariants: [],
       steps: [
@@ -458,6 +462,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
   it("names what was going on when a run fails while it waits, and no step", async () => {
     const waits = new Map<object, number>();
     const report = await checkInvariants({
+      ...bareWorld,
       addon: pausing,
       invariants: [],
       steps: [
@@ -489,6 +494,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
 
   it("names the wait for redeliveries when a run fails in it", async () => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon: pausing,
       invariants: [],
       steps: [
@@ -548,6 +554,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
     ],
   ])("refuses an unknown option of a call in a step", async (call, message) => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon: pausing,
       invariants: [],
       steps: [
@@ -567,6 +574,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
     // D1 and PostgreSQL share the budget through a table by default, and its slots follow the real clock.
     let slots: unknown;
     const report = await checkInvariants({
+      ...bareWorld,
       addon: defineAddon({ ...pausing.definition, store: "d1" } as never),
       database: async () => {
         const db = createSqliteDatabase(":memory:");

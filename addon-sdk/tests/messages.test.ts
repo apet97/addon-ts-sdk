@@ -15,7 +15,8 @@ import {
   type AddonInvariant,
   type InvariantWorld,
 } from "../src/testing";
-import { failingServices } from "../src/testing/messages";
+import { failingServices, SERVICE_FAULTS } from "../src/testing/messages";
+import { failingWorld, worldWith } from "./bare-world";
 
 const HOUR = 3_600_000;
 const PEOPLE = ["ana", "ben", "cleo"];
@@ -70,7 +71,7 @@ const hourly = {
   run: (world: InvariantWorld) => world.runSchedules(),
 };
 const suite = (invariants: readonly AddonInvariant[] = []) =>
-  defineInvariants({ steps: [hourly], invariants, runs: 4, length: 6 });
+  defineInvariants({ ...failingWorld, steps: [hourly], invariants, runs: 4, length: 6 });
 
 /** The lines that checkInvariants writes. */
 async function lines(run: () => Promise<unknown>) {
@@ -234,6 +235,63 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
       "The receiver did not answer.",
     ]);
     expect(waiting).toEqual([]);
+    for (const { name } of SERVICE_FAULTS) expect(report.faults[name], name).toBeGreaterThan(0);
+    expect(report.faults["an outside service refuses the first of several messages"]).toBe(1);
+  });
+
+  it("do not fail in a way that the suite leaves out, and the report says why", async () => {
+    const statuses: string[] = [];
+    const reason = "The chat takes each message, or it is down";
+    const report = await checkInvariants({
+      addon: keeping((_id, { status }) => statuses.push(status)),
+      ...suite(),
+      defaults: {
+        ...failingWorld.defaults,
+        "an outside service refuses a message": { leaveOut: reason },
+        "an outside service refuses the first of several messages": { leaveOut: reason },
+      },
+      runs: 8,
+      length: 12,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(statuses).toContain("waiting");
+    expect(statuses).not.toContain("refused");
+    expect(report.leftOut).toContainEqual({
+      name: "an outside service refuses the first of several messages",
+      reason,
+    });
+    expect(report.faults).not.toHaveProperty("an outside service refuses a message");
+  });
+
+  it("take everything before the settled rules of a default step, and fail again after it", async () => {
+    /** What each run of the job got, and the number of runs before each check of the rule. */
+    const runs: string[] = [];
+    const checks: number[] = [];
+    const report = await checkInvariants({
+      addon: hourlyJob(async (ctx) => {
+        const id = `a-${ctx.now()}`;
+        runs.push((await ctx.deliver("chat", { id, to: "messages", body: {} })).status);
+      }),
+      ...suite(),
+      ...worldWith("a week passes", "an outside service refuses a message"),
+      settled: [
+        {
+          name: "the services work",
+          check(world) {
+            checks.push(runs.length);
+            world.compared(1, "a run of the job");
+            return runs.at(-1) === "delivered" || `The last message is ${runs.at(-1)}.`;
+          },
+        },
+      ],
+      runs: 1,
+      length: 6,
+      faultRate: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    // One check for each of the three default steps, and one at the end.
+    expect(checks).toHaveLength(4);
+    expect(runs.slice(checks[0], checks.at(-1))).toContain("refused");
   });
 
   it("ask the suite's own answer for each message that they take, also when they lose the answer", async () => {
@@ -293,7 +351,9 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
     /** The answers to four messages in each of `runs`, one message of each run after the other. */
     const answers = async (...runs: number[]) => {
       const lines: string[] = [];
-      const services = failingServices(seededRandom, 0.5, (line) => lines.push(line));
+      const services = failingServices(SERVICE_FAULTS, seededRandom, 0.5, (_name, line) =>
+        lines.push(line),
+      );
       const given: Record<number, unknown[]> = Object.fromEntries(runs.map((run) => [run, []]));
       for (const id of ["a", "b", "c", "d"])
         for (const run of runs)
@@ -317,6 +377,7 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
     const outages = new Set<number>();
     for (let seed = 0; seed < 60; seed++) {
       const services = failingServices(
+        SERVICE_FAULTS,
         () => seededRandom(seed),
         1,
         () => undefined,

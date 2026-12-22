@@ -27,7 +27,13 @@ async function proposed(
 ${before}
 export const invariants = defineInvariants({
   ${inside}
-  invariants: [{ name: "the clock runs", check: ({ now }) => now() > 0 }],
+  invariants: [{
+    name: "the clock runs",
+    check(world) {
+      world.compared(1, "a clock");
+      return world.now() > 0;
+    },
+  }],
   steps: [{ name: "wait", run: () => undefined }],
 });
 `;
