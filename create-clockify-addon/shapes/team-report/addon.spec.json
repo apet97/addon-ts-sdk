@@ -11,12 +11,7 @@
       "type": "sidebar",
       "label": "Team report",
       "accessLevel": "ADMINS",
-      "uses": [
-        "users.getCurrentUser",
-        "users.list",
-        "projects.list",
-        "timeEntries.listForUser"
-      ]
+      "uses": ["users.getCurrentUser", "reports.detailed"]
     }
   },
   "decisions": {
@@ -33,7 +28,7 @@
     "period.runningTimers": {
       "choice": "skipped",
       "by": "open",
-      "reason": "timeEntriesIn leaves out a timer that still runs."
+      "reason": "A report of Clockify leaves out a timer that still runs."
     },
     "period.entryTypes": {
       "choice": "work",
@@ -43,7 +38,7 @@
     "period.rounding": {
       "choice": "exact",
       "by": "open",
-      "reason": "The page adds milliseconds and rounds only the figures that it prints."
+      "reason": "The report rounds nothing, and the page rounds only the figures that it prints."
     },
     "people.viewers": {
       "choice": "admins",

@@ -8,22 +8,22 @@ for (const [bug, file, original, replacement, invariant] of [
   [
     "reads the days in UTC",
     "handlers/components.report.ts",
-    "dayWindow(from, to, timeZone)",
-    'dayWindow(from, to, "UTC")',
+    "{ from, to, timeZone }",
+    '{ from, to, timeZone: "UTC" }',
     hours,
   ],
   [
     "counts breaks",
     "lib/report.ts",
-    'types: ["REGULAR"],',
-    'types: "all",',
+    '    if (row.type !== "REGULAR") continue;\n',
+    "",
     hours,
   ],
   [
     "leaves out time without a project",
     "lib/report.ts",
-    "    total += time;",
-    "    if (!project) continue;\n    total += time;",
+    "    total += seconds;",
+    "    if (!row.projectId) continue;\n    total += seconds;",
     hours,
   ],
   [

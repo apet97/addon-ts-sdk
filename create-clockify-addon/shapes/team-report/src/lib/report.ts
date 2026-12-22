@@ -1,10 +1,8 @@
+import { listAll } from "@apet97/clockify-addon-sdk/define";
 import {
-  entryMilliseconds,
-  projectNames,
-  timeEntriesIn,
-  userNames,
-  type TimeWindow,
-} from "@apet97/clockify-addon-sdk/define";
+  detailedEntries,
+  detailedFilter,
+} from "@apet97/clockify115-sdk/reports";
 import type { Context } from "../generated/context.js";
 import { mostTimeFirst, subjectOf, type Subject } from "./subjects.js";
 
@@ -20,36 +18,61 @@ export interface TeamReport {
   readonly seconds: number;
 }
 
-/** Add up the working time of everybody that starts in the window. */
+/** The first and the last calendar day in a time zone. */
+export interface Days {
+  readonly from: string;
+  readonly to: string;
+  readonly timeZone: string;
+}
+
+type Sums = Map<string | null, number>;
+
+/**
+ * Add up the working time of everybody that starts on these days. One report holds the entries of all people, 200 in
+ * each request. Reading them person by person takes a request for each, and Clockify allows 50 a second.
+ */
 export async function teamReport(
   clockify: Context["components.report"]["clockify"],
-  window: TimeWindow,
+  { from, to, timeZone }: Days,
 ): Promise<TeamReport> {
-  const people = new Map<string | null, number>();
-  const projects = new Map<string | null, number>();
-  let total = 0;
-  for await (const entry of timeEntriesIn(clockify, window, {
-    types: ["REGULAR"],
-  })) {
-    const time = entryMilliseconds(entry);
-    const project = entry.projectId || null;
-    total += time;
-    people.set(entry.userId, (people.get(entry.userId) ?? 0) + time);
-    projects.set(project, (projects.get(project) ?? 0) + time);
+  const rows = await listAll(
+    async (request: { page?: number; "page-size"?: number }) =>
+      detailedEntries(
+        await clockify.reports.detailed({
+          dateRangeStart: `${from}T00:00:00.000Z`,
+          dateRangeEnd: `${to}T23:59:59.999Z`,
+          timeZone,
+          rounding: false,
+          amountShown: "HIDE_AMOUNT",
+          detailedFilter: detailedFilter({
+            page: request.page,
+            pageSize: request["page-size"],
+          }),
+        }),
+      ),
+  );
+  const people: Sums = new Map();
+  const projects: Sums = new Map();
+  const names = new Map<string, string>();
+  function add(sums: Sums, id: string | null, name: string, seconds: number) {
+    if (id && name) names.set(id, name);
+    sums.set(id, (sums.get(id) ?? 0) + seconds);
   }
-  const lines = (
-    sums: ReadonlyMap<string | null, number>,
-    names: ReadonlyMap<string, string>,
-  ) =>
+  let total = 0;
+  for (const row of rows) {
+    if (row.type !== "REGULAR") continue;
+    const seconds = row.timeInterval?.duration ?? 0;
+    total += seconds;
+    add(people, row.userId || null, row.userName ?? "", seconds);
+    add(projects, row.projectId || null, row.projectName ?? "", seconds);
+  }
+  const lines = (sums: Sums) =>
     [...sums]
-      .map(([id, time]) => ({
-        subject: subjectOf(id, names),
-        seconds: time / 1000,
-      }))
+      .map(([id, seconds]) => ({ subject: subjectOf(id, names), seconds }))
       .sort(mostTimeFirst);
   return {
-    people: lines(people, await userNames(clockify)),
-    projects: lines(projects, await projectNames(clockify)),
-    seconds: total / 1000,
+    people: lines(people),
+    projects: lines(projects),
+    seconds: total,
   };
 }

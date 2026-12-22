@@ -1,4 +1,4 @@
-import { dayWindow, viewerCalendar } from "@apet97/clockify-addon-sdk/define";
+import { viewerCalendar } from "@apet97/clockify-addon-sdk/define";
 import {
   date,
   form,
@@ -53,7 +53,7 @@ const handler: ComponentHandler<"components.report"> = async (ctx) => {
   if (to < from) throw new FormError({ to: "Choose a day after From." });
   if (Date.parse(to) - Date.parse(from) >= MAX_DAYS * DAY_MS)
     throw new FormError({ to: `Choose at most ${MAX_DAYS} days.` });
-  const report = await teamReport(ctx.clockify, dayWindow(from, to, timeZone));
+  const report = await teamReport(ctx.clockify, { from, to, timeZone });
   return defineComponent({
     ...page("components.report"),
     body: [

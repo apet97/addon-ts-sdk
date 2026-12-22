@@ -350,6 +350,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--ready` has the check `pages.people`: it opens each page and view in a workspace with 300 people. It warns about one
   that asks Clockify about once for each person, with the number of requests and the seconds that they take, and fails
   one that breaks only there.
+- The shape `team-report` reads one detailed report for everybody instead of the entries of each person, so its page
+  opens without a wait in a large workspace.
 - `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
   that sends more than 1,000 queries to D1 in one run or that breaks only there. It only warns about the queries of
   the job with which the SDK keeps a projection.
