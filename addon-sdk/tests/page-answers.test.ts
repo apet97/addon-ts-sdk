@@ -231,7 +231,7 @@ it("shows each answer when several actions of a page run at the same time", { ti
     await press(page, "ok-r0");
     await door.open("slow");
     await page.waitFor("document.querySelector('#ok-r0 output').dataset.outcome === 'failed'");
-    expect(await page.text("#ok-r0 output")).toContain("409");
+    expect(await page.text("#ok-r0 output")).toBe("The slow action refused.");
     expect(await page.evaluate("document.querySelector('#ok-r0').ariaBusy")).toBe(null);
     expect(calls).toEqual(["slow", "quick"]);
   }),

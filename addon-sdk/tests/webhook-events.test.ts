@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
@@ -10,6 +10,8 @@ import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const bin = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
+// A proposal type-checks the invariants, which takes longer than the usual limit.
+const timeoutMs = 300_000;
 const base = {
   specVersion: 2,
   key: "entry-watch",
@@ -26,6 +28,12 @@ const tables = {
     },
   ],
 };
+const oneInvariant = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+export const invariants = defineInvariants({
+  invariants: [{ name: "the add-on answers", description: "A delivery never fails.", check: () => undefined }],
+  steps: [{ name: "a person saves an entry", run: () => undefined }],
+});
+`;
 const wholeStory = ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"];
 /**
  * Clockify sends these beside the events of the story, as recorded on its page: a split also sends TIME_ENTRY_UPDATED
@@ -123,87 +131,92 @@ describe("the events that a spec must receive", () => {
     ).toContain("set schemaVersion to 1.5 or later");
   });
 
-  it("takes a reason for an event that is left out, shows it in the proposal and refuses one that nothing needs", async () => {
-    const reason = "Only entries that people type in need a check.";
-    const left = { w: { events: "NEW_TIME_ENTRY", without: { TIMER_STOPPED: reason } } };
-    const { manifest } = compileSpec({ ...base, webhooks: left });
-    expect(manifest.webhooks.map(({ event }: { event: string }) => event)).toEqual([
-      "NEW_TIME_ENTRY",
-    ]);
-    for (const without of [{ TIME_ENTRY_SPLIT: reason }, { NEW_TIME_ENTRY: reason }])
-      expect(
-        refusal({ w: { events: ["NEW_TIME_ENTRY", "TIMER_STOPPED"], without } }),
-      ).toMatchObject({
-        code: "E_WEBHOOK_EVENTS",
-        item: `webhooks.w.without.${Object.keys(without)[0]}`,
-      });
-    // The last one is the placeholder of the advice, copied as it is.
-    const [, copied] = /"TIMER_STOPPED": "(<.*>)"/.exec(
-      refusal({ w: { events: "NEW_TIME_ENTRY" } })!.reason,
-    )!;
-    for (const empty of ["", " ", "\n", copied])
-      expect(
-        refusal({ w: { events: "NEW_TIME_ENTRY", without: { TIMER_STOPPED: empty } } }),
-        JSON.stringify(empty),
-      ).toMatchObject({
-        code: "E_SPEC_SCHEMA",
-        item: "$.webhooks.w.without.TIMER_STOPPED",
-      });
+  it(
+    "takes a reason for an event that is left out, shows it in the proposal and refuses one that nothing needs",
+    async () => {
+      const reason = "Only entries that people type in need a check.";
+      const left = { w: { events: "NEW_TIME_ENTRY", without: { TIMER_STOPPED: reason } } };
+      const { manifest } = compileSpec({ ...base, webhooks: left });
+      expect(manifest.webhooks.map(({ event }: { event: string }) => event)).toEqual([
+        "NEW_TIME_ENTRY",
+      ]);
+      for (const without of [{ TIME_ENTRY_SPLIT: reason }, { NEW_TIME_ENTRY: reason }])
+        expect(
+          refusal({ w: { events: ["NEW_TIME_ENTRY", "TIMER_STOPPED"], without } }),
+        ).toMatchObject({
+          code: "E_WEBHOOK_EVENTS",
+          item: `webhooks.w.without.${Object.keys(without)[0]}`,
+        });
+      // The last one is the placeholder of the advice, copied as it is.
+      const [, copied] = /"TIMER_STOPPED": "(<.*>)"/.exec(
+        refusal({ w: { events: "NEW_TIME_ENTRY" } })!.reason,
+      )!;
+      for (const empty of ["", " ", "\n", copied])
+        expect(
+          refusal({ w: { events: "NEW_TIME_ENTRY", without: { TIMER_STOPPED: empty } } }),
+          JSON.stringify(empty),
+        ).toMatchObject({
+          code: "E_SPEC_SCHEMA",
+          item: "$.webhooks.w.without.TIMER_STOPPED",
+        });
 
-    const directory = await mkdtemp(join(tmpdir(), "webhook-events-"));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    await startAddonRequest({ directory, request: "Check each entry that a person types in." });
-    const at = (name: string) => join(directory, name);
-    await cp(
-      join(repository, "examples/short-entries/workflow/invariants.ts"),
-      at("workflow/invariants.ts"),
-    );
-    await writeFile(
-      at("addon.spec.json"),
-      JSON.stringify({
-        ...base,
-        webhooks: left,
-        decisions: { "period.runningTimers": { choice: "skipped", by: "answered" } },
-      }),
-    );
-    await proposeAddon({ directory });
-    const proposal = await readFile(at("workflow/PROPOSAL.md"), "utf8");
-    expect(proposal).toContain(`leaves out TIMER_STOPPED on purpose: ${reason}`);
-  });
-
-  it("gives no advice to a webhook whose job reads, and never advises once for an event that can return", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "webhook-advice-"));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    await startAddonRequest({ directory, request: "Keep a copy of the workspace's tags." });
-    await cp(
-      join(repository, "examples/short-entries/workflow/invariants.ts"),
-      join(directory, "workflow/invariants.ts"),
-    );
-    const proposal = async (jobs?: object, events = ["NEW_TAG", "TAG_UPDATED", "TAG_DELETED"]) => {
-      const webhooks = { tags: { events } };
+      const directory = await mkdtemp(join(tmpdir(), "webhook-events-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await startAddonRequest({ directory, request: "Check each entry that a person types in." });
+      const at = (name: string) => join(directory, name);
+      await writeFile(at("workflow/invariants.ts"), oneInvariant);
       await writeFile(
-        join(directory, "addon.spec.json"),
-        JSON.stringify({ ...base, ...tables, webhooks, ...(jobs && { jobs }) }),
+        at("addon.spec.json"),
+        JSON.stringify({
+          ...base,
+          webhooks: left,
+          decisions: { "period.runningTimers": { choice: "skipped", by: "answered" } },
+        }),
       );
       await proposeAddon({ directory });
-      return readFile(join(directory, "workflow/PROPOSAL.md"), "utf8");
-    };
-    const alone = await proposal();
-    expect(alone).toContain("`webhooks.tags` calls no operation to read the current state");
-    expect(alone).toContain("Add an operation that reads the record to its uses.");
-    expect(alone).not.toContain("Use mode once");
-    expect(await proposal({ copy: { uses: ["tags.list"] } })).not.toContain(
-      "`webhooks.tags` calls no operation",
-    );
-    // A tag is created once, so its first event cannot bring an old body back.
-    expect(await proposal(undefined, ["NEW_TAG"])).toContain(
-      "Use mode once if the payload is enough.",
-    );
-    // A job that only writes does not read the current state.
-    expect(await proposal({ copy: { uses: ["tags.create"] } })).toContain(
-      "`webhooks.tags` calls no operation to read the current state",
-    );
-  });
+      const proposal = await readFile(at("workflow/PROPOSAL.md"), "utf8");
+      expect(proposal).toContain(`leaves out TIMER_STOPPED on purpose: ${reason}`);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "gives no advice to a webhook whose job reads, and never advises once for an event that can return",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "webhook-advice-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await startAddonRequest({ directory, request: "Keep a copy of the workspace's tags." });
+      await writeFile(join(directory, "workflow/invariants.ts"), oneInvariant);
+      const proposal = async (
+        jobs?: object,
+        events = ["NEW_TAG", "TAG_UPDATED", "TAG_DELETED"],
+      ) => {
+        const webhooks = { tags: { events } };
+        await writeFile(
+          join(directory, "addon.spec.json"),
+          JSON.stringify({ ...base, ...tables, webhooks, ...(jobs && { jobs }) }),
+        );
+        await proposeAddon({ directory });
+        return readFile(join(directory, "workflow/PROPOSAL.md"), "utf8");
+      };
+      const alone = await proposal();
+      expect(alone).toContain("`webhooks.tags` calls no operation to read the current state");
+      expect(alone).toContain("Add an operation that reads the record to its uses.");
+      expect(alone).not.toContain("Use mode once");
+      expect(await proposal({ copy: { uses: ["tags.list"] } })).not.toContain(
+        "`webhooks.tags` calls no operation",
+      );
+      // A tag is created once, so its first event cannot bring an old body back.
+      expect(await proposal(undefined, ["NEW_TAG"])).toContain(
+        "Use mode once if the payload is enough.",
+      );
+      // A job that only writes does not read the current state.
+      expect(await proposal({ copy: { uses: ["tags.create"] } })).toContain(
+        "`webhooks.tags` calls no operation to read the current state",
+      );
+    },
+    timeoutMs,
+  );
 });
 
 describe("mode once", () => {

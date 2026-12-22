@@ -1143,9 +1143,9 @@ test("an approved week reopens each time its time changes, also when the same ch
   };
   // Clockify also sends NEW_TIME_ENTRY for an undo, with the old ID. The emulator sends only TIME_ENTRY_RESTORED.
   const restore = async () => {
-    const deleted = office.clock.events.findLast(
-      ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
-    )!;
+    const deleted = office.clock.events
+      .filter(({ eventType }) => eventType === "TIME_ENTRY_DELETED")
+      .at(-1)!;
     await office.clock.act("timeEntries.restore", { timeEntryId: TUESDAY });
     await office.deliver({
       event: "NEW_TIME_ENTRY",

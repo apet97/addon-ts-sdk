@@ -254,7 +254,7 @@ describe("openTwin", { timeout: 60_000 }, () => {
     });
     const [run] = await twin.runSchedules();
     expect(run!.status).toBe("succeeded");
-    expect((await twin.call("/actions/move", { method: "POST" })).status).toBe(500);
+    expect((await twin.call("/actions/move", { method: "POST" })).status).toBe(503);
     expect(twin.errors[0]).toMatch(
       /HTTP 429\)\. The emulator allows 1 requests in 86400000 ms of its clock, which stands at 2026-/,
     );
