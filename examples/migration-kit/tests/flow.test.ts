@@ -156,7 +156,7 @@ function refusing(names: Set<string>): Transport {
   };
 }
 
-test("a refused row is listed and the import goes on; the final check leaves it out", async () => {
+test("a refused row is listed and the import goes on; the final check fails and counts it", async () => {
   await using run = await lab({
     transport: refusing(new Set(["Row 2", "Row 5"])),
   });
@@ -179,8 +179,16 @@ test("a refused row is listed and the import goes on; the final check leaves it 
     "refused",
   ]);
   const checked = await run.check();
-  assert.equal(checked.report?.status, "passed");
+  assert.equal(checked.report?.status, "failed");
   assert.equal(checked.report.refused, 2);
+  assert.equal(checked.report.compared, 4);
+  assert.deepEqual(
+    checked.report.issues.map(({ sourceId, field }) => [sourceId, field]),
+    [
+      ["c5", "refused"],
+      ["c2", "refused"],
+    ],
+  );
 });
 
 test("five refusals in a row stop the import, and those rows are sent again after a continue", async () => {

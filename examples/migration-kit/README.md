@@ -4,6 +4,24 @@ Imports time from Harvest or a CSV file through one engine: locked mappings, a p
 receipts that survive restarts, historical rates and a final reconciliation. `create-clockify-addon` generated it from
 [`addon.spec.json`](addon.spec.json).
 
+## What an import does not do
+
+- It does not write rows the source read leaves out: a running timer, time dated today or later in Harvest, a row
+  without time and a CSV row it cannot read. Only the read's answer counts them (`skipped`). The preview, its
+  `skipped` and the final check cover the rows the read kept.
+- It does not write a CSV file in which two different rows have the same `id`: the read refuses the file.
+- It does not change an entry an earlier import wrote. A row that changed in the source since then is counted in the
+  preview (`changedSinceImport`) and left as it is, and the final check covers only the rows of its own import.
+- It does not hide a row Clockify refused. The row counts in the expected total, so the final check fails and the
+  migration closes as `PARTIAL`. The next import of the same source tries it again.
+- It does not write a billable row without a rate as billable: the entry becomes non-billable.
+- It does not set rates on a project it would create, or for a person who is not a member of the project. The preview
+  names both as blockers.
+- It cannot take a rate away. The member rate from before the import comes back at the end; a member who had none keeps
+  the latest source rate.
+- It does not prove the billable amount where Clockify shows no hourly rate for an entry: the check takes the source's
+  amount for that entry.
+
 ## Tests
 
 - [`tests/invariants.ts`](tests/invariants.ts): seeded runs of CSV and Harvest imports against the Clockify twin, with
@@ -16,6 +34,8 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
   [`tests/flow.test.ts`](tests/flow.test.ts): historical rates, the Harvest and CSV adapters, and the import flow.
   `rates.test.ts` also runs the final check on billable entries read back with a changed person, time, billable flag
   or rate, with five planted changes.
+- [`tests/independent.test.ts`](tests/independent.test.ts): acceptance tests written from what the kit promises, not from
+  its code, with every expected value worked out by hand.
 - [`tests/inputs.test.ts`](tests/inputs.test.ts): source and Clockify inputs the twin runs hold fixed (CSV cost
   rates, a person without an email, Harvest clients and project codes, the suggested mapping), with six planted
   changes.
@@ -35,7 +55,7 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
 | Read answer          | `status`, `source`, `entries`, `skipped`, `people`, `projects`, `mapping`                                         | the CSV and the twin's members and projects                                                                                                                          | `outputs.test.ts`                    | skipped rows counted; mapping dropped                    |
 | Preview answer       | `write`, `writtenEarlier`, `changedSinceImport`, `skipped`, `blockers`, `createProjects`, `rateStreams`, `digest` | the CSV's rows and member-project pairs                                                                                                                              | `outputs.test.ts`                    | every row as written earlier                             |
 | Final check          | `status`, `compared`, `missing`, `refused`, `issues`                                                              | the rows of the import                                                                                                                                               | totals invariant, `outputs.test.ts`  | —                                                        |
-|                      | `expected`, `actual` seconds and billable cents                                                                   | the source data, summed in the test                                                                                                                                  | totals invariant, `outputs.test.ts`  | a minute more per row; fraction counted twice            |
+|                      | `expected`, `actual` seconds and billable cents                                                                   | the source data, refused rows included, summed in the test                                                                                                           | totals invariant, `outputs.test.ts`  | a minute more per row; fraction counted twice            |
 | Page                 | stage text, lock, mapping, preview counts, blockers, final check sentence                                         | the answers above                                                                                                                                                    | `outputs.test.ts`                    | changed count; found seconds; unlocked mapping           |
 | Close answer         | `status`, `migrationId`, `reason`                                                                                 | the read's migration and a checked import                                                                                                                            | `outputs.test.ts`                    | closed as partial                                        |
 

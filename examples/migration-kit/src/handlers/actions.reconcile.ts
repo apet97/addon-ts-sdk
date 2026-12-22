@@ -22,7 +22,13 @@ const handler: ActionHandler<"actions.reconcile"> = async (ctx) => {
   try {
     await saveMigration(
       ctx.storage,
-      { ...migration, status: "reconciling" },
+      {
+        ...migration,
+        status: "reconciling",
+        // An earlier answer must not stand for this check, should it not finish.
+        report: undefined,
+        stop: undefined,
+      },
       item.revision,
     );
   } catch (error) {
