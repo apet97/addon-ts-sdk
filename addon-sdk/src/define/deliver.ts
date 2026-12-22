@@ -20,11 +20,11 @@ import { OutsideAddressError, type OpenedOutside, type OutsideTarget } from "./o
 export type LostAnswer = "send-again" | "leave";
 
 /**
- * What a 2xx answer means: the service took the message, it refused this message for good, or the credentials or the
- * address are wrong and a person must correct them. The reason becomes the `reason` of the result.
+ * What a 2xx answer means: the service took the message, it refused this message for good, or it does not have the
+ * message and can take it later, when its fault is over or a person corrected the credentials. The reason becomes the
+ * `reason` of the result.
  */
-export type DeliveryAnswer =
-  "accepted" | { readonly refused: string } | { readonly blocked: string };
+export type DeliveryAnswer = "accepted" | { readonly refused: string } | { readonly later: string };
 
 /** One message to a service outside Clockify. */
 export interface DeliveryMessage {
@@ -55,9 +55,9 @@ export interface DeliveryMessage {
   /**
    * What a 2xx answer means, from its parsed JSON body. Give it for a service that answers 200 for a failure too and
    * names the failure in the body, as the Slack Web API does with `"ok": false`. Without it, each 2xx answer counts as
-   * `delivered`. `refused` ends the message, and `blocked` lets it wait for a person with `until: null`. When the body
-   * does not tell whether the service has the message, throw: the message is then `unknown`, and `onError` gets the
-   * error. It is `unknown` too when the body breaks off, is not JSON or has more than 1 MiB.
+   * `delivered`. `refused` ends the message. `later` lets a later run send it again, up to `maxSends`. When the body does
+   * not tell whether the service has the message, throw: the message is then `unknown`, and `onError` gets the error.
+   * It is `unknown` too when the body breaks off, is not JSON or has more than 1 MiB.
    */
   readonly readAnswer?: (body: unknown) => DeliveryAnswer;
   /** The most sends to one address. 10 when omitted. */
@@ -328,11 +328,11 @@ function judged(
     try {
       const answer: unknown = readAnswer(body);
       if (answer === "accepted") return { kind: "delivered" };
-      const { refused, blocked } = Object(answer) as { refused?: unknown; blocked?: unknown };
+      const { refused, later } = Object(answer) as { refused?: unknown; later?: unknown };
       if (typeof refused === "string") return { kind: "refused", reason: refused };
-      if (typeof blocked === "string") return { kind: "address", reason: blocked };
+      if (typeof later === "string") return { kind: "later", reason: later, hold: false };
       throw new TypeError(
-        'readAnswer must return "accepted", { refused: reason } or { blocked: reason }.',
+        'readAnswer must return "accepted", { refused: reason } or { later: reason }.',
       );
     } catch (error) {
       reportAddonError(onError, error, { source: "job" });
