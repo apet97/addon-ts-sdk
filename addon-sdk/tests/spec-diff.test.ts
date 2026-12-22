@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   approveAddon,
   generateApprovedAddon,
@@ -13,6 +13,29 @@ import {
 import { reviewChanges } from "../../create-clockify-addon/src/spec-diff.mjs";
 import { sealOf } from "../../create-clockify-addon/src/workflow.mjs";
 import { madeOnce } from "./made-once";
+
+// Each proposal tries the suite in a process of its own and checks its types, and each generation tries it again. These
+// tests are about the changes, and most of them only edit the approval record. So the same suite with the same spec is
+// tried and checked once.
+vi.mock("../../create-clockify-addon/src/invariants-check.mjs", async (importOriginal) => {
+  const check =
+    await importOriginal<typeof import("../../create-clockify-addon/src/invariants-check.mjs")>();
+  const results = new Map<string, Promise<unknown>>();
+  type Plan = { spec: unknown };
+  const once = async (part: string, directory: string, plan: Plan, run: () => Promise<unknown>) => {
+    const suite = await readFile(join(directory, "workflow/invariants.ts"), "utf8");
+    const key = JSON.stringify([part, plan.spec, suite]);
+    if (!results.has(key)) results.set(key, run());
+    return structuredClone(await results.get(key));
+  };
+  return {
+    ...check,
+    loadInvariants: (directory: string, plan: Plan) =>
+      once("suite", directory, plan, () => check.loadInvariants(directory, plan)),
+    invariantFindings: (typescript: unknown, directory: string, plan: Plan) =>
+      once("findings", directory, plan, () => check.invariantFindings(typescript, directory, plan)),
+  };
+});
 
 const repository = resolve(import.meta.dirname, "../..");
 const creatorBin = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
