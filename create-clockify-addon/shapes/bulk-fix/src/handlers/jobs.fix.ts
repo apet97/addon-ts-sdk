@@ -1,9 +1,9 @@
+import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
 import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { Context } from "../generated/context.js";
 import type { JobHandler } from "../generated/handlers.js";
-import { found } from "../lib/found.js";
 import { change, wrong } from "../lib/rule.js";
 import { RUNS, type Outcome, type Run } from "../lib/runs.js";
 
@@ -13,11 +13,15 @@ async function fix(
   timeEntryId: string,
   text: string,
 ): Promise<Outcome> {
-  const last: { deleted: boolean } = { deleted: false };
+  let deleted = false as boolean;
   const read = async () => {
-    const entry = await found(() => clockify.timeEntries.get({ timeEntryId }));
-    last.deleted = !entry;
-    return entry;
+    try {
+      return await clockify.timeEntries.get({ timeEntryId });
+    } catch (error) {
+      if (!(await isClockifyNotFound(error))) throw error;
+      deleted = true;
+      return undefined;
+    }
   };
   const result = await writeOnce(
     (entry) =>
@@ -40,7 +44,9 @@ async function fix(
     case "applied":
       return "fixed";
     case "not-needed":
-      return last.deleted ? "deleted" : "already right";
+      return deleted ? "deleted" : "already right";
+    case "refused":
+      return `refused: ${result.message}`;
     case "not-sent":
     case "rate-limited":
       return "not sent";
