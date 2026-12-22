@@ -33,7 +33,7 @@ const strongCheck = `
           });
         const right = {
           from: new Date(monday).toISOString().slice(0, 10),
-          // A week can be empty: checkInvariants stops the add-on for ten weeks.
+          // A week can be empty: checkInvariants moves the clock, also past the last entry.
           longest: Math.max(0, ...users.flatMap(({ userId }) => seconds(userId))),
           users: users.map(({ userId }) => ({
             userId,
