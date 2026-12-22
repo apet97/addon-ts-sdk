@@ -10,7 +10,10 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-/** Create the workspace's row once. A repeated installation keeps its minimum. No code reads the two backfill columns. */
+/**
+ * Create the workspace's row once. A repeated installation keeps its minimum. No code reads the name and the two
+ * backfill columns.
+ */
 export function open(
   db: SqlDatabase,
   workspaceId: string,
