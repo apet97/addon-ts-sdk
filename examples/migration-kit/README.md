@@ -33,7 +33,9 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
   member's rows there, and then gets the own rate back, also when the import stops. It cannot take a rate away, so a
   member who had none keeps the latest source rate.
 - It does not change the rate of time that a member logged in Clockify before the import. A rate that somebody changes in
-  Clockify during the import stays too, and the page names the member.
+  Clockify during the import stays too, and the page names the member. Each rate counts from one
+  minute before the `Date` header of Clockify's answer, but no recording shows this header, and without it the add-on
+  uses its own clock minus one minute.
 - It does not write a row that starts after the source was read: Clockify gives such an entry each new rate of the
   member, so the import could not keep its own. The page names these rows. Read the source again when they have started.
 - It does not prove the billable amount where Clockify shows no hourly rate for an entry: the check takes the source's
