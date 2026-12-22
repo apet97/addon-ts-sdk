@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -849,6 +849,31 @@ describe("the generated handler stub", () => {
     for (const name of Object.keys(helpers)) expect(stub).toContain(`${name}(ctx.clockify`);
     expect(stub).toContain("ctx.clockify.users.list({");
     expect(stub).toContain("ctx.clockify.workspaces.get()");
+  });
+
+  it("says at the call that the amount of an expense is in major units, and nowhere that all amounts are in minor units", async () => {
+    const lines = (await stubOf(["expenses.create", "expenses.update", "workspaces.get"])).split(
+      "\n",
+    );
+    const below = (call: string) => lines[lines.findIndex((line) => line.includes(call)) + 1];
+    for (const name of ["create", "update"])
+      expect(below(`ctx.clockify.expenses.${name}(`)).toContain(
+        "amount: in major units, 12.5 is 12.50; in a category with a unit price, the number of units.",
+      );
+    expect(below("await workspaceCurrency(")).toContain(
+      "The `amount` of an expense that you write is in major units: 50 is 50.00.",
+    );
+    expect((await readFile(resolve(kit, "../llms.txt"), "utf8")).replace(/\s+/g, " ")).toContain(
+      "The `amount` of an expense that you write is in major units, and its `total` in minor units",
+    );
+    for (const part of ["src", "skill"]) {
+      const folder = resolve(kit, "../create-clockify-addon", part);
+      for (const name of await readdir(folder, { recursive: true }))
+        if (/\.(?:md|mjs|ts)$/.test(name))
+          expect(await readFile(join(folder, name), "utf8"), name).not.toMatch(
+            /\b(?:all|clockify|each|every) amounts?\b[^.]*\bminor units?\b/i,
+          );
+    }
   });
 
   it(

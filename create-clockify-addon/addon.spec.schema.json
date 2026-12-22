@@ -91,11 +91,11 @@
     },
     "actions": {
       "$ref": "#/definitions/actions",
-      "description": "POST routes that pages call, by ID. Each ID without start gets src/handlers/actions.<id>.ts."
+      "description": "POST routes, by ID. They need no component. When no page calls an action, name its caller in calledBy. Each ID without start gets src/handlers/actions.<id>.ts."
     },
     "views": {
       "$ref": "#/definitions/views",
-      "description": "GET routes that send data to pages, by ID. Each ID gets src/handlers/views.<id>.ts."
+      "description": "GET routes that return data, by ID. They need no component. Each ID gets src/handlers/views.<id>.ts."
     },
     "links": {
       "$ref": "#/definitions/links",
