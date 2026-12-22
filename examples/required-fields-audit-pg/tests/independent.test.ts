@@ -77,7 +77,6 @@ const recorded = (fields: object) => ({
 const RECORDED_TAG = { id: "65f7c3a4b8e8a30000001007", name: "zz-tag" };
 const RECORDED_TASK = { id: "65f7c3a4b8e8a30000001005", name: "zz-task" };
 
-type Twin = Awaited<ReturnType<typeof startTwin>>;
 type Seed = ReturnType<typeof seeded>;
 
 /**

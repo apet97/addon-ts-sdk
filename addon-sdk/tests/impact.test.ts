@@ -232,12 +232,13 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
     const directory = await copy("short-entries");
     const handler = join(directory, "src/handlers/webhooks.entries.ts");
     const source = await readFile(handler, "utf8");
-    expect(source).toContain("ctx.clockify.timeEntries.get");
+    const read = "deliveredEntry(ctx.clockify, ctx)";
+    expect(source).toContain(read);
     await writeFile(
       handler,
       source.replace(
-        "ctx.clockify.timeEntries.get",
-        "(ctx.clockify as any).timeEntries[String('get')]",
+        read,
+        "(ctx.clockify as any).timeEntries[String('get')]({ timeEntryId: id })",
       ),
     );
     const { addons } = await findAddonImpact({ directory, operations: ["timeEntries.get"] });
