@@ -462,6 +462,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
   `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
   answer is lost, the audit trail says that the decision is applied.
+- `client-approval`: the link page says when Clockify did not take the decision. Before, the approver always read "You
+  approved the timesheet." or "You rejected the timesheet.", for example also when a manager had decided a second
+  earlier. Only the managers saw on the tab that the decision was not applied.
 - `client-approval`: a list that Clockify sends in part closes no review. Before, a request that was missing from such a
   list counted as withdrawn, its link ended, and the approver could not decide. The settings page fails instead of
   showing only some of the clients.
