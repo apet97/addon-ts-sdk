@@ -163,7 +163,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     await host.switch({ role: "member", plan: "PRO", currency: "GBP", timeZone: "Asia/Tokyo" });
     expect((await host.state()).installation).toBe("not installed");
     await host.install();
-    expect((await host.page("/components/notes")).html).toMatch(/MEMBER · GBP · Asia\/Tokyo/);
+    expect((await host.page("/components/notes")).html).toMatch(/REGULAR_USER · GBP · Asia\/Tokyo/);
     // The plan switch uses the SDK's plan matrix: the Feature flags follow the plan.
     expect((await host.state()).features).toContain("DISABLE_MANUAL_MODE");
     await host.switch({ plan: "BASIC" });
@@ -257,8 +257,15 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
         "NEW_TIME_ENTRY",
         "TIME_ENTRY_DELETED",
         "TIME_ENTRY_RESTORED",
+        "NEW_TIME_ENTRY",
       ]);
-      expect(seen.at(-1)).toBe(`TIME_ENTRY_RESTORED:${seen.at(-2)!.split(":")[1]}`);
+      // Clockify reports an undone deletion with two events, and both name the entry by its old ID.
+      const id = seen.at(-1)!.split(":")[1];
+      expect(seen.slice(-3)).toEqual([
+        `TIME_ENTRY_DELETED:${id}`,
+        `TIME_ENTRY_RESTORED:${id}`,
+        `NEW_TIME_ENTRY:${id}`,
+      ]);
       await expect(host.trigger("NEW_TAG")).rejects.toThrow(/declares no NEW_TAG/);
       fail = true;
       const broken = await host.trigger("NEW_TIME_ENTRY");

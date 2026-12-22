@@ -549,15 +549,15 @@ function timeOff() {
         if (error instanceof TriggerRefused && shared) return shared;
         throw error;
       });
-    // A request for today, so that an approved one starts without moving the clock.
+    // A request for today, so that an approved one starts without moving the clock. The emulator's today is a
+    // Wednesday; Clockify refuses a request for a weekend.
     const day = new Date(api.now()).toISOString().slice(0, 10);
     const created = await api.call(
       "POST",
       `/time-off/policies/${policy.id}/requests`,
       {
-        timeOffPeriod: {
-          period: { start: `${day}T00:00:00Z`, end: `${day}T00:00:00Z` },
-        },
+        note: "Requested by the local host",
+        timeOffPeriod: { period: { start: day, end: day, days: 1 } },
       },
     );
     return { policy, request: created };

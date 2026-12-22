@@ -357,6 +357,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The local host sends its time-off request as Clockify accepts it, with plain dates and the number of days. Before,
+  `--trigger` with a time-off event or `BALANCE_UPDATED` failed with "Value for number of days is not allowed".
 - `--ready`, `--workflow verify` and `--deploy` run the project's tests also when a `node --test` process calls
   them. Before, the tests inherited `NODE_TEST_CONTEXT`, skipped every file and passed.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
