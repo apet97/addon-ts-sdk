@@ -115,6 +115,19 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   for a `timeEntriesIn` without `running: true`, in a handler that reads no timers another way. It also reports an add-on
   that knows time only from reports, which list no running timer, or from a projection with `running: false`. Migration:
   read the timers, or change the decision.
+- With the choice `skipped` of `period.runningTimers`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for
+  code that puts the clock in place of the end that a timer lacks, and for `timeEntriesIn` with `running: true` where no
+  code looks for an entry without an end. Migration: leave `running: true` out, or skip the entries without an end.
+- `create-clockify-addon --check` compares the first day of a week with `period.weekStart` and reports
+  `E_DECISION_CONTRADICTED`: a day written in the code, `localPeriod` without `weekStart`, which is Monday, and the day of
+  `viewerCalendar`, each where the spec records another answer. Migration: pass the day that the decision names.
+- `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for a report request whose `timeZone`, `rounding`,
+  `archived` or `weekStart` is written in the code and says something else than `period.timeZone`, `period.rounding`,
+  `records.archivedProjects` or `period.weekStart`. `timeZone: "UTC"` passes when the bounds are exact instants. Migration:
+  give the request the recorded answer.
+- With the choice `work` of `period.entryTypes`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for code
+  that reads the rows of a detailed report and never looks at their `type`. A break is a row like any other. Migration:
+  skip each row whose `type` is not `REGULAR`.
 
 - `form()` of `/ui/blocks` does not type-check without `values` when it has fields to fill in, and
   needs the present value of each field when it also has a `hidden` field. A form that changes a saved
@@ -139,7 +152,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   needs all three. An add-on with `migrations` that follows a record needs every event that adds, changes, removes or
   restores it. To leave an event out on purpose, give the reason in the new webhook field `without`; the proposal shows
   it. The events of a time-off request are one record too: a policy without approval approves a request at the moment that
-  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. Every command that
+  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. An add-on with
+  `migrations` that receives `NEW_APPROVAL_REQUEST` needs `APPROVAL_REQUEST_STATUS_UPDATED`, which brings the decision. Every command that
   reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
   `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
@@ -507,7 +521,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
   such a person. Two people with the same name now show their email address.
 - `workspace-doctor`: the list of what the doctor read names each project. Before, it showed the ID.
-- `data-feeds`: the page names the admin who defined a feed. Before, it showed the ID of their Clockify user.
+- `data-feeds`: the page names the admin who defined a feed, or says that this person left the workspace. Before, it
+  showed the ID of their Clockify user.
 - `approval-payroll`: the page names the person who prepared, approved or confirmed a week. Before, it showed the ID of
   their Clockify user. After the update, an admin saves the settings once, so that the add-on knows the names.
 - `migration-kit`: Start, Close and Save mapping act on the source whose rows the page shows. Before, Start imported the
@@ -1054,7 +1069,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   profile, so that an action never writes for the wrong days. A page that shows something rather than nothing passes
   `{ assumeUtc: true }`: UTC and Monday then stand in, and `assumed` says so.
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
-  with the code. The proposal and the handler stub say that the stop of a timer names no entry.
+  with the code. The proposal and the handler stub say that the stop of a timer names no entry. The stub ends a
+  forgotten timer at its limit, and no longer at `ctx.now()`.
 - The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
   timer, with code that the repository type-checks.
 - `deliveredEntry(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entry of a delivery

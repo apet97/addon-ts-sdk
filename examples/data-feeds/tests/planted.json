@@ -122,14 +122,14 @@
   {
     "bug": "a page or action that names the viewer as the definer",
     "file": "src/handlers/components.feeds.ts",
-    "from": "names.get(feed.owner)",
+    "from": "names.get(owner)",
     "to": "names.get(ctx.userId)"
   },
   {
-    "bug": "a page or action that shows the user ID of the definer",
+    "bug": "a page or action that shows the user ID of a definer who left",
     "file": "src/handlers/components.feeds.ts",
-    "from": "names.get(feed.owner) ?? feed.owner",
-    "to": "feed.owner"
+    "from": "\"Someone who left the workspace\"",
+    "to": "owner"
   },
   {
     "bug": "a page or action that drops the grouping's inner level",
