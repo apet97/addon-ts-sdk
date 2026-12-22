@@ -493,7 +493,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
   such a person. Two people with the same name now show their email address.
 - `workspace-doctor`: the list of what the doctor read names each project. Before, it showed the ID.
-- `data-feeds`: the page names the admin who defined a feed. Before, it showed the ID of their Clockify user.
+- `data-feeds`: the page names the admin who defined a feed, or says that this person left the workspace. Before, it
+  showed the ID of their Clockify user.
 - `approval-payroll`: the page names the person who prepared, approved or confirmed a week. Before, it showed the ID of
   their Clockify user. After the update, an admin saves the settings once, so that the add-on knows the names.
 - `migration-kit`: Start, Close and Save mapping act on the source whose rows the page shows. Before, Start imported the
