@@ -6,7 +6,7 @@ import { format } from "prettier";
 import * as kit from "@apet97/clockify-addon-sdk/define";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   approveAddon,
   auditAddon,
@@ -650,8 +650,11 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
     expect((await readdir(directory)).filter((name) => name.startsWith(".planted"))).toEqual([]);
   });
 
-  it("is quiet about those bugs once the invariant compares the hours", async () => {
+  it("is quiet about those bugs once the invariant compares the hours, also in the workflow's verify", async () => {
     await writeInvariants(lazyInvariants.replace("/* the strong check */", strongCheck));
+    // That verify runs the invariants itself, and sets this so that the project's own test of them skips.
+    vi.stubEnv("CLOCKIFY_WORKFLOW_RUNS_INVARIANTS", "1");
+    onTestFinished(() => void vi.unstubAllEnvs());
     const strong = await checkPlantedBugs({ directory });
     expect(missed(strong, /always 0|one (?:day|week) early|Date\.parse|end of the list/)).toEqual(
       [],

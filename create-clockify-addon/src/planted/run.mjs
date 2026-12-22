@@ -13,6 +13,7 @@ import {
 import { createRequire } from "node:module";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { workflowRunsInvariants } from "../approval.mjs";
 import { compilerHost } from "../compiler-host.mjs";
 import { refuse } from "../schema.mjs";
 import { nothingNoticed } from "./report.mjs";
@@ -522,6 +523,8 @@ class Trials {
     // These would make a test process talk to the test runner that this process may run in.
     delete env.NODE_TEST_CONTEXT;
     delete env.FORCE_COLOR;
+    // The workflow's verify also runs this check, and here the approved invariants must run.
+    delete env[workflowRunsInvariants];
     // The options also reach the processes that a test starts, so that all of them have one clock.
     env.NODE_OPTIONS = `--import=${clock}`;
     env.CLOCKIFY_PLANTED_CLOCK = String(started - this.clock);

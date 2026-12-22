@@ -644,12 +644,18 @@ Object.defineProperty(invariants, "steps", {
 });
 `,
       );
+      // The planted bugs run the suite too, in copies of the project, and the other steps of verify run no test.
+      const script = join(directory, "package.json");
+      const pkg = JSON.parse(await readFile(script, "utf8"));
+      pkg.scripts.verify =
+        "npm test && echo 'Planted bugs: 1 tried, 1 noticed, 0 missed, 0 without a visible effect (0 s).'";
+      await writeFile(script, JSON.stringify(pkg));
       await proposeAddon({ directory });
       await approveAddon({ directory, by: "A test", unattended: true });
       const verified = async () => {
         await rm(runs, { force: true });
         const { checks } = await verifyAddon({ directory, offline: false });
-        expect(checks.filter(({ ok }) => !ok)).toEqual([]);
+        expect(checks.filter(({ ok }) => !ok).map(({ id }) => id)).toEqual(["scripts"]);
         return (await readFile(runs, "utf8")).trim().split("\n").length;
       };
       expect(await verified()).toBe(1);

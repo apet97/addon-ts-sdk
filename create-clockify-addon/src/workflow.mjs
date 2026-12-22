@@ -20,6 +20,7 @@ import {
   sha256,
   specContent,
   workflowFiles,
+  workflowRunsInvariants,
 } from "./approval.mjs";
 import { compileSpec, locate, peer, sdk } from "./compile.mjs";
 import {
@@ -99,8 +100,6 @@ export const workflowSteps = Object.freeze([
 ]);
 
 export const invariantsTest = "tests/invariants.test.ts";
-/** Set while the workflow runs the project's tests: it runs the approved invariants itself, so their test skips. */
-const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
 const outputTail = 40;
 
