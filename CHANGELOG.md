@@ -461,7 +461,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `create-clockify-addon [directory] --impact <operation>[,<operation>]` (and `findAddonImpact`) lists each add-on,
   handler and file line that uses a Clockify operation, directly or through a helper of the SDK or the kit, and
   what runs the handler. `--impact @drift-report.json` takes the drifted operations of a `clockify-ts-sdk` drift
-  report. The directory is one project or a folder of projects.
+  report. The directory is one project or a folder of projects. An operation in `uses` without a found call is
+  listed too.
 - The scope check (`--check`, `--ready`) finds a Clockify call in more forms: a string key
   (`timeEntries["get"]`), nested and rest destructuring, a function from an object or from `import()`, and a helper
   passed as a value. It does not count a function that a file only imports.

@@ -314,8 +314,10 @@ shows at the line that calls the helper: the command reads the `helper-operation
 With `@`, the operations are the ones with a drifted check in the `drift-report.json` of the `clockify-ts-sdk` drift
 check (`npm run drift:live -- --out <dir>`). The output also names the operations that the report could not judge.
 
-The command also prints what the code does not prove: an operation in `uses` that no code calls, and a line that
-picks an operation by a computed name. A project that cannot be checked shows its error, and the exit code is 1.
+The command reads types, so it does not find a call on a client that the code passes as `any`, as a hand-written
+type or as one resource in a parameter. It prints the places to read yourself: an operation in `uses` of which it
+found no call, and a line that picks an operation by a computed name. The last line counts these add-ons apart. A
+project that cannot be checked shows its error, and the exit code is 1.
 `findAddonImpact({ directory, operations })` and `findAddonImpact({ directory, report })` return the same report.
 
 ### Studio

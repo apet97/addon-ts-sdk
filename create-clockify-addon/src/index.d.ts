@@ -457,7 +457,7 @@ export interface AddonImpact {
           /** True when the helper calls the operation only for some inputs. */
           readonly may: boolean;
         })[];
-        /** Operations in a handler's `uses` that no code it reaches calls. */
+        /** Operations in a handler's `uses` of which the tool found no call. Read the handler: it can still call them. */
         readonly declared: readonly {
           readonly handler: string;
           readonly operation: string;

@@ -248,7 +248,7 @@ export function impactLines({ report, operations, addons }) {
     }
     for (const { handler: id, operation } of addon.declared)
       lines.push(
-        `  ${id} lists ${operation} in uses, but no code it reaches calls it.`,
+        `  ${id} lists ${operation} in uses, but no call was found. Read the handler.`,
       );
     for (const { handler: id, at } of addon.unresolved)
       lines.push(
@@ -256,9 +256,11 @@ export function impactLines({ report, operations, addons }) {
       );
   }
   const using = addons.filter(({ uses }) => uses?.length).length;
+  const unsure = affected.length - using;
+  const them = operations.length === 1 ? "it" : "them";
   lines.push(
     "",
-    `${using} of ${addons.length} add-ons ${using === 1 ? "uses" : "use"} ${operations.length === 1 ? "it" : "them"}.`,
+    `${using} of ${addons.length} add-ons ${using === 1 ? "uses" : "use"} ${them}.${unsure ? ` ${unsure} more can use ${them}: read the lines above.` : ""}`,
   );
   return lines;
 }
