@@ -169,71 +169,76 @@ function withoutDeletes(webhooks) {
 /** The kit's own table that `ctx.storage` writes to. */
 const storageTable = "clockify_addon_data";
 
+/** Under this name the kit's `redefineAddon` finds the wrapper of an add-on. checkInvariants and tests call it. */
+const wrapper = Symbol.for("clockify-addon-sdk.wrapper");
+
 /** `defineAddon` of the kit, with what the add-on does noted and, for "deletes", each delete event lost. */
-export function watchedAddon(defineAddon, redefineAddon) {
-  return (input) => {
-    let addon = defineAddon(input);
-    // Only the compiled definition holds the webhooks of a projection.
-    if (planted.bug === "deletes")
-      addon = redefineAddon(addon, {
-        webhooks: withoutDeletes(addon.definition.webhooks),
-      });
-    const { migrations, projections = [] } = addon.definition;
-    const tables = [
-      storageTable,
-      ...tablesOf(migrations),
-      ...projections.map(({ name }) => name),
-    ];
-    const environments = new WeakMap();
-    const environment = (env = {}) => {
-      const now = env.now ?? Date.now;
-      let own = environments.get(env);
-      if (!own)
-        environments.set(
-          env,
-          (own = {
-            ...env,
-            fetch: watchedFetch(now, env.fetch),
-            ...(env.db && { db: watchedDatabase(now, env.db, tables) }),
-          }),
-        );
-      return own;
-    };
-    const watched = new WeakSet();
-    const watch = (instance, { now = Date.now } = {}) => {
-      if (watched.has(instance)) return instance;
-      watched.add(instance);
-      const handle = instance.handle.bind(instance);
-      instance.handle = async (request) => {
-        remember(request.query?.get("auth_token") ?? "");
-        for (const name of Object.keys(request.headers))
-          remember(header(request, name));
-        const response = await handle(request);
-        saw(
-          `${request.method} ${request.path} answered ${response.status ?? 200}`,
-          response.body,
-          now(),
-        );
-        return response;
-      };
-      return instance;
-    };
-    return Object.freeze({
-      ...addon,
-      instantiate: async (env) =>
-        watch(await addon.instantiate(environment(env)), env),
-      ready: async (env) =>
-        watch(await addon.ready(env && environment(env)), env),
-      fetchHandler: (value) =>
-        value instanceof Request
-          ? addon.ready().then((app) => watch(app).fetchHandler(value))
-          : async (request) =>
-              watch(
-                await addon.ready(value && environment(value)),
-                value,
-              ).fetchHandler(request),
-    });
+export const watchedAddon = (defineAddon, redefineAddon) => (input) => {
+  const addon = defineAddon(input);
+  if (planted.bug !== "deletes") return watched(addon);
+  // Only the compiled definition holds the webhooks of a projection.
+  const webhooks = withoutDeletes(addon.definition.webhooks);
+  return watched(redefineAddon(addon, { webhooks }));
+};
+
+/** The add-on with what it does noted. */
+function watched(addon) {
+  const { migrations, projections = [] } = addon.definition;
+  const tables = [
+    storageTable,
+    ...tablesOf(migrations),
+    ...projections.map(({ name }) => name),
+  ];
+  const environments = new WeakMap();
+  const environment = (env = {}) => {
+    const now = env.now ?? Date.now;
+    let own = environments.get(env);
+    if (!own)
+      environments.set(
+        env,
+        (own = {
+          ...env,
+          fetch: watchedFetch(now, env.fetch),
+          ...(env.db && { db: watchedDatabase(now, env.db, tables) }),
+        }),
+      );
+    return own;
   };
+  const known = new WeakSet();
+  const watch = (instance, { now = Date.now } = {}) => {
+    if (known.has(instance)) return instance;
+    known.add(instance);
+    const handle = instance.handle.bind(instance);
+    instance.handle = async (request) => {
+      remember(request.query?.get("auth_token") ?? "");
+      for (const name of Object.keys(request.headers))
+        remember(header(request, name));
+      const response = await handle(request);
+      saw(
+        `${request.method} ${request.path} answered ${response.status ?? 200}`,
+        response.body,
+        now(),
+      );
+      return response;
+    };
+    return instance;
+  };
+  return Object.freeze({
+    ...addon,
+    [wrapper]: watched,
+    instantiate: async (env) =>
+      watch(await addon.instantiate(environment(env)), env),
+    ready: async (env) =>
+      watch(await addon.ready(env && environment(env)), env),
+    fetchHandler: (value) =>
+      value instanceof Request
+        ? addon.ready().then((app) => watch(app).fetchHandler(value))
+        : async (request) =>
+            watch(
+              await addon.ready(value && environment(value)),
+              value,
+            ).fetchHandler(request),
+  });
 }
 
 // The bugs in the helpers.

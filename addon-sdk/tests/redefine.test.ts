@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defineAddon, defineProjection, redefineAddon } from "../src/define";
+import { type CompiledAddon, defineAddon, defineProjection, redefineAddon } from "../src/define";
 import { sql } from "../src/stores/sql";
 import { checkInvariants, formatInvariantReport, type InvariantWorld } from "../src/testing";
 
@@ -43,6 +43,28 @@ describe("an add-on with a projection, defined again", { timeout: 60_000 }, () =
     const report = await checkInvariants({ ...run, addon: watched });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     expect(ran).toContain(projection.job);
+  });
+
+  it("keeps the wrapper of a tool that wants to see all that the add-on does", async () => {
+    const requests: string[] = [];
+    const wrapped = (inner: CompiledAddon): CompiledAddon =>
+      Object.freeze({
+        ...inner,
+        [Symbol.for("clockify-addon-sdk.wrapper")]: wrapped,
+        instantiate: async (env = {}) => {
+          const app = await inner.instantiate(env);
+          const handle = app.handle.bind(app);
+          app.handle = (request) => (requests.push(request.path), handle(request));
+          return app;
+        },
+      });
+    // checkInvariants defines each add-on with a job again, to watch the messages of the job.
+    const report = await checkInvariants({
+      ...run,
+      addon: redefineAddon(wrapped(addon), { migrations: addon.definition.migrations }),
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(requests).toContain("/lifecycle/installed");
   });
 
   it("is refused by defineAddon, which names the function for it", () => {
