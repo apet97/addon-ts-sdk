@@ -12,6 +12,7 @@ import {
   checkAddonReadiness,
   checkAddonScopes,
   generateApprovedAddon,
+  generateFromSpec,
   proposeAddon,
   startAddonRequest,
   verifyAddon,
@@ -925,6 +926,8 @@ describe("the recipes", () => {
           }),
         ),
       );
+      // Where a page draws the form for an action itself, the recipe asks for this step.
+      if (recipe.includes("Run `npm run regenerate`")) await generateFromSpec({ directory });
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(await findings(directory)).toEqual([]);

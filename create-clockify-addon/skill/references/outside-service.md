@@ -220,6 +220,8 @@ const handler: ComponentHandler<"components.panel"> = async (ctx) => {
 export default handler;
 ```
 
+Now the page has a form of its own for `connect`, so the generator draws no button for that action. Run `npm run regenerate` after you wrote the form.
+
 The action checks the address, tries it and saves it:
 
 ```ts
