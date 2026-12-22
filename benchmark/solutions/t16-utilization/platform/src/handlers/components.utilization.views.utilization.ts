@@ -14,15 +14,12 @@ const handler: ViewHandler<"components.utilization.views.utilization"> = async (
   if (!(capacityHours > 0))
     throw new HttpError(400, "capacityHours must be above 0.");
   const window = ctx.days(start, end, "UTC");
-  // Clockify's own filter for the people who are active in the workspace is `status: "ACTIVE"`. The emulator
-  // answers 501 for it, because its users carry no workspace membership. This filter is on the account: it leaves
-  // out an invited person who never registered, but it keeps a member whom an admin deactivated.
-  const active = (
-    await listAll(ctx.clockify.users.list, {
-      status: "ALL",
-      "include-roles": false,
-    })
-  ).filter((user) => user.status === "ACTIVE");
+  // The filter of Clockify looks at the membership in the workspace. `user.status` is the state of the account, which
+  // stays ACTIVE when an admin deactivates a member.
+  const active = await listAll(ctx.clockify.users.list, {
+    status: "ACTIVE",
+    "include-roles": false,
+  });
   const hours = new Map(active.map((user) => [user.id, 0]));
   for await (const entry of timeEntriesIn(ctx.clockify, window, {
     userIds: [...hours.keys()],

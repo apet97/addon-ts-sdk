@@ -127,3 +127,34 @@ test("an overtime run keeps the users above the weekly limit", async (t) => {
   );
   assert.equal((await twin.anonymous(result)).status, 401);
 });
+
+// Clockify reads the bounds of an entry list on the clock of the user who installed the add-on.
+test("the week has days in UTC, also when the add-on is installed from New York", async (t) => {
+  const twin = await startTwin(t, {
+    timeZone: "America/New_York",
+    seed: {
+      entries: [
+        entry("2026-11-01T23:59:00Z", 16), // the day before the week
+        entry("2026-11-02T00:00:00Z", 2), // the first instant. New York: Nov 1, 19:00
+        ...["03", "04", "05", "06"].map((day) =>
+          entry(`2026-11-${day}T14:00:00Z`, 9),
+        ),
+        entry("2026-11-08T23:59:00Z", 4), // the last minute
+        entry("2026-11-09T00:00:00Z", 8), // the next week. New York: Nov 8, 19:00
+      ],
+    },
+  });
+  const started = await twin.call("/api/overtime/run", {
+    method: "POST",
+    body: { weekStart: WEEK },
+  });
+  assert.equal(started.status, 202);
+  const { body } = await eventually(
+    () => twin.call(result),
+    ({ status }) => status === 200,
+  );
+  assert.deepEqual(body, {
+    weekStart: WEEK,
+    users: [{ userId: OWNER, hours: 42, overtimeHours: 2 }],
+  });
+});
