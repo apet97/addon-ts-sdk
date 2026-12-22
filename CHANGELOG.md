@@ -1261,6 +1261,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `npm run local:new` ends with the refusal of `create-clockify-addon` and its exit code. Before, a stack trace of Node
+  stood below it.
 - `verify:scaffolds` starts each spec project and checks what it answers without a signature: a valid manifest, 404 for an
   unknown path, 401 for each page, and no service without `PUBLIC_BASE_URL`. Only the old templates had these checks.
   `npm run local:new` needs `--request`, `--shape`, `--spec` or `--workflow`.

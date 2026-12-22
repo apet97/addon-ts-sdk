@@ -1,6 +1,6 @@
 // Start an add-on project that uses this checkout's packages: link its node_modules here, then run
 // create-clockify-addon in it. Run npm run local:setup and npm run build first.
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,7 @@ if (!existsSync(modules)) {
   symlinkSync(join(root, "node_modules"), modules);
   console.log(`Linked ${modules} -> ${join(root, "node_modules")}`);
 }
-execFileSync(
+const { status, error } = spawnSync(
   process.execPath,
   [
     join(root, "create-clockify-addon/bin/create-clockify-addon.mjs"),
@@ -41,6 +41,9 @@ execFileSync(
   ],
   { cwd: directory, stdio: "inherit" },
 );
+if (error) throw error;
+// The creator has said what is wrong.
+if (status !== 0) process.exit(status ?? 1);
 console.log(
   `Do not run npm install in ${directory}: its node_modules links to this checkout. Run the steps of the request workflow there with npx create-clockify-addon . --workflow <step>.`,
 );

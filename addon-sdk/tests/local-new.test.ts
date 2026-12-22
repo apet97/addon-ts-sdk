@@ -69,4 +69,12 @@ it("starts no project with a build that is not of the source beside it, and link
   expect(start().status).toBe(0);
   write("addon-sdk/src/jobs/new.ts", "export {};\n");
   expect(start()).toEqual(refused);
+
+  build();
+  // A refusal of the creator says what to do. A stack trace of this script below it would hide that.
+  write(
+    "create-clockify-addon/bin/create-clockify-addon.mjs",
+    'console.error("E_SPEC_FILE: Give --spec a file.");\nprocess.exit(2);\n',
+  );
+  expect(start()).toEqual({ status: 2, output: "E_SPEC_FILE: Give --spec a file.\n" });
 });
