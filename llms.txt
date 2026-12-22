@@ -13,22 +13,36 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 ## Recipes
 
 - [background-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/background-job.md): Add a background job with recovery
+- [context.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/context.md): What a handler gets in `ctx`
 - [deploy.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/deploy.md): Deploy
+- [emulator.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/emulator.md): Use the emulator: the generated test, records, clock and faults
 - [import-in-step.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/import-in-step.md): Import from outside, keep in step, and undo
+- [import-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/import-job.md): The job that keeps an import in step
+- [installation-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/installation-job.md): Set up the workspace at the installation
+- [invariants-world.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/invariants-world.md): What the harness adds to the invariants
+- [invariants.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/invariants.md): Write the invariants
 - [link-page.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/link-page.md): Add a link page
 - [local-time.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/local-time.md): Read time in the user's day, week or month
 - [offline-test.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/offline-test.md): Write an offline test
+- [open-questions.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/open-questions.md): Answer the open questions
 - [outside-service.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/outside-service.md): Talk to a service outside Clockify
 - [people.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/people.md): Find people: who works here, who left, who manages
 - [projection.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/projection.md): Keep a copy of time entries
 - [readiness.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/readiness.md): Run the readiness check
 - [request-workflow.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/request-workflow.md): Take a request to a verified add-on
 - [scheduled-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/scheduled-job.md): Add a scheduled job
+- [send-message.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/send-message.md): Send a message from a job
 - [setting.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/setting.md): Add a setting
+- [spec-parts.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec-parts.md): Spec fields: settings, links, data and decisions
 - [spec.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec.md): Spec fields
 - [stop-timer.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/stop-timer.md): Stop a running timer
+- [time-checks.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/time-checks.md): What the check of times rejects, and how to read a report
+- [typed-address.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/typed-address.md): Let a person type the address of a service
 - [ui-block.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/ui-block.md): Add a page or UI block
+- [view-action.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/view-action.md): Write a view or an action
 - [webhook-handler.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/webhook-handler.md): Add a webhook handler
+- [work-shifts.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/work-shifts.md): Count work over midnight, and rest
+- [workflow-verify.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/workflow-verify.md): Verify, audit and package, and change an approved add-on
 
 ## Reference
 
