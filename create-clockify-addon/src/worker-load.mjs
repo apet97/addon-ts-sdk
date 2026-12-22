@@ -10,8 +10,8 @@ const maxQueries = 1_000;
  * so with 300 people the limit only catches a job without an end. Each run takes some seconds here.
  */
 const maxRuns = 20;
-/** A job can have its work in one hour of the week only. The first hour can begin too soon for an hourly job. */
-const weekHours = 7 * 24 + 1;
+/** After this time on this machine the walk through a week starts no more jobs. One with much to do would take minutes. */
+const weekMs = 30_000;
 export const people = 300;
 /** How many records of each kind a new person gets. */
 const recordsEach = 2;
@@ -113,14 +113,15 @@ const inOneQuery =
 
 /**
  * Let the jobs run in that workspace, and judge them. Each has its name and `worked`: whether it succeeded before, with
- * few people. `work` lets some of them run once and gives the runs of each. `nextHour` does so for the schedules that
- * are due when the next hour begins, and is missing when no job has a schedule.
+ * few people. `work` lets some of them run once and gives the runs of each. A job can have its work on one day of the week
+ * only. So `week.next(step)` does the same for the schedules at another time of the week, `week.steps` times or until the
+ * time is up, and the message says how far it came. It is missing when no job has a schedule.
  *
  * The kit stops a job before the limit of D1. That is right when the next runs do the rest, so such a job runs on as long
  * as each round does something new, which `done` tells. A job that only did the same again would never end. One more run
  * `withoutStop` shows how many queries it needs.
  */
-export async function peopleCheck(jobs, work, { nextHour, withoutStop, done }) {
+export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
   const id = "jobs.people";
   // `ends` holds the run that ended the work of a job each time, and `parts` the most runs that shared it.
   const all = jobs.map((job) => ({ ...job, runs: [], ends: [], parts: 1 }));
@@ -163,12 +164,17 @@ export async function peopleCheck(jobs, work, { nextHour, withoutStop, done }) {
     }
   };
   await toTheEnd();
-  for (
-    let hour = 0;
-    nextHour && hour < weekHours && !repeated.length && !unfinished.length;
-    hour++
-  )
-    await toTheEnd(nextHour);
+  const until = performance.now() + weekMs;
+  let seen = 0;
+  while (
+    seen < (week?.steps ?? 0) &&
+    !repeated.length &&
+    !unfinished.length &&
+    performance.now() < until
+  ) {
+    const step = seen++;
+    await toTheEnd(() => week.next(step));
+  }
   if (repeated.length) await withoutStop(() => runOnce(repeated));
   const ran = all.filter(({ runs }) => runs.length);
   if (!ran.length)
@@ -227,7 +233,11 @@ export async function peopleCheck(jobs, work, { nextHour, withoutStop, done }) {
     id,
     status: "pass",
     message: [
-      `In a workspace with ${people} people, ${nextHour ? "in each hour of a week, " : ""}each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
+      `In a workspace with ${people} people, each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
+      week &&
+        (seen < week.steps
+          ? `The schedules ran at ${seen} of the ${week.steps} ${week.unit}s of a week, because this check takes at most ${weekMs / 1_000} seconds for them. Test a job that has more to do at another time yourself.`
+          : `The schedules ran at each ${week.unit} of a week.`),
       inParts &&
         `The kit stopped these before that, and their next runs did the rest: ${inParts}.`,
       missed && `These did not run there: ${missed}.`,

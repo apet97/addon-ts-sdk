@@ -657,16 +657,17 @@ that a tool can read. The checks are:
   of everybody, and a job can store the numbers that a page shows. A page that
   opens with a few people and breaks with 300 fails.
 - `jobs.people`, for a Worker only: the check runs the jobs once more in that
-  workspace with 300 people. Then its clock goes on from hour to hour for a
-  week, so a job that works on one weekday or in one hour shows its largest run
-  too. A run that sends more than 1,000 queries to D1 fails, because Cloudflare
-  ends a Worker there. One `ctx.db.atomic([…])` counts as one query. The kit
-  stops a job after 850 queries. That is fine when its next runs do the rest, as
-  with `ctx.processRow`, `ctx.deliver` or a projection. So the check starts the
-  job again as long as each run changes something in the database or in
-  Clockify. A job that only does the same again fails, and so does one that has
-  not ended after 20 runs. A job that worked with a few people and breaks with
-  300 fails too: D1 takes at most 100 parameters in one query.
+  workspace with 300 people. Then it runs the schedules at each hour of a week,
+  first at one hour of each day, so a job that works on one weekday shows its
+  largest run too. It takes at most 30 seconds for that and says how many of the
+  168 hours it saw. A run that sends more than 1,000 queries to D1 fails,
+  because Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts as one
+  query. The kit stops a job after 850 queries. That is fine when its next runs
+  do the rest, as with `ctx.processRow`, `ctx.deliver` or a projection. So the
+  check starts the job again as long as each run changes something in the
+  database or in Clockify. A job that only does the same again fails, and so
+  does one that has not ended after 20 runs. A job that worked with a few people
+  and breaks with 300 fails too: D1 takes at most 100 parameters in one query.
 - `work.seen`: names each write to Clockify that the run saw, with its number and
   its money as Clockify shows it, such as `1 expense of 2,500.00 USD`. Compare the
   amount with the one that you meant. When the run saw none of

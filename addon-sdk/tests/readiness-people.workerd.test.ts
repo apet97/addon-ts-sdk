@@ -113,14 +113,10 @@ it(
 );
 
 it(
-  "fails a job of a Worker that has too much to do in one hour of the week only",
+  "fails a job of a Worker that has too much to do on one day of the week only",
   async () => {
     const onWednesday = (statement: string) =>
-      peopleCheck(
-        `const now = new Date(ctx.now());
-  if (now.getUTCDay() === 3 && now.getUTCHours() === 5) ${statement}`,
-        "hour",
-      );
+      peopleCheck(`if (new Date(ctx.now()).getUTCDay() === 3) ${statement}`, "hour");
     const [batch, each, wide] = await Promise.all([
       onWednesday("await ctx.db.atomic(statements);"),
       onWednesday(
@@ -133,7 +129,9 @@ it(
     ]);
     expect(batch).toMatchObject({
       status: "pass",
-      message: expect.stringContaining(" in each hour of a week, "),
+      message: expect.stringMatching(
+        / The schedules ran at (each|\d+ of the 168) hours? of a week/,
+      ),
     });
     expect(each).toMatchObject({
       status: "fail",

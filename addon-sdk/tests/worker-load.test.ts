@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { watchTraffic } from "../../create-clockify-addon/src/traffic.mjs";
 import {
   countedDatabase,
@@ -122,6 +122,65 @@ it("ends with a job that does something new in each run and has no end, and says
         /these jobs did not end within 20 runs, .*: store \(16,800 queries\)\. /,
       ),
     });
+});
+
+/** The verdict about a job with little to do now, and `runAt(step)` at each step of the week. A step takes `ms`. */
+async function weekVerdict(ms: number, runAt: (step: number) => Run) {
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  onTestFinished(() => clock.mockRestore());
+  const steps: number[] = [];
+  const check = await peopleCheck(
+    [{ job: "store", worked: true }],
+    // The first round, and each round after a stop, in which the job does the same again.
+    async () => [[steps.length ? runAt(steps.at(-1)!) : run(3)]],
+    {
+      week: {
+        steps: 168,
+        unit: "hour",
+        async next(step: number) {
+          steps.push(step);
+          now += ms;
+          return [[runAt(step)]];
+        },
+      },
+      withoutStop: (act: () => Promise<unknown>) => act(),
+      done: async () => "",
+    },
+  );
+  return { ...check, steps };
+}
+
+it("follows the schedules through a week, and fails a job that has too much to do on one day of it", async () => {
+  const quiet = await weekVerdict(1, (step) => run(step === 167 ? 335 : 17));
+  expect(quiet).toMatchObject({
+    status: "pass",
+    message: expect.stringMatching(/ The most: store \(335 .* at each hour of a week\.$/),
+  });
+  expect(quiet.steps).toEqual(Array.from({ length: 168 }, (_, step) => step));
+  expect(await weekVerdict(1, (step) => (step === 5 ? stopped() : run(17)))).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("the next runs do not do the rest"),
+    steps: [0, 1, 2, 3, 4, 5],
+  });
+  const broken = { ...run(40), status: "failed", reason: "too many SQL variables" };
+  expect(await weekVerdict(1, (step) => (step === 5 ? broken : run(17)))).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("fail with 300: store (too many SQL variables)"),
+  });
+});
+
+it("ends the week when its time is up, and says how many hours it saw", async () => {
+  const { status, message, steps } = await weekVerdict(4_000, () => run(300));
+  expect(status).toBe("pass");
+  expect(message).toContain(
+    " The schedules ran at 8 of the 168 hours of a week, because this check takes at most 30 seconds for them.",
+  );
+  expect(steps).toHaveLength(8);
+  // The first seven steps are the seven days, so the day with too much work is among them.
+  expect(await weekVerdict(4_000, (step) => (step === 6 ? stopped() : run(300)))).toMatchObject({
+    status: "fail",
+  });
 });
 
 it("tells what the jobs have done, and not when or how often they did it", async () => {

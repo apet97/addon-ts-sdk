@@ -1025,21 +1025,35 @@ export function createExercise(options) {
       return newRuns(wanted);
     };
     /**
-     * Let the schedules start what is due when the next hour begins. A job that works in one hour only then has all of
-     * it to go on. The moment more makes a job that runs every hour due again.
+     * The schedules at each hour of a week. The clock only goes ahead, and the time can be up before the last hour. So one
+     * step is 25 hours: 7 steps see each day of the week, 24 each hour of the day, and 168 each hour of the week. A job
+     * that runs once a day shows each day of the week in 7 steps.
      */
-    const nextHour = async () => {
-      await there(async () => {
-        await clock.advance(hourMs - (clock.now() % hourMs) + 1_000);
-        await runSchedules();
-        await runs.settle();
-      });
-      return newRuns(jobs);
+    const week = () => {
+      const daily = schedules.every(
+        (job) => plan.spec.jobs?.[job]?.every === "day",
+      );
+      const first = Math.ceil(clock.now() / hourMs) * hourMs;
+      return {
+        steps: daily ? 7 : 168,
+        unit: daily ? "day" : "hour",
+        async next(step) {
+          let at = first + (step + 1) * 25 * hourMs;
+          // A job that the kit stopped can have moved the clock past that hour. The same hour comes again.
+          while (at <= clock.now()) at += 168 * hourMs;
+          await there(async () => {
+            await clock.advance(at - clock.now());
+            await runSchedules();
+            await runs.settle();
+          });
+          return newRuns(jobs);
+        },
+      };
     };
     const start = clock.now();
     checks.push(
       await peopleCheck(before, work, {
-        ...(schedules?.length && { nextHour }),
+        ...(schedules?.length && { week: week() }),
         withoutStop: options.worker.withoutStop,
         done: () => workDone(storage.db, clock, start),
       }),
