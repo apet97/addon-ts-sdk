@@ -19,6 +19,7 @@ import {
   type TokenSource,
 } from "../clockify115";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
+import { AddonStorageError } from "../shared/errors";
 import { takesOwnErrors } from "../shared/own-errors";
 import type { AddonRequest } from "../shared/request";
 import { sleepOrAbort } from "../shared/retry";
@@ -35,13 +36,14 @@ import {
 } from "./links";
 import type { OperationList, Uses } from "./policy";
 import { awaitActivation, type Connection } from "./activation";
-import { settingValues, type Values } from "./settings";
+import { settingValues, UNFIT_SETTINGS_COLLECTION, unfitText, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
 import { addonSecrets } from "./secrets";
 import type { RequestBudget, RequestBudgetOptions, RequestOwner } from "./budget";
-import type { Kit } from "./kit";
+import type { Kit, WorkspaceData } from "./kit";
 import type { SentWrites } from "./failures";
 import { bare, type AddonEvent, type AddonObserver } from "./observe";
+import { requestTime, timedClient, type arrival, type RequestTime } from "./request-time";
 import { operatorValues, type OutsideEnv } from "./outside";
 
 export interface RuntimeEnv
@@ -90,7 +92,10 @@ export type Fence =
     } & RequestOwner);
 export const continuation = Symbol("waitUntil");
 
-type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };
+export type ContextRequest = AddonRequest & {
+  readonly [continuation]?: WaitUntil;
+  readonly [arrival]?: number;
+};
 
 export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
   const own = takesOwnErrors(onError);
@@ -163,13 +168,36 @@ export function services(
     }
   }
 
-  function settings(persisted: { readonly values: Readonly<Record<string, unknown>> } | null) {
-    const values = settingValues(plan.managed, (plan.managed && persisted?.values) || {});
-    if (!values) throw new Error("Stored settings do not match the declaration.");
+  /**
+   * The settings of an installation. When an update of the add-on does not take a value that an admin saved, the setting
+   * reads its default, the saved value stays stored, and the owner of the add-on hears of it once.
+   */
+  async function savedSettings(
+    workspaceId: string,
+    storage: WorkspaceData,
+    saved: Readonly<Record<string, unknown>> | undefined,
+  ) {
+    const { values, unfit } = settingValues(plan.managed, saved);
+    for (const setting of unfit) {
+      if (await storage.get(UNFIT_SETTINGS_COLLECTION, setting.id)) continue;
+      // Of several instances only one makes the record, and it outlives a restart.
+      const made = await storage.put(UNFIT_SETTINGS_COLLECTION, setting.id, setting.reason, {
+        expectedRevision: 0,
+      });
+      const message = `${unfitText(setting)} Workspace ${workspaceId} saved it. The add-on uses the default there until an admin saves another value, and it keeps the saved one.`;
+      if (made.ok) reportAddonError(onError, new AddonStorageError(message), { source: "storage" });
+    }
     return values;
   }
 
-  function binding(workspaceId: string, addonId: string, viewer?: string, writes?: SentWrites) {
+  /** `time` is the time of the request that gets the first client. The runs of the jobs that it starts have none. */
+  function binding(
+    workspaceId: string,
+    addonId: string,
+    viewer?: string,
+    writes?: SentWrites,
+    time?: RequestTime,
+  ) {
     async function client(spec: OperationList, componentToken?: string, fence?: Fence) {
       if (!spec.uses?.length) return emptyWorkspace(workspaceId);
       const record = !componentToken && (await stores.installations.load(workspaceId, addonId));
@@ -179,10 +207,8 @@ export function services(
       else throw new InstallationRemoved("The installation is no longer available.");
       const run = fence?.kind === "job" ? fence : undefined;
       const budgeted = budget.wrap(workspaceId, env.fetch, {
-        // A person waits for a page: a read that meets a 429 waits out the pause and is sent again.
-        retryReads: tokenSource.kind === "viewer",
         // It asks before each dispatch, after the wait in line, so the guard needs no other question before a write.
-        owner: run,
+        ...(run ? { owner: run } : { time }),
       });
       const connect = async (source: TokenSource) => {
         const { workspace } = await createClockifyBridgeClient({
@@ -194,14 +220,14 @@ export function services(
           scopeGuard: plan.policy.guard(spec),
           fetch: budgeted,
           writeFence: run ? undefined : fence?.check,
-          writes: fence ? undefined : writes,
+          writes: run ? undefined : writes,
           repeatFence: run?.check,
         });
         return workspace;
       };
       const workspace = await connect(tokenSource);
       // A person or Clockify waits for the answer of a request, so only a job waits for the token.
-      if (!run || !record) return workspace;
+      if (!run || !record) return time && !run ? timedClient(workspace, time) : workspace;
       const reconnect = async (current: Connection<typeof workspace>) => {
         const latest = await stores.installations.load(workspaceId, addonId);
         // Without an installation the fence refuses the next send.
@@ -242,7 +268,7 @@ export function services(
       const storage = kit.data(workspaceId, addonId, bound);
       return {
         clockify,
-        settings: saved ?? settings(current),
+        settings: saved ?? (await savedSettings(workspaceId, storage, current?.values)),
         links: links(workspaceId, addonId, bound),
         storage,
         secrets: addonSecrets(storage, workspaceId, addonId, env.codec, stores.db !== undefined),
@@ -313,7 +339,8 @@ export function services(
         .get<{ nonce?: unknown }>(FEED_LINK_COLLECTION, feedKey(route.id, subject));
       if (current?.value.nonce !== claims.nonce) return;
     }
-    const bind = binding(workspaceId, addonId, undefined, writes);
+    const time = requestTime("person", request);
+    const bind = binding(workspaceId, addonId, undefined, writes, time);
     jobs.resumeSetup({ workspaceId, addonId }, bind, request[continuation]);
     return {
       workspaceId,
@@ -360,6 +387,7 @@ export function services(
     {
       viewer,
       writes,
+      time,
       acceptedSettings,
       generation,
       writeFence: handlerFence,
@@ -368,6 +396,8 @@ export function services(
       viewer?: string;
       /** Learns what the handler changed: the writes that it sent to Clockify, and a job that it started. */
       writes?: SentWrites;
+      /** The time that the request has for its answer. Without it, nobody waits. */
+      time?: RequestTime;
       acceptedSettings?: Values;
       /** The installation generation the caller already checked; storage binds to it. */
       generation?: string;
@@ -377,7 +407,7 @@ export function services(
     } = {},
   ): Promise<HandlerContext<Uses>> {
     const { workspaceId, addonId } = claims;
-    const bind = binding(workspaceId, addonId, viewer, writes);
+    const bind = binding(workspaceId, addonId, viewer, writes, time);
     jobs.resumeSetup({ workspaceId, addonId }, bind, request[continuation]);
     return {
       workspaceId,

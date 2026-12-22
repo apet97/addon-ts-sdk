@@ -875,6 +875,10 @@ export interface PlantedReport {
   readonly unreached: readonly PlantedSite[];
   /** Comparisons and lengths beyond the 20 that one run tries. */
   readonly untried: readonly PlantedSite[];
+  /** With a time limit: the test files that had not passed when half of it was over. They took no part. */
+  readonly slow: readonly string[];
+  /** With a time limit: the places, as `src/lib/hours.ts:12`, whose bug only a file of `slow` could notice. */
+  readonly onlySlow: readonly string[];
   /** True with `runtime: "worker"`: the check records what a test runs in Node, and nothing of what runs in a Worker. */
   readonly worker: boolean;
   /** Test files that were not used: they fail in an unchanged copy, or (`unstable`) do not always give the same result. */
@@ -901,7 +905,10 @@ export interface PlantedSite {
 export function checkPlantedBugs(options?: {
   readonly directory?: string;
   readonly signal?: AbortSignal;
-  /** End after this many seconds. The bugs that show a weak test most often are tried first. */
+  /**
+   * End after this many seconds. The bugs that show a weak test most often are tried first, with the test files that
+   * have passed in the first half of the time.
+   */
   readonly within?: number;
 }): Promise<PlantedReport>;
 

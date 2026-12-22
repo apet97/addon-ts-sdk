@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { settingFields } from "./setting-advice.mjs";
 
 /** Text as Markdown code, with a longer fence when the text holds backticks. */
 function code(value) {
@@ -269,6 +270,31 @@ function decisionChanges(before, after, label = "decision") {
   });
 }
 
+/** The settings that do not take each value which an installation can have saved under the approved spec. */
+function savedValueChanges(before, after) {
+  const fields = ({ settings }) =>
+    Object.fromEntries(
+      (settings?.kind === "managed" ? settingFields(settings) : []).map(
+        ({ field }) => [field.id, field],
+      ),
+    );
+  const [old, now] = [fields(before), fields(after)];
+  return Object.entries(old)
+    .filter(([id, { type, fractions, allowedValues = [] }]) => {
+      const field = now[id];
+      return (
+        field &&
+        (field.type !== type ||
+          (fractions && !field.fractions) ||
+          missing(field.allowedValues ?? [], allowedValues).length > 0)
+      );
+    })
+    .map(
+      ([id]) =>
+        `Saved values of setting ${code(id)}: an installation whose saved value does not fit the new setting uses its default. The add-on tells ${code("onError")} once for each workspace`,
+    );
+}
+
 const others = (spec) =>
   Object.fromEntries(
     Object.entries(spec).filter(([key]) => !ownParts.includes(key)),
@@ -305,6 +331,7 @@ export function reviewChanges(before, after) {
       ...differences(others(before.spec), others(after.spec)).map(
         ({ at, text }) => `Changed spec: ${code(at)} ${text}`,
       ),
+      ...savedValueChanges(before.spec, after.spec),
     ]),
     ...seen(
       "workflow/invariants.ts",

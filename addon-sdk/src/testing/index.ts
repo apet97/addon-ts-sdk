@@ -47,6 +47,7 @@ export {
   type OutsideReceiver,
 } from "./outside";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals";
+export { limitedSettings, type LimitedSettings } from "./limited-writes";
 export { updateBody, watchUpdates, type UpdateLog } from "./updates";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin";
 export type { TwinEmulator } from "./emulator";

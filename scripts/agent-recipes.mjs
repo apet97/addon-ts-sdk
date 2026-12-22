@@ -150,9 +150,18 @@ interface Entry {
   end: string;
   description: string;
 }
+interface Place {
+  occurrence: string;
+  day: string;
+}
 
 const DAY_MS = 86_400_000;
 const DAYS_AHEAD = 13;
+/** The series of an occurrence, or null for an event that does not repeat. */
+const seriesOf = (occurrence: string) => {
+  const [uid, start] = JSON.parse(occurrence) as [string, string | null];
+  return start && uid;
+};
 const fingerprint = ({ start, end, description }: Entry) =>
   JSON.stringify([Date.parse(start), Date.parse(end), description]);
 
@@ -222,31 +231,26 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   const window = dayWindow(days.at(0) ?? from, days.at(-1) ?? to, timeZone);
   for await (const entry of timeEntriesIn(ctx.clockify, window, { userId, types: "all" }))
     current.set(entry.id, contentOf(entry));
-  /** The entry as Clockify has it now, or undefined when Clockify does not find it. Another failure is thrown. */
+  /** The entry as it is now, or undefined when Clockify does not find it. */
   const find = (entryId: string) =>
     recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId: entryId }));
-  /** Store a piece. Without an entry ID it says that this job is about to create the entry. */
+  const without = ({ occurrence, day }: Place) =>
+    sql(
+      "DELETE FROM imported_pieces WHERE workspace_id = ? AND occurrence = ? AND piece_day = ?",
+      [ctx.workspaceId, occurrence, day],
+    );
+  const forget = (piece: Place) => ctx.fencedAtomic([without(piece)]);
+  /** Store a piece, in place of the one before its move. No entry ID: this job is about to create the entry. */
   const save = (
-    piece: { occurrence: string; day: string; entry: Entry },
+    piece: Place & { written: string },
     entryId: string | null,
+    was?: Place,
   ) =>
     ctx.fencedAtomic([
+      ...(was ? [without(was)] : []),
       sql(
         "INSERT INTO imported_pieces (workspace_id, occurrence, piece_day, entry_id, written) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, occurrence, piece_day) DO UPDATE SET entry_id = excluded.entry_id, written = excluded.written",
-        [
-          ctx.workspaceId,
-          piece.occurrence,
-          piece.day,
-          entryId,
-          fingerprint(piece.entry),
-        ],
-      ),
-    ]);
-  const forget = (piece: { occurrence: string; day: string }) =>
-    ctx.fencedAtomic([
-      sql(
-        "DELETE FROM imported_pieces WHERE workspace_id = ? AND occurrence = ? AND piece_day = ?",
-        [ctx.workspaceId, piece.occurrence, piece.day],
+        [ctx.workspaceId, piece.occurrence, piece.day, entryId, piece.written],
       ),
     ]);
 
@@ -269,10 +273,10 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     }
     // An earlier run was about to create this entry, and then it stopped or lost the answer. No equal entry was there
     // before, so an equal one now is its own.
-    const [entryId, entry] = equalTo(piece.written) ?? [];
-    if (entryId && entry) {
+    const [entryId] = equalTo(piece.written) ?? [];
+    if (entryId) {
       linked.add(entryId);
-      await save({ ...piece, entry }, entryId);
+      await save(piece, entryId);
       stored.push({ ...piece, entryId });
     } else await forget(piece);
   }
@@ -292,6 +296,7 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     stored,
     current,
     fingerprint,
+    seriesOf,
   });
 
   /** The entry as it is right before a write, or undefined when it is no longer what this job read. */
@@ -305,37 +310,20 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   let created = 0;
   let theirs = 0;
   let unresolved = 0;
-  for (const piece of plan.create) {
-    const [same] = equalTo(fingerprint(piece.entry)) ?? [];
-    if (same) {
-      // The person made this entry. Add no second one, and store nothing: this job must never change or delete it.
-      linked.add(same);
-      theirs++;
-      continue;
-    }
-    await save(piece, null);
-    const result = await writeOnce(() =>
-      ctx.clockify.timeEntries.createForUser({ userId, ...piece.entry }),
-    );
-    if (result.status === "applied") {
-      await save(piece, result.value.id);
-      created++;
-    } else {
-      // An unresolved create can have made the entry, so its row stays for the next run.
-      if (result.status !== "unresolved") await forget(piece);
-      unresolved++;
-    }
-  }
-  for (const piece of plan.update) {
+  for (const { moved, entryId, written, ...was } of plan.left)
+    // The person keeps their version. Store the row at the new place, or the next run books the event again.
+    if (moved) await save({ ...moved, written }, entryId, was);
+  for (const { entry, entryId, was, ...place } of plan.update) {
     const result = await writeOnce(
       (now) =>
         ctx.clockify.timeEntries.update({
-          timeEntryId: piece.entryId,
-          body: timeEntryUpdate.body(now, piece.entry),
+          timeEntryId: entryId,
+          body: timeEntryUpdate.body(now, entry),
         }),
-      { read: () => unchanged(piece.entryId) },
+      { read: () => unchanged(entryId) },
     );
-    if (result.status === "applied") await save(piece, piece.entryId);
+    if (result.status === "applied")
+      await save({ ...place, written: fingerprint(entry) }, entryId, was);
     else if (result.status !== "not-needed") unresolved++;
   }
   for (const piece of plan.remove) {
@@ -347,8 +335,29 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     if (result.status === "applied") await forget(piece);
     else unresolved++;
   }
-  // Show plan.left and plan.held on a page: the entries that a person changed or deleted, and the events that moved
-  // away from such an entry or from a past day. This job leaves both to the person.
+  for (const { entry, ...place } of plan.create) {
+    const piece = { ...place, written: fingerprint(entry) };
+    const [same] = equalTo(piece.written) ?? [];
+    if (same) {
+      // The person made this entry. Add no second one, and store nothing: this job must never change or delete it.
+      linked.add(same);
+      theirs++;
+      continue;
+    }
+    await save(piece, null);
+    const result = await writeOnce(() =>
+      ctx.clockify.timeEntries.createForUser({ userId, ...entry }),
+    );
+    if (result.status === "applied") {
+      await save(piece, result.value.id);
+      created++;
+    } else {
+      // An unresolved create can have made the entry, so its row stays for the next run.
+      if (result.status !== "unresolved") await forget(piece);
+      unresolved++;
+    }
+  }
+  // Show plan.left and plan.held on a page: a person decides about them.
   return {
     created,
     updated: plan.update.length,

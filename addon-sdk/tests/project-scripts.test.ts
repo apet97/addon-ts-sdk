@@ -7,6 +7,7 @@ import { checkAddonReadiness, checkAddonScopes } from "create-clockify-addon";
 import {
   addon,
   entryList,
+  project,
   script,
   timeoutMs,
   verifyWithoutPlanted,
@@ -108,6 +109,25 @@ export function label({ type }: Entry) {
   );
 });
 
+describe("the start code in the README of the benchmark's platform toolkit", () => {
+  // Agents copy it word for word. In benchmark run 2 it was not in the project's format, and correct add-ons failed
+  // their own verify only because of it.
+  it(
+    "passes the format check, lint and the type check of a generated project",
+    async () => {
+      const file = new URL("../../benchmark/templates/platform/README.md", import.meta.url);
+      const [, code] = /^```ts\n(.*?)^```$/ms.exec(await readFile(file, "utf8"))!;
+      const directory = await addon([entryList]);
+      await writeFile(join(directory, "src/index.ts"), code!);
+      for (const name of ["format:check", "lint", "typecheck"]) {
+        const { status, output } = script(directory, name);
+        expect(status, `${name}\n${output}`).toBe(0);
+      }
+    },
+    timeoutMs,
+  );
+});
+
 describe("the Stop hook of a generated project", () => {
   it(
     "formats the project, then reports a lint error on stderr with exit code 2",
@@ -171,6 +191,64 @@ describe("a handler that is still the generated stub", () => {
         expect(written.status, written.output).toBe(0);
         expect(written.output).not.toContain("pending");
       }
+    },
+    timeoutMs,
+  );
+
+  it(
+    "names the view or action that does the work of a page, and otherwise both ways to end",
+    async () => {
+      const action = (id: string, resource: string) => `
+import { json } from "@apet97/clockify-addon-sdk/define";
+import type { ActionHandler } from "../generated/handlers.js";
+
+const handler: ActionHandler<"${id}"> = async (ctx) =>
+  json(await ctx.clockify.${resource}.list({ "page-size": 1 }));
+export default handler;
+`;
+      const page = (type: string, operation: string, own: object) => ({
+        type,
+        uses: [operation],
+        ...own,
+      });
+      const archive = "components.tags.actions.archive";
+      const directory = await project(
+        {
+          components: {
+            hours: page("sidebar", entryList, { views: { week: { uses: [entryList] } } }),
+            tags: page("timeoff.tab", "tags.list", {
+              actions: { archive: { uses: ["tags.list"] } },
+            }),
+            projects: page("approvals.tab", "projects.list", { views: { open: {} } }),
+            // Only the view of another page calls it, and that view does not do the work of this page.
+            other: page("reports.tab", entryList, { views: { people: { uses: ["users.list"] } } }),
+          },
+          actions: { close: { uses: ["projects.list"] } },
+          lifecycle: { statusChanged: { uses: ["workspaces.get"] } },
+        },
+        {
+          [view]: withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }'),
+          [archive]: action(archive, "tags"),
+          "actions.close": action("actions.close", "projects"),
+        },
+      );
+      const { findings } = await checkAddonScopes({ directory });
+      const unused = findings.filter(({ code }) => code === "E_OPERATION_UNUSED");
+      const both = "Implement it, or remove the operation from uses.";
+      expect(
+        Object.fromEntries(
+          unused.map(({ item, message }) => [item, message.split("the generated stub. ")[1]]),
+        ),
+      ).toEqual({
+        "components.hours": `${view} calls it already. Remove it from the uses of components.hours.`,
+        "components.tags": `${archive} calls it already. Remove it from the uses of components.tags.`,
+        "components.projects":
+          "actions.close calls it already. Remove it from the uses of components.projects.",
+        "components.other": both,
+        "lifecycle.statusChanged": both,
+        // A view does nothing without its code, so another list is no way to end.
+        "components.other.views.people": "Implement it.",
+      });
     },
     timeoutMs,
   );

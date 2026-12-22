@@ -2,18 +2,20 @@ import type { ClockifyAddon } from "../clockify/clockify-addon";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
 import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { resolveClockifyApiBaseUrl } from "../clockify/clockify-request-wire";
-import type { AddonRequest } from "../shared/request";
 import type { AddonPlan } from "./compile";
-import { continuation, InstallationRemoved, type Services, type WaitUntil } from "./context";
+import { continuation, InstallationRemoved, type ContextRequest, type Services } from "./context";
+import { inTime, type SentWrites } from "./failures";
+import { requestTime } from "./request-time";
 import { json, response } from "./responses";
 import type { InstalledContext, LifecycleContext } from "./definition";
 import type { Result } from "./handlers";
 import type { Passed } from "./outside";
 import type { OperationList, Uses } from "./policy";
 import { assertNever } from "../shared/assert-never";
-import { fractionProblem, settingValues, type Values } from "./settings";
+import { settingsChange, settingValues, UNFIT_SETTINGS_COLLECTION, type Values } from "./settings";
 import { upgradeInstallation } from "./kit";
 import { reportAddonError } from "../shared/addon";
+import { AddonStorageError } from "../shared/errors";
 
 export type Router = ClockifyAddon<AddonPlan["manifest"]>;
 
@@ -27,9 +29,25 @@ export function registerLifecycle(router: Router, services: Services) {
   const { managed } = plan;
   const now = env.now ?? Date.now;
 
+  /** What the context of a hook needs, and how its handler runs in the time that Clockify waits. */
+  function hookOf(event: string, request: ContextRequest) {
+    const time = requestTime("lifecycle", request);
+    const writes: SentWrites = { count: 0, saved: 0 };
+    const run = (handler: () => Result) =>
+      inTime(
+        event,
+        time,
+        () => response(handler()),
+        (error) => reportAddonError(services.onError, error, { source: "router", request }),
+        writes,
+      );
+    return { time, writes, run };
+  }
+
   async function invoke<P>(
+    event: string,
     hook: Callback<P> | (OperationList & { handler: Callback<P> }) | undefined,
-    request: AddonRequest & { readonly [continuation]?: WaitUntil },
+    request: ContextRequest,
     claims: ClockifyLifecycleMatchedClaims,
     payload: P,
     accepted?: { values?: Values; generation: string },
@@ -43,7 +61,10 @@ export function registerLifecycle(router: Router, services: Services) {
     const handler = typeof hook === "function" ? hook : hook.handler;
     const status =
       accepted && (() => installations.getStatus(workspaceId, addonId, accepted.generation));
+    const { time, writes, run } = hookOf(event, request);
     const ctx = await context(request, claims, typeof hook === "function" ? {} : hook, {
+      time,
+      writes,
       acceptedSettings: accepted?.values,
       generation: accepted?.generation,
       writeFence:
@@ -56,7 +77,7 @@ export function registerLifecycle(router: Router, services: Services) {
         }),
     });
     if (status && !(await status())) return { status: 409 };
-    return response(handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
+    return run(() => handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
   }
 
   /**
@@ -64,7 +85,7 @@ export function registerLifecycle(router: Router, services: Services) {
    * Clockify sends INSTALLED again, or a schedule starts the same job, one run is open at a time.
    */
   async function installed(
-    request: AddonRequest & { readonly [continuation]?: WaitUntil },
+    request: ContextRequest,
     claims: ClockifyLifecycleMatchedClaims,
     payload: InstalledContext["payload"],
   ) {
@@ -73,7 +94,9 @@ export function registerLifecycle(router: Router, services: Services) {
     if (typeof hook === "function" || hook.handler) {
       const handler = typeof hook === "function" ? hook : hook.handler;
       const { clockify: _refused, ...ctx } = await context(request, claims, {});
-      return response(handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
+      return hookOf("INSTALLED", request).run(() =>
+        handler({ ...ctx, payload } as Parameters<typeof handler>[0]),
+      );
     }
     const { workspaceId, addonId } = claims;
     await services.startSetup({ workspaceId, addonId }, request[continuation]);
@@ -143,7 +166,7 @@ export function registerLifecycle(router: Router, services: Services) {
                 addonId,
                 expectedGeneration: current.generation,
                 expectedRevision: 0,
-                values: settingValues(managed)!,
+                values: settingValues(managed).values,
               });
               if (!saved.ok && saved.reason === "missing-installation") return { status: 401 };
             }
@@ -194,7 +217,7 @@ export function registerLifecycle(router: Router, services: Services) {
           if (claims.sub !== definition.key) return { status: 401 };
           if (!(await installations.setStatus(claims.workspaceId, claims.addonId, payload.status)))
             return { status: 401 };
-          return invoke(definition.onStatusChanged, request, claims, payload);
+          return invoke(type, definition.onStatusChanged, request, claims, payload);
         });
         break;
       case "SETTINGS_UPDATED":
@@ -204,32 +227,34 @@ export function registerLifecycle(router: Router, services: Services) {
           const current = await settings.load(workspaceId, addonId);
           if (!current) return { status: 401 };
           if (!managed)
-            return invoke(definition.onSettingsUpdated, request, claims, payload, {
+            return invoke(type, definition.onSettingsUpdated, request, claims, payload, {
               generation: current.generation,
             });
-          const patch = Object.fromEntries(payload.settings.map(({ id, value }) => [id, value]));
-          const problem =
-            definition.settings?.kind === "managed" && fractionProblem(definition.settings, patch);
-          if (problem)
-            return response(
-              json({ error: `${problem} The add-on keeps its earlier settings.` }, 400),
-            );
-          const values = settingValues(managed, current.values, patch);
-          if (
-            !values ||
-            payload.settings.length !== Object.keys(patch).length ||
-            payload.settings.some((field) => !Object.hasOwn(values, field.id))
-          )
-            return { status: 400 };
+          const { changed, refused, problem, values, stored } = settingsChange(
+            managed,
+            current.values,
+            payload.settings,
+          );
+          if (refused.length) {
+            const message = `Workspace ${workspaceId} sent settings that the add-on refused, so none of them changed. ${refused.join(" ")}`;
+            const error = new AddonStorageError(message);
+            reportAddonError(services.onError, error, { source: "router", request });
+            return problem
+              ? response(json({ error: `${problem} The add-on keeps its earlier settings.` }, 400))
+              : { status: 400 };
+          }
           const result = await settings.save({
             workspaceId,
             addonId,
-            values,
+            values: stored,
             expectedGeneration: current.generation,
             expectedRevision: current.revision,
           });
           if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
-          return invoke(definition.onSettingsUpdated, request, claims, payload, {
+          // The owner has heard of the old value only. A later update may not take the new one either.
+          const heard = kit.data(workspaceId, addonId);
+          for (const id of changed) await heard.delete(UNFIT_SETTINGS_COLLECTION, id);
+          return invoke(type, definition.onSettingsUpdated, request, claims, payload, {
             values,
             generation: current.generation,
           });

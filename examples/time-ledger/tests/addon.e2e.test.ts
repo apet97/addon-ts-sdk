@@ -4,6 +4,7 @@ import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import {
   exampleDeliveries,
   fillWorkspace,
+  limitedSettings,
   refusalLog,
   watchUpdates,
 } from "@apet97/clockify-addon-sdk/testing";
@@ -47,6 +48,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     "timeEntries.listForUser",
   ]);
   const updates = watchUpdates(clock);
+  const limited = limitedSettings(clock, manifest.settings);
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(32)),
   ).toString("base64");
@@ -222,6 +224,8 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
       if (once)
         assert.equal((await send()).status, 204, event + " about " + about);
     }
+  // Clockify refuses a write that comes too fast, and it must come again.
+  assert.deepEqual(await limited.lost({ settled: () => settled() }), []);
   assert.ok((await clock.sendLifecycle("DELETED")).ok);
   assert.equal(
     (await clock.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status,

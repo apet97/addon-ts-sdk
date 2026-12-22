@@ -1,7 +1,7 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, expect, it } from "vitest";
-import { action, defineAddon, json, webhook } from "../src/define";
+import { action, defineAddon, dropdown, json, webhook } from "../src/define";
 import { REQUEST_BUDGET_TABLE_SQL, sqlRequestBudget } from "../src/define/shared-budget";
 import { createD1Database, sql } from "../src/stores/d1";
 import {
@@ -10,6 +10,7 @@ import {
   expectStaleWritesRefused,
   threeInstallations,
 } from "./kit-isolation";
+import { installedVersions } from "./saved-settings";
 
 const mf = new Miniflare(
   convertV4MiniflareOptions({
@@ -22,6 +23,7 @@ const mf = new Miniflare(
       STALE: "clockify-kit-stale",
       BUDGET: "clockify-kit-budget",
       ORDER: "clockify-kit-order",
+      SETTINGS: "clockify-kit-settings",
     },
   }),
 );
@@ -122,6 +124,27 @@ it(
     );
   },
 );
+
+it("tells the owner once of a saved value that an update does not take, with two instances on D1", async () => {
+  const db = createD1Database(await mf.getD1Database("SETTINGS"));
+  const { start } = installedVersions(db, "d1");
+  const period = (...allowedValues: string[]) => ({
+    period: dropdown({ name: "Period", value: "week", allowedValues }),
+  });
+  const old = await start(period("week", "year"));
+  expect((await old.save({ period: "year" })).status).toBe(204);
+  const instances = [
+    await start(period("week", "month")),
+    await start(period("week", "month")),
+  ] as const;
+  const read = () => Promise.all(instances.map((instance) => instance.read()));
+  expect(await read()).toEqual([{ period: "week" }, { period: "week" }]);
+  expect(await read()).toEqual([{ period: "week" }, { period: "week" }]);
+  expect(instances.flatMap((instance) => instance.told())).toEqual([
+    expect.stringContaining('setting "period" does not fit the manifest'),
+  ]);
+  expect(await (await start(period("week", "year"))).read()).toEqual({ period: "year" });
+});
 
 it("gives each request of two budgets that share a D1 database a slot of its own", async () => {
   const binding = await mf.getD1Database("BUDGET");

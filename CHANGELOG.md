@@ -126,8 +126,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `projectUpdate.body(current, …)`, or give the reason in a `// partial-update: <reason>` comment above the call.
 - `create-clockify-addon --check` reports `E_FIRST_PAGE` for a direct call that reads the first page of a list when no code
   asks for the next one. Clockify's rows do not say that there are more, so such an add-on missed every row after the
-  first 50. Migration: read the list with `listAll`, ask for the next pages, or give the reason in a
-  `// first-page: <reason>` comment above the call.
+  first 50. The page of a report counts in both forms of its request, with its fields inside `body` or beside it.
+  Migration: read the list with `listAll`, ask for the next pages, or give the reason in a `// first-page: <reason>`
+  comment above the call.
 - `create-clockify-addon --check` reports `E_BARE_WRITE` for a write of a job that Clockify applies again each time that it
   comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or `resendRefusedWrite` sends it.
   A job runs again after an error, so a lost answer gave a person the same days twice. The check follows the write through
@@ -347,9 +348,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   fit the failure, where every one but a missing record answered HTTP 500. A rate limit, a 5xx or a
   lost answer gives 503 with `Retry-After` (Clockify's own wait, else 30 seconds). A refusal gives 403,
   401 or 500 without it. After a write that Clockify can have applied, or a job that the handler
-  started, no answer asks for the same request again, and each one says what to check first. A component page shows the text as a document in the add-on's style; the other
+  started, no answer asks for the same request again. Each one says how many changes are saved, how many got no clear
+  answer and were not sent again, what to check first, and when Clockify takes requests again. A component page shows the text as a document in the add-on's style; the other
   routes answer `{ "error": … }`. A link handler can now throw `HttpError`, and a missing record gives
   404 there too. A caller that looked for 500 must look for 503. Webhooks still answer 500.
+- The kit gives each request its time once: 25 s where a person waits (a page, view, action, link or feed), 7 s where
+  Clockify waits (a webhook or a lifecycle hook). It starts no wait that ends later. During a longer pause after a 429, a
+  call gets that 429 at once, and `writeOnce` returns `rate-limited`, `not-sent` or `unresolved`. Before, an action whose
+  write was refused with `Retry-After: 30` gave no answer for 30 s. A job waits as long as Clockify asks, as before.
+- A read (GET or HEAD) that gets a 429 in a lifecycle hook, a link page or a feed goes out again after the pause, at most
+  twice, as in a page. Before, one 429 failed the settings event, and nobody saw Clockify send such an event again.
+- When the handler of a lifecycle or settings event fails after a rate limit, or a handler takes longer than Clockify
+  waits, the error that the kit reports says where the work belongs: in a job that the handler starts.
 - The page script of the UI blocks shows the `error` text of a failed action or link page, and
   `callAction` and `callView` add it to the message of the error that they throw.
 - `create-clockify-addon --check --strict` (and so `npm run verify`) fails with `E_HANDLER_STUB` on every
@@ -573,14 +583,29 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `@apet97/clockify115-sdk/behavior`. The waits are the same.
 - `npm run pair:build` accepts generated source that clockify-ts-sdk commits under
   `wrapper/generated`, as well as the built `version.ts`.
+- `npm run regenerate`, `npm run typecheck` and `npm test` of a generated project end with the line "The add-on is done
+  only when npm run verify passes." Agents built an add-on that did its work and stopped after one of these commands, and
+  most of these add-ons failed `npm run verify`: on the format, on an operation that no handler uses, or on a handler that
+  was still the stub. `--spec`, `--shape` and `--regenerate` also print the next steps before this line: the handlers
+  that are still stubs, `npm test`, `npm run format` and `npm run verify`. The line of the other two commands comes from
+  the new generated scripts `posttypecheck` and `posttest`. `npm run verify` and `npm run verify:fast` call both commands
+  with `--ignore-scripts`, so that the line does not appear in the middle of them. A `pretest` or `posttest` of your own
+  does not run there any more: put such a check into `test`. Run `npm run regenerate` in an existing project.
+- `E_OPERATION_UNUSED` says how to end for a page or a lifecycle hook that is still the generated stub: "Implement it, or
+  remove the operation from uses." When a view or an action does the work of the page, the finding names it:
+  "components.hours.views.week calls it already. Remove it from the uses of components.hours." Before, it said only
+  "Implement it.", also when the list was the whole fault.
 
 ### Fixed
 
+- `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
+  Clockify's `message` and the `statusCode`. Before, it waited 35 s for a change that could not come, and then returned
+  `unresolved` without the message, as if Clockify could have applied the write. `stopTimer` does the same.
 - `workflow/PROPOSAL.md` lists each rule, step and fault of the loaded invariants. It read them from the text of the file,
   so the person who approves did not see one that code makes, such as `...kinds.map((kind) => ({ name: … }))`.
 - A request to the add-on that gets no answer in time names its path, the time and the Clockify request that it waited for.
   Before, a test with `sendComponent` and the other send functions of the emulator ended with `error: ''`.
-- On Node before 22.21, and on 24.0 to 24.4, a write to Clockify could fail before it was sent, with "Cannot construct a
+- On Node before 22.21, and on 23.0 to 24.6, a write to Clockify could fail before it was sent, with "Cannot construct a
   Request with a Request object that has already been used", and `--ready` could end with "Body has already been
   consumed". There, a request or an answer loses its body when a copy of it is freed from memory. The kit and the
   creator now keep the copy as long as the original.
@@ -604,6 +629,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   or because it names another workspace. `onError` gets the error, and without `onError` it is a line in the log:
   `A signed NEW_TIME_ENTRY webhook was refused, and no handler ran: Invalid payload for NEW_TIME_ENTRY.`
   Clockify still gets 400 or 401 and sends the same body again for up to 24 hours. Before, nobody heard of it.
+- An installation goes on when an update of the add-on does not take a setting that it saved: a choice is gone, the type
+  is another one, or `fractions` is gone. Handlers read the default of the new manifest there, and the other settings keep
+  their values. `onError` hears of it once for each workspace and setting, with the reason and without the value, which
+  can be a secret. The saved value stays, so it counts again when you take the change back. Before, every page, webhook
+  and job of that installation failed with "Stored settings do not match the declaration." The proposal names such a
+  setting under "Changes since the approval".
+- `onError` gets a `SETTINGS_UPDATED` event that the add-on answers with 400, with the setting and the reason and without
+  the value. An admin can save the other settings while an old value that the update does not take comes along. Before,
+  Clockify got 400 for all of them and nobody heard of it.
 - When Clockify refuses a call because the installation lacks a scope, the error that the kit reports names the scope.
 - In a SQL store, `ctx.storage.put` with an `expectedRevision` above 0 no longer writes a key that does not exist, so a
   value that another request deleted does not come back. It returns `{ ok: false }`, as the memory store did.
@@ -1135,6 +1169,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `npm run ready` (`settings.limited`) and the generated end-to-end test save other values of the managed settings while
+  Clockify refuses the first write of each kind for its rate limit, and name each write that never comes again. A loop of
+  the add-on's own often looks right and never waits, for example because it reads `status` of an error that has
+  `statusCode`. `limitedSettings` from `@apet97/clockify-addon-sdk/testing` does this in a test of your own.
 - An installation can start a job: `"lifecycle": { "installed": { "start": "<job>" } }` in the spec, or
   `onInstalled: { start: "<job>" }` in `defineAddon`. It needs no handler file. One run is open at a time when Clockify
   sends `INSTALLED` again. The generated signed test and `checkInvariants` wait for the job. A set-up without a free
@@ -1273,8 +1311,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
   settings, its secret and its messages: a new migration changes the tables, and the first run moves the secret out of them.
 - `writeOnce` takes `read`, which runs directly before each send and gives the record to the write. When it returns
-  `undefined`, nothing is sent and the status is `not-needed`. `deadline` ends the resends at a time, and `beforeResend`
-  accepts a job's `ctx.fence`.
+  `undefined`, nothing is sent and the status is `not-needed`. `beforeResend` accepts a job's `ctx.fence`. A handler passes
+  no deadline: the kit knows how long somebody waits.
+- A start or a stop of a timer and the delete of an invoice line are sent once. They do not name the record that they
+  change, and in the pause after a rate limit the person can start another timer. Before, `ClockifyAddonClient.request`
+  and `writeOnce` sent them again, so the new timer ended. Their error now says that nothing was applied and which record
+  to read first. `writeOnce` sends them again only with `read`; without it, it returns `rate-limited` or `not-sent` after
+  one send. An entry with an `end` is sent again as before.
 - `stopTimer` in `/define` stops the timer that the handler decided on. Clockify's stop names a person and no entry, so
   the helper reads the running timer before each send and says when Clockify stopped another one.
 - `workedDays` and `workShifts` in `/define`: the time worked on each local day, split at midnight, and the shifts of a
@@ -1313,9 +1356,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
   shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
-  follows a source outside it, such as a calendar. An event that moves away from an entry that a person
-  changed or deleted, or from a past day, is `held` and not booked twice. The recipe
-  `import-in-step.md` has a complete job.
+  follows a source outside it, such as a calendar. An event that moves is one update of its entry, also when its whole
+  series moves, which changes every original start: `seriesOf` says which events belong together. When a person changed
+  or deleted the entry, the plan leaves it and names the new place of the event, so that no run books the event twice. An
+  event that moved from a past day is `held`. The recipe `import-in-step.md` has a complete job.
 - The recipe `link-page.md` says when to use a page link and when a feed link, and shows an action that
   renews a page link.
 - The error for a dropdown of people without a start value says that Clockify starts it with the person
@@ -1411,7 +1455,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
   run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.
   `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
-  many bugs it tried. `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
+  many bugs it tried. After 30 s it goes on with the test files that have passed and names the others.
+  When it tried no bug, its last line says so (`E_PLANTED_TIME`).
+  `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
   `checkAddonReadiness({ planted: false })` leaves it out. The verify script of a project changes: run
   `npm run regenerate` once.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
