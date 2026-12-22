@@ -235,7 +235,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--ready` fails when the cron triggers in `wrangler.toml` do not keep the period of each scheduled
   job, and names the trigger that does. It judges the top level and each environment that has its
   own triggers alone, accepts more triggers than a job needs, and names a trigger that it cannot
-  read.
+  read. When the installation starts a job, it asks for a trigger on each day, which also tries a
+  failed set-up again.
 - `--check` follows a Clockify resource that the code passes to a function of the project, as in
   `budgetsOf(project, ctx.clockify.tasks)`. Before, it reported the operation as unused and advised
   to remove it. It follows both sides of a condition, a function typed by a type alias, an interface

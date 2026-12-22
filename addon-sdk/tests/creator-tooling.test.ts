@@ -328,6 +328,16 @@ describe("the advice for the triggers in wrangler.toml", () => {
       `${set} the trigger there does not keep the period of projections.entries (every hour)`,
     );
   });
+
+  it("asks for a trigger on each day when the installation starts a job", () => {
+    // The SDK tries a failed set-up again when a trigger fires, at most a day later.
+    const spec = { jobs: { setup: {} }, lifecycle: { installed: { start: "setup" } } };
+    expect(cronAdvice("", spec)).toBe("add the cron trigger to wrangler.toml");
+    expect(cronAdvice("[triggers]\ncrons = []\n", spec)).toBe(
+      `${set} the trigger there does not keep the period of lifecycle.installed (every day)`,
+    );
+    expect(cronAdvice(`[triggers]\n${daily}`, spec)).toBeUndefined();
+  });
 });
 
 describe("a resource that the code passes to a helper", () => {

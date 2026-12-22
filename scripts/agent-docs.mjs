@@ -1542,7 +1542,7 @@ assert.equal(entry.description, "General work");`,
       ].join("\n"),
       "`.env.example` lists the variables of the spec: those in `variables` and those of the services in `outside`. The add-on does not start while one is missing or malformed.",
       "## Deploy a Workers project",
-      "Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run. Never put `ADDON_KEY` in `wrangler.toml`.",
+      "Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run and a failed set-up waits for the next event. Never put `ADDON_KEY` in `wrangler.toml`.",
       [
         "1. Sign in with `wrangler login`. The deploy goes to that Cloudflare account.",
         "2. Set each secret and service address from `.env.example` in the environment of the deploy command. The command stores them as Worker secrets.",
