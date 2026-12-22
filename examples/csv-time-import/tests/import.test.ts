@@ -122,7 +122,7 @@ for (const store of stores) {
   test(`${store}: sends a create again after Clockify's own 429, once after a 5xx, and leaves a row unresolved until its entry is found`, async () => {
     const rows = 2 * PAGE_SIZE;
     // By row and not by the order of the writes: the rows of a page are sent together, and the database decides which
-    // one is first.
+    // one is first. The emulator gives a fault to the next write, so the transport sends one write after the other.
     const faults = new Map<string, EmulatorFault>([
       [
         "Row 3",
@@ -153,19 +153,24 @@ for (const store of stores) {
       ],
     ]);
     let writes = 0;
-    const faulty: Transport = (clock) => async (input, init) => {
+    let last: Promise<unknown> = Promise.resolve();
+    const faulty: Transport = (clock) => (input, init) => {
       const request = new Request(input, init);
       if (!isEntryWrite(request)) return clock.fetch(request);
-      // The refused row of the first page is sent again last. While it waits, the time to look for the row with the
-      // 502 passes, although nobody has looked yet.
-      if (++writes === PAGE_SIZE + 1) await clock.advance(40_000);
-      const { description } = (await request.clone().json()) as {
-        description: string;
-      };
-      const fault = faults.get(description);
-      if (fault) clock.inject(fault);
-      faults.delete(description);
-      return clock.fetch(request);
+      const answer = last.then(async () => {
+        // The refused row of the first page is sent again last. While it waits, the time to look for the row with the
+        // 502 passes, although nobody has looked yet.
+        if (++writes === PAGE_SIZE + 1) await clock.advance(40_000);
+        const { description } = (await request.clone().json()) as {
+          description: string;
+        };
+        const fault = faults.get(description);
+        if (fault) clock.inject(fault);
+        faults.delete(description);
+        return clock.fetch(request);
+      });
+      last = answer.catch(() => undefined);
+      return answer;
     };
     await using run = await lab({
       store,
