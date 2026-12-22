@@ -225,6 +225,19 @@ export const invariants = defineInvariants({
       },
     },
     {
+      name: "the form offers the time zone of the admin",
+      description:
+        "An export has the days of one time zone. Without this, an admin who does not look at the field gets the days of another place.",
+      async check(world) {
+        const response = await world.clock.sendComponent("/components/exports");
+        const zone = / name="timeZone"[^>]* value="([^"]*)"/.exec(
+          await response.text(),
+        )?.[1];
+        if (zone !== world.setting.timeZone)
+          return `The form offers the zone ${zone}. The admin has ${world.setting.timeZone}.`;
+      },
+    },
+    {
       name: "the page says who made an export",
       description:
         "The page shows the name of the admin, or that this person has left the workspace. Nobody can ask an ID why an address gives nothing.",

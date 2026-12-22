@@ -45,6 +45,8 @@ interface Done {
   lost: boolean;
   /** The status with which the receiver refuses each message, if it does. */
   refuses: number | undefined;
+  /** The time zone that the form offers before the first save. */
+  readonly firstZone: string | undefined;
 }
 const runs = new WeakMap<object, Done>();
 const done = (world: InvariantWorld) => runs.get(world.clock)!;
@@ -204,6 +206,7 @@ export const invariants = defineInvariants({
   // Every second run starts on the first day of a month, where the zones disagree about the month.
   emulator: (seed) => (seed % 2 ? { now: "2026-07-01T09:00:00.000Z" } : {}),
   async setup(world) {
+    const { page } = await read(world, "Limits for each month");
     const state: Done = {
       limits: new Map(),
       percents: [],
@@ -211,6 +214,7 @@ export const invariants = defineInvariants({
       taken: [],
       lost: false,
       refuses: undefined,
+      firstZone: / name="timeZone"[^>]* value="([^"]*)"/.exec(page)?.[1],
     };
     runs.set(world.clock, state);
     world.outside.answer = (call) => {
@@ -279,6 +283,16 @@ export const invariants = defineInvariants({
           if (signature !== `t=${time},v1=${mac}`)
             return `A message has the signature "${signature}".`;
         }
+      },
+    },
+    {
+      name: "the form first offers the time zone of the admin",
+      description:
+        "A month has the days of one time zone. Without this, an admin who does not look at the field counts the months of another place.",
+      check(world) {
+        const { firstZone } = done(world);
+        if (firstZone !== world.setting.timeZone)
+          return `Before the first save, the form offers the zone ${firstZone}. The admin has ${world.setting.timeZone}.`;
       },
     },
     {
