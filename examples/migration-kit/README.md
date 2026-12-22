@@ -7,7 +7,10 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
 ## What an import does not do
 
 - It does not write rows the source read leaves out: a running timer, time dated today or later in Harvest, a row
-  without time and a CSV row it cannot read. Only the read's answer counts them (`skipped`).
+  without time and a CSV row it cannot read, such as one with a date that does not exist. Only the read's answer counts
+  them (`skipped`).
+- It does not leave out a Harvest entry that starts in the hour that a clock change skips. The entry starts an hour later
+  and keeps its duration.
 - The final check does not cover every row the read kept. It covers the rows the preview counts as `write`. The preview
   counts the others as `skipped`, and the page names the first 200 of them with the reason, except the rows that an
   earlier import wrote unchanged.

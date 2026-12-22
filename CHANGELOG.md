@@ -308,6 +308,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `migration-kit`: a CSV row with a time that does not exist is left out and named. Before, 30 February became 2 March,
+  09:75 became 10:15, a time that the clock change skips moved by an hour, and a month 13 or a huge duration stopped the
+  whole file with HTTP 500. An entry of the source account that starts in the skipped hour now starts an hour later in
+  every time zone.
+- `csv-time-import`, `migration-kit`: a time in the hour that a clock change repeats is the first of the two in every time
+  zone. Before, zones east of UTC took the second.
 - `migration-kit`: a new start takes the earlier final check off the page.
 - `migration-kit`: each start sends the rows and projects again that Clockify refused before.
 - `migration-kit`: the preview names the rows that it leaves out and why.
@@ -642,6 +648,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `parseCsv` and `parseTime` in `/define` read a file that a person imports. `parseCsv` gives the records of a CSV text, or
+  the row whose quote does not close. `parseTime` reads a date and time in a time zone. It refuses one that does not
+  exist, such as 30 February, and says when a clock change skipped it.
 - A scheduled job can have a period in minutes: `every` takes `5 minutes`, `10 minutes`,
   `15 minutes`, `20 minutes` and `30 minutes` as well as `hour` and `day`. The recipe
   `scheduled-job.md` says what a period promises.

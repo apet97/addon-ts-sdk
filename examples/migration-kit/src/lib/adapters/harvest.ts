@@ -1,4 +1,4 @@
-import type { OutsideService } from "@apet97/clockify-addon-sdk/define";
+import { isDay, type OutsideService } from "@apet97/clockify-addon-sdk/define";
 import {
   dayIn,
   iso,
@@ -152,8 +152,7 @@ export function harvestEntries(
       skip("SKIPPED_CORRECTION");
     else if (!row.user?.id || !row.project?.id)
       skip("SKIPPED_MISSING_INFORMATION");
-    else if (!/^\d{4}-\d{2}-\d{2}$/.test(row.spent_date))
-      skip("SKIPPED_MISSING_INFORMATION");
+    else if (!isDay(row.spent_date)) skip("SKIPPED_MISSING_INFORMATION");
     else if (row.spent_date >= today) skip("SKIPPED_TODAY_OR_LATER");
     else if (typeof row.billable !== "boolean")
       skip("SKIPPED_UNKNOWN_BILLABLE");

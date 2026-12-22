@@ -3,22 +3,31 @@ import { dates } from "../generated/behavior-policy";
 // The peer's `startOfDayIn` (@apet97/clockify115-sdk/dates), kept here so `dayWindow` stays synchronous and the
 // `/define` entry loads without the optional peer. tests/kit-gaps.test.ts checks both agree.
 
-function wallClockFormatter(timeZone: string): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    era: "short",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-  });
+// Making a formatter costs ten times as much as using it, and the times of a file or a list share a zone.
+let kept: { readonly timeZone: string; readonly format: Intl.DateTimeFormat } | undefined;
+
+/** Formats an instant as the date and time that a clock in the zone shows. Throws for an unknown zone. */
+export function wallClockFormatter(timeZone: string): Intl.DateTimeFormat {
+  if (kept?.timeZone !== timeZone)
+    kept = {
+      timeZone,
+      format: new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        hourCycle: "h23",
+        era: "short",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        second: "numeric",
+      }),
+    };
+  return kept.format;
 }
 
 /** The local date and time at an instant, in milliseconds as if it were UTC. */
-function localWallClock(format: Intl.DateTimeFormat, instant: number): number {
+export function localWallClock(format: Intl.DateTimeFormat, instant: number): number {
   const parts = format.formatToParts(new Date(instant));
   const part = (type: string) => parts.find((item) => item.type === type)?.value;
   const year = Number(part("year"));
