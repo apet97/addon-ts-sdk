@@ -213,7 +213,13 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   }
 
   const current = new Map<string, Entry>();
-  const window = dayWindow(from, to, timeZone);
+  // A row without an entry ID is a create whose answer never came. Read its day too, also when that day is over.
+  const days = rows
+    .filter((row) => row.entry_id === null)
+    .map((row) => sqlText(row.piece_day, "piece_day"));
+  days.push(from, to);
+  days.sort();
+  const window = dayWindow(days.at(0) ?? from, days.at(-1) ?? to, timeZone);
   for await (const entry of timeEntriesIn(ctx.clockify, window, { userId, types: "all" }))
     current.set(entry.id, contentOf(entry));
   /** The entry as Clockify has it now, or undefined when Clockify does not find it. Another failure is thrown. */
