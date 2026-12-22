@@ -116,7 +116,8 @@ npm install @apet97/clockify-addon-sdk
 | Example | What it does |
 | --- | --- |
 | [`required-fields-audit`](examples/required-fields-audit/addon.spec.json), [`required-fields-audit-pg`](examples/required-fields-audit-pg/addon.spec.json) | A sidebar component, a settings page, webhooks, a backfill job and an SVG icon. The second uses PostgreSQL. [`examples/e2e`](examples/e2e/src/harness.ts) runs both against the Clockify emulator. |
-| [`retainer-pace`](examples/retainer-pace/README.md) | Keeps the hours of each client or project retainer from time-entry webhooks. Shows the pace in a sidebar and a Projects tab. Corrects the totals from the detailed report every hour. |
+| [`retainer-pace`](examples/retainer-pace/README.md) | Keeps the hours of each client or project retainer in a projection of the time entries. Shows the pace in a sidebar and a Projects tab, with the amounts from the detailed report. |
+| [`time-ledger`](examples/time-ledger/README.md) | The smallest add-on with a projection: a copy of the finished time entries that the SDK keeps correct, and a sidebar that counts them. |
 | [`client-approval`](examples/client-approval/README.md) | Gives a client contact a one-time link to approve or reject a submitted timesheet. Keeps the decision and an audit trail for the managers. |
 | [`approval-payroll`](examples/approval-payroll/README.md) | Sends each week through manager approval and confirmation by a different payroll officer. Reopens or flags the week when approved time changes. Exports it once to a payroll system, also across lost answers and restarts. |
 | [`budget-alerts`](examples/budget-alerts/README.md) | Reads project time and money estimates. Raises one alert each time use crosses a threshold in a budget period. Posts it once, signed, to a configured webhook URL. Lists it in a sidebar where admins acknowledge it. |

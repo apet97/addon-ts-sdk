@@ -8,8 +8,8 @@ Status: the kit part is built. `addon-sdk/src/define/projection-rules.ts` holds 
 `addon-sdk/src/define/projections.ts` holds the storage, the webhook application, the reconcile and the read API.
 `addon-sdk/tests/projections.test.ts` tests them. The invariant is built in `addon-sdk/src/testing/projections.ts`,
 and `addon-sdk/tests/projection-invariant.test.ts` tests it. The creator part is built too:
-[The creator](#the-creator) says what it does, and `addon-sdk/tests/creator-projections.test.ts` tests it. The three
-examples come next: [what the design implies for them](#what-changes-next) is at the end.
+[The creator](#the-creator) says what it does, and `addon-sdk/tests/creator-projections.test.ts` tests it. The examples
+`time-ledger`, `retainer-pace` and `budget-alerts` use it: [what they lost](#duplication-this-removed).
 
 ## The declaration
 
@@ -266,31 +266,29 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | Shortest entry to keep (a setting) | time-ledger | Add-on code: a filter in the query. The table keeps short entries. |
 | `minutes` column | time-ledger | Add-on code: computed in the query. |
 | Backfill that an admin starts, with progress | time-ledger | Declaration: the job reports progress for each user. |
-| Backfill that resumes at the last user | time-ledger | Not handled: see "A resumable reconcile". |
+| Backfill that resumes at the last user | time-ledger | Not handled: see "A resumable reconcile". `csv-time-import` shows a job that resumes. |
 | A user's entries with no time window | time-ledger | Declaration: no `since`. |
 
-## Duplication this removes
+## Duplication this removed
 
-Measured at commit `411c935`; the three examples have not changed since.
+Handwritten source lines (`src` without `src/generated`), measured with `git diff --numstat` when each example moved:
 
-| File | Lines | What |
-| --- | --- | --- |
-| `retainer-pace/src/handlers/jobs.reconcile.ts` | 36-49, 153-210, 220-238, 278-283 (97) | Page options, truth map and ledger diff, running timers, prune |
-| `retainer-pace/src/handlers/webhooks.entries.ts` | 6-58 (53) | `OBSERVE`, `observe`, the upsert |
-| `retainer-pace/src/lib/retainers.ts` | 71-87 (17) | `Observed`, `version()` |
-| `budget-alerts/src/handlers/jobs.recompute.ts` | 38-49, 164-214, 233-252, 282-288, 292-295 (94) | The same four blocks |
-| `budget-alerts/src/handlers/webhooks.entries.ts` | 15-79 (65) | `OBSERVE`, `observe`, the read before and the upsert |
-| `budget-alerts/src/lib/budgets.ts` | 115-123, 157-165 (18) | `Observed`, `version()` |
-| `time-ledger/src/lib/sync.ts` | 1-68 (68) | The user and entry walks |
-| `time-ledger/src/lib/ledger.ts` | 37-49, 86-159 (87) | `finished`, `record`, `remove`, `replaceUser` |
-| `time-ledger/src/handlers/` | `jobs.reconcile.ts` (19), `jobs.backfill.ts` (34), `webhooks.entries.ts` (14) | The three handlers |
+| Example | Lines removed | Lines added | What went |
+| --- | --- | --- | --- |
+| `retainer-pace` | 426 | 173 | The webhook, the ledger diff against the report, running timers, the prune, `Observed`, `version()` |
+| `budget-alerts` | 433 | 168 | The same blocks |
+| `time-ledger` | 280 | 14 | The webhook, the user and entry walks, both jobs, `record`, `remove`, `replaceUser` |
 
-That is 532 lines: 167 in retainer-pace, 177 in budget-alerts and 188 in time-ledger without its backfill job (222 with
-it). The entry walk of the report (`report()` at `jobs.reconcile.ts:91-110`, `finished()` at `jobs.recompute.ts:93-123`)
-also goes, but its totals request stays, so it is not counted.
+That is 1,139 lines removed and 355 added. The tests of the examples that proved the copy went too: the kit's rule in
+`checkInvariants` proves it for every add-on.
 
-Two shared blocks stay, because they are not about the copy: the currency mapping with `reportAmounts`
-(`jobs.reconcile.ts:54-67`, `jobs.recompute.ts:143-152`) and `localDay` (`periods.ts:101-108`, `budgets.ts:185-192`).
+Two shared blocks stay, because they are not about the copy: the currency mapping with `reportAmounts` in both
+`projections.time_entries.reconciled.ts` files, and `localDay` in `periods.ts` and `budgets.ts`.
+
+An installed add-on keeps its data. A migration of each example copies the old table into the projection and drops it.
+The old tables of `retainer-pace` and `budget-alerts` had no user, and the one of `time-ledger` had no start time. The
+next reconcile adds what is missing. The test of each example upgrades a database that the first release filled, and
+compares the page or the totals before and after the next reconcile.
 
 ## The creator
 
@@ -308,15 +306,3 @@ The `projections` block of `addon.spec.json` is the whole declaration. From it t
 5. Writes `tests/projections.test.ts`. It runs `checkInvariants` with `timeEntrySteps` and `timeEntryFaults`, so the
    projection's rule runs without a line of test code.
 6. Lists the projection, its operations and its table in the workflow's proposal.
-
-## What changes next
-
-Examples:
-
-1. retainer-pace: replace `entries`, its webhook and the ledger part of `reconcile` with a projection
-   (`projectId`, `running`, `since` of 2 x `MAX_PERIOD_DAYS`). Keep `project_clients` in `changed` and the report
-   totals in `reconciled`. `uses` loses `timeEntries.listInProgress` and gains `users.list` and
-   `timeEntries.listForUser`.
-2. budget-alerts: the same, with `billable`. `evaluate` reads `ended_at` and `gone` in place of `seconds` and `state`.
-3. time-ledger: a projection with `running: false` and no `since`. Totals become a query. Decide whether the
-   example still shows a resumable job: the projection does not need one.
