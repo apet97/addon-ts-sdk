@@ -221,6 +221,7 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
     );
   if (lists("userGroups.list"))
     table(state, "groups").push(...named("c5", "Group", { userIds: [colleague.id] }));
+  const submitted = new Set<Row>();
   if (lists("approvals.list")) {
     const monday = new Date(now);
     monday.setUTCHours(0, 0, 0, 0);
@@ -247,16 +248,22 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
         creator: { ...person, userEmail: colleague.email },
       })),
     );
-    // An add-on that looks at the submitted time finds some for a client. The other entries start at five past, and the
-    // emulator lists a request only when its entries have rates of 0.
+    // An add-on that looks at the submitted time finds some for a client. The other entries start at five past.
     const ofClient = projects.find((row) => row.clientId);
     const noon = monday.getTime() - week + 2.5 * 24 * HOUR;
     if (ofClient)
       entries.push({
         ...entry(id("e1", 2), colleague.id, noon + 6 * MINUTE, noon + 56 * MINUTE),
         projectId: ofClient.id,
-        hourlyRate: rate(0),
       });
+    // The emulator lists a request only when its entries have a project, rates of 0 and no tag.
+    for (const row of entries) {
+      const { start } = row.timeInterval as { readonly start: string };
+      if (row.userId !== colleague.id || Date.parse(start) >= monday.getTime()) continue;
+      row.projectId ??= project.id;
+      row.hourlyRate = rate(0);
+      submitted.add(row);
+    }
   }
   if (lists("invoices.list", "invoices.filter")) {
     const client = table(state, "clients").at(0);
@@ -300,7 +307,8 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
     for (const member of row.memberships as Row[]) member.hourlyRate ??= rate(5_000);
   for (const row of half("tasks")) row.assigneeIds = [owner];
   const tags = table(state, "tags");
-  for (const row of half("entries")) row.tagIds = tags.slice(0, 1).map((tag) => tag.id);
+  for (const row of half("entries"))
+    if (!submitted.has(row)) row.tagIds = tags.slice(0, 1).map((tag) => tag.id);
   if (lists("tags.list")) tags.at(-1)!.archived = true;
 }
 
