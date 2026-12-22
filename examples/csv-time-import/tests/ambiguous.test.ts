@@ -41,6 +41,8 @@ interface Probe {
   hide: number;
   /** Extra creates that the test itself makes, as a second client would. */
   extra: "none" | "duplicate" | "billable";
+  /** A person renames the entry before the add-on hears of it. */
+  rename?: string;
   /** The create that Clockify did not store, to apply later. */
   unapplied?: Request;
   /** Clockify stopped refusing: it takes every create from now on. */
@@ -60,6 +62,9 @@ function transport(fault: Fault, probe: Probe) {
         }
         const stored = await clock.fetch(request.clone());
         assert.ok(stored.ok);
+        if (probe.rename)
+          for (const entry of entriesNamed(clock, "Row 1"))
+            Object.assign(entry, { description: probe.rename });
         if (probe.extra === "duplicate") await clock.fetch(request.clone());
         if (probe.extra === "billable")
           for (const entry of entriesNamed(clock, "Row 1"))
@@ -130,6 +135,34 @@ onEachStore("a create without a clear answer", (store) => {
     assert.equal(stored.outcome, "created");
     assert.equal(stored.entry_id, entry?.id);
     assert.equal(entriesNamed(run.clock, "Row 1").length, 1);
+  });
+
+  test(`${store}: a row whose answer was lost is not sent again after a person edits its entry, and the page names it`, async () => {
+    const rename = "Row 1 with Ann";
+    const probe: Probe = {
+      sends: 0,
+      lookups: 0,
+      hide: 0,
+      extra: "none",
+      rename,
+    };
+    await using run = await lab({
+      store,
+      transport: transport("lost after store", probe),
+    });
+    const preview = await previewed(run, csv(validRows(1)));
+    for (let start = 0; start < 2; start++) {
+      assert.equal((await run.action("/actions/start")).status, "started");
+      assert.equal(await run.settled(preview.importId), "failed");
+      assert.equal((await row(run, preview.importId)).outcome, "uncertain");
+      assert.match(
+        await message(run, preview.importId),
+        /^Clockify may have added row \d+, but .* Check the entries in Clockify/,
+      );
+    }
+    assert.equal(probe.sends, 1);
+    assert.equal(entriesNamed(run.clock, "Row 1").length, 0);
+    assert.equal(entriesNamed(run.clock, rename).length, 1);
   });
 
   for (const fault of ["proxy 429 before store"] as const)

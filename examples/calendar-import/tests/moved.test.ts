@@ -350,6 +350,30 @@ test("a create that lost its answer finds its entry from the week of a move", as
   assert.deepEqual(world.times(), ["2026-12-16T09:00 10:00 Acme call"]);
 });
 
+test("an entry that the person edits after its create lost the answer gets no second one", async (t) => {
+  const { loss, transport } = losing("POST");
+  const world = await open(t, {
+    calendar: [event("a@x", "Acme call", "20261207T090000", "20261207T100000")],
+    transport,
+  });
+  loss.on = true;
+  await world.accept();
+  loss.on = loss.blind = false;
+  await world.edit({ description: "Acme call with Ann" });
+  // The page names it each time, and only the person can bring the event in again.
+  for (let opening = 0; opening < 2; opening++) {
+    const [line] = (await world.page()).lines;
+    assert.match(
+      line?.note ?? "",
+      /^Clockify did not say whether it made this/,
+    );
+    assert.equal(await world.accept(), "Entries: none written.");
+  }
+  assert.deepEqual(world.times(), [
+    "2026-12-07T09:00 10:00 Acme call with Ann",
+  ]);
+});
+
 test("a change that lost its answer is one of the add-on and not of the person", async (t) => {
   const { loss, transport } = losing("PUT");
   const world = await open(t, {

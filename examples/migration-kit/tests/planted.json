@@ -214,5 +214,11 @@
     "file": "src/lib/engine.ts",
     "from": "    const hourly = hourlyOf(entry);",
     "to": "    const hourly = undefined as number | undefined;"
+  },
+  {
+    "bug": "an entry that a person edited after its answer was lost is written again",
+    "file": "src/lib/engine.ts",
+    "from": "return (await isEdited?.())",
+    "to": "return !isEdited"
   }
 ]

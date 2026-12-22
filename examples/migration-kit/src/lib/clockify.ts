@@ -197,6 +197,7 @@ export interface ListedEntry {
   } | null;
 }
 
+const HALF_DAY_MS = 12 * 60 * 60_000;
 const second = (time: string | null | undefined) =>
   time ? Math.floor(Date.parse(time) / 1_000) : NaN;
 
@@ -224,6 +225,11 @@ export interface Destination {
   ): Promise<WriteOutcome<{ id: string }>>;
   /** One complete search for the entry of this body, for the read-back of an uncertain create. */
   findEntry(body: EntryBody): Promise<{ id: string } | undefined>;
+  /**
+   * Whether an entry that is not in `known` could be the one of this body after a person edited it: it starts in the
+   * same second, or has the same description within half a day.
+   */
+  hasEdited(body: EntryBody, known: ReadonlySet<string>): Promise<boolean>;
   createProject(
     name: string,
     signal?: AbortSignal,
@@ -325,6 +331,27 @@ export function clockifyDestination(clockify: ImportClient): Destination {
       ))
         if (entry.id && sameEntry(body, entry)) return { id: entry.id };
       return undefined;
+    },
+    async hasEdited(body, known) {
+      const at = Date.parse(body.start);
+      const window = {
+        start: new Date(at - HALF_DAY_MS).toISOString(),
+        end: new Date(at + HALF_DAY_MS).toISOString(),
+      };
+      for await (const entry of entriesStartingIn(
+        clockify.timeEntries,
+        body.userId,
+        window,
+        complete("time entries near one start"),
+      ))
+        if (
+          entry.id &&
+          !known.has(entry.id) &&
+          (second(entry.timeInterval?.start) === second(body.start) ||
+            (body.description && entry.description === body.description))
+        )
+          return true;
+      return false;
     },
     createProject: (name, signal) =>
       runWrite(

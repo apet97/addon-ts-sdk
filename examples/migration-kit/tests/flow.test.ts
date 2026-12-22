@@ -239,6 +239,52 @@ test("five refusals in a row stop the import, and those rows are sent again afte
   assertEachOnce(run.clock, names);
 });
 
+test("an entry that a person edits after its create lost the answer is not written twice", async () => {
+  const { csv, names } = csvRows(3);
+  const lost = names[1]!;
+  const later = (start: string) =>
+    new Date(Date.parse(start) + 60_000).toISOString();
+  for (const edited of ["description", "start"]) {
+    let sends = -1;
+    const transport: Transport = (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      const cut =
+        isEntryCreate(request) &&
+        (await request.clone().text()).includes(`"${lost}"`);
+      const response = await clock.fetch(request);
+      if (!cut || ++sends) return response;
+      const [entry] = entriesNamed(clock, lost);
+      const times = entry!.timeInterval as { start: string };
+      if (edited === "start") times.start = later(times.start);
+      else entry!.description = "Edited";
+      throw new TypeError("fetch failed");
+    };
+    await using run = await lab({ transport });
+    const before = run.clock.state.entries.length;
+    const stopped = await run.importAll({ csv });
+    const start = async () => {
+      const { digest } = await run.post("/actions/preview");
+      const { subjectId } = await run.post("/actions/start", { digest });
+      return run.settled(String(subjectId));
+    };
+    // The other rows go on. The next start looks again, and sends nothing.
+    for (const { stop } of [stopped, await start()]) {
+      assert.equal(stop?.code, "ENTRY_EDITED");
+      assert.match(stop.message, /^Clockify may have added row c2 /);
+      assert.equal(run.clock.state.entries.length, before + 3);
+    }
+    assert.equal(sends, 0);
+    // The person deletes the entry, so the import can write it.
+    const changed = run.clock.state.entries.findIndex(
+      ({ description }) =>
+        description === (edited === "start" ? lost : "Edited"),
+    );
+    run.clock.state.entries.splice(changed, 1);
+    assert.equal((await start()).status, "imported");
+    assertEachOnce(run.clock, names);
+  }
+});
+
 test("the final check finds an entry deleted in Clockify, and the next import writes it once again", async () => {
   await using run = await lab();
   const { csv, names } = csvRows(4);

@@ -26,6 +26,9 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
 - It does not hide a row Clockify refused. The row counts in the expected total, so the final check fails and the
   migration closes as `PARTIAL`. Remove the cause, then press Preview and Start: each start sends these rows again, and so
   does a later import of the same source.
+- It does not write a row again when the answer was lost and Clockify has an entry with the same start, or the same note
+  within half a day: a person may have edited it. The other rows go on, the import stops at its end, and the page names
+  the row and what to do. An entry whose start and note both changed is not recognized, so that row is written twice.
 - It does not write a billable row without a rate as billable: the entry becomes non-billable.
 - It does not set rates on a project it would create, or for a person who is not a member of the project. The preview
   names both as blockers.

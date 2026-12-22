@@ -52,6 +52,8 @@ import {
 export const REFUSALS_IN_A_ROW = 5;
 /** The most sends of one row in one run. Each repeat follows a read-back that confirmed the entry is absent. */
 export const MAX_SENDS = 3;
+/** The most rows that a message names. */
+const EDITED_NAMED = 5;
 const MAX_DESCRIPTION = 3_000;
 const MAX_ISSUES_KEPT = 200;
 const NO_RATES = { hourlyCents: null, costCents: null };
@@ -210,10 +212,14 @@ export async function runImport(
   const report = (message: string) =>
     runtime.progress({ done, total: all.length, message });
 
-  /** Read back an uncertain send. An error reply whose entry is confirmed absent is Clockify's refusal. */
+  /**
+   * Read back an uncertain send. An error reply whose entry is confirmed absent is Clockify's refusal. After a lost
+   * answer, an entry that a person edited since is not found either, so `isEdited` looks for one like it.
+   */
   async function settle<T>(
     reason: string,
     search: () => Promise<T | undefined>,
+    isEdited?: () => Promise<boolean>,
   ): Promise<ReadbackOutcome<T> | RowOutcome<T>> {
     const found = await resolveUncertainWrite<T>(
       async () => {
@@ -232,8 +238,10 @@ export async function runImport(
       case "unreadable":
         return { status: "unreadable", reason: found.reason };
       case "absent":
-        return reason.startsWith(REPLIED)
-          ? { status: "refused", reason: reason.slice(REPLIED.length) }
+        if (reason.startsWith(REPLIED))
+          return { status: "refused", reason: reason.slice(REPLIED.length) };
+        return (await isEdited?.())
+          ? { status: "unreadable", reason: "edited" }
           : { status: "absent", confirmed: true };
     }
   }
@@ -248,6 +256,7 @@ export async function runImport(
     value: Marker,
     write: (signal: AbortSignal) => Promise<WriteOutcome<{ id: string }>>,
     search: (sent: Marker) => Promise<{ id: string } | undefined>,
+    isEdited?: (sent: Marker) => Promise<boolean>,
   ) {
     for (let sends = 1; ; sends++) {
       await runtime.fence();
@@ -257,7 +266,11 @@ export async function runImport(
         // The signal ends the send when the lease ends, so a worker that lost the job sends nothing.
         send: async (_, { signal }) => rowOutcome(await write(signal)),
         readBack: (stored, prior) =>
-          settle(prior.reason, () => search(markerOf(stored))),
+          settle(
+            prior.reason,
+            () => search(markerOf(stored)),
+            isEdited && (() => isEdited(markerOf(stored))),
+          ),
       });
       if (row.status === "refused" && row.reason === NOT_SENT) {
         await runtime.releaseRow(key);
@@ -341,6 +354,15 @@ export async function runImport(
       await keepLent(undefined, await giveBack(destination, lent, true));
   }
 
+  /** The IDs of the entries that the imports of this source account wrote. */
+  async function ownEntries() {
+    const receipts = await receiptsOf(runtime.jobs, migration, "entry");
+    return new Set(
+      [...receipts.values()].flatMap(({ targetId }) => targetId ?? []),
+    );
+  }
+
+  const editedRows: string[] = [];
   /** Write a row unless Clockify has it, or refused it since the admin last started this migration. */
   async function write(row: PlannedRow) {
     const key = rowKey("entry", row.entry.id);
@@ -353,6 +375,7 @@ export async function runImport(
       await runtime.releaseRow(key);
     }
     const target = body(row, await project(row));
+    let edited = false;
     const result = await send(
       key,
       {
@@ -363,6 +386,11 @@ export async function runImport(
       },
       (signal) => destination.createEntry(target, signal),
       (sent) => destination.findEntry(sent.body ?? target),
+      async (sent) =>
+        (edited = await destination.hasEdited(
+          sent.body ?? target,
+          await ownEntries(),
+        )),
     );
     done++;
     switch (result.status) {
@@ -370,6 +398,9 @@ export async function runImport(
         refusedInARow.length = 0;
         return;
       case "possibly-committed":
+        // A second send could make a second entry. The other rows go on, and the end of the import names this one.
+        if (edited)
+          return void editedRows.push(`${row.entry.id} (${row.entry.start})`);
         throw new Stop(
           "UNCONFIRMED",
           "Clockify did not confirm some entries in time. Continue the import later; they are read back first.",
@@ -430,6 +461,14 @@ export async function runImport(
         await report("Writing entries by rate period.");
       }
       await ownRates();
+    }
+    if (editedRows.length) {
+      const more = editedRows.length - EDITED_NAMED;
+      const named = editedRows.slice(0, EDITED_NAMED).join(", ");
+      throw new Stop(
+        "ENTRY_EDITED",
+        `Clockify may have added ${editedRows.length === 1 ? "row" : "rows"} ${named}${more > 0 ? ` and ${more} more` : ""}, but it has only an entry like it that a person may have changed. The import does not write it again. Give one entry in Clockify the times, project and description of the source, or delete the changed one. Then continue the import.`,
+      );
     }
     await report("The import is complete.");
     return { status: "imported", written: done };

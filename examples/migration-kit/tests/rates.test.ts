@@ -62,6 +62,7 @@ function rateModel(project: DestProject) {
       return { status: "created", value: { id } };
     },
     findEntry: async () => undefined,
+    hasEdited: async () => false,
     createProject: () =>
       Promise.reject(new Error("No project is created here.")),
     findProject: async () => undefined,
