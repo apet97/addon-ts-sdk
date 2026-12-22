@@ -77,7 +77,7 @@ const panel = handlerFile(
           }),
           text({ id: "month", name: "Month", value: "", required: true }),
           text({ id: "email", name: "Send to", value: "", required: true }),
-          number({ id: "hours", name: "Hours", value: 0, fractions: true }),
+          number({ id: "hours", name: "Hours", value: 0, fractions: true, required: true }),
           checkbox({ id: "monthly", name: "Send every month", value: false }),
         ],
       }),
