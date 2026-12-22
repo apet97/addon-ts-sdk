@@ -31,7 +31,7 @@ export const INVARIANTS = {
   once: "one source row never creates two destination entries",
   imported: "an import ends imported with every source row in Clockify",
   source:
-    "each imported row is in Clockify as the source has it: person, start, end, project, billable and rate",
+    "each imported row is in Clockify as the source has it: person, start, end, project, billable and rates",
   totals: "the final check's expected and actual totals match",
 } as const;
 
@@ -56,6 +56,7 @@ interface TwinEntry {
   readonly projectId?: string | null;
   readonly billable?: boolean | null;
   readonly hourlyRate?: { readonly amount?: number } | null;
+  readonly costRate?: { readonly amount?: number } | null;
   readonly timeInterval?: {
     readonly start?: string;
     readonly end?: string | null;
@@ -107,6 +108,8 @@ function differences(
     entry.hourlyRate?.amount !== fact.hourlyCents
   )
     found.push(`rate ${entry.hourlyRate?.amount}`);
+  if (fact.costCents !== null && entry.costRate?.amount !== fact.costCents)
+    found.push(`cost rate ${entry.costRate?.amount}`);
   return found;
 }
 
@@ -241,6 +244,7 @@ async function importCsv(world: InvariantWorld) {
     `S${world.seed} I${index}${index % 2 ? " with a note longer than a short label" : ""}`,
     `s${world.seed}i${index}r`,
     timeZone,
+    world.random.chance(0.5),
   );
   run.names.push(...names);
   for (const fact of facts) run.facts.set(fact.name, fact);

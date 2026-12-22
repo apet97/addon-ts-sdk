@@ -200,8 +200,8 @@ interface Question {
   readonly asked: Asked;
   /** Whether an entry fell on another day for the admin who asked, in the zone of that moment. */
   readonly anotherDay: boolean;
-  /** The zone of the admin when they asked. The answer names it, and the admin can move later. */
-  readonly timeZone: string;
+  /** Whether the answer was compared with the records. They can change after the answer, and so can the admin's zone. */
+  compared: boolean;
 }
 /** The writes that the add-on sent in each run. */
 const writes = new WeakMap<InvariantWorld, string[]>();
@@ -601,9 +601,10 @@ export function doctorInvariants(
         async check(world) {
           const twin = twinOf(world);
           const asked = askedIn(world);
-          for (const { asked: answer, symptom, timeZone } of asked) {
-            if (timeZone !== world.setting.timeZone) continue;
-            const d = answer.diagnosis;
+          for (const question of asked) {
+            const { asked: answer, symptom, compared } = question;
+            question.compared = true;
+            const d = compared ? undefined : answer.diagnosis;
             if (!d) continue;
             world.compared(1, "a diagnosis");
             if (answer.message !== d.answer)
@@ -769,7 +770,7 @@ export function doctorInvariants(
               symptom,
               asked,
               anotherDay: onAnotherDay(world, PERIODS[period(world.seed)]!),
-              timeZone: world.setting.timeZone,
+              compared: false,
             },
           ]);
         },

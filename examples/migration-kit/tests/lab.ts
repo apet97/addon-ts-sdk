@@ -383,7 +383,8 @@ const MINUTE = 60_000;
 
 /**
  * What one source row must become in Clockify, stated by the test data itself and not derived from any adapter or the
- * engine: the person, the instants, the project by name, the billable flag and, for a billable row, the hourly rate.
+ * engine: the person, the instants, the project by name, the billable flag, the hourly rate of a billable row and the
+ * cost rate.
  */
 export interface SourceFact {
   readonly name: string;
@@ -393,6 +394,7 @@ export interface SourceFact {
   readonly project: string | null;
   readonly billable: boolean;
   readonly hourlyCents: number | null;
+  readonly costCents: number | null;
 }
 
 const instant = (ms: number) =>
@@ -448,11 +450,13 @@ export function csvRows(
   idPrefix = "c",
   /** The import's zone. Every third row gives its times as wall clock in it, without an offset. */
   timeZone = "UTC",
+  /** Whether the other member's rows have a cost rate. Clockify keeps it for a member of the project, so all are on the joined one. */
+  costs = false,
 ): { csv: string; names: string[]; facts: SourceFact[] } {
   const names: string[] = [];
   const facts: SourceFact[] = [];
   const lines = [
-    "id,person,email,project,notes,start,end,billable,billable_rate",
+    "id,person,email,project,notes,start,end,billable,billable_rate,cost_rate",
   ];
   for (let index = 0; index < count; index++) {
     const start = DAY + index * 3_600_000;
@@ -460,9 +464,10 @@ export function csvRows(
     const name = `${prefix} ${index + 1}`;
     const own = index % 2 === 0;
     const hourlyCents = index % 4 === 1 ? 4_000 + 250 * index : null;
+    const costCents = costs && !own ? 2_000 + 125 * index : null;
     const project = own
       ? null
-      : (hourlyCents === null ? PUBLIC_PROJECT : JOINED_PROJECT).name;
+      : (hourlyCents === null && !costs ? PUBLIC_PROJECT : JOINED_PROJECT).name;
     names.push(name);
     facts.push({
       name,
@@ -472,13 +477,15 @@ export function csvRows(
       project,
       billable: hourlyCents !== null,
       hourlyCents,
+      costCents,
     });
     const time = (ms: number) =>
       index % 3 === 1 ? wallText(ms, timeZone) : instant(ms);
+    const rate = (cents: number | null) => (cents === null ? "" : cents / 100);
     lines.push(
       own
-        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${time(start)},${time(end)},no,`
-        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${project},${name},${time(start)},${time(end)},${hourlyCents === null ? "no," : `yes,${hourlyCents / 100}`}`,
+        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${time(start)},${time(end)},no,,`
+        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${project},${name},${time(start)},${time(end)},${hourlyCents === null ? "no" : "yes"},${rate(hourlyCents)},${rate(costCents)}`,
     );
   }
   return { csv: lines.join("\n") + "\n", names, facts };
@@ -513,6 +520,7 @@ export function harvestAccount(
       project: internal ? "Internal" : PUBLIC_PROJECT.name,
       billable: false,
       hourlyCents: null,
+      costCents: null,
     });
     entries.push({
       id: firstId + index,

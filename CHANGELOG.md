@@ -214,19 +214,26 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   rule (`compared`). `--workflow propose` refuses a rule that never says it with
   `E_INVARIANTS_NOT_COMPARED`. It follows the names of a rule to their code in the file, so a helper can make the
   call. Migration: add the call to the check of each rule.
+- `checkInvariants` counts how often Clockify took each write that a handler declares in `uses`
+  (`InvariantReport.writes`). A write that no run made fails the check (`untried`), because no rule saw what it does.
+  Migration: add the step or the record after which the add-on makes it. When no run can make it, give the reason:
+  `untriedWrites: { "jobs.close timeEntries.update": "The emulator has no answer to it" }`. The proposal shows it to
+  the person who approves.
 - `checkInvariants` adds records, steps and faults of its own to every suite. They follow from the
   operations, events, jobs and settings of the add-on.
   - Records: two people and two projects with one name, a person who left, a team manager, a running timer,
     a break, entries over midnight and over the end of a week, an archived project with time. One more run
     has 300 people, 5,000 entries, 500 of them alike, and more than one page of each list that the add-on reads.
   - Steps: a person logs, stops, splits, deletes and restores, duplicates, clears and moves an entry; a
-    rate goes to 0; the installing user changes the time zone and the week start; a week, a month and a year
-    end; the add-on is down for three weeks. An entry can be exactly as long as a number in the settings.
-  - Faults: one operation or one record fails for good, Clockify refuses a write or hangs on a read, a
-    delivery comes late, twice or never, two deliveries come in the wrong order or together, a new entry is not
-    found at first, a person edits the entry that the add-on writes, a record goes while a list is read, the
-    process stops in the middle of a job, and an outside service refuses a message, is down, asks to wait or loses
-    its answer.
+    rate goes to 0; a project loses its client, its task and its members; a new member joins; an admin saves the
+    settings without a change; the installing user changes the time zone and the week start; a week, a month and a
+    year end; the add-on is down for three weeks. An entry can be exactly as long as a number in the settings.
+  - Faults: one operation or one record fails for good, Clockify refuses a write, limits the rate of writes or hangs on
+    a read, a delivery comes late, twice or never, two deliveries come in the wrong order or together, a new entry is
+    not found at first, a person edits the entry that the add-on writes, also when the answer to the write got lost, a
+    record goes while a list is read, and the second look can fail, the process stops in the middle of a job, and an
+    outside service refuses a message, is down, asks to wait, loses its answer, or answers after a person changed an
+    entry.
 
   Each run has three of these steps, every second one with a fault. `defaults` of the suite weighs one or leaves it
   out with a reason. The proposal shows each reason to the person who approves, and refuses a reason or a weight that
@@ -1213,8 +1220,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   add-on is left out too, and the report names the operation.
 - The report of `checkInvariants` says how often each step ran (`steps`), how often a request or a delivery met
   each fault (`faults`) and what did not run (`leftOut`). The generated `tests/invariants.test.ts` prints it.
-- `checkInvariants` has three new built-in rules: every page answers, a record whose requests fail stops no
-  other record of a scheduled job, and an update after a 429 keeps what a person changed meanwhile.
+- `checkInvariants` has four new built-in rules: every page answers, a record whose requests fail stops no
+  other record of a scheduled job, an update after a 429 keeps what a person changed meanwhile, and a change of
+  the add-on does not lead to the next one without end.
 - A rule in `settled` with `delivered: true` is also checked before a scheduled job can repair what a late,
   repeated or reordered delivery broke.
 - `forEachRecord` (`/define`) does the work of a job for each record. An error of one record does not stop the

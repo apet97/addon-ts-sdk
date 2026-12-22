@@ -117,6 +117,7 @@ const shownOf = ({
   steps = [],
   faults = [],
   defaults = {},
+  untriedWrites = {},
   upgrade,
   ...suite
 }) => ({
@@ -132,6 +133,10 @@ const shownOf = ({
   defaults: Object.entries(defaults).map(
     ([name, { leaveOut, weight } = {}]) => ({ name, leaveOut, weight }),
   ),
+  untried: Object.entries(untriedWrites).map(([write, reason]) => ({
+    write,
+    reason,
+  })),
 });
 
 async function checkSuite(suite, manifest, checkInvariants) {

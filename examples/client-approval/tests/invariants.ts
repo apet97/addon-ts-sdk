@@ -48,13 +48,20 @@ const runs = new WeakMap<object, Run>();
 
 const entriesOf = (world: InvariantWorld) =>
   world.clock.state.entries as Entry[];
-/** The entries of the person who submitted the timesheet. */
-const sheetOf = (world: InvariantWorld) =>
-  entriesOf(world).filter(
-    ({ userId }) => userId === runOf(world).request.owner.userId,
+/** What the timesheet holds: the finished entries of its owner that start in its week. */
+const sheetOf = (world: InvariantWorld) => {
+  const { owner, dateRange } = runOf(world).request;
+  const [first, last] = [dateRange.start, dateRange.end].map((at) =>
+    Date.parse(at),
   );
+  return entriesOf(world).filter(({ userId, timeInterval: { start, end } }) => {
+    const began = Date.parse(start);
+    return userId === owner.userId && end && began >= first! && began <= last!;
+  });
+};
+/** The client that an entry is for. An entry without a project is for none. */
 const clientOf = ({ projectId }: Entry) =>
-  PROJECTS.find(({ id }) => id === projectId)!.client;
+  PROJECTS.find(({ id }) => id === projectId)?.client ?? "";
 /** All that one client's approver decides on. */
 const partOf = (world: InvariantWorld, client: string) =>
   JSON.stringify(
@@ -101,14 +108,9 @@ async function deliver(world: InvariantWorld, event: string, payload: object) {
   world.note(`${event}: ${status}`);
 }
 
-/** Change the status of the timesheet as Clockify does, and tell the add-on. */
-function move(world: InvariantWorld, state: string, event: string) {
+/** Tell the add-on about the timesheet as it is now. */
+function tell(world: InvariantWorld, event: string) {
   const { request } = runOf(world);
-  request.status = {
-    ...request.status,
-    state,
-    updatedAt: new Date(world.now()).toISOString(),
-  };
   const { owner, ...rest } = request as StandInApproval & {
     owner: { userName: string; timeZone: string; startOfWeek: string };
   };
@@ -117,6 +119,17 @@ function move(world: InvariantWorld, state: string, event: string) {
     workspaceId: world.workspaceId,
     owner: { ...owner, timezone: owner.timeZone },
   });
+}
+
+/** Change the status of the timesheet as Clockify does, and tell the add-on. */
+function move(world: InvariantWorld, state: string, event: string) {
+  const { request } = runOf(world);
+  request.status = {
+    ...request.status,
+    state,
+    updatedAt: new Date(world.now()).toISOString(),
+  };
+  return tell(world, event);
 }
 
 function submit(world: InvariantWorld, event: string) {
@@ -195,6 +208,42 @@ const open = (
     }),
   );
 
+/** An approver opens one of the links and decides on what it shows. */
+async function decide(world: InvariantWorld, approve: boolean) {
+  const run = runOf(world);
+  const links = [...(await page(world)).matchAll(ORIGIN)];
+  const [, origin, link] = world.random.pick(links) ?? [];
+  if (!origin || !link) return;
+  const viewed = await open(world, origin, link);
+  const text = await viewed.text();
+  world.note(`the link answers ${viewed.status}`);
+  if (viewed.status !== 200) return;
+  const client = text.includes("Project 1") ? ACME : BETA;
+  const seen = partOf(world, client);
+  // Sometimes the timesheet changes while the page is open.
+  const entry = sheetOf(world).find((item) => clientOf(item) === client);
+  if (entry && world.random.chance(0.2)) {
+    entry.timeInterval.end = new Date(
+      Date.parse(entry.timeInterval.end) + 60_000,
+    ).toISOString();
+    await told(world, "TIME_ENTRY_UPDATED", entry);
+  }
+  const before = [run.approved.get(client), run.rejected] as const;
+  if (approve) run.approved.set(client, seen);
+  else run.rejected = true;
+  const decided = await open(world, origin, link, {
+    decision: approve ? "Approve" : "Reject",
+    note: "Checked.",
+  });
+  world.note(`${approve ? "approve" : "reject"}: ${decided.status}`);
+  if (decided.status === 200) run.used.push(`${origin} ${link}`);
+  else {
+    if (before[0] === undefined) run.approved.delete(client);
+    else run.approved.set(client, before[0]);
+    run.rejected = before[1];
+  }
+}
+
 export const approvalInvariants = defineInvariants({
   emulator: {
     // The stand-in answers the requests about approvals that the twin has no recording for.
@@ -234,41 +283,7 @@ export const approvalInvariants = defineInvariants({
     {
       name: "an approver opens a link and decides",
       weight: 6,
-      async run(world) {
-        const run = runOf(world);
-        const links = [...(await page(world)).matchAll(ORIGIN)];
-        const [, origin, link] = world.random.pick(links) ?? [];
-        if (!origin || !link) return;
-        const viewed = await open(world, origin, link);
-        const text = await viewed.text();
-        world.note(`the link answers ${viewed.status}`);
-        if (viewed.status !== 200) return;
-        const client = text.includes("Project 1") ? ACME : BETA;
-        const seen = partOf(world, client);
-        // Sometimes the timesheet changes while the page is open.
-        const entry = sheetOf(world).find((item) => clientOf(item) === client);
-        if (entry && world.random.chance(0.2)) {
-          entry.timeInterval.end = new Date(
-            Date.parse(entry.timeInterval.end) + 60_000,
-          ).toISOString();
-          await told(world, "TIME_ENTRY_UPDATED", entry);
-        }
-        const approve = world.random.chance(0.8);
-        const before = [run.approved.get(client), run.rejected] as const;
-        if (approve) run.approved.set(client, seen);
-        else run.rejected = true;
-        const decided = await open(world, origin, link, {
-          decision: approve ? "Approve" : "Reject",
-          note: "Checked.",
-        });
-        world.note(`${approve ? "approve" : "reject"}: ${decided.status}`);
-        if (decided.status === 200) run.used.push(`${origin} ${link}`);
-        else {
-          if (before[0] === undefined) run.approved.delete(client);
-          else run.approved.set(client, before[0]);
-          run.rejected = before[1];
-        }
-      },
+      run: (world) => decide(world, world.random.chance(0.8)),
     },
     {
       name: "the person changes a submitted entry",
@@ -297,6 +312,26 @@ export const approvalInvariants = defineInvariants({
         const entries = entriesOf(world);
         entries.splice(entries.indexOf(entry), 1);
         return told(world, "TIME_ENTRY_DELETED", entry);
+      },
+    },
+    {
+      // Then the add-on has nobody left to wait for. Clockify sends some events twice and in any order, so the one about
+      // the submission can tell the add-on first.
+      name: "a client approves, and the person deletes the time of all others",
+      weight: 4,
+      async run(world) {
+        await decide(world, true);
+        const { approved } = runOf(world);
+        if (!approved.size) return;
+        const gone = sheetOf(world).filter(
+          (entry) => !approved.has(clientOf(entry)),
+        );
+        const entries = entriesOf(world);
+        for (const entry of gone) entries.splice(entries.indexOf(entry), 1);
+        if (isPending(world) && world.random.chance(0.5))
+          await tell(world, "NEW_APPROVAL_REQUEST");
+        for (const entry of gone)
+          await told(world, "TIME_ENTRY_DELETED", entry);
       },
     },
     {

@@ -398,7 +398,8 @@ export const invariants = defineInvariants({
       },
     },
     {
-      name: "an admin lowers a limit after the month has ended",
+      name: "an admin lowers a limit and the thresholds after the month has ended",
+      weight: 2,
       async run(world) {
         const project = world.random.pick(PROJECTS)!;
         await setLimit(world, project, 100);
@@ -406,6 +407,7 @@ export const invariants = defineInvariants({
         await toMonthEnd(world);
         await check(world);
         await setLimit(world, project, 5);
+        await configure(world, [1, 50]);
         await check(world);
       },
     },

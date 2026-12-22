@@ -1,7 +1,7 @@
 /** What goes wrong around a default step of `checkInvariants`: in Clockify's answers, its deliveries or the process. */
-import { isPresent, type Declared, type People } from "./everyday";
+import { isPresent, until, type Declared, type People } from "./everyday";
 import type { DefaultName } from "./invariants";
-import { isWrite } from "./limited-writes";
+import { isWrite, limited } from "./limited-writes";
 import type { VirtualTime } from "./virtual-time";
 import { cloneOf } from "../shared/clone";
 
@@ -42,6 +42,11 @@ export interface FaultContext {
   onSchedule(): boolean;
   /** End the process of the add-on. The harness starts a new one after the step. */
   crash(): void;
+  /**
+   * Do the work while each database call and each request of the add-on takes a millisecond. Without it nothing in this
+   * process takes time, so of two deliveries that come together one is done before the other begins.
+   */
+  slowly<T>(work: () => Promise<T>): Promise<T>;
 }
 
 export interface EverydayFault {
@@ -60,6 +65,7 @@ export interface EverydayFault {
 const reads = ({ operations }: Declared) => operations.length > 0;
 const hears = ({ events }: Declared) => events.some((name) => /TIME_ENTRY|TIMER/.test(name));
 const updates = ({ operations }: Declared) => operations.includes("timeEntries.update");
+const lists = ({ operations }: Declared) => operations.some((name) => /\.list/.test(name));
 const writes = ({ operations }: Declared) =>
   operations.some((name) => !/^reports\./.test(name) && !/\.(?:get|list|find|search)/.test(name));
 
@@ -76,36 +82,43 @@ async function post(request: Request, next: Send, time: VirtualTime) {
   }
 }
 
-/** Hold back the last two deliveries of the step, whose order matters most, and then give both to `together`. */
+/**
+ * Hold back the deliveries of the step until its end, and then give the last two, whose order matters most, to `together`.
+ * None of them comes earlier: a delivery that Clockify makes for a write of the add-on would keep that write waiting.
+ */
 const pair =
-  (together: (earlier: () => Promise<void>, later: () => Promise<void>) => Promise<unknown>) =>
-  ({ hit, time }: FaultContext): Trouble => {
+  (
+    together: (
+      earlier: () => Promise<void>,
+      later: () => Promise<void>,
+      context: FaultContext,
+    ) => Promise<unknown>,
+  ) =>
+  (context: FaultContext): Trouble => {
     const held: (() => Promise<void>)[] = [];
     return {
-      async deliver(request, next) {
-        held.push(() => post(request, next, time));
-        if (held.length > 2) await held.shift()!();
-        return accepted();
+      deliver(request, next) {
+        held.push(() => post(request, next, context.time));
+        return Promise.resolve(accepted());
       },
       async end() {
-        const [earlier, later] = [held.at(0), held.at(1)];
-        if (!earlier || !later) return earlier?.();
-        hit();
-        await together(earlier, later);
+        const later = held.pop();
+        const earlier = held.pop();
+        for (const give of held) await give();
+        if (!earlier || !later) return later?.();
+        context.hit();
+        await together(earlier, later, context);
       },
     };
   };
 
-/** Wait until Clockify took a change of a person. The change can also be refused. */
-async function until(taken: () => boolean) {
-  for (let turn = 0; turn < 100 && !taken(); turn++)
-    await new Promise<void>((resolve) => void setTimeout(resolve, 1));
-}
-
 const EDITED = "Edited by a person meanwhile";
 
 /** When a person edits the entry. Each time the add-on can still read the entry again before it writes. */
-type Moment = "while its delivery was on the way" | "while the add-on waited for a 429";
+type Moment =
+  | "while its delivery was on the way"
+  | "while the add-on waited for a 429"
+  | "after a write whose answer got lost";
 
 /** A person gives the entry that the add-on changes another description. */
 const meanwhile =
@@ -130,13 +143,14 @@ const meanwhile =
       },
       async request(request, next) {
         const entryId = /\/time-entries\/([0-9a-f]{24})$/.exec(new URL(request.url).pathname)?.[1];
-        const waits = moment === "while the add-on waited for a 429" && request.method === "PUT";
-        if (!waits || edited || !entryId || !people.mayChange(entryId)) return next(request);
+        if (request.method !== "PUT" || edited || !entryId || !people.mayChange(entryId))
+          return next(request);
+        if (moment === "while its delivery was on the way") return next(request);
+        const lost = moment === "after a write whose answer got lost";
+        if (lost) await next(request);
         await change(entryId);
-        return Response.json(
-          { message: "Too many requests!" },
-          { status: 429, headers: { "Retry-After": "1" } },
-        );
+        if (lost) throw new TypeError("fetch failed");
+        return limited();
       },
       async end() {
         await edit;
@@ -152,6 +166,76 @@ const meanwhile =
               `wrote ${JSON.stringify(held.description)} over it. Read the record again before each send: pass read to writeOnce.`,
           };
         return undefined;
+      },
+    };
+  };
+
+const ONE_RECORD = /\/(?:time-entries|projects|clients|tags)\/[0-9a-f]{24}$/;
+
+/**
+ * A record goes between two pages of a list, so the next page begins one record later and a record that is still there
+ * is on neither. With `alsoAgain` the add-on gets no answer when it looks a second time, at the list or at one record.
+ */
+const shifted =
+  (alsoAgain: boolean) =>
+  ({ people, hit }: FaultContext): Trouble => {
+    let gone = false;
+    let removal: Promise<unknown> | undefined;
+    /** What the first page of each list gave. */
+    const firstPages = new Map<string, readonly string[]>();
+    return {
+      async request(request, next) {
+        const { pathname, searchParams } = new URL(request.url);
+        const later = Number(searchParams.get("page") ?? 1) > 1;
+        if (gone) {
+          const again = !later && (firstPages.has(pathname) || ONE_RECORD.test(pathname));
+          return alsoAgain && again && request.method === "GET"
+            ? answer(500, "Internal Server Error")
+            : next(request);
+        }
+        const list = /\/user\/[0-9a-f]{24}\/time-entries$/.test(pathname)
+          ? "entries"
+          : /\/(projects|clients|tags)$/.exec(pathname)?.[1];
+        if (request.method !== "GET" || !list) return next(request);
+        if (later) {
+          const rows = people.world.clock.state[list] as { id: string; userId?: string }[];
+          const present = new Set(
+            (people.world.clock.state.users as { id: string }[])
+              .filter(isPresent)
+              .map(({ id }) => id),
+          );
+          const record = rows.find(
+            ({ id, userId }) =>
+              people.owns(id) &&
+              (userId === undefined || present.has(userId)) &&
+              firstPages.get(pathname)?.includes(id),
+          );
+          if (record) {
+            gone = true;
+            hit();
+            people.world.note(`${record.id} went between two pages`);
+            if (record.userId === undefined) rows.splice(rows.indexOf(record), 1);
+            else {
+              // As with an edit, the delivery can wait for this read.
+              removal = people
+                .send(record.userId, "DELETE", `/time-entries/${record.id}`)
+                .catch(() => undefined);
+              await until(() => !people.entry(record.id));
+            }
+          }
+          return next(request);
+        }
+        const response = await next(request);
+        const rows: unknown = response.ok ? await cloneOf(response).json() : [];
+        if (Array.isArray(rows))
+          firstPages.set(
+            pathname,
+            rows.map(({ id }: { id: string }) => id),
+          );
+        return response;
+      },
+      async end() {
+        await removal;
       },
     };
   };
@@ -196,18 +280,24 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
     name: "Clockify hangs on a read",
     applies: reads,
     start({ hit, time }) {
-      let hung = false;
+      /** The read that hangs, until it ends. */
+      let read: Promise<void> | undefined;
       return {
-        request(request, next) {
-          if (hung || isWrite(request)) return next(request);
-          hung = true;
+        async request(request, next) {
+          if (read || isWrite(request)) return next(request);
           hit();
-          return new Promise((_, reject) => {
-            const { signal } = request;
-            const end = () => reject(signal.reason ?? new TypeError("fetch failed"));
-            signal.addEventListener("abort", end, { once: true });
+          const { signal } = request;
+          read = new Promise((end) => {
+            signal.addEventListener("abort", () => end(), { once: true });
             void time.sleep(HANG_MS).then(end);
           });
+          await read;
+          throw signal.reason ?? new TypeError("fetch failed");
+        },
+        async end() {
+          // Clockify gives up on a lifecycle event before the add-on gives up on the read, which must not keep the next
+          // step waiting.
+          await read;
         },
       };
     },
@@ -347,7 +437,7 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
     entry: true,
     // The kit takes the deliveries about one entry one after the other, so they are about two.
     again: false,
-    start: pair((earlier, later) => Promise.all([earlier(), later()])),
+    start: pair((earlier, later, { slowly }) => slowly(() => Promise.all([earlier(), later()]))),
   },
   {
     name: "Clockify refuses a write",
@@ -363,6 +453,23 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
           return people.random.chance(0.5)
             ? answer(403, "Access Denied")
             : answer(400, "The request is not valid.");
+        },
+      };
+    },
+  },
+  {
+    name: "Clockify limits the rate of writes for a second",
+    jobRepairs: true,
+    applies: writes,
+    start({ hit, time }) {
+      let over: number | undefined;
+      return {
+        async request(request, next) {
+          if (!isWrite(request)) return next(request);
+          over ??= time.now() + 1_000;
+          if (time.now() >= over) return next(request);
+          hit();
+          return limited();
         },
       };
     },
@@ -396,64 +503,21 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
     start: meanwhile("while the add-on waited for a 429"),
   },
   {
+    name: "a person edits the entry after a write whose answer got lost",
+    applies: updates,
+    entry: true,
+    start: meanwhile("after a write whose answer got lost"),
+  },
+  {
     name: "a record goes while a list is read",
     jobRepairs: true,
-    applies: ({ operations }) => operations.some((name) => /\.list/.test(name)),
-    start({ people, hit }) {
-      let gone = false;
-      let removal: Promise<unknown> | undefined;
-      /** What the first page of each list gave. */
-      const firstPages = new Map<string, readonly string[]>();
-      return {
-        async request(request, next) {
-          const { pathname, searchParams } = new URL(request.url);
-          const list = /\/user\/[0-9a-f]{24}\/time-entries$/.test(pathname)
-            ? "entries"
-            : /\/(projects|clients|tags)$/.exec(pathname)?.[1];
-          if (gone || request.method !== "GET" || !list) return next(request);
-          if (Number(searchParams.get("page") ?? 1) > 1) {
-            const rows = people.world.clock.state[list] as { id: string; userId?: string }[];
-            const present = new Set(
-              (people.world.clock.state.users as { id: string }[])
-                .filter(isPresent)
-                .map(({ id }) => id),
-            );
-            const record = rows.find(
-              ({ id, userId }) =>
-                people.owns(id) &&
-                (userId === undefined || present.has(userId)) &&
-                firstPages.get(pathname)?.includes(id),
-            );
-            if (record) {
-              gone = true;
-              hit();
-              people.world.note(`${record.id} went between two pages`);
-              // The emulator has no answer to a read of a deleted entry, so an add-on with a job hears of it there.
-              if (record.userId === undefined || people.facts.scheduled)
-                rows.splice(rows.indexOf(record), 1);
-              else {
-                // As with an edit, the delivery can wait for this read.
-                removal = people
-                  .send(record.userId, "DELETE", `/time-entries/${record.id}`)
-                  .catch(() => undefined);
-                await until(() => !people.entry(record.id));
-              }
-            }
-            return next(request);
-          }
-          const response = await next(request);
-          const rows: unknown = response.ok ? await cloneOf(response).json() : [];
-          if (Array.isArray(rows))
-            firstPages.set(
-              pathname,
-              rows.map(({ id }: { id: string }) => id),
-            );
-          return response;
-        },
-        async end() {
-          await removal;
-        },
-      };
-    },
+    applies: lists,
+    start: shifted(false),
+  },
+  {
+    name: "a record goes while a list is read, and the second look fails",
+    jobRepairs: true,
+    applies: lists,
+    start: shifted(true),
   },
 ];
