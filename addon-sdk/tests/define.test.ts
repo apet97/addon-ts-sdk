@@ -3137,6 +3137,8 @@ describe("durable jobs", () => {
       expect(queries.map((query) => query.sql.split(/\s+/)[2])).toEqual([
         "clockify_job_subjects",
         "clockify_job_leases",
+        // The new receipt, then the deletion of the old ones.
+        "clockify_job_receipts",
         "clockify_job_receipts",
       ]);
       return atomic([...queries, sql("UPDATE clockify_job_receipts SET status = 'invalid'")]);

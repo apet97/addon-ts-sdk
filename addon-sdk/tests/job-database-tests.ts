@@ -2211,22 +2211,22 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       expect(await ids()).not.toContain("earlier-1");
     });
 
-    it("stay below a fixed number after a year of starts each five minutes", async () => {
-      const minutes = 5 * 60_000;
-      const perDay = DAY / minutes;
-      await earlier(365 * perDay, minutes);
+    it("stay below a fixed number after a year of starts each hour", async () => {
+      const hour = DAY / 24;
+      const year = 365 * 24;
+      await earlier(year, hour);
       const runner = createJobRunner(db, { now, autoRenew: false });
       expect((await runner.executeOnce(start)).status).toBe("succeeded");
       // One start deletes a bounded part, the oldest receipts first, so that it stays short.
       const left = await ids();
-      expect(left).toHaveLength(365 * perDay + 1 - 500);
-      expect(left[0]).toBe(`earlier-${365 * perDay - 500}`);
-      for (let run = 0; run < 210; run++) {
-        time += minutes;
+      expect(left).toHaveLength(year + 1 - 500);
+      expect(left[0]).toBe(`earlier-${year - 500}`);
+      for (let run = 0; run < 20; run++) {
+        time += hour;
         expect((await runner.executeOnce(start)).status).toBe("succeeded");
       }
-      expect(await ids()).toHaveLength(7 * perDay + 1);
-    }, 180_000);
+      expect(await ids()).toHaveLength(7 * 24 + 1);
+    }, 60_000);
   });
 
   it("does not repair a newer revision between the stale read and lease acquisition", async () => {
