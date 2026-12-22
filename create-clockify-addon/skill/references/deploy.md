@@ -41,6 +41,8 @@ Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run. Never pu
 
 Without `CLOCKIFY_PARENT_ORIGIN` under `[vars]`, the Worker runs for a developer workspace.
 
+Cloudflare limits the queries, the requests and the time of one run. `scheduled-job.md` has the numbers. The free plan allows 50 D1 queries in one run, and a job soon needs more.
+
 ## Deploy a Node project
 
 A Node project has no deploy command.

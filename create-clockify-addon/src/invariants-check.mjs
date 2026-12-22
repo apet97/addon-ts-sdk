@@ -153,12 +153,51 @@ function typeErrors(ts, program, source) {
     const { line } = source.getLineAndCharacterOfPosition(diagnostic.start);
     return `${file}:${line + 1} TS${diagnostic.code} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")} ${
       diagnostic.code === moduleMissing
-        ? "The invariants can import packages, files in workflow/ and the files that generate writes to src/generated. Move other code to workflow/."
+        ? `The invariants can import packages and the files that generate writes to src/generated. Put other code into ${file}.`
         : "The invariants test compiles this file. Correct the type."
     }`;
   });
   const rest = found.length - lines.length;
   return rest > 0 ? [...lines, `and ${rest} more`] : lines;
+}
+
+/** The files that the approval covers through the spec: the spec, and what generate writes from it. */
+const fromSpec = (name) =>
+  name.startsWith("src/generated/") ||
+  ["addon.spec.json", "manifest.json"].includes(name);
+
+/** Whether an import or an export takes only types, which no run reads. */
+function typesOnly(ts, node) {
+  const { importClause: clause = node } = node;
+  if (clause.isTypeOnly) return true;
+  const { elements } = clause.namedBindings ?? clause.exportClause ?? {};
+  return (
+    !clause.name &&
+    elements?.length > 0 &&
+    elements.every(({ isTypeOnly }) => isTypeOnly)
+  );
+}
+
+/** Each import of code of the project that the approval does not cover: the rules could change with it unseen. */
+function uncoveredImports(ts, source) {
+  const found = [];
+  source.forEachChild(function visit(node) {
+    node.forEachChild(visit);
+    const from =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? !typesOnly(ts, node) && node.moduleSpecifier
+        : ts.isCallExpression(node) &&
+          node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+          node.arguments[0];
+    if (!from || !/^\.{0,2}\//.test(from.text)) return;
+    const name = join(dirname(file), from.text);
+    if (fromSpec(name)) return;
+    const { line } = source.getLineAndCharacterOfPosition(from.getStart());
+    found.push(
+      `${file}:${line + 1} imports ${name}, which the approval does not cover. A change there changes the rules, and nobody approves it. Put the code into ${file}. A test can import it from there.`,
+    );
+  });
+  return found;
 }
 
 const lintConfig = "eslint.config.mjs";
@@ -503,6 +542,10 @@ export async function invariantFindings(ts, directory, plan) {
     ...(errors.length ? [] : await lintErrors(directory, program, source)).map(
       (message) => ({ code: "E_INVARIANTS_LINT", message }),
     ),
+    ...uncoveredImports(ts, source).map((message) => ({
+      code: "E_INVARIANTS_IMPORT",
+      message,
+    })),
     ...unknownCalls(ts, program, source, plan).map((message) => ({
       code: "E_INVARIANTS_UNKNOWN_PART",
       message: `${message} Correct the name, or add the part to addon.spec.json.`,

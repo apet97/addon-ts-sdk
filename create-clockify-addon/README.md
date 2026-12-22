@@ -434,8 +434,9 @@ that a tool can read. The checks are:
   uses one, because these act for the whole workspace. In a page or an action it
   is a warning, because the spec does not say whose record it is.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
-  excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
-  cron trigger that keeps the period of each scheduled job and no `ADDON_KEY` in `wrangler.toml`.
+  excludes `.env` and `.dev.vars`, and a D1 project has a cron trigger that keeps the period of
+  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. The placeholder of the D1 database ID
+  is a warning: the first `npm run deploy` creates the database and writes its ID.
   An environment with its own triggers must keep the periods too. Write triggers with numbers,
   because the check does not read names such as `MON`.
 - `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each
@@ -758,6 +759,8 @@ The findings are:
 | `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
 | `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                      |
 | `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
+| `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                      |
+| `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                               |
 | `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                        |
 | `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has. |
 | `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                            |
@@ -768,8 +771,9 @@ the arguments of a helper in the file. It cannot read a variable that is assigne
 object that other code gets, a value from another file or the result of a function. It reports nothing
 for those, and a wrong name then fails the invariants test.
 
-The invariants can import packages, files in `workflow/` and the files that `generate` writes to
-`src/generated`, also before `generate` runs.
+The invariants can import packages, types, and the files that `generate` writes to `src/generated`, also
+before `generate` runs. Other code goes into `workflow/invariants.ts` itself, because the approval covers
+no other file.
 
 These checks load `typescript`, `tsx`, `eslint`, `typescript-eslint` and `@apet97/clockify115-testkit` from the project, from beside
 the creator or from the folder that the command runs in. Before `generate`, do not run `npm install`

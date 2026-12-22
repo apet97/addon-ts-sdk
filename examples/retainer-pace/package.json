@@ -9,15 +9,15 @@
     "generated": {
       "files": {
         "tsconfig.json": "cab4864c108cec9a",
-        "eslint.config.mjs": "996ee390d2f08ab1",
-        "AGENTS.md": "78b97e13b43d85e7",
+        "eslint.config.mjs": "c23ee4da80c8118f",
+        "AGENTS.md": "2378c3c5c2b9de80",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
         "tests/addon.e2e.test.ts": "3adb6fbfa21204e0",
         "tests/twin.ts": "23d47e1cbba5c0a7",
         "tests/projections.test.ts": "96b8a787c72a5498",
-        "tests/routes.test.ts": "738afda1d19a89b0",
+        "tests/routes.test.ts": "3f4f5e447c41c7a6",
         "src/handlers/lifecycle.deleted.ts": "a689e4c89a219888",
         "src/handlers/actions.save.ts": "506407c974f35d8e",
         "src/handlers/actions.remove.ts": "767261af2ddd649f",
