@@ -34,12 +34,14 @@ export function deliveryFindings({ spec, slots, ...analysis }) {
   if (!first) return [];
   const at = analysis.where(first[0]);
   const findings = [];
-  if (!spec.decisions?.[decision])
+  const answer = spec.decisions?.[decision];
+  if (!answer || answer.by === "open")
     findings.push({
       code: "E_DELIVERY_UNDECIDED",
       item: `decisions.${decision}`,
       at,
-      message: `The code sends messages with ctx.deliver at ${at}, but the spec does not say what happens after a lost answer. Ask the requester whether the receiver may get a message twice (\`send-again\`) or whether a message may be lost (\`leave\`). Record the answer with its reason as decisions["${decision}"] in addon.spec.json, then run npm run regenerate.`,
+      ...(answer && { open: true }),
+      message: `The code sends messages with ctx.deliver at ${at}, but nobody has decided what happens after a lost answer. Ask the requester whether the receiver may get a message twice (\`send-again\`) or whether a message may be lost (\`leave\`). Record the answer with its reason as decisions["${decision}"] in addon.spec.json, then run npm run regenerate.`,
     });
   const scheduled = [...onSchedule({ ...analysis, jobs: spec.jobs, slots })];
   if (!scheduled.some((id) => delivers.get(id)?.length))
