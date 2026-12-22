@@ -800,6 +800,7 @@ describe("spec project ownership", () => {
     jobs: { backfill: { concurrency: "one-per-workspace" } },
     settings: { kind: "hosted", actions: { start: { start: "backfill" } } },
   } as const;
+  const worker = { ...project, runtime: "worker", store: "d1" } as const;
 
   it(
     "runs the CLI in place, repairs drift and leaves handler bytes and timestamps alone",
@@ -1334,6 +1335,64 @@ describe("spec project ownership", () => {
     expect(await readdir(at("tests"))).not.toContain("mine.test.ts");
   });
 
+  it.each([
+    ["wrangler.toml", worker, project],
+    ["src/index.ts", project, worker],
+  ] as const)("refuses to switch the target over an edited %s", async (name, from, to) => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: from });
+    const edited = `${await readFile(at(name), "utf8")}\n${name.endsWith("ts") ? "//" : "#"} mine\n`;
+    await writeFile(at(name), edited);
+    const before = await contents(at, ["package.json", "tsconfig.json", "addon.spec.json"]);
+    await expect(generateFromSpec({ directory, spec: to })).rejects.toMatchObject({
+      code: "E_SPEC_TARGET",
+      item: name,
+      reason: expect.stringContaining(`You changed ${name}.`),
+    });
+    expect(await readFile(at(name), "utf8")).toBe(edited);
+    expect(await contents(at, Object.keys(before))).toEqual(before);
+    await unlink(at(name));
+    await generateFromSpec({ directory, spec: to });
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("fails the check once on a file that the record lacks", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: project });
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    delete pkg.clockifyAddon.generated.files["tests/twin.ts"];
+    await writeFile(at("package.json"), JSON.stringify(pkg));
+    await writeFile(at("tests/twin.ts"), "export const unknown = 1;\n");
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: "tests/twin.ts",
+    });
+    const { kept } = await generateFromSpec({ directory });
+    expect(kept).toEqual([
+      { item: "tests/twin.ts", message: expect.stringContaining("no record") },
+    ]);
+    expect(await readFile(at("tests/twin.ts"), "utf8")).toBe("export const unknown = 1;\n");
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("takes reformatted generated files without a package.json for its own", async () => {
+    const { format } = await import("prettier");
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: project });
+    await unlink(at("package.json"));
+    for (const name of ["src/index.ts", "src/generated/addon.ts", "eslint.config.mjs"])
+      await writeFile(
+        at(name),
+        await format(await readFile(at(name), "utf8"), {
+          filepath: name,
+          singleQuote: true,
+          useTabs: true,
+        }),
+      );
+    await generateFromSpec({ directory });
+    await checkGeneratedAddon({ directory });
+  });
+
   it("fails the check on an ignore file that lacks a line of a newer generator", async () => {
     const { directory, at } = await fixture();
     const lines = { ".gitignore": "coverage/\n", ".prettierignore": "package-lock.json\n" };
@@ -1385,8 +1444,6 @@ describe("spec project ownership", () => {
     delete pkg.clockifyAddon.generated;
     await writeFile(at("package.json"), JSON.stringify(pkg));
   }
-  const worker = { ...project, runtime: "worker", store: "d1" } as const;
-
   it.each([
     ["worker to node", worker, project],
     ["node to worker", project, worker],
@@ -1646,7 +1703,6 @@ describe("spec project ownership", () => {
   it("finishes an interrupted target switch on retry", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: project });
-    const worker = { ...project, runtime: "worker", store: "d1" } as const;
     const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (String(to).endsWith("/src/index.ts"))
