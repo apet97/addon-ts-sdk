@@ -54,7 +54,7 @@
 - `path` (URL path): The URL path. The default is /actions/<id>. A :name segment, such as /api/sweeps/:jobId/cancel, arrives in ctx.params.
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `accessLevel` (`ADMINS`, `EVERYONE`): Who can call the action.
-- `start` (text): A job that the action starts. The action then has no handler file.
+- `start` (text): A job that the action starts, or `projection.<name>` for the hourly job of a projection. The action then has no handler file.
 - `query` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, `string?`, `date?`, `number?`, `integer?`, `boolean?`, `string[]?`): Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400.
 - `body` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, `string?`, `date?`, `number?`, `integer?`, `boolean?`, `string[]?`): JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400.
 

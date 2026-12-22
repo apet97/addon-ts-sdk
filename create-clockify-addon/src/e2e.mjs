@@ -48,7 +48,9 @@ function node(postgres, memory) {
       function dispatch(request:Request): Promise<Response> {return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
       ${observe}`,
     constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
-    finished: !memory,
+    finished: memory
+      ? ""
+      : "await finished(String(reply.subjectId),start.succeeded);",
     scheduled: memory
       ? ""
       : `const started = await server.addon.runSchedules();
@@ -96,22 +98,27 @@ function worker(d1) {
       return new Response(response.body && await response.arrayBuffer(),{
         status:response.status,headers:Object.fromEntries(response.headers)
       });
-    };`,
+    };
+    ${
+      d1
+        ? `const db = await runtime.getD1Database("DB");
+    async function finished(subjectId:string) {
+      const subject = JSON.stringify([clock.workspaceId,clock.addonId,subjectId]);
+      let status: string | undefined;
+      for (let poll=0; poll<jobPolls && (status===undefined || status==="running"); poll++) {
+        await delay(pollMs);
+        const receipt = await db.prepare("SELECT status FROM clockify_job_receipts WHERE subject_id = ?").bind(subject).first<{status:string}>();
+        status = receipt?.status;
+      }
+      assert.equal(status,"succeeded",subjectId);
+    }`
+        : ""
+    }`,
     constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
-    finished: false,
+    finished: d1 ? "await finished(String(reply.subjectId));" : "",
     scheduled: d1
       ? `assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);
-      const db = await runtime.getD1Database("DB");
-      for (const job of schedules) {
-        const subject = JSON.stringify([clock.workspaceId,clock.addonId,job]);
-        let status: string | undefined;
-        for (let poll=0; poll<jobPolls && (status===undefined || status==="running"); poll++) {
-          await delay(pollMs);
-          const receipt = await db.prepare("SELECT status FROM clockify_job_receipts WHERE subject_id = ?").bind(subject).first<{status:string}>();
-          status = receipt?.status;
-        }
-        assert.equal(status,"succeeded",job);
-      }`
+      for (const job of schedules) await finished(job);`
       : "",
   };
 }
@@ -176,7 +183,7 @@ export function e2e({ runtime, store }) {
         if (!json) await response.body?.cancel();
         if (start) {
           assert.equal(reply.status,"started",path);
-          ${local.finished ? "await finished(String(reply.subjectId),start.succeeded);" : ""}
+          ${local.finished}
         }
         if (admin) assert.equal((await clock.sendFromComponent(url,{method,body,role:"member"})).status,403,path);
       }
@@ -458,6 +465,7 @@ export function projectionTest({ store }) {
         invariants:[],
         steps:timeEntrySteps,
         faults:timeEntryFaults,
+        ${store === "d1" ? "// Each run starts its own Miniflare, which takes seconds.\n        runs:5," : ""}
       });
       assert.ok(report.ok, formatInvariantReport(report));
     });`;

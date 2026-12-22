@@ -206,6 +206,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `create-clockify-addon`: the signed test of a Worker project with D1 waits until the job that an action
+  starts has succeeded, as it does on Node. Before, it went on at once, and a scheduled run of the same job
+  could then be refused.
 - `create-clockify-addon --workflow generate`: `tests/invariants.test.ts` of a project on PostgreSQL uses a
   fresh PostgreSQL schema for each run. Before, it gave the add-on a SQLite database, which the SDK refuses for a `postgres` add-on.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
@@ -469,7 +472,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   explains the rules.
 - `create-clockify-addon`: the `projections` block of `addon.spec.json`. The creator computes the scopes,
   writes `src/generated/projections.ts`, the handler files of `changed` and `reconciled`, and
-  `tests/projections.test.ts`. The recipe is `projection.md` in the skill.
+  `tests/projections.test.ts`. An action with `start: "projection.<name>"` starts the hourly job now. The
+  recipe is `projection.md` in the skill.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
   `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
   database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,

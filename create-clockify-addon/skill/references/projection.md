@@ -97,6 +97,6 @@ const handler: ProjectionChangedHandler<"projections.entries.changed"> = async (
 export default handler;
 ```
 
-The copy is empty until the first run of the hourly job, which starts at the first check for due jobs after the installation. To fill it at once, call `ctx.jobs.start(projections.<name>.job)`, for example from an action. When you change `fields` after release, change the projection's name too: the table is made once, and the job fills the new one. Drop the old table in a migration with `DROP TABLE IF EXISTS`.
+The copy is empty until the first run of the hourly job, which starts at the first check for due jobs after the installation. To fill it at once, give an action `start: "projection.<name>"`, or call `ctx.jobs.start(projections.<name>.job)`. When you change `fields` after release, change the projection's name too: the table is made once, and the job fills the new one. Drop the old table in a migration with `DROP TABLE IF EXISTS`.
 
 The project gets `tests/projections.test.ts`. It creates, changes, deletes and restores entries as people do, loses and repeats webhooks, fails requests, and checks that the table equals Clockify's entries. Add the rules for your own tables to its `invariants`.

@@ -67,6 +67,17 @@ describe("a spec with a projection", () => {
     expect(schedules).toEqual(["projection.entries"]);
   });
 
+  it("lets an action start the hourly job now", () => {
+    const { slots } = compileSpec({
+      ...base,
+      ...declared,
+      actions: { refresh: { start: "projection.entries" } },
+    });
+    expect(slots.map(({ id, start }: { id: string; start: unknown }) => [id, start])).toEqual([
+      ["actions.refresh", { job: "projection.entries", succeeded: "succeeded" }],
+    ]);
+  });
+
   it("adds the scopes of the changed and reconciled handlers to those of the kit", () => {
     const { manifest } = compileSpec({
       ...base,
@@ -106,6 +117,7 @@ describe("a spec with a projection", () => {
     [{ projections: { entries: { ...entries, since: { days: 0 } } } }, "entries.since.days"],
     [{ projections: { entries: { source: "timeEntries" } } }, "entries.running"],
     [{ ...declared, scopes: ["TIME_ENTRY_READ"] }, "USER_READ (users.list)"],
+    [{ ...declared, actions: { refresh: { start: "projection.others" } } }, "Unknown job"],
   ])("refuses %j", (patch, message) => {
     expect(() => compileSpec({ ...base, ...patch })).toThrow(message);
   });
@@ -219,7 +231,12 @@ export default handler;`,
     "keeps the table on a Worker with D1",
     async () => {
       const verified = script(
-        await project({ ...declared, runtime: "worker", store: "d1" }),
+        await project({
+          ...declared,
+          actions: { refresh: { start: "projection.entries" } },
+          runtime: "worker",
+          store: "d1",
+        }),
         "verify",
       );
       expect(verified.status, verified.output).toBe(0);

@@ -159,8 +159,8 @@ actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
 
 An action with `start` has no handler file. The generated handler starts the
 named job and returns `{ status: "started", subjectId }` or the refusal.
-Declare the operations on the job. The signed test checks that the job
-starts and, on Node SQL stores, that it succeeds.
+Declare the operations on the job. `projection.<name>` names the hourly job of
+a projection. The signed test checks that the job starts and succeeds.
 
 Set `every` to `hour` or `day` to start a job once per period for each active
 installation, with the installation's token. A scheduled run uses the job name

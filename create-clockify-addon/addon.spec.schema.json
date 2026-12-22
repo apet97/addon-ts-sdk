@@ -229,7 +229,7 @@
             },
             "start": {
               "$ref": "#/definitions/name",
-              "description": "A job that the action starts. The action then has no handler file."
+              "description": "A job that the action starts, or `projection.<name>` for the hourly job of a projection. The action then has no handler file."
             },
             "query": {
               "$ref": "#/definitions/inputs",

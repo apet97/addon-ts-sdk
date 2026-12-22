@@ -316,6 +316,7 @@ function startKind(id, job, table) {
 }
 
 function declarations(spec, directory) {
+  const copies = projectionsOf(spec, directory);
   const slots = [];
   const filenames = new Set();
   const jobs = spec.jobs && peer(sdk + "/jobs", directory);
@@ -340,7 +341,11 @@ function declarations(spec, directory) {
       );
     filenames.add(filename);
     const { start, ...options } = input;
-    if (start !== undefined && !Object.hasOwn(spec.jobs ?? {}, start))
+    if (
+      start !== undefined &&
+      !Object.hasOwn(spec.jobs ?? {}, start) &&
+      !copies.some(({ job }) => job === start)
+    )
       refuse("E_JOB_STATES", id, `Unknown job ${start}.`);
     if (start !== undefined && options.uses)
       refuse(
@@ -429,7 +434,7 @@ function declarations(spec, directory) {
       });
     }),
   };
-  const projections = projectionsOf(spec, directory).map((projection) => {
+  const projections = copies.map((projection) => {
     const { changed, reconciled } = spec.projections[projection.name];
     const id = "projections." + projection.name;
     return projection.with({
@@ -447,13 +452,14 @@ function declarations(spec, directory) {
   });
   for (const item of slots)
     if (item.start !== undefined) {
-      const job = bindings.jobs[item.start];
+      // The kit's job of a projection has the standard states.
+      const job = bindings.jobs?.[item.start] ?? {};
       item.start = {
         job: item.start,
         succeeded: startKind(
           item.id,
           job,
-          job.states ?? jobs.STANDARD_JOB_STATES,
+          job.states ?? peer(sdk + "/jobs", directory).STANDARD_JOB_STATES,
         ).succeeded,
       };
     }
