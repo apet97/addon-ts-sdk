@@ -10619,7 +10619,7 @@ export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
 export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
-export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
+export { currentRecord, deliveredEntry, recordOrGone, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
 export type { AddonSecrets } from "./secrets.js";
@@ -11156,7 +11156,8 @@ export declare const reportsNewRecord: (event: string) => boolean;
  */
 export declare function currentRecord<T>(delivery: RecordDelivery, read: () => PromiseLike<T>): Promise<T | undefined>;
 /**
- * The record as one read returns it, or undefined when Clockify no longer has it. Use it where the record is not new.
+ * The record as one read returns it, or undefined when Clockify no longer has it. Use it outside a delivery, for a record
+ * that is not new, such as an entry whose ID a job stored: `recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId }))`.
  * Each other failure is thrown, because it does not say that the record is gone.
  */
 export declare function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T | undefined>;

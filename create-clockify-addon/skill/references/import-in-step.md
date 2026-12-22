@@ -53,9 +53,9 @@ The job below keeps the next two weeks of one person in step. It reads the calen
 
 ```ts
 import {
-  currentRecord,
   dayWindow,
   planImport,
+  recordOrGone,
   timeEntriesIn,
   writeOnce,
 } from "@apet97/clockify-addon-sdk/define";
@@ -149,20 +149,21 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   }
 
   const current = new Map<string, Entry>();
-  const window = dayWindow(from, to, timeZone);
+  // A row without an entry ID is a create whose answer never came. Read its day too, also when that day is over.
+  const days = rows
+    .filter((row) => row.entry_id === null)
+    .map((row) => sqlText(row.piece_day, "piece_day"));
+  days.push(from, to);
+  days.sort();
+  const window = dayWindow(days.at(0) ?? from, days.at(-1) ?? to, timeZone);
   for await (const entry of timeEntriesIn(ctx.clockify, window, {
     userId,
     types: "all",
   }))
     current.set(entry.id, contentOf(entry));
-  /**
-   * The entry as Clockify has it now, or undefined when Clockify does not find it. currentRecord reads it as after a
-   * deletion: once, and any other failure is thrown.
-   */
+  /** The entry as Clockify has it now, or undefined when Clockify does not find it. Another failure is thrown. */
   const find = (entryId: string) =>
-    currentRecord({ event: "TIME_ENTRY_DELETED" }, () =>
-      ctx.clockify.timeEntries.get({ timeEntryId: entryId }),
-    );
+    recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId: entryId }));
   /** Store a piece. Without an entry ID it says that this job is about to create the entry. */
   const save = (
     piece: { occurrence: string; day: string; entry: Entry },
