@@ -1,7 +1,7 @@
 /**
- * Acceptance tests of the README's promises, written without reading the handlers. Every expected value is worked out by
- * hand from the entries below. The add-on's clock and the emulator's clock start on Wednesday 4 November 2026, 12:00 in
- * New York. Clocks there went back on Sunday 1 November, so the week started on Monday at 05:00 UTC, not 04:00.
+ * Acceptance tests of the README's promises. Every expected value is worked out by hand from the entries below. The
+ * add-on's clock and the emulator's clock start on Wednesday 4 November 2026, 12:00 in New York. Clocks there went back
+ * on Sunday 1 November, so the week started on Monday at 05:00 UTC, not 04:00.
  */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -197,6 +197,12 @@ async function office(
     t.mock.timers.setTime(Date.now() + ms);
     await clock.advance(ms);
   }
+  /** Let time pass on both clocks, then run the jobs that are due. */
+  async function pass(ms: number) {
+    await wait(ms);
+    for (const job of await app.runSchedules())
+      if ("completion" in job) await job.completion;
+  }
 
   if (values) await configure(values);
   return {
@@ -257,12 +263,10 @@ async function office(
       rows[index] = { ...rows[index], ...change } as never;
     },
     wait,
-    /** Let time pass on both clocks, then run the jobs that are due. */
-    async pass(ms: number) {
-      await wait(ms);
-      for (const job of await app.runSchedules())
-        if ("completion" in job) await job.completion;
-    },
+    pass,
+    /** Let time pass until a moment of November, then run the jobs that are due. */
+    until: (day: number, time: string) =>
+      pass(Date.parse(at(day, time)) - Date.now()),
   };
 }
 
@@ -867,4 +871,208 @@ test("An entry that comes back to an earlier length, or is deleted, restored and
   }
   await remove(id);
   assert.equal(await used("Site"), "0.0 h (0 %)");
+});
+
+/** The week that ends on Monday 9 November at midnight in New York, as an alert names it that is raised after its end. */
+const WEEK = "from 2026-11-02T05:00 UTC to 2026-11-09T05:00 UTC";
+/** The project, the threshold and the use of each alert, newest first. */
+const told = (alerts: readonly string[][]) =>
+  alerts.map((cells) => cells.slice(1, 4));
+
+test("Time that is saved after its week has ended raises the alerts of that week, each once", async (t) => {
+  const inbox = receiver(t);
+  const { track, until, budgets, settled } = await office(t, [], {
+    destination: inbox.url,
+    secret: SECRET,
+  });
+  await until(9, "04:10");
+  await until(9, "05:10");
+  // On Monday Ana enters the 9 h of her Sunday. They are 90 % of last week, and nothing of the new one.
+  await track({ project: SITE, start: at(8, "14:00"), end: at(8, "23:00") });
+  await until(9, "06:10");
+  const sunday = [
+    ["Site", "80 % of the time budget", `9.0 h of 10.0 h, ${WEEK}`],
+    ["Site", "50 % of the time budget", `9.0 h of 10.0 h, ${WEEK}`],
+  ];
+  assert.deepEqual(told(await settled()), sunday);
+  assert.deepEqual((await budgets()).Site.slice(1, 3), [
+    "0.0 h (0 %)",
+    "2026-11-09T05:00 UTC",
+  ]);
+
+  // Monday's 5 h are half of the new week, and another hour of Sunday fills the old one.
+  await until(9, "17:00");
+  await track({ project: SITE, start: at(9, "11:00"), end: at(9, "16:00") });
+  await track({ project: SITE, start: at(8, "23:00"), end: at(9, "00:00") });
+  await until(9, "18:00");
+  const all = [
+    ["Site", "100 % of the time budget", `10.0 h of 10.0 h, ${WEEK}`],
+    ["Site", "50 % of the time budget", "5.0 h of 10.0 h"],
+    ...sunday,
+  ];
+  assert.deepEqual(told(await settled()), all);
+  await until(9, "19:00");
+  await until(9, "20:00");
+  assert.deepEqual(told(await settled()), all);
+  assert.deepEqual(
+    inbox.received.map(({ body }) => {
+      const { threshold, periodStart, periodEnd } = JSON.parse(body) as Record<
+        string,
+        unknown
+      >;
+      return [threshold, periodStart, periodEnd];
+    }),
+    [
+      [50, "2026-11-02T05:00:00.000Z", "2026-11-09T05:00:00.000Z"],
+      [80, "2026-11-02T05:00:00.000Z", "2026-11-09T05:00:00.000Z"],
+      [50, "2026-11-09T05:00:00.000Z", "2026-11-16T05:00:00.000Z"],
+      [100, "2026-11-02T05:00:00.000Z", "2026-11-09T05:00:00.000Z"],
+    ],
+  );
+});
+
+test("Money that is earned after the last recompute of its week raises the alerts of that week at the next one", async (t) => {
+  const { plan, pass, until, track, wait, budgets, settled } = await office(t);
+  // $1,000 each week from Monday, and an hour of App earns $900.
+  plan(APP, {
+    hourlyRate: { amount: 90_000, currency: "USD" },
+    budgetEstimate: {
+      active: true,
+      type: "MANUAL",
+      estimate: 100_000,
+      includeExpenses: false,
+      resetOption: "WEEKLY",
+    },
+    estimateReset: { interval: "WEEKLY", dayOfWeek: "MONDAY", hour: 0 },
+  });
+  await pass(HOUR);
+  await until(9, "04:01");
+  await wait(600_000);
+  await track({ project: APP, start: at(9, "02:00"), end: at(9, "03:00") });
+  assert.deepEqual(await settled(), []);
+  await until(9, "05:01");
+  const sunday = [
+    ["App", "80 % of the money budget", `$900.00 of $1,000.00, ${WEEK}`],
+    ["App", "50 % of the money budget", `$900.00 of $1,000.00, ${WEEK}`],
+  ];
+  assert.deepEqual(told(await settled()), sunday);
+  // Without an amount in the new week, the report names no currency.
+  assert.deepEqual((await budgets()).App.slice(1, 3), [
+    "0.00 (0 %)",
+    "2026-11-09T05:00 UTC",
+  ]);
+  // An hour that runs over the end of last week is entered in the new one. It counts where it starts.
+  await wait(600_000);
+  await track({ project: APP, start: at(9, "04:30"), end: at(9, "05:30") });
+  await until(9, "06:01");
+  const all = [
+    ["App", "100 % of the money budget", `$1,800.00 of $1,000.00, ${WEEK}`],
+    ...sunday,
+  ];
+  assert.deepEqual(told(await settled()), all);
+  await until(9, "07:01");
+  assert.deepEqual(told(await settled()), all);
+  assert.equal((await budgets()).App.at(1), "0.00 (0 %)");
+});
+
+for (const [first, monday] of [
+  ["the recompute", "0.0 h (0 %)"],
+  ["an event", "0.1 h (1 %)"],
+] as const)
+  test(`An entry that was planned for the last hour of a week raises its alert, when ${first} comes first in the new one`, async (t) => {
+    const { track, wait, until, budgets, settled } = await office(t);
+    // Planned on Wednesday: 5 h on Sunday from 23:30 in New York. No event comes when they start.
+    await track({ project: SITE, start: at(9, "04:30"), end: at(9, "09:30") });
+    await until(9, "04:01");
+    assert.deepEqual((await budgets()).Site.slice(1, 3), [
+      "0.0 h (0 %)",
+      "2026-11-02T05:00 UTC",
+    ]);
+    if (first === "an event") {
+      await wait(Date.parse(at(9, "05:00")) - Date.now());
+      await track({
+        project: SITE,
+        start: at(9, "05:00"),
+        end: at(9, "05:06"),
+      });
+      assert.deepEqual(await settled(), []);
+    }
+    await until(9, "05:07");
+    assert.deepEqual(told(await settled()), [
+      ["Site", "50 % of the time budget", `5.0 h of 10.0 h, ${WEEK}`],
+    ]);
+    assert.deepEqual((await budgets()).Site.slice(1, 3), [
+      monday,
+      "2026-11-09T05:00 UTC",
+    ]);
+  });
+
+test("A timer that runs over the end of its week counts in it at each recompute", async (t) => {
+  const { track, until, budgets, settled } = await office(t);
+  await until(9, "04:01");
+  await track({ project: SITE, start: at(9, "04:00") });
+  await until(9, "05:01");
+  assert.deepEqual(await settled(), []);
+  await until(9, "09:01");
+  assert.deepEqual(told(await settled()), [
+    ["Site", "50 % of the time budget", `5.0 h of 10.0 h, ${WEEK}`],
+  ]);
+  assert.equal((await budgets()).Site.at(1), "0.0 h (0 %)");
+});
+
+test("The recompute raises the alert of an ended week for time whose event never came", async (t) => {
+  const { clock, track, until, settled } = await office(t);
+  const work = { project: SITE, start: at(4, "08:00"), end: at(4, "12:00") };
+  const id = await track(work);
+  await until(9, "05:10");
+  await until(9, "06:10");
+  // On Monday Ana corrects Wednesday to 6 h in Clockify, and the event is lost.
+  const { entries } = clock.state;
+  const index = entries.findIndex((entry) => entry.id === id);
+  const timeInterval = { start: work.start, end: at(4, "14:00") };
+  entries[index] = { ...entries[index], timeInterval } as never;
+  assert.deepEqual(await settled(), []);
+  await until(9, "07:10");
+  assert.deepEqual(told(await settled()), [
+    ["Site", "50 % of the time budget", `6.0 h of 10.0 h, ${WEEK}`],
+  ]);
+});
+
+test("Time of a week that ended before the add-on saw it, and a new threshold, raise no alert for use that was already there", async (t) => {
+  const { track, configure, pass, until, settled } = await office(t, [
+    // 9 h in the week before the installation.
+    {
+      project: SITE,
+      start: "2026-10-27T10:00:00Z",
+      end: "2026-10-27T19:00:00Z",
+    },
+  ]);
+  const october = (start: string, end: string) =>
+    track({
+      project: SITE,
+      start: `2026-10-28T${start}:00Z`,
+      end: `2026-10-28T${end}:00Z`,
+    });
+  await october("10:00", "10:30");
+  await pass(HOUR);
+  assert.deepEqual(await settled(), []);
+  // 9.5 h and half an hour more are 100 %, the first crossing that the add-on sees.
+  await october("11:00", "11:30");
+  await pass(HOUR);
+  const full = [
+    "Site",
+    "100 % of the time budget",
+    "10.0 h of 10.0 h, from 2026-10-26T04:00 UTC to 2026-11-02T05:00 UTC",
+  ];
+  assert.deepEqual(told(await settled()), [full]);
+
+  // Last week has 9 h, and so has this one when the admin adds a threshold of 85 %.
+  await track({ project: SITE, start: at(4, "05:00"), end: at(4, "14:00") });
+  await until(9, "17:00");
+  await track({ project: SITE, start: at(9, "05:00"), end: at(9, "14:00") });
+  const before = told(await settled());
+  assert.equal(before.length, 5);
+  await track({ project: SITE, start: at(4, "14:00"), end: at(4, "14:01") });
+  await configure({ thresholds: "50, 80, 85, 100" });
+  assert.deepEqual(told(await settled()), before);
 });

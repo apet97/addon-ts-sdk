@@ -67,6 +67,19 @@
         "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)",
         "UPDATE budgets SET schedule = COALESCE((SELECT c.time_zone FROM config c WHERE c.workspace_id = budgets.workspace_id), 'UTC') || '|' || reset || CASE reset WHEN 'none' THEN '' WHEN 'year' THEN '|' || reset_month || '|' || reset_day || '|' || reset_hour ELSE '|' || reset_day || '|' || reset_hour END WHERE period_start IS NOT NULL AND schedule IS NULL"
       ]
+    },
+    {
+      "version": 5,
+      "description": "Keep the state of each threshold in each budget period, note the late changes of ended periods, and store when a period of an alert ends and when a budget was recomputed.",
+      "statements": [
+        "ALTER TABLE thresholds RENAME TO thresholds_before",
+        "CREATE TABLE thresholds (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, state TEXT NOT NULL CHECK (state IN ('unseen', 'armed', 'crossed', 'baseline')), crossings INTEGER NOT NULL, PRIMARY KEY (workspace_id, project_id, unit, percent, period_start))",
+        "INSERT INTO thresholds (workspace_id, project_id, unit, percent, period_start, state, crossings) SELECT workspace_id, project_id, unit, percent, period_start, state, crossings FROM thresholds_before",
+        "DROP TABLE thresholds_before",
+        "CREATE TABLE late_changes (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, moment BIGINT NOT NULL, taken INTEGER NOT NULL, PRIMARY KEY (workspace_id, project_id, moment))",
+        "ALTER TABLE budgets ADD COLUMN recomputed_at BIGINT",
+        "ALTER TABLE alerts ADD COLUMN period_end BIGINT"
+      ]
     }
   ],
   "outside": {

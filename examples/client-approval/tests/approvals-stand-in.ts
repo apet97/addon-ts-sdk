@@ -12,10 +12,13 @@ export type StandInApproval = Row & {
 type Entry = Row & {
   readonly userId: string;
   readonly projectId: string | null;
-  readonly timeInterval: { readonly start: string };
+  readonly timeInterval: {
+    readonly start: string;
+    readonly end?: string | null;
+  };
 };
 
-/** A status change that reached the stand-in: the request path below the origin and the JSON body. */
+/** A status change that the add-on sent: the request path below the origin and the JSON body. */
 export interface Patch {
   readonly path: string;
   readonly body: unknown;
@@ -24,11 +27,11 @@ export interface Patch {
 /** The test-only stand-in and what it saw. */
 export interface ApprovalsStandIn {
   readonly fetch: typeof fetch;
-  /** The status changes that passed the emulator's token and scope checks, in order. */
+  /** The status changes that the add-on sent, in order. */
   readonly patches: Patch[];
   /**
-   * Runs at each status change before the stand-in applies it. It can change the request as another person
-   * would, and it can return an HTTP status to answer instead.
+   * Runs at each status change before Clockify gets it. It can change the request as another person would, and it can
+   * return an HTTP status to answer instead.
    */
   interrupt?: (approval: StandInApproval) => number | undefined;
   /** The end of the path of a list whose rows are missing from the answer, which says so in Content-Range. */
@@ -40,13 +43,9 @@ function refuse(status: number, message: string) {
 }
 
 /**
- * Test-only stand-in for the approval request endpoints that the emulator does not answer for an add-on token
- * yet. Each request goes to the emulator first, so its token and scope checks apply. Where the emulator answers
- * 501, the stand-in answers from the emulator state: GET {apiUrl}/workspaces/{workspaceId}/approval-requests
- * lists the requests in the status filter, PENDING without one, by ID, each with the entries of its owner in its
- * period. PATCH .../approval-requests/{id} changes a pending request to the state in the body and keeps the note
- * only for a rejection, as Clockify does. A request that is not pending gets 400. Delete the stand-in when the
- * emulator answers these requests.
+ * Test-only stand-in between the add-on and the emulator. It keeps the status changes, lets a test act as another person
+ * before one, and adds what no recording shows, so that the emulator leaves it out or answers 501: a list also has the
+ * running entry of the period, a rejection keeps its note, and a request that is not pending gets 400.
  */
 export function approvalsStandIn(
   clock: Pick<AddonEmulator, "backendUrl" | "workspaceId" | "state" | "fetch">,
@@ -57,91 +56,72 @@ export function approvalsStandIn(
     entries: readonly Entry[];
     projects: readonly Row[];
   };
+  const running = ({ owner, dateRange }: StandInApproval) =>
+    state.entries
+      .filter(
+        ({ userId, timeInterval: { start, end } }) =>
+          userId === owner.userId &&
+          !end &&
+          Date.parse(start) >= Date.parse(dateRange.start) &&
+          Date.parse(start) <= Date.parse(dateRange.end),
+      )
+      .map((entry) => ({
+        ...entry,
+        project: state.projects.find(({ id }) => id === entry.projectId),
+      }));
+
   const standIn: ApprovalsStandIn = {
     patches: [],
     fetch: async (input, init) => {
       const request = new Request(input, init);
       const url = new URL(request.url);
       const target = url.origin + url.pathname;
-      const id = target.startsWith(route + "/")
-        ? target.slice(route.length + 1)
-        : undefined;
       if (
         standIn.cut &&
         request.method === "GET" &&
         target.endsWith(standIn.cut)
       )
         return Response.json([], { headers: { "Content-Range": "items */2" } });
-      const listing = request.method === "GET" && target === route;
-      const patching = request.method === "PATCH" && id !== undefined;
-      if (!listing && !patching) return clock.fetch(request);
-      const checked = await clock.fetch(request.clone());
-      if (checked.status !== 501) return checked;
-      if (patching) {
-        const body = (await request.json()) as {
-          state?: unknown;
-          note?: unknown;
-        };
-        standIn.patches.push({ path: url.pathname, body });
-        const approval = state.approvals.find((item) => item.id === id);
-        const forced = approval && standIn.interrupt?.(approval);
-        if (!approval) return refuse(404, "Approval request not found.");
-        if (forced) return refuse(forced, "Refused by the test.");
-        if (approval.status.state !== "PENDING")
-          return refuse(400, "The approval request is not pending.");
-        if (body.state !== "APPROVED" && body.state !== "REJECTED")
-          return refuse(400, "Send APPROVED or REJECTED.");
-        approval.status = {
-          ...approval.status,
-          state: body.state,
-          note:
-            body.state === "REJECTED" && typeof body.note === "string"
-              ? body.note
-              : "",
-          updatedAt: new Date().toISOString(),
-        };
-        return Response.json(approval);
+      if (request.method === "GET" && target === route) {
+        const listed = await clock.fetch(request);
+        if (!listed.ok) return listed;
+        const items = (await listed.json()) as {
+          readonly approvalRequest: StandInApproval;
+          readonly entries: readonly object[];
+        }[];
+        return Response.json(
+          items.map((item) => ({
+            ...item,
+            entries: [...item.entries, ...running(item.approvalRequest)],
+          })),
+          { headers: listed.headers },
+        );
       }
-      const status = url.searchParams.get("status") ?? "PENDING";
-      const page = Number(url.searchParams.get("page") ?? "1");
-      const size = Number(url.searchParams.get("page-size") ?? "50");
-      const projects = new Map(
-        state.projects.map((project) => [project.id, project]),
-      );
-      const items = state.approvals
-        .filter((approval) => approval.status.state === status)
-        .sort((a, b) => a.id.localeCompare(b.id))
-        .map((approval) => {
-          const from = Date.parse(approval.dateRange.start);
-          const to = Date.parse(approval.dateRange.end);
-          return {
-            approvalRequest: approval,
-            entries: state.entries
-              .filter(({ userId, timeInterval }) => {
-                const at = Date.parse(timeInterval.start);
-                return (
-                  userId === approval.owner.userId && at >= from && at <= to
-                );
-              })
-              .map((entry) => {
-                const project = entry.projectId
-                  ? projects.get(entry.projectId)
-                  : undefined;
-                return {
-                  ...entry,
-                  approvalRequestId: approval.id,
-                  project: project && {
-                    id: project.id,
-                    name: project.name,
-                    clientId: project.clientId,
-                    clientName: project.clientName,
-                    color: project.color,
-                  },
-                };
-              }),
-          };
-        });
-      return Response.json(items.slice((page - 1) * size, page * size));
+      const id = target.startsWith(route + "/")
+        ? target.slice(route.length + 1)
+        : undefined;
+      if (request.method !== "PATCH" || id === undefined)
+        return clock.fetch(request);
+      const body = (await request.clone().json()) as {
+        state?: unknown;
+        note?: unknown;
+      };
+      standIn.patches.push({ path: url.pathname, body });
+      const approval = state.approvals.find((item) => item.id === id);
+      const forced = approval && standIn.interrupt?.(approval);
+      if (forced) return refuse(forced, "Refused by the test.");
+      const answer = await clock.fetch(request);
+      if (answer.status !== 501 || !approval) return answer;
+      if (approval.status.state !== "PENDING")
+        return refuse(400, "The approval request is not pending.");
+      if (body.state !== "REJECTED") return answer;
+      approval.status = {
+        ...approval.status,
+        state: body.state,
+        note: typeof body.note === "string" ? body.note : "",
+        updatedAt: new Date().toISOString(),
+      };
+      return Response.json(approval);
     },
   };
   return standIn;

@@ -26,6 +26,32 @@ const overLimit = (response: Response) =>
 
 const limitOf = (clock: Emulator) => clock.rateLimit || DEFAULT_LIMIT;
 
+/** Why the emulator has no measured answer to a request, or undefined when it answered. */
+async function unanswered(response: Response): Promise<string | undefined> {
+  if (!isRefusal(response)) return undefined;
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => undefined)) as { message?: unknown } | undefined;
+  return `The emulator cannot answer ${String(body?.message ?? "this request")}`;
+}
+
+/**
+ * A person's fetch that throws when the emulator has no measured answer. Such a request changes nothing, so a step that
+ * goes on checks less than its suite says.
+ */
+export const answeredOnly =
+  (send: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    const request = new Request(input, init);
+    const { method } = request;
+    const { pathname } = new URL(request.url);
+    const response = await send(request);
+    const reason = await unanswered(response);
+    if (reason) throw new Error(`${method} ${pathname} got no answer. ${reason}`);
+    return response;
+  };
+
 /** Why requests to the emulator got no usable answer, for the lines a test prints. */
 export function emulatorRefusals(clock: Emulator) {
   const said = new Map<number, string>();
@@ -35,14 +61,8 @@ export function emulatorRefusals(clock: Emulator) {
      * status and another cause, such as an injected fault, takes the reason's place.
      */
     async read(response: Response): Promise<string | undefined> {
-      let reason: string | undefined;
-      if (isRefusal(response)) {
-        const body = (await response
-          .clone()
-          .json()
-          .catch(() => undefined)) as { message?: unknown } | undefined;
-        reason = `The emulator cannot answer ${String(body?.message ?? "this request")}`;
-      } else if (overLimit(response)) {
+      let reason = await unanswered(response);
+      if (reason === undefined && overLimit(response)) {
         const { limit, windowMs } = limitOf(clock);
         reason =
           `The emulator allows ${limit} requests in ${windowMs} ms of its clock, which stands at ` +

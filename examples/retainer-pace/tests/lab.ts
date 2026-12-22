@@ -74,28 +74,6 @@ export function entry(
   };
 }
 
-/**
- * Answer a detailed report without the running timers. Clockify does not list them there, and the emulator has no
- * recording of a report while a timer runs.
- */
-function withoutTimers(clock: AddonEmulator, next: typeof fetch): typeof fetch {
-  const { entries } = clock.state as unknown as {
-    entries: ReturnType<typeof entry>[];
-  };
-  return async (input, init) => {
-    const request = new Request(input, init);
-    if (!request.url.endsWith("/reports/detailed")) return next(request);
-    const held = [...entries];
-    const finished = held.filter(({ timeInterval: { end } }) => end !== null);
-    entries.splice(0, entries.length, ...finished);
-    try {
-      return await next(request);
-    } finally {
-      entries.splice(0, entries.length, ...held);
-    }
-  };
-}
-
 function withoutRates(clock: AddonEmulator): typeof fetch {
   const report = `${clock.reportsUrl}/workspaces/${clock.workspaceId}/reports/detailed`;
   return async (input, init) => {
@@ -200,12 +178,9 @@ export async function lab(
         publicOrigin: manifest.baseUrl,
         parentOrigin: "https://app.clockify.me",
         publicKey: clock.publicKeyPem,
-        fetch: withoutTimers(
-          clock,
-          options.amountsForbidden
-            ? withoutRates(clock)
-            : (options.transport?.(clock) ?? clock.fetch),
-        ),
+        fetch: options.amountsForbidden
+          ? withoutRates(clock)
+          : (options.transport?.(clock) ?? clock.fetch),
         db: options.wrap ? options.wrap(db) : db,
         codec,
         schedule: "manual",

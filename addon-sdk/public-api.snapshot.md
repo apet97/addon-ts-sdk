@@ -8538,7 +8538,11 @@ export interface InvariantWorld {
     readonly events: readonly AddonEvent[];
     /** Add a line to the run's trace, which a failure report shows. */
     note(text: string): void;
-    /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
+    /**
+     * Fetch as a person in the workspace, the owner by default, as the Clockify web app would. It throws when the twin has
+     * no measured answer (HTTP 501), so the run fails and names the request: change the step to one that Clockify's
+     * recordings cover.
+     */
     userFetch(userId?: string): typeof globalThis.fetch;
     /** Let one virtual hour pass, as `advance` does, then start every scheduled job that is due and wait for each to end. */
     runSchedules(): Promise<readonly {
@@ -8994,6 +8998,11 @@ export type TwinEmulator = Omit<InvariantEmulator, "state"> & {
 type Emulator = TwinEmulator & {
     readonly rateLimit?: RateLimit | false;
 };
+/**
+ * A person's fetch that throws when the emulator has no measured answer. Such a request changes nothing, so a step that
+ * goes on checks less than its suite says.
+ */
+export declare const answeredOnly: (send: typeof fetch) => typeof fetch;
 /** Why requests to the emulator got no usable answer, for the lines a test prints. */
 export declare function emulatorRefusals(clock: Emulator): {
     /**
@@ -9050,7 +9059,8 @@ export interface FillableWorkspace {
  * Give an add-on that calls `uses` something to do in the testkit's emulator. Each list operation in `uses` that
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
- * younger; an add-on that reads reports gets no timer. The entries lie in the days before the emulator's clock.
+ * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
+ * clock.
  */
 export declare function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void;
 /** One example delivery of a webhook event, and what it is about. */

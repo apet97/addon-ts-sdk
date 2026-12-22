@@ -95,14 +95,15 @@ test("a long entry overlapping two short ones gives two pairs", async () => {
 });
 
 test("a member sees only their own overlaps", async () => {
+  // A token names the role that its person has, and the member of this workspace is the other person.
   const found = await overlaps("2026-11-01", "2026-11-30", { role: "member" });
   await check("auth", async () =>
     assert.ok(
-      found.every((item) => item.userId === OWNER),
+      found.every((item) => item.userId === OTHER),
       "a member saw someone else's overlaps",
     ),
   );
-  await check("read", async () => assert.deepEqual(found, sorted(ALL_OWNER)));
+  await check("read", async () => assert.deepEqual(found, [OTHER_PAIR]));
 });
 
 test("the range is read in the viewer's time zone", async () => {
