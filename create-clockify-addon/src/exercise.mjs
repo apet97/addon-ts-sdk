@@ -197,7 +197,7 @@ export function createExercise(options) {
     ...plan.slots
       .filter(({ type }) => type === "Job")
       .map(({ id, uses }) => ({ job: id.replace(/^jobs\./, ""), uses })),
-    ...plan.kept,
+    ...plan.kept.map((one) => ({ ...one, kept: true })),
   ];
   const runs = jobRuns(
     jobs.length ? storage.db : undefined,
@@ -879,8 +879,9 @@ export function createExercise(options) {
     );
     checks.push(
       peopleCheck(
-        jobs.map(({ job }, at) => ({
+        jobs.map(({ job, kept }, at) => ({
           job,
+          kept,
           worked: before[at].some(({ status }) => status === "succeeded"),
           runs: runs.of(job).slice(before[at].length),
         })),
