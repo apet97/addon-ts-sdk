@@ -70,6 +70,21 @@ for (const store of stores) {
     assert.match(await run.page(), /Open the settings of the add-on/);
   });
 
+  test(`${store}: takes the first and the last hour of the day and refuses the ones outside it`, async () => {
+    await using run = await lab({ store });
+    for (const [hour, code] of [
+      [-1, 400],
+      [0, 200],
+      [23, 200],
+      [24, 400],
+    ])
+      assert.equal(
+        (await run.save({ ...TOKYO, destination: "", hour })).code,
+        code,
+        `Hour ${hour}`,
+      );
+  });
+
   test(`${store}: shows the wait that Clockify asks for when 429s outlast the page retries, and saves nothing`, async () => {
     await using run = await lab({ store });
     run.clock.inject({

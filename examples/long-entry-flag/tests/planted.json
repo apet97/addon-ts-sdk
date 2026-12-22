@@ -1,0 +1,116 @@
+[
+  {
+    "bug": "a page that rounds a length up",
+    "file": "src/handlers/components.flagged.ts",
+    "from": "Math.floor((seconds % 3600) / 60)",
+    "to": "Math.round((seconds % 3600) / 60)"
+  },
+  {
+    "bug": "a page that names the week by its Sunday",
+    "file": "src/handlers/components.flagged.ts",
+    "from": "weekStart(now).toISOString()",
+    "to": "new Date(weekStart(now).getTime() - 86_400_000).toISOString()"
+  },
+  {
+    "bug": "a page that shows the start in another form",
+    "file": "src/handlers/components.flagged.ts",
+    "from": "entry.start.slice(0, 16)",
+    "to": "entry.start.slice(0, 13)"
+  },
+  {
+    "bug": "a page that leaves out the person",
+    "file": "src/handlers/components.flagged.ts",
+    "from": "`${entry.person} · ",
+    "to": "`· "
+  },
+  {
+    "bug": "a page that shows a person's ID instead of the name",
+    "file": "src/lib/flags.ts",
+    "from": "String(row.user_name) || String(row.user_id)",
+    "to": "String(row.user_id)"
+  },
+  {
+    "bug": "a page that shows another threshold",
+    "file": "src/handlers/components.flagged.ts",
+    "from": "String(thresholdHours)",
+    "to": "String(thresholdHours + 1)"
+  },
+  {
+    "bug": "a list that counts the next Monday in the week",
+    "file": "src/lib/flags.ts",
+    "from": "return start >= from && start < to;",
+    "to": "return start >= from && start <= to;"
+  },
+  {
+    "bug": "a list ordered shortest first",
+    "file": "src/handlers/components.flagged.ts",
+    "from": "order: (a, b) => b.seconds - a.seconds,",
+    "to": "order: (a, b) => a.seconds - b.seconds,"
+  },
+  {
+    "bug": "a flag that also flips billable",
+    "file": "src/handlers/webhooks.entries.ts",
+    "from": "timeEntryUpdate.body(entry, { tagIds })",
+    "to": "timeEntryUpdate.body(entry, { tagIds, billable: !entry.billable })"
+  },
+  {
+    "bug": "a flag that drops the entry's other tags",
+    "file": "src/handlers/webhooks.entries.ts",
+    "from": "[...tags, tag]",
+    "to": "[tag]"
+  },
+  {
+    "bug": "a flag that clears the description",
+    "file": "src/handlers/webhooks.entries.ts",
+    "from": "timeEntryUpdate.body(entry, { tagIds })",
+    "to": "timeEntryUpdate.body(entry, { tagIds, description: \"\" })"
+  },
+  {
+    "bug": "a flag that leaves the long-entry tag on a short entry",
+    "file": "src/handlers/webhooks.entries.ts",
+    "from": ": tags.filter((id) => id !== tag),",
+    "to": ": tags,"
+  },
+  {
+    "bug": "a flag that moves the entry off its project",
+    "file": "src/handlers/webhooks.entries.ts",
+    "from": "timeEntryUpdate.body(entry, { tagIds })",
+    "to": "{ ...timeEntryUpdate.body(entry, { tagIds }), projectId: undefined }"
+  },
+  {
+    "bug": "a flag that moves the entry's end",
+    "file": "src/handlers/webhooks.entries.ts",
+    "from": "timeEntryUpdate.body(entry, { tagIds })",
+    "to": "timeEntryUpdate.body(entry, { tagIds, end: entry.timeInterval!.start })"
+  },
+  {
+    "bug": "a threshold check that rounds the length to whole hours",
+    "file": "src/lib/flags.ts",
+    "from": "entryMilliseconds(entry) > hoursToMilliseconds(thresholdHours)",
+    "to": "Math.round(entryMilliseconds(entry) / 3_600_000) > thresholdHours"
+  },
+  {
+    "bug": "a threshold rounded to whole hours",
+    "file": "src/lib/flags.ts",
+    "from": "hoursToMilliseconds(thresholdHours)",
+    "to": "Math.round(thresholdHours) * 3_600_000"
+  },
+  {
+    "bug": "a threshold of 0 that flags every entry",
+    "file": "src/lib/flags.ts",
+    "from": "thresholdHours > 0 &&",
+    "to": ""
+  },
+  {
+    "bug": "a threshold of 8.2 hours that comes out a little too low",
+    "file": "src/lib/flags.ts",
+    "from": "hoursToMilliseconds(thresholdHours)",
+    "to": "thresholdHours * 3_600_000"
+  },
+  {
+    "bug": "a week start that is wrong only on a Sunday",
+    "file": "src/lib/flags.ts",
+    "from": "day.getUTCDate() - ((day.getUTCDay() + 6) % 7)",
+    "to": "day.getUTCDate() - (day.getUTCDay() - 1)"
+  }
+]

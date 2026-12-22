@@ -33,6 +33,8 @@ import {
   outsideRisks,
   variableLines,
 } from "./outside.mjs";
+import { plantedCheck, plantedVerdict } from "./planted/report.mjs";
+import { checkPlantedBugs } from "./planted/run.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { installAdvice } from "./install-advice.mjs";
 import { invariantFindings } from "./invariants-check.mjs";
@@ -1235,6 +1237,15 @@ async function approvedInvariants(directory, state) {
   }
 }
 
+async function everyPlantedBug(directory) {
+  try {
+    return plantedCheck(await checkPlantedBugs({ directory }));
+  } catch (error) {
+    if (!(error instanceof AddonSpecError)) throw error;
+    return { ok: false, message: error.reason };
+  }
+}
+
 /**
  * Run the project's checks and tests, the approved invariants and the offline local host.
  * The invariants run from the approved file, so an edited tests/invariants.test.ts or verify
@@ -1262,6 +1273,12 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
           ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });
+  // npm run verify only warns about a bug that no check notices, and it has a time limit. Here every bug is tried.
+  if (verify.code === 0)
+    checks.push({
+      id: "planted",
+      ...(plantedVerdict(verify.output) ?? (await everyPlantedBug(target))),
+    });
   // npm scripts run project code, so read the approval again before trusting the files it covers.
   const after = await approvalState(target);
   const { refusals = [], ...rules } =
@@ -1336,7 +1353,13 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
 export async function auditAddon({ directory = ".", signal } = {}) {
   const target = resolve(directory);
   const state = await requireApproval(target);
-  const report = await checkAddonReadiness({ directory: target, signal });
+  const record = await verifiedRecord(target, state.current.digest);
+  const report = await checkAddonReadiness({
+    directory: target,
+    signal,
+    // A passing verify of this code tried the planted bugs.
+    planted: !record,
+  });
   const attended = approvalMode(state.approval) === "attended";
   const checks = [
     ...report.checks,
@@ -1348,7 +1371,6 @@ export async function auditAddon({ directory = ".", signal } = {}) {
         : `${unattendedNote(state.approval)} A person must approve at a terminal before a deploy.`,
     },
   ];
-  const record = await verifiedRecord(target, state.current.digest);
   if (record) {
     const { audit: _previous, ...verified } = record;
     await writeFile(

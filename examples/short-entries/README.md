@@ -32,5 +32,5 @@ request workflow made it from [`workflow/request.md`](workflow/request.md); its 
 - [`tests/page.test.ts`](tests/page.test.ts) checks the page with more than 1000 entries.
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the invariants against the Clockify twin with repeated
   deliveries.
-- [`tests/planted.test.ts`](tests/planted.test.ts) plants mistakes in a copy of the add-on, such as a rounded minimum,
-  and checks that the invariant about the page finds each one.
+- [`tests/planted.json`](tests/planted.json) lists seven mistakes, such as a rounded minimum. `npm run planted` makes each
+  in a copy of the add-on and warns when no test notices it.

@@ -113,7 +113,12 @@ for (const store of stores) {
     const page = await run.page();
     assert.match(page, /2026-12-06 to 2026-12-12 \(Asia\/Tokyo\)/);
     assert.match(page, /Delivered/);
-    assert.match(page, /\$360\.00/);
+    // 25,200 s in total and 19,800 s billable, as in the report above; the first project line is 5 h of each.
+    assert.match(page, /<td>7\.00 h<\/td><td>5\.50 h<\/td><td>\$360\.00/);
+    assert.match(
+      page,
+      /Joined Project<\/th><td>5\.00 h<\/td><td>5\.00 h<\/td>/,
+    );
     assert.match(page, /Without project/);
     assert.match(page, /Other User/);
     await run.clock.advance(HOUR_MS);

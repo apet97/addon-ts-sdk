@@ -1042,6 +1042,20 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
   spec contradict each other.
+- `create-clockify-addon --planted` (`npm run planted`, `checkPlantedBugs()`) finds tests that cannot
+  fail. A test that only checks "answers 200 and returns a list" passed with hours that are always 0.
+  The check plants one bug at a time in a copy of the project and runs the project's tests on it: a
+  bug in a kit helper that the add-on calls (a period one day or one week early, the end of a list
+  lost, deletes lost, a running timer counted, another user's entries), at most 20 in the add-on's own
+  comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
+  file that does not compile is refused with `E_PLANTED`.
+  It prints `warning E_PLANTED_BUG` for each bug that no test notices, with the place and what to
+  check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
+  run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.
+  `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
+  many bugs it tried. `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
+  `checkAddonReadiness({ planted: false })` leaves it out. The verify script of a project changes: run
+  `npm run regenerate` once.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
   `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
   database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,

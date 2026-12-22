@@ -62,7 +62,16 @@ async function assertRemoved(run: Lab) {
 
 for (const store of stores) {
   test(`${store}: imports each row once and shows the summary`, async () => {
-    await using run = await lab({ store });
+    const sent: object[] = [];
+    await using run = await lab({
+      store,
+      transport: (clock) => async (input, init) => {
+        const request = new Request(input, init);
+        if (isEntryWrite(request))
+          sent.push((await request.clone().json()) as object);
+        return clock.fetch(request);
+      },
+    });
     const rows = 2 * PAGE_SIZE + 5;
     const preview = await previewed(
       run,
@@ -72,6 +81,11 @@ for (const store of stores) {
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "completed");
     assertEachOnce(run.clock, rows);
+    // A request names only what its row says: every third row has a tag, the others none.
+    assert.equal(
+      sent.filter((body) => "tagIds" in body).length,
+      Math.floor(rows / 3),
+    );
     const stored = await outcomes(run.db, preview.importId);
     assert.equal(count(stored.values(), "created"), rows);
     assert.equal(stored.get(rows + 2), "invalid");
@@ -128,10 +142,14 @@ for (const store of stores) {
       },
     };
     let writes = 0;
-    const faulty: Transport = (clock) => (input, init) => {
+    const faulty: Transport = (clock) => async (input, init) => {
       const request = new Request(input, init);
       const fault = isEntryWrite(request) ? faults[++writes] : undefined;
       if (fault) clock.inject(fault);
+      // The refused row of the first page is sent again last. While it waits, the time to look for the row with the
+      // 502 passes, although nobody has looked yet.
+      if (isEntryWrite(request) && writes === PAGE_SIZE + 1)
+        await clock.advance(40_000);
       return clock.fetch(request);
     };
     await using run = await lab({

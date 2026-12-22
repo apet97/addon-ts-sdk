@@ -261,6 +261,7 @@ it.runIf(postgres)(
     const outcome = checkAddonReadiness({
       directory,
       audit: false,
+      planted: false,
       signal: controller.signal,
     }).then(
       () => undefined,

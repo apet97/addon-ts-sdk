@@ -91,8 +91,9 @@
     "format:check": "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
     "test": "node --import tsx --test tests/*.test.ts",
     "verify:fast": "npm run typecheck && npm run spec:check",
-    "verify": "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check",
-    "format": "prettier --write ."
+    "verify": "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check && npm run planted -- --within 60",
+    "format": "prettier --write .",
+    "planted": "create-clockify-addon --planted"
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^1.4.0",

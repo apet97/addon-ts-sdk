@@ -1,0 +1,967 @@
+import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
+import { availableParallelism, tmpdir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { refuse } from "../schema.mjs";
+import { nothingNoticed } from "./report.mjs";
+import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
+import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
+
+const CODE_BUGS = 20;
+const MAX_WORKERS = 4;
+/** A test that runs this much longer with the bug than without it does not end, and somebody notices that. */
+const SLOWER = 5;
+const GRACE_MS = 20_000;
+const declaredFile = "tests/planted.json";
+const runtimeFolder = "planted-by-the-kit";
+const leftOut =
+  /^(?:node_modules|dist|coverage|\.git|\.wrangler.*|\.planted-.*|\.workflow-invariants-.*|.*\.sqlite.*)$/;
+const sourceFile = /\.[cm]?[jt]s$/;
+const define = "@apet97/clockify-addon-sdk/define";
+const clock = new URL("./clock.mjs", import.meta.url).href;
+
+const slashes = (path) => path.split(sep).join("/");
+
+async function filesIn(directory, folder) {
+  const names = await readdir(join(directory, folder), {
+    recursive: true,
+    withFileTypes: true,
+  }).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  return names
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      slashes(relative(directory, join(entry.parentPath, entry.name))),
+    )
+    .sort();
+}
+
+/** The node flags of the project's test script, without the ones that choose and order the test files. */
+function testFlags(script = "") {
+  const words = script.split(/\s+/);
+  if (words[0] !== "node") return ["--import", "tsx"];
+  return words
+    .slice(1)
+    .filter(
+      (word) => !/^--test(?:-|$)/.test(word) && !/^["']?tests\//.test(word),
+    );
+}
+
+/** The bugs that the project lists itself: a place in src, its text and the text that plants the bug. */
+async function declaredBugs(directory, sources, typeErrors) {
+  let text;
+  try {
+    text = await readFile(join(directory, declaredFile), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  const wrong = (reason) => refuse("E_PLANTED", declaredFile, reason);
+  let list;
+  try {
+    list = JSON.parse(text);
+  } catch (error) {
+    wrong(error.message);
+  }
+  if (!Array.isArray(list)) wrong("Write a list of { bug, file, from, to }.");
+  return list.map((entry, index) => {
+    const { bug, file, from, to } = entry ?? {};
+    if (
+      ![bug, file, from].every((value) => typeof value === "string" && value) ||
+      typeof to !== "string"
+    )
+      wrong(`Entry ${index} needs bug, file, from and to as text.`);
+    const source = sources.get(file);
+    if (source === undefined) wrong(`Entry ${index}: there is no ${file}.`);
+    if (source.split(from).length !== 2)
+      wrong(
+        `Entry ${index} (${bug}): ${file} must contain the text of "from" exactly once.`,
+      );
+    if (from === to)
+      wrong(`Entry ${index} (${bug}): "to" is the same text as "from".`);
+    const changed = source.replace(from, () => to);
+    const [error] = typeErrors(file, changed);
+    if (error)
+      wrong(
+        `Entry ${index} (${bug}): ${file} does not compile with "to", so no test could meet the bug: ${error}`,
+      );
+    const line = source.slice(0, source.indexOf(from)).split("\n").length;
+    return {
+      kind: "declared",
+      places: [`${file}:${line}`],
+      bug,
+      check:
+        "This add-on's tests/planted.json lists this bug because a check must notice it. Restore or write that check.",
+      sources: new Map([[file, changed]]),
+    };
+  });
+}
+
+/** The types of the project's src: its program, and the compile errors that a changed file would have. */
+function typesOf(ts, directory) {
+  const { options, fileNames } = ts.parseJsonConfigFileContent(
+    ts.readConfigFile(join(directory, "tsconfig.json"), ts.sys.readFile).config,
+    ts.sys,
+    directory,
+  );
+  const names = fileNames.filter((name) =>
+    slashes(relative(directory, name)).startsWith("src/"),
+  );
+  const host = ts.createCompilerHost(options, true);
+  const parsed = new Map();
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, ...rest) => {
+    if (!parsed.has(name)) parsed.set(name, read(name, ...rest));
+    return parsed.get(name);
+  };
+  const program = ts.createProgram(names, options, host);
+  const typeErrors = (file, text) => {
+    const path = slashes(join(directory, file));
+    const changed = ts.createProgram(
+      names,
+      options,
+      {
+        ...host,
+        getSourceFile: (name, version, ...rest) =>
+          slashes(name) === path
+            ? ts.createSourceFile(name, text, version, true)
+            : host.getSourceFile(name, version, ...rest),
+      },
+      program,
+    );
+    const source = changed.getSourceFile(path);
+    return [
+      ...changed.getSyntacticDiagnostics(source),
+      ...changed.getSemanticDiagnostics(source),
+    ].map(({ messageText }) =>
+      ts.flattenDiagnosticMessageText(messageText, " "),
+    );
+  };
+  return { program, typeErrors };
+}
+
+/**
+ * Every use of a helper in the project's own code: which one, where, and whether it names a time zone. `file` is the
+ * file that imports the helper from its package, so a bug can be planted for one file and not for the others.
+ */
+function helperUses(ts, directory, program, names) {
+  const checker = program.getTypeChecker();
+  const inUtc = (call, name) => {
+    const [index, property] = zoneArgument[name];
+    const argument = call.arguments[index];
+    if (!argument) return true;
+    let type = checker.getTypeAtLocation(argument);
+    if (property) {
+      const member = type.getProperty(property);
+      if (!member) return true;
+      // The type of a property written as `timeZone: "UTC"` is string, so read what was written.
+      const written = member.valueDeclaration;
+      type =
+        written && ts.isPropertyAssignment(written)
+          ? checker.getTypeAtLocation(written.initializer)
+          : written && ts.isShorthandPropertyAssignment(written)
+            ? checker.getTypeOfSymbolAtLocation(
+                checker.getShorthandAssignmentValueSymbol(written),
+                written,
+              )
+            : checker.getTypeOfSymbolAtLocation(member, argument);
+    }
+    return type.isStringLiteral() && type.value === "UTC";
+  };
+  const ownFile = (declaration) => {
+    const file = declaration?.getSourceFile();
+    const name = file && slashes(relative(directory, file.fileName));
+    return name?.startsWith("src/") ? name : undefined;
+  };
+  const moduleOf = (declaration) => {
+    let node = declaration;
+    while (
+      node &&
+      !ts.isImportDeclaration(node) &&
+      !ts.isExportDeclaration(node)
+    )
+      node = node.parent;
+    return node?.moduleSpecifier?.text;
+  };
+  const known = (module, helper, file) =>
+    helperBugs[module]?.[helper] && { module, helper, file };
+  /** The helpers by their symbol, for a name that reaches a file through `export *` of another one. */
+  const bySymbol = new Map();
+  const target = (symbol) =>
+    symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+  for (const file of program.getSourceFiles())
+    if (ownFile(file))
+      for (const statement of file.statements) {
+        const module =
+          ts.isExportDeclaration(statement) &&
+          !statement.exportClause &&
+          statement.moduleSpecifier;
+        const exported =
+          module &&
+          helperBugs[module.text] &&
+          checker.getSymbolAtLocation(module);
+        if (exported)
+          for (const symbol of checker.getExportsOfModule(exported)) {
+            const found = known(module.text, symbol.name, ownFile(file));
+            if (found) bySymbol.set(target(symbol), found);
+          }
+      }
+  /** Follow the imports from a name to the package that exports it. */
+  const helperOf = (name) => {
+    let symbol = ts.isShorthandPropertyAssignment(name.parent)
+      ? checker.getShorthandAssignmentValueSymbol(name.parent)
+      : checker.getSymbolAtLocation(name);
+    if (!symbol) return;
+    if (
+      ts.isPropertyAccessExpression(name.parent) &&
+      name.parent.name === name
+    ) {
+      const space = checker.getSymbolAtLocation(name.parent.expression);
+      const from = space?.declarations?.[0];
+      const found =
+        from &&
+        (ts.isNamespaceImport(from) || ts.isNamespaceExport(from)) &&
+        known(moduleOf(from), name.text, ownFile(from));
+      if (found) return found;
+    }
+    const last = target(symbol);
+    while (symbol && symbol.flags & ts.SymbolFlags.Alias) {
+      const from = symbol.declarations?.[0];
+      const file = ownFile(from);
+      if (!file) return;
+      const module = moduleOf(from);
+      const found = known(module, (from.propertyName ?? from.name)?.text, file);
+      if (found) return found;
+      // Another package can export the same helper. A bug is planted only in the modules of the list.
+      if (module && !module.startsWith(".")) return;
+      symbol = checker.getImmediateAliasedSymbol(symbol);
+    }
+    return bySymbol.get(last);
+  };
+  /** The call of the function that this name is, as `name()` or `space.name()`. */
+  const callOf = (name) => {
+    const { parent } = name;
+    const callee =
+      ts.isPropertyAccessExpression(parent) && parent.name === name
+        ? parent
+        : name;
+    const call = callee.parent;
+    if (ts.isCallExpression(call) && call.expression === callee) return call;
+  };
+  /** A call for its error only, such as the check of a time zone, has no result that a bug could change. */
+  const forItsError = (name) => {
+    const call = callOf(name);
+    return call && ts.isExpressionStatement(call.parent);
+  };
+  const uses = new Map();
+  for (const name of names) {
+    const source = program.getSourceFile(join(directory, name));
+    if (!source) continue;
+    const visit = (node) => {
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+      const found =
+        ts.isIdentifier(node) && !forItsError(node) && helperOf(node);
+      if (found) {
+        const { helper, file } = found;
+        const key = `${helper} ${file}`;
+        const use = uses.get(key) ?? { ...found, places: [], zone: false };
+        const { line } = source.getLineAndCharacterOfPosition(
+          node.getStart(source),
+        );
+        use.places.push(`${name}:${line + 1}`);
+        const call = callOf(node);
+        use.zone ||= !zoneArgument[helper] || !call || !inUtc(call, helper);
+        uses.set(key, use);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return [...uses.values()];
+}
+
+/** The bugs in the kit's helpers that this add-on's code can meet. */
+function platformBugs(uses, spec) {
+  const bugs = uses.flatMap(({ module, helper, file, places, zone }) =>
+    helperBugs[module][helper]
+      .filter((bug) => bug !== "utc" || zone)
+      .map((bug) => ({ helper, bug, file, places })),
+  );
+  const deletes = Object.entries(spec.webhooks ?? {})
+    .filter(([, { events = [], event }]) =>
+      [event, ...events].some((name) => name?.endsWith("_DELETED")),
+    )
+    .map(([id]) => `src/handlers/webhooks.${id}.ts`);
+  if (deletes.length)
+    bugs.push({ helper: "defineAddon", bug: "deletes", places: deletes });
+  return bugs.map(({ helper, bug, file, places }) => {
+    const { bug: does, check, needs } = helperBugTexts[bug];
+    return {
+      kind: "platform",
+      places,
+      bug: `${helper === "defineAddon" ? "The add-on" : helper} ${does}.`,
+      check,
+      needs,
+      planted: { helper, bug },
+      file,
+      sources: new Map(),
+    };
+  });
+}
+
+function codeBug(site, text) {
+  return {
+    kind: "code",
+    site: site.id,
+    places: [`${site.file}:${site.line}`],
+    bug:
+      site.kind === "zero"
+        ? `\`${site.original}\` is always 0.`
+        : `\`${site.original}\` is \`${site.changed}\`.`,
+    check:
+      site.kind === "zero"
+        ? "Compare the number with one that the test works out itself."
+        : site.kind === "direction"
+          ? "Compare the time or the period with one that the test works out itself."
+          : "Test the value exactly on this limit.",
+    sources: new Map([[site.file, plantSite(text, site)]]),
+  };
+}
+
+/**
+ * The source with its imports of the kit's helpers taken from the runtime of the copy. With `right`, the helpers stay
+ * the kit's own.
+ */
+function redirected(ts, file, text, modules, right) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const edits = [];
+  const visit = (node) => {
+    const specifier =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? node.moduleSpecifier
+        : ts.isCallExpression(node) &&
+            node.expression.kind === ts.SyntaxKind.ImportKeyword
+          ? node.arguments[0]
+          : undefined;
+    if (
+      specifier &&
+      ts.isStringLiteralLike(specifier) &&
+      modules.has(specifier.text)
+    )
+      edits.push([
+        specifier.getStart(source),
+        specifier.getEnd(),
+        JSON.stringify(
+          runtimePath(
+            file,
+            (right ? "right-" : "") + modules.get(specifier.text),
+          ),
+        ),
+      ]);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  for (const [start, end, name] of edits.reverse())
+    text = text.slice(0, start) + name + text.slice(end);
+  return text;
+}
+
+function runtimePath(file, name) {
+  const path = relative(dirname(file), `src/${runtimeFolder}/${name}`);
+  return slashes(path).startsWith(".") ? slashes(path) : `./${slashes(path)}`;
+}
+
+const helperModules = new Map([
+  ...Object.keys(helperBugs).map((module) => [
+    module,
+    `${module.replace(/[^\w]+/g, "-").replace(/^-/, "")}.mjs`,
+  ]),
+]);
+
+/** The module that a copy's src imports instead of the kit's: the same exports, with the helpers wrapped. */
+function helperModule(module, right) {
+  const names = right ? [] : Object.keys(helperBugs[module]);
+  return [
+    `export * from ${JSON.stringify(module)};`,
+    `import * as real from ${JSON.stringify(module)};`,
+    `import { helper, watchedAddon } from "./runtime.mjs";`,
+    ...names.map(
+      (name) =>
+        `export const ${name} = helper(${JSON.stringify(name)}, real.${name});`,
+    ),
+    ...(module === define
+      ? ["export const defineAddon = watchedAddon(real.defineAddon);"]
+      : []),
+  ].join("\n");
+}
+
+/** Kill a test process with the processes that it started. */
+function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    if (process.platform === "win32") child.kill("SIGKILL");
+    else process.kill(-child.pid, "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
+class Trials {
+  children = new Set();
+  ended = false;
+  waiting = [];
+  copies = 0;
+  records = 0;
+
+  constructor(project, root, scratch, workers) {
+    this.free = workers;
+    this.project = project;
+    this.root = root;
+    this.scratch = scratch;
+  }
+
+  /** Wait for `count` test processes to be free, and then run them together. */
+  async together(count, work) {
+    await new Promise((start) => {
+      this.waiting.push({ count, start });
+      this.next();
+    });
+    try {
+      return await work();
+    } finally {
+      this.free += count;
+      this.next();
+    }
+  }
+
+  next() {
+    while (this.waiting.length && this.waiting[0].count <= this.free) {
+      const { count, start } = this.waiting.shift();
+      this.free -= count;
+      start();
+    }
+  }
+
+  /** A copy of the project with changed sources. Packages resolve from the project's own node_modules. */
+  async copy({ sources = new Map(), planted = {}, file: only } = {}) {
+    const { directory, ts } = this.project;
+    const copy = join(this.root, String(++this.copies));
+    await mkdir(copy);
+    for (const name of await readdir(directory))
+      if (!leftOut.test(name))
+        await cp(join(directory, name), join(copy, name), { recursive: true });
+    const runtime = join(copy, "src", runtimeFolder);
+    await mkdir(runtime);
+    for (const name of ["runtime.mjs", "steady.mjs"])
+      await copyFile(new URL(name, import.meta.url), join(runtime, name));
+    await writeFile(join(runtime, "bug.json"), JSON.stringify(planted));
+    for (const [module, name] of helperModules)
+      if (this.project.modules.has(module)) {
+        await writeFile(join(runtime, name), helperModule(module));
+        await writeFile(
+          join(runtime, `right-${name}`),
+          helperModule(module, true),
+        );
+      }
+    for (const [file, text] of this.project.sources) {
+      const changed = redirected(
+        ts,
+        file,
+        sources.get(file) ?? text,
+        helperModules,
+        only !== undefined && file !== only,
+      );
+      if (changed !== text) await writeFile(join(copy, file), changed);
+    }
+    return copy;
+  }
+
+  /** Run one test file of a copy. Without `whole` it ends at the first test that fails. */
+  run(copy, test, options) {
+    return this.together(1, () => this.start(copy, test, options));
+  }
+
+  async start(copy, test, { limit, whole = false } = {}) {
+    if (this.ended) return { ok: false };
+    const record = join(this.scratch, `record-${++this.records}.jsonl`);
+    const started = Date.now();
+    this.clock ??= started - (started % 60_000);
+    const env = {
+      ...process.env,
+      NO_COLOR: "1",
+      NODE_COMPILE_CACHE: join(this.scratch, "compiled"),
+      CLOCKIFY_PLANTED_RECORD: record,
+    };
+    // These would make a test process talk to the test runner that this process may run in.
+    delete env.NODE_TEST_CONTEXT;
+    delete env.FORCE_COLOR;
+    // The options also reach the processes that a test starts, so that all of them have one clock.
+    env.NODE_OPTIONS = `--import=${clock}`;
+    env.CLOCKIFY_PLANTED_CLOCK = String(started - this.clock);
+    const child = spawn(
+      process.execPath,
+      [...this.project.flags, "--test-reporter=tap", test],
+      {
+        cwd: copy,
+        env,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    this.children.add(child);
+    let output = "";
+    let failed = false;
+    let late = false;
+    let tested = false;
+    const read = (chunk) => {
+      output = (output + chunk).slice(-20_000);
+      tested ||= /^\s*(?:not )?ok \d/m.test(output);
+      if (!failed && /^\s*not ok\b(?!.*# (?:TODO|SKIP))/m.test(output)) {
+        failed = true;
+        // A PostgreSQL test drops its schema when it ends.
+        if (!whole) stop(child);
+      }
+    };
+    child.stdout.on("data", read);
+    child.stderr.on(
+      "data",
+      (chunk) => (output = (output + chunk).slice(-20_000)),
+    );
+    const timer =
+      limit &&
+      setTimeout(() => {
+        late = true;
+        stop(child);
+      }, limit);
+    const code = await new Promise((done) => {
+      child.on("error", () => done(-1));
+      child.on("close", done);
+    });
+    clearTimeout(timer);
+    this.children.delete(child);
+    const parts = (await readFile(record, "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const sites = new Map();
+    const seen = new Map();
+    for (const part of parts) {
+      for (const [id, differs] of Object.entries(part.sites))
+        sites.set(id, sites.get(id) || (differs ?? sites.get(id)));
+      for (const [what, bodies] of part.seen)
+        seen.set(what, new Set([...(seen.get(what) ?? []), ...bodies]));
+    }
+    return {
+      ok: code === 0 && !failed && !late,
+      // The process ended before a test did: the add-on did not load.
+      loaded: tested || late || code === 0,
+      ms: Date.now() - started,
+      output,
+      sites,
+      seen,
+      called: parts.some((part) => part.called),
+      applied: parts.some((part) => part.applied),
+    };
+  }
+
+  close() {
+    this.ended = true;
+    for (const child of this.children) stop(child);
+  }
+}
+
+async function inTurn(items, workers, work) {
+  const queue = [...items.entries()];
+  const results = [];
+  await Promise.all(
+    Array.from({ length: Math.min(workers, queue.length) }, async () => {
+      for (let next = queue.shift(); next; next = queue.shift())
+        results[next[0]] = await work(next[1]);
+    }),
+  );
+  return results;
+}
+
+/** Take the test that finds a bug soonest, by its time and by how often it found one so far. */
+function takeNext(tests, found) {
+  const cost = ({ test, ms }) => {
+    const { runs = 0, failures = 0 } = found.get(test) ?? {};
+    return (ms * (runs + 2)) / (failures + 1);
+  };
+  const next = tests.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+  tests.splice(tests.indexOf(next), 1);
+  return next;
+}
+
+const same = (a = new Set(), b = new Set()) =>
+  a.size === b.size && [...a].every((item) => b.has(item));
+
+/**
+ * The first thing that somebody can see (an answer, a request to Clockify, a stored row) and that differs with the
+ * bug: the same in all runs without it (`rights`), and different in each run with it (`wrongs`).
+ */
+export function visibleDifference(rights, wrongs) {
+  const [right] = rights;
+  const [wrong] = wrongs;
+  for (const what of new Set([...right.keys(), ...wrong.keys()])) {
+    const bodies = right.get(what);
+    if (!rights.every((run) => same(bodies, run.get(what)))) continue;
+    if (wrongs.some((run) => same(bodies, run.get(what)))) continue;
+    const was = [...(bodies ?? [])].find((body) => !wrong.get(what)?.has(body));
+    const is = [...(wrong.get(what) ?? [])].find((body) => !bodies?.has(body));
+    return { what: what.slice(0, 160), ...excerpts(was, is) };
+  }
+}
+
+/** The values in a page or in JSON text. */
+const values = (bodies = []) =>
+  [...bodies].flatMap((body) =>
+    body.split(/<[^>]*>|[,{}[\]"\\]+/).filter((value) => value.trim()),
+  );
+
+/**
+ * The first answer that differs between the runs without the bug, and that holds a new value in each run with it. So
+ * nobody can tell whether the new value comes from the bug. A page that a test reads until a job ends also differs from
+ * run to run, but its values are the same few.
+ */
+export function hiddenDifference(rights, wrongs) {
+  const [right] = rights;
+  for (const [what, bodies] of right) {
+    if (rights.every((run) => same(bodies, run.get(what)))) continue;
+    const shown = new Set(rights.flatMap((run) => values(run.get(what))));
+    const [is, isAgain] = wrongs.map((run) =>
+      values(run.get(what)).find((value) => !shown.has(value)),
+    );
+    if (is === undefined || isAgain === undefined) continue;
+    const others = new Set(
+      rights.slice(1).flatMap((run) => values(run.get(what))),
+    );
+    const was = values(bodies).find((value) => !others.has(value));
+    return { what: what.slice(0, 160), ...excerpts(was, is) };
+  }
+}
+
+/** The part of two texts around their first difference. */
+function excerpts(was, is) {
+  if (was === undefined || is === undefined)
+    return { was: was?.slice(0, 80), is: is?.slice(0, 80) };
+  let at = 0;
+  while (at < was.length && was[at] === is[at]) at++;
+  const from = Math.max(0, at - 40);
+  return { was: was.slice(from, at + 40), is: is.slice(from, at + 40) };
+}
+
+function loadTypeScript(directory) {
+  for (const base of [join(directory, "package.json"), import.meta.url])
+    try {
+      return createRequire(base)("typescript");
+    } catch (error) {
+      if (error.code !== "MODULE_NOT_FOUND") throw error;
+    }
+  refuse("E_PLANTED", "typescript", "Run npm install first.");
+}
+
+async function load(directory) {
+  const ts = loadTypeScript(directory);
+  const json = async (name) =>
+    JSON.parse(await readFile(join(directory, name), "utf8"));
+  const [pkg, spec] = await Promise.all(
+    ["package.json", "addon.spec.json"].map(json),
+  );
+  const sources = new Map();
+  for (const file of await filesIn(directory, "src"))
+    if (sourceFile.test(file))
+      sources.set(file, await readFile(join(directory, file), "utf8"));
+  const own = [...sources.keys()].filter(
+    (file) => !file.startsWith("src/generated/"),
+  );
+  const { program, typeErrors } = typesOf(ts, directory);
+  const uses = helperUses(ts, directory, program, own);
+  return {
+    directory,
+    ts,
+    spec,
+    sources,
+    uses,
+    typeErrors,
+    // The runtime's module of a package that the project does not import may not resolve.
+    modules: new Set([
+      define,
+      ...[...helperModules.keys()].filter((module) =>
+        [...sources.values()].some((text) => text.includes(`"${module}"`)),
+      ),
+    ]),
+    sites: own.flatMap((file) => codeSites(ts, file, sources.get(file))),
+    flags: testFlags(pkg.scripts?.test),
+    tests: (await filesIn(directory, "tests")).filter((name) =>
+      /^tests\/[^/]+\.test\.ts$/.test(name),
+    ),
+    whole: spec.store === "postgres",
+  };
+}
+
+/**
+ * Plant bugs in a copy of the project, run its tests against each and report the bugs that no test notices.
+ *
+ * A bug is noticed when a test fails twice on the copy with the bug. Only a test counts that the unchanged copy passes
+ * twice at the same time. A bug is missed when its tests pass although the add-on answers, sends or stores something else, or
+ * when no test brings the add-on into the case that the bug is about. A bug in the add-on's own code that changes
+ * nothing that anybody can see is not reported as missed: `unseen` counts these.
+ *
+ * With `within` (seconds) it starts with the bugs that show a weak test most often and ends at that time. Then
+ * `tried` is smaller than `planned`.
+ */
+export async function checkPlantedBugs({
+  directory = ".",
+  signal,
+  within,
+} = {}) {
+  const started = Date.now();
+  const project = await load(resolve(directory));
+  const declared = await declaredBugs(
+    project.directory,
+    project.sources,
+    project.typeErrors,
+  );
+  const report = {
+    directory: project.directory,
+    ok: true,
+    planned: 0,
+    tried: 0,
+    noticed: 0,
+    missed: [],
+    undecided: [],
+    unseen: [],
+    untested: [],
+    unreached: [],
+    untried: [],
+    skipped: [],
+  };
+  const helpers = platformBugs(project.uses, project.spec);
+  report.planned =
+    helpers.length +
+    declared.length +
+    Math.min(project.sites.length, CODE_BUGS);
+  if (!report.planned) return { ...report, ms: Date.now() - started };
+
+  const root = await mkdtemp(join(project.directory, ".planted-"));
+  const scratch = await mkdtemp(join(tmpdir(), "clockify-planted-"));
+  const workers = Math.min(MAX_WORKERS, availableParallelism());
+  const trials = new Trials(project, root, scratch, workers);
+  const clean = () => {
+    trials.close();
+    for (const folder of [root, scratch])
+      rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+  };
+  // A signal ends the process before the finally block runs, so clean up when one arrives.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const interrupted = (name) => {
+    clean();
+    if (!process.listenerCount(name)) process.kill(process.pid, name);
+  };
+  for (const name of signals) process.once(name, interrupted);
+  const aborted = () => trials.close();
+  signal?.addEventListener("abort", aborted, { once: true });
+  const timer =
+    within !== undefined &&
+    setTimeout(aborted, Math.max(0, within * 1000 - (Date.now() - started)));
+  const finished = () => {
+    signal?.throwIfAborted();
+    report.ok =
+      !report.missed.length &&
+      !report.undecided.length &&
+      !nothingNoticed(report);
+    return { ...report, ms: Date.now() - started };
+  };
+  try {
+    const probed = await trials.copy({
+      sources: new Map(
+        [...Map.groupBy(project.sites, ({ file }) => file)].map(
+          ([file, sites]) => [
+            file,
+            probeSites(
+              project.sources.get(file),
+              sites,
+              runtimePath(file, "runtime.mjs"),
+            ),
+          ],
+        ),
+      ),
+    });
+    const alone = (test) => trials.start(probed, test, { whole: true });
+    // The unchanged copy runs each test twice at once. A test that needs a port or much time for itself fails here, and
+    // would also fail beside the runs with a bug. By itself such a test shows whether it runs in a copy at all.
+    const first = await Promise.all(
+      project.tests.map((test) =>
+        trials.together(Math.min(2, workers), async () =>
+          workers > 1
+            ? Promise.all([alone(test), alone(test)])
+            : [await alone(test), await alone(test)],
+        ),
+      ),
+    );
+    const usable = [];
+    for (const [index, test] of project.tests.entries()) {
+      const [{ ms, sites, seen }, second] = first[index];
+      const failed = first[index].find(({ ok }) => !ok);
+      if (!failed) {
+        usable.push({ test, ms, sites, seen, seenAgain: second.seen });
+        continue;
+      }
+      const single = await alone(test);
+      if (trials.ended) break;
+      report.skipped.push(
+        single.ok
+          ? { test, output: failed.output, unstable: true }
+          : { test, output: single.output },
+      );
+    }
+    if (trials.ended) return finished();
+    if (!usable.length)
+      refuse(
+        "E_PLANTED",
+        "tests",
+        `No test file passes in a copy of the project, so no planted bug can be tried. Make npm test pass first.\n${report.skipped[0]?.output ?? "There is no tests/*.test.ts."}`,
+      );
+    const differs = (id) => usable.filter(({ sites }) => sites.get(id));
+    const place = ({ file, line, original }) => ({
+      place: `${file}:${line}`,
+      code: original,
+    });
+    const reached = (how) => usable.some(({ sites }) => how(sites));
+    report.unreached = project.sites
+      .filter(({ id }) => !reached((sites) => sites.has(id)))
+      .map(place);
+    report.untested = project.sites
+      .filter(
+        ({ id }) =>
+          !differs(id).length && reached((sites) => sites.get(id) === false),
+      )
+      .map(place);
+    const differing = project.sites.filter(({ id }) => differs(id).length);
+    const chosen = chooseSites(differing, CODE_BUGS);
+    report.untried = differing
+      .filter((site) => !chosen.includes(site))
+      .map(place);
+    const code = chosen.map((site) => ({
+      ...codeBug(site, project.sources.get(site.file)),
+      tests: differs(site.id),
+    }));
+    const bugs = [...helpers, ...code, ...declared];
+    report.planned = bugs.length;
+
+    const found = new Map();
+    const unstable = new Set();
+    const tryBug = async (bug) => {
+      if (trials.ended) return;
+      const copy = await trials.copy(bug);
+      const against = (test, ms) =>
+        trials.run(copy, test, {
+          whole: project.whole,
+          limit: ms * SLOWER + GRACE_MS,
+        });
+      const passed = [];
+      const left = [...(bug.tests ?? usable)];
+      while (left.length) {
+        const { test, ms, seen, seenAgain } = takeNext(left, found);
+        if (unstable.has(test)) continue;
+        const result = await against(test, ms);
+        if (trials.ended) return;
+        const { runs = 0, failures = 0 } = found.get(test) ?? {};
+        found.set(test, {
+          runs: runs + 1,
+          failures: failures + (result.ok ? 0 : 1),
+        });
+        if (result.ok) {
+          passed.push({ test, ms, rights: [seen, seenAgain], ...result });
+          continue;
+        }
+        if (!result.loaded && bug.kind === "declared")
+          refuse(
+            "E_PLANTED",
+            declaredFile,
+            `${bug.places[0]} (${bug.bug}): with this bug ${test} does not load, so no test could meet it.\n${result.output}`,
+          );
+        if (!result.loaded) continue;
+        const again = await against(test, ms);
+        if (trials.ended) return;
+        if (!again.ok) {
+          report.tried++;
+          report.noticed++;
+          return rm(copy, { recursive: true, force: true });
+        }
+        if (unstable.has(test)) continue;
+        unstable.add(test);
+        report.skipped.push({
+          test,
+          output: `${result.output}\nThe same bug again: the test passed.`,
+          unstable: true,
+        });
+      }
+      const { kind, places, bug: does, check, needs } = bug;
+      const unnoticed = { kind, places, bug: does, check };
+      const met = kind !== "platform" || passed.some(({ applied }) => applied);
+      let difference;
+      let undecided;
+      for (const { test, ms, rights, seen } of met ? passed : []) {
+        // Most bugs that no test notices show nothing in the first run, so nothing needs a second run.
+        if (!visibleDifference(rights.slice(0, 1), [seen])) continue;
+        // The third run without the bug has the same load beside it as the second one with it.
+        const [wrongAgain, right] = await Promise.all([
+          against(test, ms),
+          trials.run(probed, test, { whole: true }),
+        ]);
+        if (trials.ended) return;
+        const runs = [
+          [...rights, right.seen],
+          [seen, wrongAgain.seen],
+        ];
+        difference = visibleDifference(...runs);
+        if (difference) break;
+        undecided ??= hiddenDifference(...runs);
+      }
+      report.tried++;
+      if (
+        kind === "platform" &&
+        passed.length &&
+        !passed.some(({ called }) => called)
+      )
+        report.missed.push({ ...unnoticed, why: "No test runs this code." });
+      else if (!met && passed.length)
+        report.missed.push({ ...unnoticed, why: `No test has ${needs}.` });
+      else if (difference || kind === "declared")
+        report.missed.push({ ...unnoticed, ...(difference && { difference }) });
+      else if (undecided)
+        report.undecided.push({ ...unnoticed, difference: undecided });
+      else
+        report.unseen.push(
+          passed.length
+            ? unnoticed
+            : { ...unnoticed, why: "With it, the add-on does not load." },
+        );
+      return rm(copy, { recursive: true, force: true });
+    };
+    await inTurn(bugs, workers, tryBug);
+    return finished();
+  } finally {
+    clearTimeout(timer);
+    for (const name of signals) process.off(name, interrupted);
+    signal?.removeEventListener("abort", aborted);
+    clean();
+  }
+}

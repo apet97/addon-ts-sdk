@@ -49,7 +49,9 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the approved invariants against the Clockify twin with
   repeated deliveries.
 - [`tests/outputs.test.ts`](tests/outputs.test.ts) compares every field of the page and of the entries the add-on
-  writes, and plants mistakes that a comparison or an invariant must find.
+  writes, on a Wednesday and on a Sunday.
+- [`tests/planted.json`](tests/planted.json) lists 19 bugs. `npm run planted` plants each in a copy of the app and warns
+  when no test notices it.
 - [`tests/flags.test.ts`](tests/flags.test.ts) checks the threshold and the week's bounds.
 
 ## Output coverage

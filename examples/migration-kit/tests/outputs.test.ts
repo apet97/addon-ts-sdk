@@ -1,12 +1,11 @@
 // Every field of the replies, the page and the final check of a CSV import, compared with the CSV the test wrote and
-// the twin's own records, and planted changes that each break that comparison.
+// the twin's own records.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addon as shipped } from "../src/generated/addon.js";
 import {
   csvRows,
   lab,
-  plantedAddon,
   MEMBER,
   OWNER,
   PUBLIC_PROJECT,
@@ -149,52 +148,3 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
 
 test("the replies, the page and the final check say what the CSV and Clockify hold", () =>
   checkOutputs(shipped));
-
-for (const [why, file, original, replacement] of [
-  [
-    "counts skipped rows as entries",
-    "handlers/actions.read.ts",
-    "entries: snapshot.entries.length,",
-    "entries: snapshot.entries.length + snapshot.skipped.length + 1,",
-  ],
-  [
-    "leaves the people's mapping out",
-    "handlers/actions.read.ts",
-    "      people: {\n        ...suggested.people,",
-    "      people: {\n        ...{},",
-  ],
-  [
-    "previews every row as written earlier",
-    "handlers/actions.preview.ts",
-    "writtenEarlier: plan.writtenEarlier,",
-    "writtenEarlier: rows(plan).length,",
-  ],
-  [
-    "shows the preview's skipped rows as changed",
-    "handlers/components.migrate.ts",
-    "${migration.preview.changedSinceImport} changed",
-    "${migration.preview.skipped + 1} changed",
-  ],
-  [
-    "shows the found seconds as the expected ones",
-    "handlers/components.migrate.ts",
-    "${migration.report.actual.seconds} s and\n          ${migration.report.actual.billableCents} cents.",
-    "${migration.report.expected.seconds + 1} s and\n          ${migration.report.actual.billableCents} cents.",
-  ],
-  [
-    "counts a second's fraction twice in the final check",
-    "lib/engine.ts",
-    "    expected.seconds += seconds(source);",
-    "    expected.seconds += seconds(source) + 1;",
-  ],
-  [
-    "closes a checked migration as partial",
-    "handlers/components.migrate.actions.close.ts",
-    '? "COMPLETE"',
-    '? "PARTIAL"',
-  ],
-] as const)
-  test(`a kit that ${why} fails the output check`, async () => {
-    await using planted = await plantedAddon(file, original, replacement);
-    await assert.rejects(checkOutputs(planted.addon), assert.AssertionError);
-  });

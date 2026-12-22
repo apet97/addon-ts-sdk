@@ -1,0 +1,177 @@
+/** The kit and SDK helpers that get a planted bug, and what a developer checks when no test notices it. */
+
+const define = "@apet97/clockify-addon-sdk/define";
+const dates = "@apet97/clockify115-sdk/dates";
+const iter = "@apet97/clockify115-sdk/iter";
+
+const periodBugs = ["day", "week", "utc"];
+const entryBugs = [
+  "day",
+  "week",
+  "utc",
+  "page",
+  "running",
+  "end",
+  "start",
+  "user",
+];
+
+/** The bugs that each helper can have, by the module that exports it. */
+export const helperBugs = {
+  [define]: {
+    dayWindow: periodBugs,
+    timeEntriesIn: entryBugs,
+    listAll: ["page"],
+    projectNames: ["page"],
+    userNames: ["page"],
+    entryHours: ["zero"],
+    entryMilliseconds: ["zero"],
+    billableAmount: ["zero"],
+  },
+  [dates]: {
+    startOfDayIn: periodBugs,
+    dayIn: ["day", "utc"],
+    localPeriod: periodBugs,
+    entriesStartingIn: entryBugs,
+    entriesInPeriod: entryBugs,
+  },
+  [iter]: { iterAll: ["page"], iterPages: ["page"] },
+};
+
+const declares = "It declares a part of the add-on and gives no data.";
+const carries = "It carries a value that the add-on made, unchanged.";
+const instant =
+  "It turns text into an instant or a day. It reads no records and no zone.";
+
+/** The functions of the same modules that get no bug, and why. A function is in exactly one of the two lists. */
+export const helpersWithoutBug = {
+  [define]: {
+    AddonDefinitionError: carries,
+    HttpError: carries,
+    action: declares,
+    checkbox: declares,
+    csv: carries,
+    defineAddon:
+      'It gets the bug "deletes" when the add-on receives delete events.',
+    defineProjection: declares,
+    dropdown: declares,
+    dropdownMultiple: declares,
+    group: declares,
+    handlersFor: declares,
+    header: declares,
+    hostedSettings: declares,
+    httpResponse: carries,
+    isAdmin: "The signed offline tests try each access level.",
+    isDay: instant,
+    job: declares,
+    json: carries,
+    jsonLogger: carries,
+    link: declares,
+    linkPage: declares,
+    managedSettings: declares,
+    number: declares,
+    readBody: carries,
+    readQuery: carries,
+    round:
+      "A length that is always 0 is tried where the add-on works it out, before it is rounded.",
+    tab: declares,
+    text: declares,
+    userDropdown: declares,
+    userDropdownMultiple: declares,
+    view: declares,
+    webhook: declares,
+    workspaceCurrency:
+      "It gives one name of a currency, which has no end to lose and no 0.",
+    writeOnce: "The faults of checkInvariants try a lost answer of a write.",
+  },
+  [dates]: {
+    entryListBounds:
+      "Its bounds are wider than the period on purpose. The filter after it, entryStartsIn, is code of the add-on's choice.",
+    entryStartsIn:
+      "The bugs of the window that the add-on gives it are tried where the window is made.",
+    isExactWeeklyRange: instant,
+    parseWeeklyDateTime: instant,
+    resolveInstant: instant,
+    resolvePeriod: instant,
+    resolveRelativeDay: instant,
+  },
+  [iter]: {
+    IncompletePagesError: carries,
+    RepeatedPageError: carries,
+    mapPage: carries,
+    readCompleteRecord: carries,
+    readPage:
+      "It reads one page. The add-on's own loop over pages is its code.",
+  },
+};
+
+/** The argument (and its property) that holds the time zone. A call without one, or with "UTC", has no zone to ignore. */
+export const zoneArgument = {
+  dayWindow: [2],
+  startOfDayIn: [1],
+  dayIn: [1],
+  localPeriod: [1, "timeZone"],
+};
+
+/** For each bug: what it does, what to check, and what a test needs before the bug can show. */
+export const helperBugTexts = {
+  day: {
+    bug: "reads the period one day early",
+    check:
+      "Compare the result for a fixed period with entries that you save on its first and last day and on the days just outside it.",
+  },
+  week: {
+    bug: "reads the period one week early",
+    check:
+      "Compare the result for a fixed period with entries that you save in it and in the week before it.",
+  },
+  utc: {
+    bug: "reads the period in UTC instead of the right time zone",
+    check:
+      "Run the check with a time zone far from UTC and an entry close to local midnight.",
+    needs: "an entry close to local midnight in a time zone other than UTC",
+  },
+  page: {
+    bug: "loses the end of the list",
+    check:
+      "Compare the result with every record that you made, not only with the first one.",
+    needs: "a record in the list",
+  },
+  running: {
+    bug: "counts a running timer as a finished hour",
+    check:
+      "Start a timer in the period and check what the add-on does with it.",
+    needs: "a running timer in the period",
+  },
+  end: {
+    bug: "takes an entry that starts exactly when the period ends",
+    check:
+      "Save an entry that starts at the instant the period ends and check that it does not count.",
+    needs: "an entry that starts at the instant the period ends",
+  },
+  start: {
+    bug: "loses an entry that starts exactly when the period starts",
+    check:
+      "Save an entry that starts at the first instant of the period and check that it counts.",
+    needs: "an entry that starts at the first instant of the period",
+  },
+  user: {
+    bug: "reads another user's entries",
+    check:
+      "Save entries for two users, with different lengths, and check whose entries the result holds.",
+    needs:
+      "a second user, whom the add-on also meets, with entries in the period",
+  },
+  zero: {
+    bug: "gives 0 for every entry",
+    check:
+      "Compare the number that the add-on shows or stores with one that the test works out from the entries.",
+    needs: "an entry with a length and, for an amount, a rate",
+  },
+  deletes: {
+    bug: "never learns that an entry was deleted",
+    check:
+      "Delete a record that the add-on knows and check its answer after the delete event.",
+    needs: "a delete event",
+  },
+};

@@ -12,10 +12,7 @@ import type {
   ListedEntry,
 } from "../src/lib/clockify.js";
 import type { JobRow } from "@apet97/clockify-addon-sdk/jobs";
-import type * as Engine from "../src/lib/engine.js";
-import type * as PlanModule from "../src/lib/plan.js";
 import { reconcile, runImport, type EngineRuntime } from "../src/lib/engine.js";
-import { plantBreaks } from "./plant.js";
 import { buildPlan, Grouper, preImportRates } from "../src/lib/plan.js";
 import type { SourceEntry } from "../src/lib/source.js";
 import type { Migration } from "../src/lib/store.js";
@@ -282,15 +279,6 @@ async function checkInactiveMember(buildPlanWith: typeof buildPlan) {
 test("rates for a member whose project membership is inactive block the preview", () =>
   checkInactiveMember(buildPlan));
 
-test("a preview that takes an inactive project member for an active one fails the membership check", () =>
-  plantBreaks<typeof PlanModule>(
-    "lib/plan.ts",
-    "m.userId === stream.userId && m.active)",
-    "m.userId === stream.userId)",
-    "lib/plan.ts",
-    (planted) => checkInactiveMember(planted.buildPlan),
-  ));
-
 test("rates on a project without the member block the preview", () => {
   const plan = buildPlan({
     entries: ENTRIES,
@@ -374,34 +362,3 @@ async function checkFinal(reconcileWith: typeof reconcile) {
 
 test("the final check compares the person, times, billable flag and hourly rate Clockify shows", () =>
   checkFinal(reconcile));
-
-for (const [ignored, original, replacement] of [
-  [
-    "the person",
-    "    if (entry.userId && entry.userId !== row.userId)",
-    "    if (false)",
-  ],
-  [
-    "the times",
-    'const end = entry.timeInterval?.end ?? "";',
-    "const end = source.end;",
-  ],
-  [
-    "the billable flag",
-    "        entry.billable && start && end",
-    "        source.billable && start && end",
-  ],
-  [
-    "the hourly rate",
-    "    const hourly = hourlyOf(entry);",
-    "    const hourly = undefined as number | undefined;",
-  ],
-] as const)
-  test(`a final check that ignores ${ignored} Clockify shows fails the final-check test`, () =>
-    plantBreaks<typeof Engine>(
-      "lib/engine.ts",
-      original,
-      replacement,
-      "lib/engine.ts",
-      (planted) => checkFinal(planted.reconcile),
-    ));

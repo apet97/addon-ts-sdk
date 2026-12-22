@@ -268,11 +268,15 @@ async function importRows(ctx: Ctx) {
         })),
       );
       let stop: string | undefined;
-      results.forEach(({ rowNumber, result }) => {
+      results.forEach(({ rowNumber, result }, index) => {
         due.delete(rowNumber);
         if (result.kind === "stop") stop ??= result.message;
         if (result.kind !== "uncertain") return;
-        if (ctx.store.now() - result.since >= LOOK_FOR_MS)
+        // A row sent in this step has not been looked for yet, however long another row of the page took.
+        if (
+          index >= pending.length &&
+          ctx.store.now() - result.since >= LOOK_FOR_MS
+        )
           unresolved.add(rowNumber);
         else due.set(rowNumber, result.due);
       });
