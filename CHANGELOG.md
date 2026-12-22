@@ -469,8 +469,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   that sends more than 1,000 queries to D1 in one run or that breaks only there. A job that the kit stops before that
   limit runs again as long as each run does something new. It passes when it comes to its end, and fails when a run only
   does the same again, or when it has not ended after 20 runs. The check also runs the schedules at the hours of
-  a week, first at one hour of each day, so a job of one weekday counts with its largest run. It takes at most 30 seconds
-  for that, and says how many of the 168 hours it saw.
+  a week, first at one hour of each day, because a job can have more to do on one weekday. After 30 seconds it starts no
+  other hour, and it says how many of the 168 it saw.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
