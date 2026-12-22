@@ -1,4 +1,4 @@
-import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
+import { redefineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
@@ -588,7 +588,7 @@ function earlier(addon: CompiledAddon, from: number): CompiledAddon {
   if (migrations.length === (definition.migrations ?? []).length)
     throw new TypeError(`upgrade.from ${from} leaves no later migration to apply.`);
   // The earlier release keeps today's handlers. Its schema and data are what matter for the upgrade.
-  return defineAddon({ ...definition, migrations } as unknown as Parameters<typeof defineAddon>[0]);
+  return redefineAddon(addon, { migrations });
 }
 
 /** One trace line for each request the twin had no recording for, so a 501 names its operation and the reason. */
