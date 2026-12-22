@@ -1,6 +1,8 @@
 # All 32 tasks with the kit, run 1 (2026-12-22)
 
-**Result.** With the kit, an agent built a correct add-on in 94 of 96 runs: 32 tasks, three runs each. 89 of the 94 correct projects also pass the check that the kit gives them, `npm run verify`. One of the two failures is a fault of the grader, not of the add-on. The other one is real: the add-on did its set-up work inside the settings event and answered 500 while Clockify limited its requests.
+**Result.** In 94 of 96 runs (32 tasks, three runs each), the add-on that an agent built with the kit passes every hidden test. Without `t30-standard-tags`, which a rule written before the run leaves out of the sums, it is 92 of 93. 89 of the 94 projects also pass the check that the kit gives them, `npm run verify`. One of the two failures is a fault of the grader. The other one is real: the add-on did its set-up work inside the settings event and answered 500 while Clockify limited its requests.
+
+A pass is not a proof that the add-on is right. The hidden tests of four tasks (`t12`, `t26`, `t28`, `t29`) let an add-on pass that counts days in UTC with a token of the real Clockify. [What the numbers do not show](#what-the-numbers-do-not-show) has the details.
 
 ## The question
 
@@ -20,7 +22,7 @@ How often does an agent that knows only the kit turn a short request into an add
 | Runs that pass every hidden test | 94 of 96 (95 % interval for tasks: 95 % to 100 %) |
 | Tasks that pass in all three runs | 30 of 32; no task fails in all three |
 | Hidden tests passed | 290 of 294 |
-| Correct projects that pass their own `npm run verify` | 89 of 94 (95 % interval for runs: 88 % to 98 %) |
+| Projects that pass every hidden test and their own `npm run verify` | 89 of 94 (95 % interval for runs: 88 % to 98 %) |
 | Runs without a result (service errors, faults of the runner, time limit) | 0 |
 | Cost, total and for each passing run (USD) | 40.26 and 0.43 |
 | Minutes for one run, median and longest | 2.7 and 14.8 |
@@ -35,8 +37,8 @@ How often does an agent that knows only the kit turn a short request into an add
 
 ## What the numbers show
 
-- **The kit leads an agent to a correct add-on in nearly every run**, in under three minutes and for less than half a dollar in the median case.
-- **A correct project nearly always passes the kit's own check.** The five others stop at a style check: four at lint and one at the format check. Their types, their spec and their tests are right. Three of the five stop at one lint rule, which is not in the generated projects any more.
+- **With the kit, an agent passes the hidden tests in nearly every run**, in under three minutes in the median case and for less than half a dollar on average.
+- **A project that passes the hidden tests nearly always passes the kit's own check too.** The five others stop at a style check: four at lint and one at the format check. Their types, their spec and their tests are right. Three of the five stop at one lint rule, which is not in the generated projects any more.
 - **The kit's own check does not find each wrong add-on.** The add-on of `t30-standard-tags`, run 3, passes its own `verify`.
 
 ## What the numbers do not show
