@@ -41,7 +41,7 @@ async function exercise({
   event = "TAG_UPDATED",
   files = {},
 }: {
-  slots?: object[];
+  slots?: { id: string }[];
   answer?: Answer;
   page?: Answer;
   buttons?: string[];
@@ -51,7 +51,11 @@ async function exercise({
 }) {
   const directory = await mkdtemp(join(tmpdir(), "exercise-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  for (const [name, text] of Object.entries(files)) {
+  // A project has a handler file for each action.
+  const handlers = slots.map(
+    ({ id }) => [`src/handlers/${id}.ts`, "export default () => ({});"] as const,
+  );
+  for (const [name, text] of [...handlers, ...Object.entries(files)]) {
     await mkdir(join(directory, name, ".."), { recursive: true });
     await writeFile(join(directory, name), text);
   }
