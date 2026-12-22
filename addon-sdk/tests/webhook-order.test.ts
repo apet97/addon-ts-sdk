@@ -1,5 +1,8 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import type { ClockifyWebhookEvent } from "@apet97/clockify115-sdk/webhook-events";
+import type {
+  ClockifyWebhookEvent,
+  WebhookEventBillableRateUpdated,
+} from "@apet97/clockify115-sdk/webhook-events";
 import pg from "pg";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { defineAddon, httpResponse, webhook, type CompiledAddon } from "../src/define";
@@ -107,21 +110,56 @@ function gate() {
   return { open, opened };
 }
 
+/**
+ * The rate deliveries that Clockify sent: of a member on a project, and of a project itself
+ * (spec/evidence/webhook-log/entries.json, steps 29 and 31).
+ */
+const rates = {
+  member: (targetId: string, amount: number, userId = "ann"): WebhookEventBillableRateUpdated => ({
+    event: "BILLABLE_RATE_UPDATED",
+    workspaceId: "w",
+    rateChangeSource: "PROJECT_MEMBER",
+    modifiedEntity: {
+      userId,
+      hourlyRate: { amount },
+      costRate: null,
+      targetId,
+      membershipType: "PROJECT",
+      membershipStatus: "ACTIVE",
+    },
+    currency: { id: "usd", code: "USD" },
+    amount,
+    since: "2023-01-01T00:00:00Z",
+  }),
+  project: (id: string, amount: number): WebhookEventBillableRateUpdated => ({
+    event: "BILLABLE_RATE_UPDATED",
+    workspaceId: "w",
+    rateChangeSource: "PROJECT",
+    modifiedEntity: {
+      id,
+      name: id,
+      hourlyRate: { amount },
+      costRate: null,
+      clientId: "",
+      workspaceId: "w",
+      billable: true,
+      memberships: [{ userId: "ann", targetId: id, membershipType: "PROJECT" }],
+    },
+    currency: { id: "usd", code: "USD" },
+    amount,
+    since: "2026-12-22T00:00:00Z",
+  }),
+};
+
 it("takes the record from the event, and lets an invitation share its turn with none", () => {
   const record = (payload: object) => recordOf(payload as ClockifyWebhookEvent);
   expect(record({ event: "TIME_ENTRY_UPDATED", id: "e", userId: "u" })).toBe("e");
   expect(record({ event: "TIME_OFF_REQUEST_APPROVED", id: "r", userId: "u" })).toBe("r");
   expect(record({ event: "EXPENSE_DELETED", expenseId: "x" })).toBe("x");
   expect(record({ event: "BALANCE_UPDATED", userId: "u" })).toBe("u");
-  // spec/evidence/webhook-deliveries/billable-rate-updated.json: a member's rate on a project names both.
-  const rate = (userId: string) =>
-    record({
-      event: "BILLABLE_RATE_UPDATED",
-      rateChangeSource: "PROJECT_MEMBER",
-      modifiedEntity: { userId, targetId: "project", membershipType: "PROJECT" },
-    });
-  expect(rate("ann")).toBe(rate("ann"));
-  expect(rate("ann")).not.toBe(rate("ben"));
+  expect(record(rates.member("p", 1, "ann"))).not.toBe(record(rates.member("p", 1, "ben")));
+  // The change of a project's own rate is about the project, as PROJECT_UPDATED is.
+  expect(record(rates.project("p", 1))).toBe(record({ event: "PROJECT_UPDATED", id: "p" }));
   const invitation = { event: "USERS_INVITED_TO_WORKSPACE", workspaceId: "w" };
   expect(record(invitation)).not.toBe(record(invitation));
 });
@@ -351,6 +389,42 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await first).toBe(204);
     expect(seen.toSorted()).toEqual(["one", "three", "two"]);
   });
+
+  it.each(["member", "project"] as const)(
+    "gives the handler the rate changes of two projects that arrive together, one after another for one project (%s)",
+    async (kind) => {
+      const entered = gate();
+      const resume = gate();
+      const seen: number[] = [];
+      const { emulator, ids } = await open(store, () =>
+        defineAddon({
+          ...base,
+          webhooks: {
+            rates: webhook({
+              events: "BILLABLE_RATE_UPDATED",
+              async handler({ payload }) {
+                seen.push(payload.amount);
+                if (seen.length > 1) return;
+                entered.open();
+                await resume.opened;
+              },
+            }),
+          },
+        }),
+      );
+      const send = async (project: string, amount: number) => {
+        const { event, ...rate } = rates[kind](project, amount);
+        return (await emulator.sendWebhook(event, { ...rate, ...ids })).status;
+      };
+      const first = send("one", 1000);
+      await entered.opened;
+      expect(await send("one", 2000)).toBe(202);
+      expect(await send("two", 3000)).toBe(204);
+      resume.open();
+      expect(await first).toBe(204);
+      expect(seen).toEqual([1000, 3000, 2000]);
+    },
+  );
 
   it("orders deliveries by the author's key instead of the record", async () => {
     const entered = gate();

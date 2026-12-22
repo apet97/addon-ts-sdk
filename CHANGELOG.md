@@ -517,6 +517,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   that failed.
 - `BILLABLE_RATE_UPDATED` and `COST_RATE_UPDATED` take their record from the person and the project.
   Before, overlapping rate changes of two members of one project counted as one change, and one was lost.
+  The change of a project's own rate, which names no person, takes its record from the project.
 - `ctx.now()` says how old a reading of Clockify is: as old as its request, so take the time before the
   read. The `required-fields-audit` examples took it after the read of a new or changed entry, so an
   answer that arrived late counted as newer than a change that came in between.
