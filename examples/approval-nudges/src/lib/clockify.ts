@@ -158,8 +158,8 @@ export async function readTimesheets(
         ],
       });
     }
-    // The latest week comes first.
-    if (items.length > 0 && items.every(isOld)) break;
+    // The latest week comes first. An empty page is the last one.
+    if (items.every(isOld)) break;
   }
   return found;
 }
