@@ -471,6 +471,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A test of the project ends the warnings of `--ready` that ask for one: `jobs.work` when the job works there, `work.seen`,
   `lists.complete` when a list of more than one page is read to its end, and `lifecycle.cleanup` when a removal deletes
   the rows of the table. Before, only `routes.success` looked at the project's tests.
+- The check `decisions` of `--ready` warns about each question that the spec raises and that has no entry in it, as
+  `--workflow propose` asks it. It said "No question of the spec is open" before, because it looked only at entries with
+  `"by": "open"`.
 - `pages.outage` of `--ready` also fails a page or a view that catches Clockify's error and then answers as in a workspace
   without records. A person believes such a page. One that says that Clockify did not answer passes, in any language, and
   so does one that shows what it stored before.

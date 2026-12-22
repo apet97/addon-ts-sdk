@@ -56,12 +56,37 @@ export function openLine(decisions) {
   );
 }
 
-/** The readiness check: a question without an answer is work that is not done. */
-export function decisionsRule(spec) {
-  const message = openQuestions(spec);
+/**
+ * The questions that the spec raises and that have no entry in it, as `--workflow propose` asks them. A project without
+ * a proposal never sees that list.
+ */
+function neverAsked(decisions) {
+  const missing = decisions.filter(({ open, by }) => open && !by);
+  if (!missing.length) return;
+  return [
+    `This spec raises ${counted(missing.length, "question")} without an answer in "decisions" of addon.spec.json, so nobody checked that the code does what the requester wants. Find each answer in the request, or ask the requester. Then record it there, and test it:`,
+    ...missing.map(
+      ({ id, question, triggers }) =>
+        `- ${id}: ${question} (${triggers.join("; ")})`,
+    ),
+  ].join("\n");
+}
+
+/**
+ * The readiness check: a question that the spec holds as open is work that is not done. One that nobody asked is a
+ * warning. `decisions` are the report's of the spec check, or undefined when that check failed.
+ */
+export function decisionsRule(spec, decisions) {
+  const open = openQuestions(spec);
+  const missing = decisions && neverAsked(decisions);
+  const message = [open, missing].filter(Boolean).join("\n");
   return {
     id: "decisions",
-    status: message ? "fail" : "pass",
-    message: message ?? "No question of the spec is open.",
+    status: open ? "fail" : missing ? "warn" : "pass",
+    message:
+      message ||
+      (decisions
+        ? "No question of the spec is open."
+        : 'No entry of the spec has "by": "open". Repair the check "spec" to see whether the spec raises other questions.'),
   };
 }

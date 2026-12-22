@@ -552,8 +552,9 @@ async function planted(directory, signal) {
 export async function checkAddonReadiness(options = {}) {
   const directory = resolve(options.directory ?? ".");
   const checks = [];
+  let decisions;
   try {
-    await checkGeneratedAddon({ directory });
+    ({ decisions } = await checkGeneratedAddon({ directory }));
     checks.push({
       id: "spec",
       status: "pass",
@@ -604,7 +605,7 @@ export async function checkAddonReadiness(options = {}) {
     ...deployment(target, { wrangler, ignore }, parsed),
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
-    decisionsRule(parsed),
+    decisionsRule(parsed, decisions),
     ...(await testedRule(directory, parsed)),
     ...outsideCheck(parsed, directory, wrangler),
   );

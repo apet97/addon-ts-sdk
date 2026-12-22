@@ -553,7 +553,9 @@ that a tool can read. The checks are:
 - `decisions`: no entry of `decisions` or `questions` in the spec has
   `"by": "open"`. The finding lists the field and the values of each open one,
   and which ones the author may decide. `--check` accepts them and prints one line that
-  counts them.
+  counts them. A warning names each question that the spec raises and that has no entry at all, as
+  `--workflow propose` asks it. A project without a proposal sees them only here. A question that
+  only a word of the request raises needs the request in `workflow/request.md`.
 - `decisions.tested`: a warning names each recorded answer that no rule, step or test tries, with
   the record that a test of it needs, such as an entry that still runs for `period.runningTimers`.
   The check looks for the record in the code of `workflow/` and `tests/`, and comments do not count.

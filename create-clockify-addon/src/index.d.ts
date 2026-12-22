@@ -957,6 +957,7 @@ export interface ReadinessReport {
 /**
  * Check the spec, source, plan, deployment files, runtime behavior in the emulator and dependencies. The check
  * `decisions` fails while a decision or a question of the spec is open, and lists the values of each one.
+ * It warns about a question that the spec raises and that has no entry in it.
  */
 export function checkAddonReadiness(
   options?: ReadinessOptions,
