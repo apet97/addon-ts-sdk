@@ -574,10 +574,13 @@ const handler: JobHandler<"jobs.overdue"> = async (ctx) => {
       userId,
       timeInterval: { start: timeInterval.start },
     };
-    const { status } = await stopTimer(ctx.clockify, timer, { end });
-    // "not-running" needs nothing. For "other-stopped", tell the person: the timer that they had just started ended.
-    // The next run looks again at a timer that is still running after any other status.
-    results.push({ id, status });
+    const stopped = await stopTimer(ctx.clockify, timer, { end });
+    // The person had just started another timer, and Clockify ended that one. Keep a note that their page shows, so
+    // that they start it again.
+    if (stopped.status === "other-stopped")
+      await ctx.storage.put("endedTimers", userId, { at: ctx.now() });
+    // "not-running" needs nothing. The next run looks again at a timer that still runs after any other status.
+    results.push({ id, status: stopped.status });
   }
   return { results };
 };
@@ -1158,7 +1161,7 @@ function references(types, scripts, projects) {
       "`restBefore` is the rest between the end of one shift and the start of the next. `longestPause` tells a pause from a rest. Choose it well below the rest that the rule asks for, so that a short rest does not pass as a long pause. Read the entries of one person, from some days before the first day that you show: the read finds an entry by its start.",
       stub("local", "components.week.views.rest"),
       "## Stop a timer",
-      "`timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`.",
+      "`timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. The race can still end the other timer: the answer is then `other-stopped`, with that timer in `stopped.entry`. Tell the person. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`, and code that never looks for `other-stopped` with `E_OTHER_STOPPED`.",
       stub("local", "jobs.overdue"),
       "## What the check rejects",
       "Do not send a period's own `start` and `end` to `timeEntries.listForUser`: Clockify reads those bounds as wall-clock time in the caller's time zone (for an add-on's own token, the user who installed it), so the rows it returns are shifted by that zone's offset. `timeEntriesIn` asks for 14 hours more on each side and keeps the entries that start in the period. Do not build days with `new Date(day)`, `getDay()` or `setHours()`, which use the server's zone, and do not assume a week starts on Monday or a day lasts 24 hours. An entry belongs to the day its start falls on.",

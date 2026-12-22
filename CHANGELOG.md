@@ -95,6 +95,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait, also when `writeOnce` has a `read` and the write does not use its record. `E_HOURS_FRACTION`: a
   number of hours times 3600 or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`.
   Migration: use `writeOnce` with `read`, `hoursToMilliseconds` and `stopTimer`.
+- `create-clockify-addon --check` reports `E_OTHER_STOPPED` for a `stopTimer` in a project that never looks for the answer
+  `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
+  the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
+  tell the person, or give the reason in a `// other-stopped: <reason>` comment above the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
