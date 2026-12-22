@@ -711,7 +711,7 @@ it.concurrent(
       "outside",
       `${imports}
 test("a corrected address gets the summary, and the mail goes out once", async (t) => {
-  const { call, now, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T09:00:00Z" });
+  const { call, db, now, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T09:00:00Z" });
   const connect = async (hook: string) =>
     (await call("/actions/connect", { method: "POST", role: "admin", body: { hook } })).status;
   const nextRun = async (hours = 1) => {
@@ -742,6 +742,48 @@ test("a corrected address gets the summary, and the mail goes out once", async (
   };
   await nextRun(24);
   assert.deepEqual(summaries().slice(6), ["/new", "/last", "/messages"]);
+  // While the first of two messages goes out, a person removes the second one.
+  outside.answer = async ({ path }) => {
+    if (path === "/last")
+      await db!.run({ sql: "DELETE FROM clockify_addon_data WHERE collection = 'messages' AND item_key LIKE '%-mail'", params: [] });
+    return 200;
+  };
+  await nextRun(24);
+  assert.deepEqual(summaries().slice(9), ["/last"]);
+});`,
+    );
+    await passes(directory);
+  },
+  timeoutMs,
+);
+
+it.concurrent(
+  "scheduled-job.md reports each month that ended, also those of a long stop",
+  async () => {
+    const directory = await recipe(
+      "monthly",
+      `${imports}
+test("a job that did not run for ten weeks reports both months that ended", async (t) => {
+  const { db, now, runSchedules, user } = await startTwin(t, { now: "2026-08-20T09:00:00Z" });
+  const log = async (start: string, end: string) =>
+    assert.equal((await user("POST", "/time-entries", { start, end })).status, 201);
+  // In Belgrade the first entry starts on 1 August.
+  await log("2026-07-31T22:30:00Z", "2026-07-31T23:30:00Z");
+  await log("2026-08-20T07:00:00Z", "2026-08-20T09:00:00Z");
+  const run = async (at: number) => {
+    const runs = await runSchedules({ at });
+    assert.deepEqual(runs.map(({ status, error }) => [status, error]), [["succeeded", undefined]]);
+  };
+  const reports = async () =>
+    (await db!.run({ sql: "SELECT item_key, value_json FROM clockify_addon_data WHERE collection = 'reports' ORDER BY item_key", params: [] }))
+      .map((row) => [row.item_key, (JSON.parse(String(row.value_json)) as { seconds: number }).seconds]);
+  await run(now() + 3_600_000);
+  assert.deepEqual((await reports()).map(([month]) => month), ["2026-07"]);
+  await run(now() + 70 * 86_400_000);
+  const [, august, ...later] = await reports();
+  assert.equal(august?.[0], "2026-08");
+  assert.ok(Number(august?.[1]) >= 3 * 3600);
+  assert.deepEqual(later.map(([month]) => month), ["2026-09"]);
 });`,
     );
     await passes(directory);

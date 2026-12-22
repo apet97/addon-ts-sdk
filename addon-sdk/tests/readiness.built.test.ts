@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
 import { excerpt } from "../../create-clockify-addon/src/ready.mjs";
@@ -77,6 +78,35 @@ it(
       "twin.refusals": "pass",
     });
     expect(node.report.ready).toBe(true);
+  },
+  readinessTimeoutMs,
+);
+
+it(
+  "says that npm run verify is still to do when no check fails, because it did not look at the types",
+  async () => {
+    const { directory, at } = await generated(project);
+    await mkdir(at("src/lib"), { recursive: true });
+    await writeFile(at("src/lib/hours.ts"), 'export const hours = () => "eight";\n');
+    await writeFile(
+      at("tests/hours.test.ts"),
+      `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { hours } from "../src/lib/hours.js";
+const wrong: number = hours();
+test("the hours are there", () => assert.equal(String(wrong), "eight"));
+`,
+    );
+    const bug = { bug: "other hours", file: "src/lib/hours.ts", from: "eight", to: "nine" };
+    await writeFile(at("tests/planted.json"), JSON.stringify([bug]));
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, args, { cwd: directory, encoding: "utf8" });
+    const types = run(at("node_modules/typescript/bin/tsc"), "--noEmit");
+    expect(types.stdout).toContain("tests/hours.test.ts");
+    const creator = resolve("../create-clockify-addon/bin/create-clockify-addon.mjs");
+    const { status, stdout, stderr } = run(creator, "--ready");
+    expect(stdout + stderr).toMatch(/^No check failed\. This did not run npm run verify, /m);
+    expect(status, stdout + stderr).toBe(0);
   },
   readinessTimeoutMs,
 );

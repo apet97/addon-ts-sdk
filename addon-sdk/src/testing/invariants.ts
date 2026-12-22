@@ -329,6 +329,7 @@ export type DefaultName =
   | "a month passes"
   | "a year passes"
   | "the add-on is down for three weeks"
+  | "the add-on is down for ten weeks"
   | "one operation fails while the others work"
   | "the requests of one record fail"
   | "Clockify refuses a write"

@@ -70,6 +70,14 @@ export const base = {
 const specs = {
   ...recordSpecs,
   daily: { jobs: { digest: { every: "day", uses: ["users.list"] } } },
+  monthly: {
+    jobs: {
+      report: {
+        every: "hour",
+        uses: ["timeEntries.listForUser", "users.list"],
+      },
+    },
+  },
   managed: {
     settings: {
       kind: "managed",
@@ -588,6 +596,43 @@ const handler: ViewHandler<"views.rest"> = async (ctx) => {
       .filter(({ restBefore = Infinity }) => restBefore < REST)
       .map(({ start, restBefore }) => ({ start, restBefore })),
   });
+};
+export default handler;
+`,
+  },
+  monthly: {
+    "src/handlers/jobs.report.ts": `import {
+  entryMilliseconds,
+  timeEntriesIn,
+} from "@apet97/clockify-addon-sdk/define";
+import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
+import type { JobHandler } from "../generated/handlers.js";
+
+/** The zone and the period that the request names. */
+const PERIOD = { timeZone: "Europe/Belgrade", period: "month" } as const;
+
+const handler: JobHandler<"jobs.report"> = async (ctx) => {
+  const { timeZone } = PERIOD;
+  const current = localPeriod(dayIn(ctx.now(), timeZone), PERIOD);
+  // The first run begins with the month that ended last.
+  let day =
+    (await ctx.storage.get<string>("report", "next"))?.value ??
+    dayIn(Date.parse(current.start) - 1, timeZone);
+  while (day < current.from) {
+    const month = localPeriod(day, PERIOD);
+    let milliseconds = 0;
+    for await (const entry of timeEntriesIn(ctx.clockify, month, {
+      types: ["REGULAR"],
+    }))
+      milliseconds += entryMilliseconds(entry);
+    // The month is the key, so a run that stopped here writes the same report again and not a second one.
+    await ctx.storage.put("reports", month.from.slice(0, 7), {
+      seconds: milliseconds / 1000,
+    });
+    // Only now is the month done. The next one begins on the day after its last.
+    day = dayIn(month.end, timeZone);
+    await ctx.storage.put("report", "next", day);
+  }
 };
 export default handler;
 `,
@@ -1243,6 +1288,10 @@ function references(types, scripts, projects) {
       'One run of the trigger serves about 75 installations whose job sends no request to Clockify, and about 40 when it sends ten: the SDK spends 11 queries on a job, 12 when it calls Clockify, and one on each request. When jobs wait at every check, let the trigger run each minute, `crons = ["* * * * *"]`, or take a longer period.',
       `The handler type is \`JobHandler<"jobs.<id>">\`. Return a JSON value; the SDK stores it as the result in the receipt of the run. A receipt stays for ${kept} days. After that, the next run of the job deletes it. So keep data that you need later in a table of your own. ${has("AddonJobContext")}`,
       stub("daily", "jobs.digest"),
+      "## Once for each day, week or month",
+      "Store where the next period begins, and let each run go through every period that has ended since, the oldest first. A job that looks only at the newest finished month loses one when no process ran for two months, or when each run failed. `checkInvariants` stops the add-on for ten weeks to try this.",
+      stub("monthly", "jobs.report"),
+      "When only the newest period is of use, such as for a weekly mail, skip the others on purpose, and say so in the README. For the days of a user, see `local-time.md`.",
       "The signed test runs each scheduled job and checks that it succeeds. `npm run studio` starts due jobs, or starts them as if a period had passed. For a long job, read `background-job.md`.",
     ]),
     "setting.md": recipe("Add a setting", [
