@@ -13,6 +13,7 @@ import {
   type JobSubject,
   type RepairingJobSubject,
 } from "../jobs";
+import { fenceQuery } from "../jobs/fence";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { MAX_TIMER_MS } from "../jobs/options";
 import {
@@ -75,8 +76,8 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     /** The data that `start` stored when it created the subject. */
     readonly data: unknown;
     /**
-     * Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence at least every
-     * quarter second. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's
+     * Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence every ten
+     * seconds and at the end. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's
      * `createClockifyLag`, so read-backs wait on the same clock.
      */
     sleep(ms: number): Promise<void>;
@@ -176,8 +177,10 @@ const SLOT_PAGE_SIZE = 64;
 export const scopedSubjectId = (workspaceId: string, addonId: string, id: string) =>
   JSON.stringify([workspaceId, addonId, id]);
 
-/** The longest real wait between two fence checks of `ctx.sleep`. */
+/** The longest real wait before `ctx.sleep` looks at the clock again. */
 export const JOB_SLEEP_TICK_MS = 250;
+/** How often `ctx.sleep` checks the fence: a query each time, and a run on D1 has 1,000 in all. */
+const SLEEP_FENCE_MS = 10_000;
 /**
  * How long the add-on's clock may show the same time before `ctx.sleep` gives up. Longer than the step of a clock that
  * counts whole seconds, and shorter than the usual 5 s limit of a test.
@@ -506,7 +509,8 @@ export async function startRunners(
             };
             try {
               const visible = publicJobContext(context, machine, subjectId, scoped);
-              const bound = await bind(machine.spec, { kind: "job", check, pause });
+              const owned = () => fenceQuery(context.fence);
+              const bound = await bind(machine.spec, { kind: "job", check, owned, pause });
               await context.fence();
               if (!local.accepting()) throw new JobFenceError("shutting-down");
               const result = await run({
@@ -531,10 +535,15 @@ export async function startRunners(
                   if (!Number.isFinite(ms) || ms < 0)
                     throw new RangeError("Sleep a finite, non-negative number of milliseconds.");
                   const until = now() + ms;
+                  let ask = -Infinity;
                   let seen: number | undefined;
                   let still = 0;
                   for (;;) {
-                    await context.fence();
+                    if (!local.accepting()) throw new JobFenceError("shutting-down");
+                    if (now() >= Math.min(ask, until)) {
+                      await context.fence();
+                      ask = now() + SLEEP_FENCE_MS;
+                    }
                     const time = now();
                     const left = until - time;
                     if (left <= 0) return;
@@ -561,14 +570,16 @@ export async function startRunners(
                     throw new TypeError(
                       "Report progress as whole numbers with done at most total, and a message of at most 500 characters.",
                     );
-                  await context.fence();
-                  await kit?.setProgress(
+                  const stored = await kit?.setProgress(
                     workspaceId,
                     addonId,
                     { id: context.subject.id, generation: context.subject.generation },
                     { done, total, message },
                     boundGeneration(bound.storage),
+                    owned(),
                   );
+                  // It throws why the run may not report.
+                  if (!stored) await context.fence();
                   observe({ type: "job-progress", workspaceId, subjectId });
                 },
               });

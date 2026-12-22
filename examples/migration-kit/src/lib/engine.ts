@@ -169,10 +169,12 @@ function rowOutcome(
   const refusal =
     outcome.status === "refused" ? inputRefusalOf(outcome.error) : undefined;
   if (refusal !== undefined) return { status: "refused", reason: refusal };
+  // From the error the kit sees that the job stopped before the write left. Then the next run sends the row.
   if (outcome.status === "refused")
     return {
       status: "refused",
       reason: outcome.reason.kind === "rate-limited" ? RATE_LIMITED : NOT_SENT,
+      error: outcome.error,
     };
   return {
     status: "possibly-committed",

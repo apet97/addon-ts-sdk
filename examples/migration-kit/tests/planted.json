@@ -8,7 +8,7 @@
   {
     "bug": "a lost answer treated as not sent",
     "file": "src/lib/engine.ts",
-    "from": "if (outcome.status === \"refused\")\n    return {\n      status: \"refused\",\n      reason: outcome.reason.kind === \"rate-limited\" ? RATE_LIMITED : NOT_SENT,\n    };\n  return {\n    status: \"possibly-committed\",\n    cause:\n      outcome.cause === \"error-reply\"\n        ? `${REPLIED}${outcome.code ?? \"error-reply\"}`\n        : outcome.cause,\n  };",
+    "from": "if (outcome.status === \"refused\")\n    return {\n      status: \"refused\",\n      reason: outcome.reason.kind === \"rate-limited\" ? RATE_LIMITED : NOT_SENT,\n      error: outcome.error,\n    };\n  return {\n    status: \"possibly-committed\",\n    cause:\n      outcome.cause === \"error-reply\"\n        ? `${REPLIED}${outcome.code ?? \"error-reply\"}`\n        : outcome.cause,\n  };",
     "to": "return { status: \"refused\", reason: NOT_SENT };"
   },
   {

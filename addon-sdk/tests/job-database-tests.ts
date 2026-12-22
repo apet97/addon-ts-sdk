@@ -10,6 +10,7 @@ import {
   type JobContext,
   type JobRunner,
   type JobStateTableSpec,
+  type ProcessRow,
   migrateJobs,
   CLOCKIFY_JOB_MIGRATIONS,
   CLOCKIFY_JOBS_NAMESPACE,
@@ -1371,6 +1372,51 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
     expect(await resume()).toMatchObject({ status: "succeeded", result: { status: "refused" } });
     expect(readBack).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends a row in the next run when the fence stopped its write before it left", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    const peer = createJobRunner(other, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const run = (worker: typeof runner, rowKey: string, send: ProcessRow["send"]) =>
+      worker.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        run: (ctx) => ctx.processRow({ rowKey, marker: "m", send }),
+      });
+    const stopped = async (rowKey: string, notSent: boolean) => {
+      const result = await run(runner, rowKey, async () => {
+        const error = new JobFenceError("lost-lease", notSent);
+        // The Clockify SDK's `runWrite` returns the error.
+        if (rowKey === "returned")
+          return { status: "refused", reason: { kind: "not-sent" }, error };
+        if (rowKey === "taken")
+          await other.run(
+            sql("UPDATE clockify_job_rows SET owner = 'replacement' WHERE row_key = 'taken'"),
+          );
+        throw error;
+      });
+      expect(result).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+      return peer.store.getRow("task", rowKey);
+    };
+    for (const rowKey of ["waiting", "returned"])
+      expect(await stopped(rowKey, true)).toMatchObject({ status: "pending", attempt: "unsent" });
+    // `ctx.fence()` after the write throws the same error, and that write may have been applied.
+    expect(await stopped("after", false)).toMatchObject({ status: "pending", attempt: "sent" });
+    // Another worker took the row over meanwhile, so it decides.
+    expect(await stopped("taken", true)).toMatchObject({ attempt: "sent", owner: "replacement" });
+
+    const send = vi.fn(() => ({ status: "created" as const, targetId: "one" }));
+    expect(await run(peer, "waiting", send)).toMatchObject({
+      status: "succeeded",
+      result: { status: "created", targetId: "one" },
+    });
+    for (const rowKey of ["after", "taken"])
+      expect(await run(peer, rowKey, send)).toMatchObject({
+        status: "succeeded",
+        result: { status: "possibly-committed", reason: "sent" },
+      });
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it("drains with renewal, fences new writes and interrupts blocked work at the deadline", async () => {

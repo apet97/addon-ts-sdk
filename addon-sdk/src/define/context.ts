@@ -38,7 +38,7 @@ import { awaitActivation, type Connection } from "./activation";
 import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
 import { addonSecrets } from "./secrets";
-import type { RequestBudget, RequestBudgetOptions } from "./budget";
+import type { RequestBudget, RequestBudgetOptions, RequestOwner } from "./budget";
 import type { Kit } from "./kit";
 import type { SentWrites } from "./failures";
 import { bare, type AddonEvent, type AddonObserver } from "./observe";
@@ -76,22 +76,20 @@ export class InstallationRemoved extends Error {
 
 export type WaitUntil = (task: Promise<unknown>) => void;
 
-/** A request's client checks the fence before each write. A job's client also waits out a rate-limited read and checks the fence before it sends the read again. */
-export interface Fence {
-  readonly kind: "request" | "job";
-  readonly check: () => Promise<void>;
-  /** Wait without a place among the running jobs. */
-  readonly pause?: (ms: number) => Promise<void>;
-}
+/**
+ * A request's client checks the fence before each write. A job's client checks that its run owns the job before every
+ * request it sends: a first send, a repeat, or a changed follow-up such as a report with hidden amounts. It also waits
+ * out a rate-limited read, and the time until the token of a new installation works.
+ */
+export type Fence =
+  | { readonly kind: "request"; readonly check: () => Promise<void> }
+  | ({
+      readonly kind: "job";
+      /** Wait without a place among the running jobs. */
+      readonly pause?: (ms: number) => Promise<void>;
+    } & RequestOwner);
 export const continuation = Symbol("waitUntil");
 
-/** A job checks ownership before every Clockify request it sends: a first send, a repeat, or a changed follow-up such as a report with hidden amounts. */
-function checkEachDispatch(dispatch: typeof fetch, check: () => Promise<void>) {
-  return async (input: RequestInfo | URL, init?: RequestInit) => {
-    await check();
-    return dispatch(input, init);
-  };
-}
 type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };
 
 export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
@@ -179,9 +177,12 @@ export function services(
       if (componentToken) tokenSource = { kind: "viewer", componentToken };
       else if (record) tokenSource = { kind: "installation", record };
       else throw new InstallationRemoved("The installation is no longer available.");
-      // A person waits for a page: a read that meets a 429 waits out the pause and is sent again.
+      const run = fence?.kind === "job" ? fence : undefined;
       const budgeted = budget.wrap(workspaceId, env.fetch, {
+        // A person waits for a page: a read that meets a 429 waits out the pause and is sent again.
         retryReads: tokenSource.kind === "viewer",
+        // It asks before each dispatch, after the wait in line, so the guard needs no other question before a write.
+        owner: run,
       });
       const connect = async (source: TokenSource) => {
         const { workspace } = await createClockifyBridgeClient({
@@ -191,17 +192,16 @@ export function services(
           expectedWorkspaceId: workspaceId,
           expectedAddonId: addonId,
           scopeGuard: plan.policy.guard(spec),
-          // Ownership is checked before each send, then the workspace request budget applies.
-          fetch: fence?.kind === "job" ? checkEachDispatch(budgeted, fence.check) : budgeted,
-          writeFence: fence?.check,
+          fetch: budgeted,
+          writeFence: run ? undefined : fence?.check,
           writes: fence ? undefined : writes,
-          repeatFence: fence?.kind === "job" ? fence.check : undefined,
+          repeatFence: run?.check,
         });
         return workspace;
       };
       const workspace = await connect(tokenSource);
       // A person or Clockify waits for the answer of a request, so only a job waits for the token.
-      if (fence?.kind !== "job" || !record) return workspace;
+      if (!run || !record) return workspace;
       const reconnect = async (current: Connection<typeof workspace>) => {
         const latest = await stores.installations.load(workspaceId, addonId);
         // Without an installation the fence refuses the next send.
@@ -219,7 +219,7 @@ export function services(
         { workspace, token: record.authToken, installedAt: record.installedAt },
         reconnect,
         now,
-        fence.pause ?? ((ms) => sleepOrAbort(ms, [])),
+        run.pause ?? ((ms) => sleepOrAbort(ms, [])),
       );
     }
     /**

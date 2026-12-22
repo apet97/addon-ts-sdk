@@ -203,7 +203,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
         writeFence: async () => {
           await fence();
         },
-        fencedAtomic: fencedAtomic(store, run, fence),
+        fencedAtomic: fencedAtomic(store, run, fence, local.accepting),
         ...rowProcessor(store, run, fence, rowLimit, queueLimit),
       });
       const resultJson = JSON.stringify(result ?? null);
