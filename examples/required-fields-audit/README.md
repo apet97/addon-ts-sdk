@@ -17,7 +17,6 @@ these fields when an entry is saved, so entries from before the requirement can 
 
 - It does not list a running timer. Clockify does not let a timer stop before the required fields are set.
 - It does not check required custom fields.
-- When an entry is split, Clockify names its first part. The second part shows after its next change or the next backfill.
 - When the workspace requires another field, entries that were checked before show it only after the next backfill. When
   the workspace no longer requires a field, it leaves the list at once.
 - For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the

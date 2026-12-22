@@ -30,18 +30,20 @@ test("an entry is long only when finished and longer than the threshold", () => 
         userId: "u1",
         timeInterval: { start: "2026-12-14T08:00:00Z" },
       },
-      0,
+      0.01,
     ),
     false,
   );
+  // An admin who empties the field sets 0.
+  assert.equal(isLong(entry("a", "2026-12-14T08:00:00Z", 26), 0), false);
   // 4.1 hours are 14,760 s, but the product of 4.1 and 3600 is slightly less in floating point.
   assert.equal(isLong(entry("a", "2026-12-14T08:00:00Z", 4.1), 4.1), false);
 });
 
 test("the page lists the flagged entries that start this week, Monday to Sunday in UTC", async () => {
   const db = createSqliteDatabase(":memory:");
-  for (const statement of spec.migrations[0]!.statements)
-    await db.run(sql(statement, []));
+  for (const { statements } of spec.migrations)
+    for (const statement of statements) await db.run(sql(statement, []));
   const now = Date.parse("2026-12-16T12:00:00Z"); // a Wednesday
   assert.equal(weekStart(now).toISOString(), "2026-12-14T00:00:00.000Z");
   await remember(db, "w1", entry("sunday-before", "2026-12-13T23:00:00Z", 11));
@@ -53,9 +55,16 @@ test("the page lists the flagged entries that start this week, Monday to Sunday 
     "w2",
     entry("other-workspace", "2026-12-15T08:00:00Z", 14),
   );
+  // No webhook has named the person, so the page shows the user ID.
   assert.deepEqual(
-    (await flaggedThisWeek(db, "w1", now)).map(({ entryId }) => entryId),
-    ["sunday", "monday"],
+    (await flaggedThisWeek(db, "w1", now)).map(({ entryId, person }) => [
+      entryId,
+      person,
+    ]),
+    [
+      ["sunday", "u1"],
+      ["monday", "u1"],
+    ],
   );
   await db.close();
 });

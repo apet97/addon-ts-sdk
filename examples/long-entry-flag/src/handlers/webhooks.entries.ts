@@ -3,7 +3,14 @@ import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
 import { deliveredEntry, writeOnce } from "@apet97/clockify-addon-sdk/define";
 import type { WebhookHandler } from "../generated/handlers.js";
-import { TAG, database, forget, isLong, remember } from "../lib/flags.js";
+import {
+  TAG,
+  database,
+  forget,
+  isLong,
+  remember,
+  rename,
+} from "../lib/flags.js";
 
 type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 
@@ -60,7 +67,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   // raw-clock: the Clockify SDK compares this deadline with the real clock
   const deadline = Date.now() + policy.addon.deadline;
   const db = database(ctx.db);
-  const timeEntryId = ctx.payload.id;
+  const { id: timeEntryId, userId, user } = ctx.payload;
   const last: { seen?: Seen } = {};
   // A person can edit the entry while the save waits after a 429, so each send looks at the entry again first.
   const saved = await writeOnce(
@@ -92,5 +99,6 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
       userId: entry.userId!,
     });
   else await forget(db, ctx.workspaceId, timeEntryId);
+  if (user?.name) await rename(db, ctx.workspaceId, userId, user.name);
 };
 export default handler;
