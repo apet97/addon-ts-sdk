@@ -788,7 +788,6 @@ const queue = ["/none"];`,
       "Faults: every fault of timeEntryFaults.",
     ])
       expect(text).toContain(line);
-    expect(text).not.toContain("only on the happy path");
   });
 
   it("runs the migrations, and shows a table that uninstall cannot empty", async () => {

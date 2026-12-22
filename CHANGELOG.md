@@ -1279,7 +1279,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   (`E_INVARIANTS_IMPORT`). The approval covers no such file, so a change there changed the approved rules unseen.
 - `--workflow propose` runs `setup()` of the invariants in each seeded world, up to the point where it needs the add-on
   (`E_INVARIANTS_SETUP`). Before, an error in it showed only after the approval.
-- `--workflow verify` says when `workflow/invariants.ts` declares no fault. Before, it always reported runs "with faults".
+- `--workflow verify` no longer says that its runs had faults. Before, it always reported runs "with faults", also when no
+  fault occurred. The report of `checkInvariants` lists each fault that ran.
 - A project with a page or a job gets `tests/twin.ts` too, and `tests/routes.test.ts` has a test for each page. Before, a
   project with only a page had no helper to test it.
 - An item of `body` in `defineComponent` can be `false`, `null` or `undefined` and shows nothing, as in `html`. So

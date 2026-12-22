@@ -580,7 +580,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         "The approved invariants in workflow/invariants.ts",
       );
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
-        "run by the workflow itself across seeded runs with removal and faults",
+        "run by the workflow itself across seeded runs with removal.",
       );
 
       // A preview needs a passing audit after the last verify.
