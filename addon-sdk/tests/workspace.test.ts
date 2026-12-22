@@ -58,13 +58,16 @@ it.each([
   ["tasks.list", "/projects/000000000000000000000a01/tasks", 50],
   ["userGroups.list", "/user-groups", 50],
   ["approvals.list", "/approval-requests", 50],
+  ["approvals.list", "/approval-requests?status=APPROVED", 50],
   ["timeEntries.listForUser", "/user/000000000000000000000002/time-entries", 50],
   ["timeEntries.listInProgress", "/time-entries/status/in-progress", 10],
   ["timeOffPolicies.list", "/time-off/policies", 50],
-])("gives %s a second page", async (operation, path, size) => {
+])("gives %s a second page at %s", async (operation, path, size) => {
   const { get } = workspace([operation]);
   const pages = await Promise.all(
-    [1, 2].map((page) => get(`${path}?page=${page}&page-size=${size}`)),
+    [1, 2].map((page) =>
+      get(`${path}${path.includes("?") ? "&" : "?"}page=${page}&page-size=${size}`),
+    ),
   );
   expect(pages.map(({ status }) => status)).toEqual([200, 200]);
   expect(pages[0]!.body.length).toBe(size);

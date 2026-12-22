@@ -32,6 +32,9 @@ each crossing from the stored entries, never from a payload, so a late delivery 
 **Recompute.** After the hourly job corrected the copy, it reads the budgets of the projects and the money totals of
 each budget period from the detailed report, and evaluates every budget.
 
+**Plan.** BASIC is the lowest plan of the add-on. A budget period can be longer than 31 days, and Clockify's
+documentation gives a report over more than 31 days from BASIC on. This was not measured on a FREE workspace.
+
 **Alerts.** Each crossing of a threshold in a budget period raises one alert, numbered in the workspace. A threshold
 arms again when use falls below it, and a new budget period arms every threshold.
 
