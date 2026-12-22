@@ -13,6 +13,7 @@ export const metadata = {
     "PROJECT_READ",
     "REPORTS_READ",
     "TIME_ENTRY_READ",
+    "USER_READ",
     "WORKSPACE_READ",
   ],
 } as const;
@@ -22,11 +23,11 @@ export const operations = {
   "actions.remove": [],
   "components.overview": ["workspaces.get"],
   "components.retainers": ["workspaces.get"],
-  "webhooks.entries": ["timeEntries.get"],
   settings: [],
-  "jobs.reconcile": [
+  "projections.time_entries.changed": [],
+  "projections.time_entries.reconciled": [
     "workspaces.get",
+    "projects.list",
     "reports.detailed",
-    "timeEntries.listInProgress",
   ],
 } as const;

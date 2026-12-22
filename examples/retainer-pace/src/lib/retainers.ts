@@ -5,9 +5,11 @@ import {
   sqlText,
   type SqlDatabase,
   type SqlRow,
+  type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { minorToMajor, minorUnits } from "@apet97/clockify115-sdk/domain";
 import type { Column } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { projections } from "../generated/projections.js";
 import {
   counted,
   pace,
@@ -37,7 +39,7 @@ export type ReportedAmount =
   | { readonly kind: "hidden" }
   | { readonly kind: "mixed" };
 
-/** The last reconciliation of a retainer with the detailed report. */
+/** The last reconciliation: when it ran, how many entries it corrected in the workspace, and the retainer's amount. */
 export type Reconciliation =
   | { readonly kind: "never" }
   | {
@@ -68,39 +70,37 @@ export type Summary = { readonly retainer: Saved } & (
     }
 );
 
-/** One observation of a time entry: what Clockify returned for it, or its deletion. */
-export interface Observed {
-  readonly state: "finished" | "running" | "deleted";
-  readonly projectId: string | null;
-  readonly startedAt: number;
-  readonly seconds: number;
-}
-
-/** The fields that change a total. Two observations with one version count the same. */
-export function version(entry: Observed): string {
-  return [
-    entry.state,
-    entry.projectId ?? "",
-    entry.startedAt,
-    entry.seconds,
-  ].join("|");
-}
-
 /** Require the SQL store that the spec declares. */
 export function database(db: SqlDatabase | undefined): SqlDatabase {
   if (!db) throw new Error("This add-on needs its SQL store.");
   return db;
 }
 
-/** The SQL condition and parameters that select ledger entries of a target. */
-export function inScope(workspaceId: string, target: Target) {
-  return target.kind === "project"
-    ? { clause: "project_id = ?", params: [target.id] }
-    : {
-        clause:
-          "project_id IN (SELECT project_id FROM project_clients WHERE workspace_id = ? AND client_id = ?)",
-        params: [workspaceId, target.id],
-      };
+/** Keep the client of a project. */
+export const mapping = (
+  workspaceId: string,
+  projectId: string,
+  clientId: string,
+): SqlStatement =>
+  sql(
+    "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
+    [workspaceId, projectId, clientId],
+  );
+
+/** The projects whose entries a retainer counts. */
+async function projectsOf(
+  db: SqlDatabase,
+  workspaceId: string,
+  target: Target,
+): Promise<string[]> {
+  if (target.kind === "project") return [target.id];
+  const rows = await db.run(
+    sql(
+      "SELECT project_id FROM project_clients WHERE workspace_id = ? AND client_id = ?",
+      [workspaceId, target.id],
+    ),
+  );
+  return rows.map((row) => sqlText(row.project_id, "project_id"));
 }
 
 function period(row: SqlRow): Period {
@@ -179,32 +179,18 @@ export async function summaries(
     list.map(async (retainer): Promise<Summary> => {
       const where = standing(retainer, calendar, now);
       if (where.kind === "upcoming") return { retainer, kind: "upcoming" };
-      const scope = inScope(workspaceId, retainer.target);
+      const projectId = await projectsOf(db, workspaceId, retainer.target);
       const count = async (window: Window) =>
         (
-          await db.run(
-            sql(
-              `SELECT state, started_at, seconds FROM entries WHERE workspace_id = ? AND state <> 'deleted' AND started_at >= ? AND started_at < ? AND ${scope.clause}`,
-              [workspaceId, window.start, window.end, ...scope.params],
-            ),
+          await projections.time_entries.rows(
+            { db, workspaceId },
+            {
+              startedFrom: window.start,
+              startedBefore: window.end,
+              where: { projectId },
+            },
           )
-        ).reduce(
-          (sum, row) =>
-            sum +
-            counted(
-              {
-                state:
-                  sqlText(row.state, "state") === "running"
-                    ? "running"
-                    : "finished",
-                startedAt: sqlInt(row.started_at, "started_at"),
-                seconds: sqlInt(row.seconds, "seconds"),
-              },
-              calendar.rounding,
-              now,
-            ),
-          0,
-        );
+        ).reduce((sum, row) => sum + counted(row, calendar.rounding, now), 0);
       const usedNow = await count(where.current);
       const carried = where.previous
         ? Math.max(0, retainer.budgetSeconds - (await count(where.previous)))
@@ -300,7 +286,7 @@ export function summaryColumns(detailed: boolean): Column<Summary>[] {
       label: "Reconciled",
       value: ({ retainer: { reconciliation } }) =>
         reconciliation.kind === "done"
-          ? `${new Date(reconciliation.at).toISOString()}: ${reconciliation.corrected} corrected`
+          ? `${new Date(reconciliation.at).toISOString()}: ${reconciliation.corrected} corrected in the workspace`
           : "Not yet",
     },
   ];

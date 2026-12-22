@@ -1,26 +1,22 @@
 # Retainer pace
 
 This add-on keeps the hours of each client or project retainer, shows the pace in a sidebar and a Projects tab, and
-corrects the totals from the detailed report every hour. `create-clockify-addon` generated it from
+corrects its copy of the time entries every hour. `create-clockify-addon` generated it from
 [`addon.spec.json`](addon.spec.json).
 
 ## What each path guarantees
 
-**Time entry webhooks.** A delivery is a notification that an entry changed. It can arrive late, twice or out of
-order, so the add-on does not store its payload:
+**The copy of the time entries.** The `projections` block of the spec declares it, and the SDK keeps it equal to
+Clockify. A webhook delivery only says that an entry changed, so the SDK reads the entry again and stores what Clockify
+returns. A late, repeated or reordered delivery changes nothing. Every hour, and after each settings change, a job
+lists every user's entries, adds missed ones, corrects changed ones and removes deleted ones.
+[Projections](../../docs/maintainers/projections.md) has the rules.
 
-- For `TIME_ENTRY_DELETED`, it marks the entry deleted at once, without a read.
-- For every other event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
-  time the read started. A stored entry changes only for a read that started later. So a late delivery of an older
-  version, a late creation after a deletion and a late start after a stop change nothing.
-- When Clockify refuses the read, for example with 400, 403 or 404, the entry stays as it is, and the next delivery
-  for it or the next reconciliation settles it. A deleted entry has nothing to read, so it stays deleted until
-  Clockify returns it again after a restore.
-- When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the
-  event again.
-- A second delivery of an identical payload runs nothing (`"mode": "once"`).
+The copy holds the entries of the last 184 days: two of the longest periods, so that a carry has its previous period.
+Running timers count until now.
 
-**Reconciliation.** Every hour, and after each settings change, a job reads the detailed report of the current
-period. It adds missed entries, corrects changed ones and removes those that the report no longer lists. It keeps
-what a webhook changed in the last 15 minutes, because the report can lag behind a change. Running timers come from
-`timeEntries.listInProgress` and count until now.
+**Clients and amounts.** After the job corrected the copy, it reads the clients of the projects, then the amount of
+each retainer's current period from the totals of the detailed report, which knows the rates.
+
+**Upgrade.** Migration 2 moves the entries that the first release stored into the copy, so the totals are right before
+the first reconciliation.

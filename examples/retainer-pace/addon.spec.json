@@ -15,23 +15,21 @@
       "uses": ["workspaces.get"]
     }
   },
-  "webhooks": {
-    "entries": {
-      "events": [
-        "NEW_TIME_ENTRY",
-        "NEW_TIMER_STARTED",
-        "TIMER_STOPPED",
-        "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED"
-      ],
-      "mode": "once",
-      "uses": ["timeEntries.get"]
+  "projections": {
+    "time_entries": {
+      "source": "timeEntries",
+      "fields": ["projectId"],
+      "running": true,
+      "since": { "days": 184 },
+      "changed": {},
+      "reconciled": {
+        "uses": ["workspaces.get", "projects.list", "reports.detailed"]
+      }
     }
   },
   "settings": {
     "kind": "hosted",
-    "actions": { "reconcile": { "start": "reconcile" } }
+    "actions": { "reconcile": { "start": "projection.time_entries" } }
   },
   "actions": {
     "save": {
@@ -39,17 +37,6 @@
       "uses": ["projects.get", "clients.get"]
     },
     "remove": { "accessLevel": "ADMINS" }
-  },
-  "jobs": {
-    "reconcile": {
-      "concurrency": "one-per-workspace",
-      "every": "hour",
-      "uses": [
-        "workspaces.get",
-        "reports.detailed",
-        "timeEntries.listInProgress"
-      ]
-    }
   },
   "lifecycle": { "deleted": {} },
   "migrations": [
@@ -61,6 +48,14 @@
         "CREATE INDEX entries_by_project ON entries (workspace_id, project_id, started_at)",
         "CREATE TABLE project_clients (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, client_id TEXT NOT NULL, PRIMARY KEY (workspace_id, project_id))",
         "CREATE TABLE reconciliations (workspace_id TEXT NOT NULL, target_kind TEXT NOT NULL, target_id TEXT NOT NULL, reconciled_at BIGINT NOT NULL, corrected INTEGER NOT NULL, amounts TEXT NOT NULL CHECK (amounts IN ('known', 'hidden', 'mixed')), amount_minor BIGINT, currency TEXT, PRIMARY KEY (workspace_id, target_kind, target_id), CHECK ((amounts = 'known') = (amount_minor IS NOT NULL AND currency IS NOT NULL)))"
+      ]
+    },
+    {
+      "version": 2,
+      "statements": [
+        "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
+        "DROP TABLE entries",
+        "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)"
       ]
     }
   ],

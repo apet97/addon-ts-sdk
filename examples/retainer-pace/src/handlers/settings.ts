@@ -10,7 +10,7 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
   return defineComponent({
     ...page("settings"),
     body: [
-      "Webhooks keep each total current. Reconcile compares the totals with the detailed report every hour; run it now to correct them at once.",
+      "Webhooks keep each total current. Reconcile compares the entries with Clockify every hour; run it now to correct them at once.",
       table({
         caption: "Retainers",
         columns: retainerColumns,

@@ -7,8 +7,8 @@ export const webhookExamples: readonly {
 }[] = [
   {
     event: "NEW_TIME_ENTRY",
-    path: "/webhooks/new-time-entry",
-    once: true,
+    path: "/projections/time_entries/new-time-entry",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -30,8 +30,8 @@ export const webhookExamples: readonly {
   },
   {
     event: "NEW_TIMER_STARTED",
-    path: "/webhooks/new-timer-started",
-    once: true,
+    path: "/projections/time_entries/new-timer-started",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -53,8 +53,8 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIMER_STOPPED",
-    path: "/webhooks/timer-stopped",
-    once: true,
+    path: "/projections/time_entries/timer-stopped",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -76,8 +76,8 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_UPDATED",
-    path: "/webhooks/time-entry-updated",
-    once: true,
+    path: "/projections/time_entries/time-entry-updated",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -99,8 +99,8 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_DELETED",
-    path: "/webhooks/time-entry-deleted",
-    once: true,
+    path: "/projections/time_entries/time-entry-deleted",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -122,8 +122,8 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_RESTORED",
-    path: "/webhooks/time-entry-restored",
-    once: true,
+    path: "/projections/time_entries/time-entry-restored",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -159,7 +159,7 @@ export const routes: readonly {
     path: "/actions/reconcile",
     method: "POST",
     admin: true,
-    start: { job: "reconcile", succeeded: "succeeded" },
+    start: { job: "projection.time_entries", succeeded: "succeeded" },
   },
 ];
-export const schedules: readonly string[] = ["reconcile"];
+export const schedules: readonly string[] = ["projection.time_entries"];

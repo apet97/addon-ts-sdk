@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.reconcile.js";
+import { projections } from "../src/generated/projections.js";
+import { MAX_PERIOD_DAYS } from "../src/lib/periods.js";
 import { amountText, type Summary } from "../src/lib/retainers.js";
 import { APP, CLIENT, entry, HOUR, lab, OTHER, SITE, stores } from "./lab.js";
 
 const DAY = 24 * HOUR;
-const MINUTE = 60_000;
 const id = (n: number) => (0xe00 + n).toString(16).padStart(24, "0");
 
 function active(summary: Summary | undefined) {
@@ -86,7 +86,7 @@ for (const store of stores) {
       "A move out of the project and a restore change the total.",
     );
     await it.db.run(
-      sql("UPDATE entries SET observed_at = observed_at + ?", [HOUR]),
+      sql("UPDATE time_entries SET observed_at = observed_at + ?", [HOUR]),
     );
     await it.deliver(
       "TIME_ENTRY_UPDATED",
@@ -99,13 +99,13 @@ for (const store of stores) {
     );
   });
 
-  test(`${store}: reconciliation corrects missed, changed and removed entries from the detailed report`, async (t) => {
+  test(`${store}: reconciliation corrects missed, changed, moved and removed entries`, async (t) => {
     const now = Date.now();
     const it = await lab(t, store, {
       entries: [
         entry(id(1), SITE, now - 2 * DAY, now - 2 * DAY + 2 * HOUR),
         entry(id(2), SITE, now - DAY, now - DAY + HOUR),
-        entry(id(4), OTHER, now - DAY, now - DAY + HOUR),
+        entry(id(4), OTHER, now - 4 * DAY, now - 4 * DAY + HOUR),
         entry(id(7), SITE, now - 3 * DAY, now - 3 * DAY + HOUR),
       ],
     });
@@ -114,44 +114,28 @@ for (const store of stores) {
     assert.deepEqual(
       before.retainer.reconciliation.kind === "done" &&
         before.retainer.reconciliation.corrected,
-      3,
+      6,
+      "Four entries of this test and two that every emulated workspace has.",
     );
     await it.deliver("NEW_TIMER_STARTED", entry(id(3), SITE, now - HOUR, null));
-    await it.deliver(
-      "TIME_ENTRY_UPDATED",
-      entry(id(2), SITE, now - DAY, now - DAY + 1.5 * HOUR),
-    );
-    it.change(entry(id(2), SITE, now - DAY, now - DAY + HOUR), true);
-    const gone = entry(id(5), SITE, now - 3 * HOUR, now - 2 * HOUR);
-    await it.deliver("NEW_TIME_ENTRY", gone);
-    it.change(gone, false);
-    await it.deliver(
-      "NEW_TIME_ENTRY",
-      entry(id(6), SITE, now - 2 * HOUR, now - HOUR),
-    );
-    await it.deliver(
-      "TIME_ENTRY_UPDATED",
-      entry(id(7), OTHER, now - 3 * DAY, now - 3 * DAY + HOUR),
-    );
-    it.change(entry(id(7), SITE, now - 3 * DAY, now - 3 * DAY + HOUR), true);
-    await it.db.run(
-      sql(
-        "UPDATE entries SET observed_at = observed_at - ? WHERE entry_id IN (?, ?, ?)",
-        [WEBHOOK_PRECEDENCE_MS + MINUTE, id(2), id(5), id(7)],
-      ),
-    );
+    // Five changes without a webhook.
+    it.change(entry(id(2), SITE, now - DAY, now - DAY + 1.5 * HOUR), true);
+    it.change(entry(id(1), OTHER, now - 2 * DAY, now - DAY), true);
+    it.change(entry(id(4), SITE, now - 4 * DAY, now - 4 * DAY + HOUR), true);
+    it.change(entry(id(6), SITE, now - 2 * HOUR, now - HOUR), true);
+    it.change(entry(id(7), SITE, now - 3 * DAY, now - 3 * DAY + HOUR), false);
     await it.reconcile();
     const after = active((await it.totals())[0]);
     assert.equal(
       after.retainer.reconciliation.kind === "done" &&
         after.retainer.reconciliation.corrected,
-      3,
-      "The report corrects a changed entry, removes a deleted one and brings back a moved one.",
+      5,
+      "It corrects a changed entry and two moved ones, adds a missed one and removes a deleted one.",
     );
-    const live = after.used - (2 + 1 + 1 + 1) * 3600;
+    const live = after.used - (1.5 + 1 + 1) * 3600;
     assert.ok(
       live >= 3600 && live < 3600 + 60,
-      `Missed, corrected, fresh and running entries count: ${live}`,
+      `Corrected, moved, missed and running entries count: ${live}`,
     );
   });
 
@@ -279,7 +263,7 @@ for (const store of stores) {
     assert.ok((await it.clock.sendLifecycle("DELETED")).ok);
     for (const table of [
       "retainers",
-      "entries",
+      "time_entries",
       "project_clients",
       "reconciliations",
     ])
@@ -313,8 +297,9 @@ test("reconciliation waits out a rate limit on each read and fails after the las
   const it = await lab(t, "sqlite");
   await it.save({ target: "project", id: SITE });
   const reads = [
+    "timeEntries.listForUser",
     "workspaces.get",
-    "timeEntries.listInProgress",
+    "projects.list",
     "reports.detailed",
   ];
   for (const operation of reads)
@@ -344,3 +329,69 @@ test("reconciliation waits out a rate limit on each read and fails after the las
   });
   await it.reconcile("failed");
 });
+
+test("the projection keeps two of the longest periods, so a carry has its previous period", () => {
+  assert.equal(projections.time_entries.since?.days, 2 * MAX_PERIOD_DAYS);
+});
+
+for (const store of stores)
+  test(`${store}: an upgrade keeps the hours of the first release, before and after the next reconciliation`, async (t) => {
+    const now = Date.now();
+    const held = [
+      entry(id(1), SITE, now - DAY, now - DAY + 2 * HOUR),
+      entry(id(2), APP, now - HOUR, null),
+    ];
+    const it = await lab(t, store, {
+      entries: held,
+      // What the first release stored: a finished entry, a running timer and a deleted entry.
+      earlier: (workspaceId) => [
+        sql(
+          "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?), (?, ?, ?)",
+          [workspaceId, SITE, CLIENT, workspaceId, APP, CLIENT],
+        ),
+        ...held.map(({ id, projectId, timeInterval: { start, end } }) =>
+          sql(
+            "INSERT INTO entries (workspace_id, entry_id, project_id, state, started_at, seconds, version, source, observed_at) VALUES (?, ?, ?, ?, ?, ?, '', 'webhook', ?)",
+            [
+              workspaceId,
+              id,
+              projectId,
+              end ? "finished" : "running",
+              Date.parse(start),
+              end ? (Date.parse(end) - Date.parse(start)) / 1000 : 0,
+              now - HOUR,
+            ],
+          ),
+        ),
+        sql(
+          "INSERT INTO entries (workspace_id, entry_id, project_id, state, started_at, seconds, version, source, observed_at) VALUES (?, ?, ?, 'deleted', ?, 0, '', 'webhook', ?)",
+          [workspaceId, id(3), SITE, now - 2 * HOUR, now],
+        ),
+        sql(
+          "INSERT INTO retainers (workspace_id, target_kind, target_id, target_name, budget_seconds, period_kind, period_days, start_day, time_zone, rollover, updated_at) VALUES (?, 'client', ?, 'Acme', 36000, 'days', 30, ?, 'UTC', 'none', 0)",
+          [
+            workspaceId,
+            CLIENT,
+            new Date(now - 10 * DAY).toISOString().slice(0, 10),
+          ],
+        ),
+      ],
+    });
+    const check = async (when: string) => {
+      const live = active((await it.totals())[0]).used - 2 * 3600;
+      assert.ok(live >= 3600 && live < 3600 + 60, `${when}: ${live}`);
+    };
+    await check("after the upgrade");
+    await it.late(
+      "TIME_ENTRY_UPDATED",
+      entry(id(3), SITE, now - 2 * HOUR, now - HOUR),
+    );
+    await check("after a late webhook of the deleted entry");
+    await it.reconcile();
+    await check("after the reconciliation");
+    assert.deepEqual(
+      await it.db.run(sql("SELECT id FROM time_entries WHERE user_id = ''")),
+      [],
+      "The reconciliation gives each moved row its user.",
+    );
+  });
