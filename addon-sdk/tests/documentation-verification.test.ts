@@ -64,8 +64,10 @@ describe("documentation verification", () => {
     expect(await agentContractErrors(root)).toContain("Missing or unreadable AGENTS.md");
   });
 
-  it("requires a README of each example add-on", async () => {
+  it("requires a README of each example add-on, and its row in the table of examples", async () => {
     const root = await fixture({
+      "README.md":
+        "[a](examples/with/README.md) [b](examples/without/) [c](examples/empty/README.md)",
       "examples/with/addon.spec.json": "{}",
       "examples/with/README.md": "# With",
       "examples/without/addon.spec.json": "{}",
@@ -79,6 +81,13 @@ describe("documentation verification", () => {
     expect(await collectDocumentationErrors(root, { requiredFromIndex: [] })).toContain(
       missing("without"),
     );
+    await writeFile(join(root, "README.md"), "[a](examples/with-more/) [b](examples/without/)");
+    await writeFile(join(root, "examples/empty/README.md"), "# Empty");
+    expect(await exampleReadmeErrors(root)).toEqual([
+      "README.md: no link to examples/empty. Add a row to the table of examples.",
+      "README.md: no link to examples/with. Add a row to the table of examples.",
+      missing("without"),
+    ]);
     expect(await exampleReadmeErrors(join(import.meta.dirname, "../.."))).toEqual([]);
   });
 
