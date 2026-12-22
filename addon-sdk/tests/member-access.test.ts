@@ -239,6 +239,32 @@ it("enters other values than the owner, and the owner's when the add-on refuses 
   expect(seen.map(({ word }) => word![0])).toEqual(["changed", "example"]);
 });
 
+it("does not take a number beside an ID for the ID of a row", async () => {
+  const db = createSqliteDatabase(":memory:");
+  const run = (sql: string, ...params: string[]) => db.run({ sql, params });
+  await run("CREATE TABLE notes (id INTEGER, author TEXT)");
+  await run("INSERT INTO notes VALUES (8, ?)", owner);
+  await run("CREATE TABLE counts (requests INTEGER)");
+  const forms = [[hidden("id", entryOf(owner).id), hidden("version", "8")]];
+  const count = async (id: string | undefined, { entries, read }: World) => {
+    read(
+      entries.find((entry) => entry.id === id)!,
+      member,
+    );
+    await run("INSERT INTO counts VALUES (8)");
+  };
+  expect(await access(count, { code: undeclared, db, forms })).toMatchObject({
+    failures: [],
+    warnings: [],
+  });
+  // Alone, it is the ID of a row, and the row belongs to somebody else.
+  const drop = (id = "") => run("DELETE FROM notes WHERE id = ?", id);
+  const alone = [[hidden("id", "8")]];
+  expect((await access(drop, { code: undeclared, db, forms: alone })).failures).toEqual([
+    "POST /actions/act (a row of notes)",
+  ]);
+});
+
 it("says which actions it could not try", async () => {
   const nothing = () => undefined;
   expect((await access(nothing, { field: null })).warnings).toEqual([
