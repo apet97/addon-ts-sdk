@@ -15,7 +15,7 @@ const makesRecord = /\.(?:create|duplicate|copy|submit)/;
 export function writeChecks(analysis) {
   const { ts, checker, program, own, directory, values, reach } = analysis;
   const { callsTo, resenderOf } = analysis.time;
-  let behavior;
+  let behavior, findOperation;
 
   /** The declaration that a name stands for, also through an import. */
   function declared(node) {
@@ -111,6 +111,7 @@ export function writeChecks(analysis) {
   /** A write of a job or a webhook that is not safe to repeat and that goes through no helper. */
   function bareWrite(operation, access) {
     behavior ??= peer(client + "/behavior", directory).behavior;
+    findOperation ??= peer(client + "/operations", directory).findOperation;
     const isUnsafe = ({ value }) => value?.repeat === "unsafe";
     if (!behavior(operation).repeatSafe?.some(isUnsafe)) return;
     return {
@@ -124,9 +125,10 @@ export function writeChecks(analysis) {
         `${id} sends ${operation} at ${at} ${waysOf(access, id).includes("bare") ? "without writeOnce" : "in a function that the check cannot follow to writeOnce"}, and Clockify applies this write again each time that it comes.`,
       advice: (id) => {
         const inWebhook = id.startsWith("webhooks.");
+        const unnamed = findOperation(operation)?.actsOnCurrent !== undefined;
         const send = makesRecord.test(operation)
           ? `Send a new record with ctx.processRow({ rowKey, marker, send, readBack }), which stores the key before the send and sends once for each key. Its send makes the create with runWrite(() => ctx.clockify.${operation}(…)) from "${client}/write-outcome".`
-          : `Send it with writeOnce(() => ctx.clockify.${operation}(…), { readBack }) from "${sdk}/define", in the function where the write is or in one that you give it by name. Store which writes were sent, so that the next run leaves them out.`;
+          : `Send it with writeOnce(() => ctx.clockify.${operation}(…), { ${unnamed ? "read, readBack" : "readBack"} }) from "${sdk}/define", in the function where the write is or in one that you give it by name.${unnamed ? " The request does not name the record that it changes. So read gets the record again directly before each send and returns undefined when nothing is left to do; without read, writeOnce does not send it again after a 429." : ""} Store which writes were sent, so that the next run leaves them out.`;
         const how = inWebhook
           ? `Clockify sends a failed delivery again, so a lost answer or a later error makes the change twice. Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a second one at the same time, adds no second write. In the job: ${send} This check also accepts writeOnce in the handler, but that helps only when an answer is lost.`
           : `A job runs again after an error, so a lost answer or a later error makes the change twice. ${send}`;

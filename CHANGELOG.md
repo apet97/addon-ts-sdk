@@ -694,6 +694,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
+  `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
 - `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate
   (`money.rateSince`). Such a test sets the `since` of a rate.
 - The recipe `import-job.md` and `examples/migration-kit` no longer make a second entry when the answer to a create is lost

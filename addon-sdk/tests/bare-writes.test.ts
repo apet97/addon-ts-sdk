@@ -8,6 +8,7 @@ const uses = [
   "balances.update",
   "expenses.create",
   "expenses.delete",
+  "invoiceItems.delete",
   "tags.create",
   "workspaces.updateUserHourlyRate",
 ];
@@ -59,6 +60,21 @@ describe("the check of a write that is not safe to repeat", { timeout: 300_000 }
           "the next run leaves them out. If a repeat does no harm here, write a // bare-write: <reason> comment above " +
           "the line.",
       },
+    ]);
+  });
+
+  it("asks for a read where the write does not name its record, because writeOnce repeats it only with one", async () => {
+    const report = await addon();
+    const { findings } = await report(
+      `await ctx.clockify.invoiceItems.delete({ invoiceId: "${policyId}", order: 1 });`,
+    );
+    expect(findings).toEqual([
+      expect.objectContaining({
+        operation: "invoiceItems.delete",
+        message: expect.stringMatching(
+          /writeOnce\(\(\) => ctx\.clockify\.invoiceItems\.delete\(…\), \{ read, readBack \}\).* without read, writeOnce does not send it again after a 429/,
+        ),
+      }),
     ]);
   });
 
