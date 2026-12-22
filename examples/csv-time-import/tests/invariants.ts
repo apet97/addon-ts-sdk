@@ -248,6 +248,8 @@ export const importInvariants = defineInvariants({
   settled: [
     {
       name: "the page shows a row as created only if Clockify holds it, and leaves no import running",
+      description:
+        "An import that does not find the entry of a row may say so only if Clockify does not hold the entry.",
       async check(world) {
         const response = await world.clock.sendComponent("/components/import");
         const html = await response.text();
@@ -260,11 +262,16 @@ export const importInvariants = defineInvariants({
               `${usersOf(world).find(({ id }) => id === userId)?.name} ${Date.parse(timeInterval.start)}`,
           ),
         );
+        const [, named = ""] =
+          /<p>Clockify may have added rows? ([\d, ]+), but/.exec(html) ?? [];
+        const notFound = new Set(named.split(", "));
         for (const [, row] of html.matchAll(/<tr>([^]*?)<\/tr>/g)) {
           const cells = [...row!.matchAll(/<t[hd][^>]*>([^<]*)<\/t[hd]>/g)].map(
             ([, cell]) => cell!,
           );
-          const [, outcome, user, , , , start] = cells;
+          const [number, shown, user, , , , start] = cells;
+          // The add-on looked for the entry of this row and did not find it, so Clockify must not hold it.
+          const outcome = notFound.has(number!) ? "waiting" : shown;
           if (outcome !== "created" && outcome !== "waiting") continue;
           const held = starts.has(`${user} ${Date.parse(start!)}`);
           if (held !== (outcome === "created"))

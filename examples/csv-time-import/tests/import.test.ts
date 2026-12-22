@@ -121,35 +121,50 @@ for (const store of stores) {
 
   test(`${store}: sends a create again after Clockify's own 429, once after a 5xx, and leaves a row unresolved until its entry is found`, async () => {
     const rows = 2 * PAGE_SIZE;
-    const faults: Record<number, EmulatorFault> = {
-      3: {
-        kind: "clockify-429",
-        retryAfter: 1,
-        remaining: 1,
-        operation: "timeEntries.createForUser",
-      },
-      7: {
-        kind: "after-write",
-        status: 502,
-        remaining: 1,
-        operation: "timeEntries.createForUser",
-      },
-      [PAGE_SIZE + 2]: {
-        kind: "before-write",
-        status: 503,
-        remaining: 1,
-        operation: "timeEntries.createForUser",
-      },
-    };
+    // By row and not by the order of the writes: the rows of a page are sent together, and the database decides which
+    // one is first.
+    const faults = new Map<string, EmulatorFault>([
+      [
+        "Row 3",
+        {
+          kind: "clockify-429",
+          retryAfter: 1,
+          remaining: 1,
+          operation: "timeEntries.createForUser",
+        },
+      ],
+      [
+        "Row 7",
+        {
+          kind: "after-write",
+          status: 502,
+          remaining: 1,
+          operation: "timeEntries.createForUser",
+        },
+      ],
+      [
+        `Row ${PAGE_SIZE + 2}`,
+        {
+          kind: "before-write",
+          status: 503,
+          remaining: 1,
+          operation: "timeEntries.createForUser",
+        },
+      ],
+    ]);
     let writes = 0;
     const faulty: Transport = (clock) => async (input, init) => {
       const request = new Request(input, init);
-      const fault = isEntryWrite(request) ? faults[++writes] : undefined;
-      if (fault) clock.inject(fault);
+      if (!isEntryWrite(request)) return clock.fetch(request);
       // The refused row of the first page is sent again last. While it waits, the time to look for the row with the
       // 502 passes, although nobody has looked yet.
-      if (isEntryWrite(request) && writes === PAGE_SIZE + 1)
-        await clock.advance(40_000);
+      if (++writes === PAGE_SIZE + 1) await clock.advance(40_000);
+      const { description } = (await request.clone().json()) as {
+        description: string;
+      };
+      const fault = faults.get(description);
+      if (fault) clock.inject(fault);
+      faults.delete(description);
       return clock.fetch(request);
     };
     await using run = await lab({
@@ -185,7 +200,11 @@ for (const store of stores) {
     const values = [...shown];
     assert.equal(count(values, "created"), rows - 1);
     assert.equal(count(values, "uncertain"), 1);
-    assert.match(await run.page(), /Clockify may have added row \d+,/);
+    // The first line of the file has the names of the columns, so a row is one line further down.
+    assert.match(
+      await run.page(),
+      new RegExp(`Clockify may have added row ${PAGE_SIZE + 3},`),
+    );
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "failed");
     assert.equal(writes, rows + 1, "Start looks again and sends nothing.");
