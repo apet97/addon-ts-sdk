@@ -4,6 +4,8 @@ import { httpResponse, type HttpResult } from "./responses";
 import { windowOfDays, type TimeWindow } from "./inputs";
 import { once } from "../shared/once";
 
+const loadDates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/dates"));
+
 // The optional peer loads on use, not at import, so `/define` starts without it.
 const loadIter = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/iter"));
 
@@ -151,7 +153,7 @@ export async function* timeEntriesIn<E extends Entry>(
     ).map((user) => user.id);
   }
   const { types = "all" } = options;
-  const { entriesStartingIn } = await import("@apet97/clockify115-sdk/dates");
+  const { entriesStartingIn } = await loadDates();
   const entriesOf = (userId: string) =>
     entriesStartingIn(
       clockify.timeEntries as never,

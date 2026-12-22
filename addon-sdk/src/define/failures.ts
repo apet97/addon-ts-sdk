@@ -9,6 +9,11 @@ import type { AddonResponse } from "../shared/response";
 import { renderComponentDocument, type ComponentDocument } from "../ui/component";
 import { InstallationRemoved } from "./context";
 import { response, json } from "./responses";
+import { once } from "../shared/once";
+
+const loadErrors = /* @__PURE__ */ once(() =>
+  import("@apet97/clockify115-sdk/errors").catch(() => undefined),
+);
 
 /** The wait that a reply asks for when Clockify named none. */
 const RETRY_AFTER_SECONDS = Math.ceil(addon.hintCap / 1000);
@@ -42,7 +47,7 @@ interface Answer {
 
 /** The Clockify failure in the cause chain, so that an error that a handler wraps in its own is still recognized. */
 async function clockifyFailure(error: unknown) {
-  const sdk = await import("@apet97/clockify115-sdk/errors").catch(() => undefined);
+  const sdk = await loadErrors();
   const found =
     sdk &&
     findCause(
