@@ -23,7 +23,22 @@ What a period promises:
 - A run that is still open at the end of its period is not started a second time. The next run starts at the first check after it ends.
 - While no process runs, no job starts. After that the job runs once and not once for each missed period. So let a run find its work by reading what is due, and never count runs to measure time.
 - A period has no time of day. For a report at 08:00 in the user's time zone, run every hour or more often, and let the run decide with `ctx.now()` whether the report is due and not yet sent.
-- To act on something that happens at any minute, such as a timer that has run for 12 hours, take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.
+- To act on something that happens at any minute, such as a timer that has run for 12 hours (`stop-timer.md`), take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.
+
+On Workers, Cloudflare ends a run that goes over a limit. One run of the cron trigger starts the due jobs of all installations, so they share the limits:
+
+| In one run                                                                                            | Paid plan | Free plan |
+| ----------------------------------------------------------------------------------------------------- | --------- | --------- |
+| [D1 queries](https://developers.cloudflare.com/d1/platform/limits/)                                   | 1,000     | 50        |
+| [Requests](https://developers.cloudflare.com/workers/platform/limits/) to Clockify and other services | 10,000    | 50        |
+| Values (`?`) in one query                                                                             | 100       | 100       |
+| Minutes                                                                                               | 15        | 15        |
+
+The kit's own queries count too: `ctx.clockify` makes some for each request. So a job with a few queries for each person passes its tests and breaks off in a workspace of 300 people. The local database does not count them. Keep the number of queries independent of the number of people:
+
+- Read with one query for all people, not with one query for each.
+- Write a page of rows with one `ctx.fencedAtomic([...])`. Cloudflare counts a batch as one query, however many statements it holds.
+- Give a run a part of the work, such as the 100 people that wait longest, and store what is done. A short period, such as `5 minutes`, does the rest.
 
 The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stores it as the result in the receipt of the run. A receipt stays for 7 days. After that, the next run of the job deletes it. So keep data that you need later in a table of your own.
 
