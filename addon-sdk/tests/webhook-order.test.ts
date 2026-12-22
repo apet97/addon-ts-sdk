@@ -633,6 +633,40 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await next).toBe(204);
   });
 
+  it("asks for a once-only repeat again while the run that has its key can still fail", async () => {
+    const entered = gate();
+    const resume = gate();
+    const seen: string[] = [];
+    const { apps, ids, send } = await open(store, () =>
+      defineAddon({
+        ...base,
+        webhooks: {
+          entries: webhook({
+            events: "TIME_ENTRY_UPDATED",
+            mode: "once",
+            key: (payload) => payload.userId,
+            async handler({ payload }) {
+              seen.push(payload.id);
+              if (seen.length > 1) return;
+              entered.open();
+              await resume.opened;
+              throw new Error("Down");
+            },
+          }),
+        },
+      }),
+    );
+    // Both deliveries have the user's key, but they are about two entries, so the turn of the second one is free.
+    const first = send("TIME_ENTRY_UPDATED", { id: "one" });
+    await entered.opened;
+    expect(await send("TIME_ENTRY_UPDATED", { id: "two" })).toBe(503);
+    expect(await apps[0]!.failedWebhooks(ids)).toEqual([]);
+    resume.open();
+    expect(await first).toBe(500);
+    expect(await send("TIME_ENTRY_UPDATED", { id: "two" })).toBe(204);
+    expect(seen).toEqual(["one", "two"]);
+  });
+
   it("accepts nothing on the word of a replay, because Clockify does not send that one again", async () => {
     const entered = gate();
     const resume = gate();
