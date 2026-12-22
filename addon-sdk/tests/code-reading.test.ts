@@ -4,8 +4,8 @@ import { join } from "node:path";
 import ts from "typescript";
 import { expect, it, onTestFinished } from "vitest";
 import { parse, tokens } from "../../create-clockify-addon/src/code.mjs";
+import { fits, routesCheck, routesShown } from "../../create-clockify-addon/src/tested-routes.mjs";
 import { wrongQueries } from "../../create-clockify-addon/src/wrong-input.mjs";
-import { namesRoute, writtenPaths } from "../../create-clockify-addon/src/written-routes.mjs";
 
 it("compares code by its tokens, so a comment anywhere changes nothing", () => {
   const read = (text: string) => tokens(ts, parse(ts, text));
@@ -18,33 +18,56 @@ it("compares code by its tokens, so a comment anywhere changes nothing", () => {
   expect(read('call("https://a.example");')).not.toBe(read('call("https://b.example");'));
 });
 
-it("reads the paths that a test calls, with their method", () => {
-  const source = parse(
-    ts,
-    `// twin.call("/api/comment")
-const base = "/api/imports";
-await twin.call(base + "/" + id + "/undo", { method: "POST" });
-await twin.call(\`/api/total?day=\${day}\`);
-await twin.anonymous("/api/secret");
-await post("/actions/save", {});`,
-  );
-  expect(writtenPaths(ts, source)).toEqual([
-    { text: "/api/imports/\0/undo", method: "POST" },
-    { text: "/api/total?day=\0", method: "GET" },
-    { text: "/actions/save", method: undefined },
+it.each([
+  ["/api/imports/:id/undo", "/api/imports/7/undo", true],
+  ["/api/total", "/api/total", true],
+  ["/api/imports/:id/undo", "/api/imports", false],
+  ["/api/imports/:id/undo", "/api/imports/7/redo", false],
+])("matches the route %s with %s: %s", (route, path, expected) => {
+  expect(fits(route, path)).toBe(expected);
+});
+
+it("counts the routes that answered a test with success, but not a test that accepts every answer", () => {
+  const route = (path: string, generated = false) => ({ method: "POST", path, generated });
+  const routes = [route("/api/:id"), route("/api/total"), route("/actions/save", true)];
+  const lines = (...calls: string[][]) => calls.map((call) => JSON.stringify(call) + "\n").join("");
+  const [own, stub] = ["/project/tests/own.test.ts", "/project/tests/routes.test.ts"];
+  const shown = (...calls: string[][]) => [...routesShown(lines(...calls), routes)];
+  expect(shown([own, "POST", "/api/total"])).toEqual(["POST /api/total"]);
+  expect(shown([stub, "POST", "/api/7"])).toEqual(["POST /api/:id"]);
+  expect(shown([stub, "POST", "/actions/save"], [own, "GET", "/api/7"])).toEqual([]);
+  expect(shown([own, "POST", "/actions/save"])).toEqual(["POST /actions/save"]);
+  // A line that a test process has not ended yet.
+  expect([...routesShown(lines([own, "POST", "/api/7"]) + '["/pro', routes)]).toEqual([
+    "POST /api/:id",
   ]);
 });
 
-it.each([
-  ["/api/imports/\0/undo", "/api/imports/:id/undo", true],
-  ["/api/imports/7/undo?force=1", "/api/imports/:id/undo", true],
-  ["https://addon.example/api/total", "/api/total", true],
-  ["/api/total\0", "/api/total", true],
-  ["/api/imports", "/api/imports/:id/undo", false],
-  ["/api/imports/", "/api/imports/:id", false],
-  ["/api/imports/7/redo", "/api/imports/:id/undo", false],
-])("matches %j with the route %s: %s", (text, route, expected) => {
-  expect(namesRoute(text, route)).toBe(expected);
+it("fails a route without a success, and only warns about one that it could not judge", () => {
+  const open = (name: string, excused: boolean) => ({ name, text: `${name} (400 No.)`, excused });
+  const found = {
+    failures: [],
+    warnings: [],
+    open: [open("POST /actions/save", false), open("POST /actions/sync", true)],
+    passed: "Every route.",
+  };
+  const judge = (...shown: string[]) => routesCheck(found, new Set(shown));
+  expect(judge()).toMatchObject({
+    status: "fail",
+    message: expect.stringMatching(
+      /Routes: POST \/actions\/save \(400 No\.\)\. .*POST \/actions\/sync/,
+    ),
+    found,
+  });
+  expect(judge("POST /actions/save").status).toBe("warn");
+  const all = judge("POST /actions/save", "POST /actions/sync");
+  expect(all).toMatchObject({
+    status: "pass",
+    message: expect.stringContaining(
+      "only in the project's own tests: POST /actions/save, POST /actions/sync.",
+    ),
+  });
+  expect(all).not.toHaveProperty("found");
 });
 
 it("finds each way to read a query parameter", async () => {

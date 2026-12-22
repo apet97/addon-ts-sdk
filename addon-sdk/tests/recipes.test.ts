@@ -25,13 +25,16 @@ async function recipe(name: string, test = "", written: Record<string, string> =
   const directory = await mkdtemp(join(tmpdir(), "recipe-"));
   directories.push(directory);
   const project = projects[name]!;
-  await generateFromSpec({ directory, spec: JSON.parse(project["addon.spec.json"]!) as never });
+  const spec = JSON.parse(project["addon.spec.json"]!) as never;
+  await generateFromSpec({ directory, spec });
   const files = Object.entries(project).filter(([file]) => file.startsWith("src/handlers/"));
   const own = Object.entries(written).map(
     ([file, text]) => [`src/handlers/${file}`, text] as const,
   );
   for (const [file, text] of [...files, ...own, ["tests/recipe.test.ts", test] as const])
     await writeFile(join(directory, file), await format(text, { parser: "typescript" }));
+  // The recipe with a form asks for this step: such a page needs no generated button.
+  await generateFromSpec({ directory });
   await symlink(
     resolve(import.meta.dirname, "../../node_modules"),
     join(directory, "node_modules"),
@@ -160,7 +163,7 @@ for (const status of [404, 400] as const)
       );
       await passes(directory);
       // The audit's example deliveries name a record that the emulator holds, so the handler finds it.
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(checks.find(({ id }) => id === "webhooks")).toMatchObject({ status: "pass" });
     },
     timeoutMs,
@@ -431,9 +434,11 @@ test("the view asks Clockify for the role of the viewer", async (t) => {
   assert.deepEqual(await call("/api/team"), { status: 200, body: { people: everyone } });
   const team = () => call("/api/team", { user: String(other.id) });
   assert.deepEqual(await team(), { status: 403, body: { error: "This list is for team managers." } });
-  const entities = [{ id: clock.userId, name: "Owner" }];
+  // Clockify sends more about a person of the team than the ID. The page gets the name that the person has now.
+  const entities = [{ id: clock.userId, name: "Former name", membershipStatus: "ACTIVE", source: null }];
   Object.assign(other, { roles: [{ role: "TEAM_MANAGER", entities }] });
-  assert.deepEqual(await team(), { status: 200, body: { people: entities } });
+  const people = everyone.filter(({ id }) => id === clock.userId);
+  assert.deepEqual(await team(), { status: 200, body: { people } });
 });`,
       );
       await passes(directory);

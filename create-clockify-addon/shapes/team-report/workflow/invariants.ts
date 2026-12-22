@@ -22,10 +22,33 @@ interface Named {
   readonly id: string;
   readonly name: string;
 }
+interface Person extends Named {
+  readonly email: string;
+}
+interface Project extends Named {
+  readonly public: boolean;
+  readonly memberships?: readonly { readonly userId: string }[] | null;
+}
 
 /** The calendar day of an instant in a time zone, worked out here and not by the add-on. */
 const dayOf = (instant: number, timeZone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone }).format(instant);
+
+const addDays = (day: string, days: number) =>
+  new Date(Date.parse(day) + days * DAY).toISOString().slice(0, 10);
+
+/** The name of a day's weekday, as Clockify writes the start of a week. */
+const weekdayOf = (day: string) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" })
+    .format(Date.parse(day))
+    .toUpperCase();
+
+/** The first instant of a day in a time zone, searched here in steps of 15 minutes. */
+function startOf(day: string, timeZone: string) {
+  let at = Date.parse(day) - 14 * HOUR;
+  while (dayOf(at, timeZone) < day) at += HOUR / 4;
+  return at;
+}
 
 /** Clockify keeps the start and the end of an entry in whole seconds. */
 const iso = (at: number) =>
@@ -44,16 +67,22 @@ async function read(world: InvariantWorld, from: string, to: string) {
   return { total: /([\d.]+) hours from/.exec(page)?.[1], rows };
 }
 
-/** What the page must show: the sums of the twin's own entries. */
+/** The label of a person. Two people with one name have their email address beside it. */
+function personName(users: readonly Person[], id: string) {
+  const user = users.find((item) => item.id === id);
+  if (!user) return id;
+  const namesakes = users.filter(({ name }) => name === user.name);
+  return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
+}
+
+/** What the page must show: the sums of the twin's own entries. Two people or projects with one name have a line each. */
 function expected(world: InvariantWorld, from: string, to: string) {
   const { users, projects, entries } = world.clock.state as unknown as {
-    users: Named[];
+    users: Person[];
     projects: Named[];
     entries: TwinEntry[];
   };
-  const name = (list: readonly Named[], id: string) =>
-    list.find((item) => item.id === id)?.name ?? id;
-  const sums = new Map<string, number>();
+  const lines = new Map<string, { name: string; time: number }>();
   let total = 0;
   for (const { userId, projectId, type, timeInterval } of entries) {
     const day = dayOf(Date.parse(timeInterval.start), world.setting.timeZone);
@@ -61,16 +90,17 @@ function expected(world: InvariantWorld, from: string, to: string) {
     if (day < from || day > to) continue;
     const time = Date.parse(timeInterval.end) - Date.parse(timeInterval.start);
     total += time;
-    for (const line of [
-      name(users, userId),
-      projectId ? name(projects, projectId) : "No project",
-    ])
-      sums.set(line, (sums.get(line) ?? 0) + time);
+    const project = projects.find(({ id }) => id === projectId);
+    for (const [id, name] of [
+      [userId, personName(users, userId)],
+      [project?.id ?? "none", project?.name ?? "No project"],
+    ] as const)
+      lines.set(id, { name, time: time + (lines.get(id)?.time ?? 0) });
   }
   const hours = (time: number) => (time / HOUR).toFixed(2);
   return {
     total: hours(total),
-    rows: [...sums].map(([line, time]) => [line, hours(time)]),
+    rows: [...lines.values()].map(({ name, time }) => [name, hours(time)]),
   };
 }
 
@@ -103,6 +133,23 @@ export const invariants = defineInvariants({
       })),
     },
   }),
+  // Entries on both edges of a range: one starts at its first instant, and one at the instant at which it is over.
+  async setup(world) {
+    const { timeZone } = world.setting;
+    const today = dayOf(world.now(), timeZone);
+    for (const [days, minutes] of [
+      [-1, 7],
+      [0, 11],
+      [1, 13],
+    ] as const) {
+      const start = startOf(addDays(today, days), timeZone);
+      await save(world, MEMBER, {
+        start: iso(start),
+        end: iso(start + minutes * 60_000),
+        description: "At midnight",
+      });
+    }
+  },
   invariants: [
     {
       name: "each line and the total are the hours that Clockify has",
@@ -110,16 +157,35 @@ export const invariants = defineInvariants({
         "For any range of days, in the time zone of the person who looks, the lines of the people and the projects and the total are the finished working time that starts in the range.",
       async check(world) {
         const today = dayOf(world.now(), world.setting.timeZone);
-        const shift = (days: number) =>
-          new Date(Date.parse(today) + days * DAY).toISOString().slice(0, 10);
-        const from = shift(world.random.pick([-6, -1, 0])!);
-        const to = shift(world.random.pick([0, 1])!);
+        const from = addDays(today, world.random.pick([-6, -1, 0])!);
+        const to = addDays(today, world.random.pick([0, 1])!);
         const page = await read(world, from, to);
         const wanted = expected(world, from, to);
+        world.compared(wanted.rows.length, "working time of the last days");
         if (page.total !== wanted.total)
           return `From ${from} to ${to} the page shows ${page.total} hours. Clockify has ${wanted.total}.`;
         if (sorted(page.rows) !== sorted(wanted.rows))
           return `From ${from} to ${to} the page shows [${sorted(page.rows)}]. Clockify has [${sorted(wanted.rows)}].`;
+      },
+    },
+    {
+      name: "the page opens with this week",
+      description:
+        "Without a choice, the range is the seven days of the week that holds today, from the first day of the week of the person who looks.",
+      async check(world) {
+        world.compared(1, "a page that opens");
+        const page = await world.clock.sendComponent("/components/report");
+        const [from = "", to = ""] = [
+          ...(await page.text()).matchAll(/type="date" value="([\d-]*)"/g),
+        ].map(([, day]) => day!);
+        const today = dayOf(world.now(), world.setting.timeZone);
+        if (
+          weekdayOf(from) !== world.setting.weekStart ||
+          to !== addDays(from, 6) ||
+          today < from ||
+          today > to
+        )
+          return `On ${today}, with weeks from ${world.setting.weekStart}, the page opens with ${from} to ${to}.`;
       },
     },
     {
@@ -129,6 +195,7 @@ export const invariants = defineInvariants({
           "/components/report",
           { user: MEMBER, role: "member" },
         );
+        world.compared(1, "a member who opens the page");
         if (status !== 403) return `The page answered a member ${status}.`;
       },
     },
@@ -138,11 +205,17 @@ export const invariants = defineInvariants({
       name: "a person saves an entry around midnight",
       weight: 3,
       async run(world) {
-        const { users, projects } = world.clock.state as unknown as {
-          users: Named[];
-          projects: Named[];
-        };
-        const user = world.random.pick(users)!.id;
+        const user = world.random.pick(world.people());
+        if (!user) return;
+        // Clockify refuses an entry on a private project whose members do not include the person.
+        const projects = (
+          world.clock.state.projects as readonly Project[]
+        ).filter(
+          (item) =>
+            !world.everyday(item.id) &&
+            (item.public ||
+              item.memberships?.some((row) => row.userId === user)),
+        );
         const start =
           Math.floor(world.now() / HOUR) * HOUR -
           world.random.int(5 * 24) * HOUR;
@@ -162,6 +235,17 @@ export const invariants = defineInvariants({
           start: iso(world.now() - HOUR),
           description: "Running",
         }),
+    },
+    {
+      name: "a new week starts in the user's time zone or in UTC",
+      async run(world) {
+        const { timeZone, weekStart } = world.setting;
+        let day = addDays(dayOf(world.now(), timeZone), 1);
+        while (weekdayOf(day) !== weekStart) day = addDays(day, 1);
+        // Halfway between the two midnights, the new week has begun in only one of the two zones.
+        const between = (startOf(day, timeZone) + Date.parse(day)) / 2;
+        await world.advance(Math.max(0, between - world.now()));
+      },
     },
   ],
 });

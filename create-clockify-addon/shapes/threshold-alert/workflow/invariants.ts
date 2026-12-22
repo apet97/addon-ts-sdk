@@ -24,54 +24,47 @@ interface Save<T> {
   readonly value: T;
 }
 
+/** A threshold that a project has reached: the time of the project in the month, and its limit in hours. */
+interface Due {
+  readonly month: string;
+  readonly project: string;
+  readonly percent: number;
+  readonly time: number;
+  readonly limit: number;
+}
+
 /** What a run did, and each message that is due, by month, project and percent. */
 interface Done {
+  /** The time zone of the settings. The admin can live in another one later. */
+  readonly timeZone: string;
   /** The hours of each project. 0 removes the limit. */
   readonly limits: Map<string, Save<number>[]>;
   readonly percents: Save<readonly number[]>[];
-  readonly due: Map<string, string>;
+  readonly due: Map<string, Due>;
   /** The messages that the receiver has. */
   readonly taken: OutsideCall[];
   /** Whether the receiver takes each message and answers with an error. */
   lost: boolean;
   /** The status with which the receiver refuses each message, if it does. */
   refuses: number | undefined;
+  /** The time zone that the form offers before the first save. */
+  readonly firstZone: string | undefined;
 }
 const runs = new WeakMap<object, Done>();
 const done = (world: InvariantWorld) => runs.get(world.clock)!;
 
 /** The month of an instant in the zone of the settings, worked out here and not by the add-on. */
-const monthOf = (instant: number, timeZone: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone }).format(instant).slice(0, 7);
+const monthOf = (world: InvariantWorld, instant: number) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: done(world).timeZone })
+    .format(instant)
+    .slice(0, 7);
 
 /** What a month has: the last save in this month or before it. */
 const inMonth = <T>(
   world: InvariantWorld,
   saves: readonly Save<T>[],
   month: string,
-) =>
-  saves.filter(({ at }) => monthOf(at, world.setting.timeZone) <= month).at(-1)
-    ?.value;
-
-/** What the page says about the message of each alert, by month, project and percent. */
-async function messages(world: InvariantWorld) {
-  const page = await world.clock.sendComponent("/components/alerts");
-  const table = /Alerts, newest first.*?<\/table>/s.exec(await page.text());
-  const projects = world.clock.state.projects as {
-    readonly id: string;
-    readonly name: string;
-  }[];
-  const found = new Map<string, string>();
-  for (const [row] of (table?.[0] ?? "").matchAll(/<tr>.*?<\/tr>/gs)) {
-    const [name, month, percent = "", , message = ""] = [
-      ...row.matchAll(/<t[hd][^>]*>([^<]*)</g),
-    ].map(([, cell]) => cell);
-    const project = projects.find((one) => one.name === name);
-    if (project)
-      found.set(`${month} ${project.id} ${parseInt(percent)}`, message);
-  }
-  return found;
-}
+) => saves.filter(({ at }) => monthOf(world, at) <= month).at(-1)?.value;
 
 async function act(world: InvariantWorld, path: string, body: object) {
   const response = await world.action(path, body);
@@ -90,7 +83,7 @@ async function configure(
     percents: value.join(", "),
     destination: "https://hooks.example.com/clockify",
     secret: SECRET,
-    timeZone: world.setting.timeZone,
+    timeZone: done(world).timeZone,
   });
   done(world).percents.push({ at: world.now(), value });
 }
@@ -112,7 +105,7 @@ function timeIn(world: InvariantWorld, month: string, project: string) {
     const { start, end } = entry.timeInterval;
     if (entry.projectId !== project || !end) continue;
     if ((entry.type ?? "REGULAR") !== "REGULAR") continue;
-    if (monthOf(Date.parse(start), world.setting.timeZone) !== month) continue;
+    if (monthOf(world, Date.parse(start)) !== month) continue;
     used += Date.parse(end) - Date.parse(start);
   }
   return used;
@@ -122,30 +115,58 @@ function timeIn(world: InvariantWorld, month: string, project: string) {
 async function check(world: InvariantWorld) {
   await world.runSchedules();
   const { limits, percents, due } = done(world);
-  const month = monthOf(world.now(), world.setting.timeZone);
-  const before = monthOf(Date.parse(month) - DAY, "UTC");
+  const month = monthOf(world, world.now());
+  const before = new Date(Date.parse(month) - DAY).toISOString().slice(0, 7);
   for (const period of [before, month])
     for (const [project, saves] of limits) {
-      const hours = inMonth(world, saves, period);
-      if (!hours) continue;
+      const limit = inMonth(world, saves, period);
+      if (!limit) continue;
       const time = timeIn(world, period, project);
       for (const percent of inMonth(world, percents, period) ?? []) {
         const key = `${period} ${project} ${percent}`;
-        if (time * 100 >= hours * HOUR * percent && !due.has(key))
-          due.set(key, `${time / HOUR} of ${hours} hours`);
+        if (time * 100 >= limit * HOUR * percent && !due.has(key))
+          due.set(key, { month: period, project, percent, time, limit });
       }
     }
+}
+
+const projectsOf = (world: InvariantWorld) =>
+  world.clock.state.projects as unknown as { id: string; name: string }[];
+const nameOf = (world: InvariantWorld, project: string) =>
+  projectsOf(world).find(({ id }) => id === project)?.name;
+
+/** The page of the add-on, and the cells of each row of the table with this caption. */
+async function read(world: InvariantWorld, caption: string) {
+  const response = await world.clock.sendComponent("/components/alerts");
+  const page = await response.text();
+  const table =
+    page.split(`<caption>${caption}</caption>`)[1]?.split("</table>")[0] ?? "";
+  const rows = [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(([, row]) =>
+    [...row!.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(([, cell]) => cell!),
+  );
+  return { page, rows: rows.filter(([first]) => first !== "Project") };
+}
+
+/** What the page says about the message of each alert, by month, project and percent. */
+async function messages(world: InvariantWorld) {
+  const { rows } = await read(world, "Alerts, newest first");
+  return new Map<string, string>(
+    rows.map(([name, month, percent = "", , message = ""]) => {
+      const project = projectsOf(world).find((one) => one.name === name);
+      return [`${month} ${project?.id} ${parseInt(percent)}`, message];
+    }),
+  );
 }
 
 /** Clockify keeps the start and the end of an entry in whole seconds. */
 const iso = (at: number) =>
   new Date(Math.floor(at / 1000) * 1000).toISOString();
 
-/** A person saves an entry of some hours that starts at an instant. */
+/** A person saves an entry of some hours that starts at an instant. Without hours, it is a running timer. */
 async function logTime(
   world: InvariantWorld,
   start: number,
-  hours: number,
+  hours: number | undefined,
   project = world.random.pick(PROJECTS)!,
 ) {
   const response = await world.userFetch()(
@@ -156,7 +177,7 @@ async function logTime(
         headers: { "x-api-key": "local", "content-type": "application/json" },
         body: JSON.stringify({
           start: iso(start),
-          end: iso(start + hours * HOUR),
+          ...(hours && { end: iso(start + hours * HOUR) }),
           description: "Work",
           projectId: project,
         }),
@@ -167,14 +188,18 @@ async function logTime(
     throw new Error(`Saving an entry returned ${response.status}.`);
 }
 
-/** Wait until the month has 30 minutes left, so that the next check runs in the next month. */
-async function toMonthEnd(world: InvariantWorld) {
-  const half = HOUR / 2;
-  const month = monthOf(world.now(), world.setting.timeZone);
-  let end = Math.ceil(world.now() / half) * half;
-  while (monthOf(end, world.setting.timeZone) === month) end += half;
-  await world.advance(Math.max(0, end - half - world.now()));
+/** The first instant after the month of an instant, in the zone of the settings, searched in steps of 15 minutes. */
+function monthEnd(world: InvariantWorld, instant = world.now()) {
+  const month = monthOf(world, instant);
+  let end = Math.floor(instant / DAY) * DAY;
+  while (monthOf(world, end + DAY) === month) end += DAY;
+  while (monthOf(world, end) === month) end += HOUR / 4;
+  return end;
 }
+
+/** Wait until the month has 30 minutes left, so that the next check runs in the next month. */
+const toMonthEnd = (world: InvariantWorld) =>
+  world.advance(Math.max(0, monthEnd(world) - HOUR / 2 - world.now()));
 
 export const invariants = defineInvariants({
   runs: 6,
@@ -182,13 +207,16 @@ export const invariants = defineInvariants({
   // Every second run starts on the first day of a month, where the zones disagree about the month.
   emulator: (seed) => (seed % 2 ? { now: "2026-07-01T09:00:00.000Z" } : {}),
   async setup(world) {
+    const { page } = await read(world, "Limits for each month");
     const state: Done = {
+      timeZone: world.setting.timeZone,
       limits: new Map(),
       percents: [],
       due: new Map(),
       taken: [],
       lost: false,
       refuses: undefined,
+      firstZone: / name="timeZone"[^>]* value="([^"]*)"/.exec(page)?.[1],
     };
     runs.set(world.clock, state);
     world.outside.answer = (call) => {
@@ -200,14 +228,20 @@ export const invariants = defineInvariants({
     // An entry of 3 hours reaches 50 % of the first limit exactly.
     await setLimit(world, PROJECTS[0]!, 6);
     await setLimit(world, PROJECTS[1]!, 7.5);
+    // Entries in the last hour of this month and at the first instant of the next one, and a timer that runs.
+    const end = monthEnd(world);
+    await logTime(world, end - HOUR, 1, PROJECTS[1]);
+    await logTime(world, end, 1, PROJECTS[1]);
+    await logTime(world, world.now() - HOUR, undefined, PROJECTS[0]);
   },
   invariants: [
     {
       name: "each threshold that is reached sends one message in a month",
       description:
-        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none.",
+        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with the name of the project, these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none.",
       async check(world) {
         const { due, taken } = done(world);
+        world.compared(due.size, "a threshold that is reached");
         const sent = new Set<string>();
         for (const { body } of taken) {
           const { month, project, threshold, hours, limitHours } =
@@ -215,9 +249,13 @@ export const invariants = defineInvariants({
           const key = `${month} ${project.id} ${threshold}`;
           if (sent.has(key)) return `The receiver has two messages for ${key}.`;
           sent.add(key);
-          const said = `${hours} of ${limitHours} hours`;
-          if (said !== due.get(key))
-            return `The message for ${key} says ${said}. Due: ${due.get(key)}.`;
+          const said = `${hours} of ${limitHours} hours for ${project.name}`;
+          const alert = due.get(key);
+          const right =
+            alert &&
+            `${alert.time / HOUR} of ${alert.limit} hours for ${nameOf(world, alert.project)}`;
+          if (said !== right)
+            return `The message for ${key} says ${said}. Due: ${right}.`;
         }
         const page = await messages(world);
         for (const key of due.keys()) {
@@ -236,6 +274,7 @@ export const invariants = defineInvariants({
         "The signature is the HMAC-SHA256 of the time and the body, with the secret that the admin typed.",
       check(world) {
         const { taken } = done(world);
+        world.compared(taken.length, "a message that the receiver has");
         const ids = taken.map(({ headers }) => headers.get("idempotency-key"));
         if (new Set(ids).size !== taken.length)
           return "Two messages have one ID.";
@@ -251,22 +290,56 @@ export const invariants = defineInvariants({
       },
     },
     {
+      name: "the form first offers the time zone of the admin",
+      description:
+        "A month has the days of one time zone. Without this, an admin who does not look at the field counts the months of another place.",
+      check(world) {
+        const { firstZone, timeZone } = done(world);
+        world.compared(1, "a form with a time zone");
+        if (firstZone !== timeZone)
+          return `Before the first save, the form offers the zone ${firstZone}. The admin has ${timeZone}.`;
+      },
+    },
+    {
       name: "the page shows each limit as the admin set it",
-      description: "A limit can have a fraction, such as 7.5 hours.",
+      description:
+        "A limit can have a fraction, such as 7.5 hours. The form offers each project by its name.",
       async check(world) {
-        const page = await world.clock.sendComponent("/components/alerts");
-        const table = /Limits for each month.*?<\/table>/s.exec(
-          await page.text(),
-        )?.[0];
-        const shown = [...(table ?? "").matchAll(/<td[^>]*>([\d.]+)<\/td>/g)]
-          .map(([, hours]) => Number(hours))
+        const { page, rows } = await read(world, "Limits for each month");
+        const shown = rows.map((cells) => cells.join(": ")).sort();
+        const wanted = [...done(world).limits]
+          .map(([project, saves]) => [project, saves.at(-1)!.value] as const)
+          .filter(([, hours]) => hours > 0)
+          .map(([project, hours]) => `${nameOf(world, project)}: ${hours}`)
           .sort();
-        const wanted = [...done(world).limits.values()]
-          .map((saves) => saves.at(-1)!.value)
-          .filter((hours) => hours > 0)
-          .sort();
+        world.compared(wanted.length, "a project with a limit");
         if (shown.join() !== wanted.join())
           return `The page shows [${shown.join()}], set are [${wanted.join()}].`;
+        // A short list shows as radio buttons, and a long one as a select list.
+        const offered = new Map(
+          [
+            ...page.matchAll(/ value="(\w+)"[^>]*>(?:<label[^>]*>)?([^<]+)/g),
+          ].map(([, id, name]) => [id, name]),
+        );
+        for (const { id, name } of projectsOf(world))
+          if (offered.get(id) !== name)
+            return `The form does not offer the project ${name}.`;
+      },
+    },
+    {
+      name: "the page lists each alert with its hours",
+      async check(world) {
+        const { rows } = await read(world, "Alerts, newest first");
+        const shown = rows.map((cells) => cells.slice(0, 4).join(" ")).sort();
+        const wanted = [...done(world).due.values()]
+          .map(
+            ({ month, project, percent, time, limit }) =>
+              `${nameOf(world, project)} ${month} ${percent} % ${(time / HOUR).toFixed(2)} of ${limit.toFixed(2)}`,
+          )
+          .sort();
+        world.compared(wanted.length, "an alert");
+        if (shown.join() !== wanted.join())
+          return `The page lists [${shown.join()}], due are [${wanted.join()}].`;
       },
     },
   ],
@@ -279,7 +352,9 @@ export const invariants = defineInvariants({
     {
       name: "no message waits when the receiver works",
       async check(world) {
-        for (const [key, message] of await messages(world))
+        const shown = await messages(world);
+        world.compared(shown.size, "an alert");
+        for (const [key, message] of shown)
           if (message.startsWith("Waits")) return `${key}: ${message}`;
       },
     },
@@ -314,9 +389,11 @@ export const invariants = defineInvariants({
       async run(world) {
         await toMonthEnd(world);
         const lastDay = world.now() - DAY;
+        // 31 days before the last day of a month is a day of the month before it.
+        const firstInstant = monthEnd(world, lastDay - 31 * DAY);
         if (world.random.chance(0.5)) await check(world);
         await world.advance((1 + world.random.int(25)) * DAY);
-        await logTime(world, lastDay, 6);
+        await logTime(world, world.random.pick([lastDay, firstInstant])!, 6);
         await check(world);
       },
     },
@@ -339,7 +416,7 @@ export const invariants = defineInvariants({
         const project = world.random.pick(PROJECTS)!;
         // Also a limit that the hours reach exactly, and in the last minutes of a month.
         if (world.random.chance(0.3)) await toMonthEnd(world);
-        const month = monthOf(world.now(), world.setting.timeZone);
+        const month = monthOf(world, world.now());
         const exact = timeIn(world, month, project) / HOUR;
         await setLimit(world, project, world.random.pick([7.5, 20, exact])!);
         await check(world);

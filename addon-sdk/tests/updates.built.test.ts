@@ -32,7 +32,11 @@ it(
           'import { projectUpdate } from "@apet97/clockify115-sdk/updates";\nvoid projectUpdate;\n',
         ),
       );
-      const { checks, ready } = await checkAddonReadiness({ directory, audit: false });
+      const { checks, ready } = await checkAddonReadiness({
+        directory,
+        audit: false,
+        planted: false,
+      });
       const { status, stdout, stderr } = spawnSync(
         process.execPath,
         ["--import", "tsx", "--test", "tests/addon.e2e.test.ts"],

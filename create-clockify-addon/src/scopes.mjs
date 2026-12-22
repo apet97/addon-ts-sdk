@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { bodyFindings } from "./body-fields.mjs";
 import { loadTypeScript } from "./code.mjs";
 import {
   client,
@@ -21,7 +22,9 @@ import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { replacingOperations, updateChecks } from "./partial-updates.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
+import { rowFindings } from "./row-scope.mjs";
 import { clientless, givesReason, refuse } from "./schema.mjs";
+import { storedTables } from "./stored-tables.mjs";
 import { handlerStubs } from "./stubs.mjs";
 import { bare, elementName, memberName, returned, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
@@ -1591,6 +1594,25 @@ export async function checkAddonScopes(options = {}) {
       ts,
       slots: plan.slots,
       stubs: pages.some((page) => stubs.untouched.has(handlerFile(page))),
+    }),
+    ...bodyFindings({
+      ...analysis,
+      ts,
+      slots: written,
+      buttons: new Set(
+        Object.values(plan.actions ?? {}).flatMap((actions) =>
+          actions.map(([, path]) => path),
+        ),
+      ),
+    }),
+    ...rowFindings({
+      ...analysis,
+      ts,
+      tables: storedTables(
+        spec,
+        peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+        plan.kept,
+      ),
     }),
   );
   if (plan.spec.runtime === "worker")

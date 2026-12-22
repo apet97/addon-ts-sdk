@@ -71,7 +71,7 @@ describe("a request that names the platform", { timeout: 60_000 }, () => {
       join(directory, "workflow/invariants.ts"),
       `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "each person gets one reminder", check: () => undefined }],
+  invariants: [{ name: "each person gets one reminder", check: (world) => world.compared(1, "a person") }],
   steps: [{ name: "the schedule runs", run: () => undefined }],
 });
 `,

@@ -104,6 +104,8 @@ function twinSeconds(lab: Lab, start: string): Map<string, number> {
   const { from, to } = week(start);
   const seconds = new Map<string, number>();
   for (const entry of lab.entries()) {
+    // Payroll pays work: a break adds nothing.
+    if ((entry as { type?: string }).type === "BREAK") continue;
     const began = Date.parse(entry.timeInterval.start);
     if (!(began >= from && began < to) || !entry.timeInterval.end) continue;
     const length = Math.round(
@@ -131,12 +133,14 @@ function sameTime(lab: Lab, period: Period): string | undefined {
 
 const approvedValueNeverChangesSilently: AddonInvariant = {
   name: "an approved value never changes silently",
+  delivered: true,
   async check(world) {
     const lab = labOf(world);
     for (const period of await lab.periods()) {
       if (!["approved", "confirmed", "exported"].includes(period.stage))
         continue;
       if (period.changedAfterExport) continue;
+      world.compared(1, "an approved week that nothing flags");
       const problem = sameTime(lab, period);
       if (problem) return problem;
     }
@@ -178,6 +182,7 @@ const exportedIsWhatWasApproved: AddonInvariant = {
       (await lab.periods()).map((period) => [period.start, period]),
     );
     for (const sent of lab.sink.received) {
+      world.compared(1, "a batch that the payroll system received");
       const { body } = sent;
       const at = `The batch for ${sent.start}`;
       if (keys(body) !== BATCH_FIELDS.join())
@@ -237,6 +242,7 @@ const exportedOncePerPeriod: AddonInvariant = {
     const lab = labOf(world);
     for (const start of lab.weeks) {
       const commits = lab.sink.commitsOf(start);
+      world.compared(commits, "a batch that the payroll system kept");
       if (commits > 1)
         return `The payroll system kept ${commits} batches for the week of ${start}.`;
       const key = batchId(lab.identity.workspaceId, start);
@@ -326,6 +332,7 @@ const transitionsByAuthorisedPeople: AddonInvariant = {
   async check(world) {
     const lab = labOf(world);
     for (const period of await lab.periods()) {
+      world.compared(period.history.length, "a step of a week's approval");
       const problem = walk(period);
       if (problem) return problem;
     }
@@ -337,6 +344,10 @@ const confirmedWeeksAreExported: AddonInvariant = {
   async check(world) {
     const lab = labOf(world);
     for (const period of await lab.periods()) {
+      world.compared(
+        Number(["confirmed", "exported"].includes(period.stage)),
+        "a week that payroll confirmed",
+      );
       if (period.stage === "confirmed")
         return `Week ${period.start} is still confirmed (${period.export?.status ?? "no export"}) after settling.`;
       if (period.stage === "exported" && lab.sink.commitsOf(period.start) !== 1)
@@ -360,6 +371,7 @@ async function changeEntry(world: InvariantWorld, { deliver = true } = {}) {
     .entries()
     .filter(
       (entry) =>
+        !world.everyday(entry.id) &&
         lab.weeks.some((week) => entry.timeInterval.start.startsWith(week)) &&
         entry.timeInterval.end,
     );
@@ -468,7 +480,11 @@ const steps: InvariantStep[] = [
       await step(first, "/actions/approve");
       const target = lab
         .entries()
-        .find((entry) => entry.timeInterval.start.startsWith(week));
+        .find(
+          (entry) =>
+            !world.everyday(entry.id) &&
+            entry.timeInterval.start.startsWith(week),
+        );
       if (!target) return;
       world.note(`  change ${target.id} by 1 h`);
       await lab.edit(target.id, (entry) => ({

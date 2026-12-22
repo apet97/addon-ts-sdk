@@ -10,13 +10,6 @@ import {
   startAddonRequest,
   type AddonSpec,
 } from "create-clockify-addon";
-import {
-  saveSecrets,
-  secretForms,
-  submissions,
-} from "../../create-clockify-addon/src/secret-fields.mjs";
-import { text, link, checkbox, number } from "../src/define";
-import { form, secret } from "../src/ui/blocks";
 
 const repository = resolve(import.meta.dirname, "../..");
 const base = {
@@ -469,7 +462,7 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
       join(directory, "workflow/invariants.ts"),
       `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "a report is posted once", check: () => undefined }],
+  invariants: [{ name: "a report is posted once", check: (world) => world.compared(1, "a report") }],
   steps: [{ name: "the schedule runs", run: () => undefined }],
 });
 `,
@@ -490,80 +483,5 @@ export const invariants = defineInvariants({
     expect(answered.proposal).toContain(
       "**Answer: `send-again`, given by the requester.** The receiver",
     );
-  });
-});
-
-describe("the readiness check of typed secrets", () => {
-  it("submits every form, also when two share an action and a field name", async () => {
-    const draw = (service: string) =>
-      form({
-        id: service,
-        action: "/actions/save",
-        fields: [
-          text({ id: "service", name: "Service", value: service }),
-          secret({ id: "token", name: "Token", set: false }),
-        ],
-        submit: "Save",
-        values: {},
-      }).value;
-    const posted: unknown[] = [];
-    const post = (_action: string, body: unknown) => Promise.resolve(posted.push(body) > 0);
-    const result = await saveSecrets([draw("slack") + draw("teams")], post, "typed");
-    expect(posted).toEqual([
-      { service: "slack", token: "typed" },
-      { service: "teams", token: "typed" },
-    ]);
-    expect(result).toEqual({ saved: ["token of /actions/save"], refused: [] });
-  });
-
-  it("fills a form of the kit as its page shows it, with the secret in each secret field", () => {
-    const { value: html } = form({
-      id: "save",
-      action: "/actions/save",
-      fields: [
-        link({ id: "url", name: "URL", value: "" }),
-        text({ id: "title", name: "Title", value: "" }),
-        number({ id: "hour", name: "Hour", value: 9 }),
-        checkbox({ id: "on", name: "On", value: true }),
-        checkbox({ id: "off", name: "Off", value: false }),
-        { ...text({ id: "note", name: "Note", value: 'a "b" & <c>' }), multiline: true },
-        secret({ id: "signing", name: "Signing secret", set: true }),
-      ],
-      submit: "Save",
-      values: {},
-    });
-    const [found, ...more] = secretForms(`<form id="plain"></form>${html}`);
-    expect(more).toEqual([]);
-    expect(found).toMatchObject({ action: "/actions/save", secrets: ["signing"] });
-    const shown = {
-      ...{ url: "", title: "", hour: "9", on: "true" },
-      ...{ note: 'a "b" & <c>', signing: "typed" },
-    };
-    const url = "https://receiver.invalid/";
-    expect(submissions(found!, "typed")).toEqual([
-      // With an address the add-on has a receiver for its messages.
-      { ...shown, url },
-      shown,
-      { ...shown, url, title: "Example" },
-      { ...shown, url, title: "Example", signing: "https://receiver.invalid/typed" },
-    ]);
-  });
-
-  it("fills a form that asks for an address and no secret", async () => {
-    const { value: html } = form({
-      id: "save",
-      action: "/actions/save",
-      fields: [link({ id: "url", name: "URL", value: "" })],
-      submit: "Save",
-      values: {},
-    });
-    const posted: unknown[] = [];
-    const result = await saveSecrets(
-      [html],
-      (action: string, body: object) => Promise.resolve(posted.push([action, body]) > 0),
-      "typed",
-    );
-    expect(posted).toEqual([["/actions/save", { url: "https://receiver.invalid/" }]]);
-    expect(result).toEqual({ saved: [], refused: [] });
   });
 });

@@ -12,7 +12,8 @@ if (notice?.stop) {
 }
 
 // Loaded after the version check, because an older Node cannot load the creator and names another reason.
-const { approvalFinding } = await import("../src/approval.mjs");
+const { approvalFinding, workflowRunsInvariants } =
+  await import("../src/approval.mjs");
 const {
   AddonSpecError,
   approveAddon,
@@ -21,12 +22,14 @@ const {
   checkAddonReadiness,
   checkAddonScopes,
   checkGeneratedAddon,
+  checkPlantedBugs,
   createFromShape,
   deployAddon,
   doctorAddonSpec,
   findAddonImpact,
   generateApprovedAddon,
   generateFromSpec,
+  plantedLines,
   proposeAddon,
   runWorkflow,
   scaffoldClockifyAddon,
@@ -46,6 +49,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
        create-clockify-addon [directory] --ready [--plan PLAN] [--json]
        create-clockify-addon [directory] --impact <operation[,operation]|@drift-report.json> [--json]
+       create-clockify-addon [directory] --planted [--within <seconds>] [--json]
        create-clockify-addon [directory] --deploy [--force]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
@@ -75,7 +79,11 @@ ${shapes.map(({ name, take }) => `                               ${name}: ${take
                                projects.create,tags.list, directly or through a helper. With @ and the
                                drift-report.json of clockify-ts-sdk, take the drifted operations from it. The
                                directory is one project or a folder of projects.
-  --json                       With --ready, --impact or --workflow: print the report as JSON.
+  --planted                    Break a copy of the add-on on purpose, one bug at a time, run the project's tests
+                               against each copy and warn for each bug that no test notices. npm run verify uses it;
+                               --ready and --workflow verify fail on such a bug. Exit code 0 with warnings.
+  --within <seconds>           With --planted: end at this time and say how many of the bugs were tried.
+  --json                       With --ready, --impact, --planted or --workflow: print the report as JSON.
   --deploy                     Worker projects: run npm run verify, build, create the D1 database on the
                                first deploy, deploy with wrangler as the Worker named in wrangler.toml,
                                then check that the deployed /manifest answers 200 and validates.
@@ -332,6 +340,8 @@ try {
       ready: { type: "boolean" },
       impact: { type: "string" },
       deploy: { type: "boolean" },
+      planted: { type: "boolean" },
+      within: { type: "string" },
       force: { type: "boolean" },
       json: { type: "boolean" },
       studio: { type: "boolean" },
@@ -520,6 +530,29 @@ try {
         : impactLines(impact).join("\n"),
     );
     if (!impact.ok) process.exitCode = 1;
+  } else if (values.planted) {
+    if (
+      positionals.length > 1 ||
+      Object.keys(values).some(
+        (key) => !["planted", "within", "json"].includes(key),
+      )
+    )
+      throw new Error(
+        "Use --planted with at most one directory, --within and --json.",
+      );
+    const within = values.within && Number(values.within);
+    if (within !== undefined && !(within > 0))
+      throw new Error("Give --within a number of seconds above 0.");
+    const report = await checkPlantedBugs({
+      directory: positionals[0],
+      // The workflow would try every bug again after a run that the limit ended.
+      within: workflowRunsInvariants in process.env ? undefined : within,
+    });
+    console.log(
+      values.json
+        ? JSON.stringify(report, null, 2)
+        : plantedLines(report).join("\n"),
+    );
   } else if (values.ready) {
     if (
       positionals.length > 1 ||
@@ -543,7 +576,7 @@ try {
       }
       console.log(
         report.ready
-          ? "\nNo check failed. In the Developer Portal, add the descriptions, privacy policy, screenshots and pricing yourself."
+          ? "\nNo check failed. This did not run npm run verify, which checks the types, the lint rules and all tests. In the Developer Portal, add the descriptions, privacy policy, screenshots and pricing yourself."
           : "\nFix each fail line, then run --ready again.",
       );
     }

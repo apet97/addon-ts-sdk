@@ -62,7 +62,16 @@ async function assertRemoved(run: Lab) {
 
 for (const store of stores) {
   test(`${store}: imports each row once and shows the summary`, async () => {
-    await using run = await lab({ store });
+    const sent: object[] = [];
+    await using run = await lab({
+      store,
+      transport: (clock) => async (input, init) => {
+        const request = new Request(input, init);
+        if (isEntryWrite(request))
+          sent.push((await request.clone().json()) as object);
+        return clock.fetch(request);
+      },
+    });
     const rows = 2 * PAGE_SIZE + 5;
     const preview = await previewed(
       run,
@@ -72,6 +81,11 @@ for (const store of stores) {
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "completed");
     assertEachOnce(run.clock, rows);
+    // A request names only what its row says: every third row has a tag, the others none.
+    assert.equal(
+      sent.filter((body) => "tagIds" in body).length,
+      Math.floor(rows / 3),
+    );
     const stored = await outcomes(run.db, preview.importId);
     assert.equal(count(stored.values(), "created"), rows);
     assert.equal(stored.get(rows + 2), "invalid");
@@ -107,32 +121,56 @@ for (const store of stores) {
 
   test(`${store}: sends a create again after Clockify's own 429, once after a 5xx, and leaves a row unresolved until its entry is found`, async () => {
     const rows = 2 * PAGE_SIZE;
-    const faults: Record<number, EmulatorFault> = {
-      3: {
-        kind: "clockify-429",
-        retryAfter: 1,
-        remaining: 1,
-        operation: "timeEntries.createForUser",
-      },
-      7: {
-        kind: "after-write",
-        status: 502,
-        remaining: 1,
-        operation: "timeEntries.createForUser",
-      },
-      [PAGE_SIZE + 2]: {
-        kind: "before-write",
-        status: 503,
-        remaining: 1,
-        operation: "timeEntries.createForUser",
-      },
-    };
+    // By row and not by the order of the writes: the rows of a page are sent together, and the database decides which
+    // one is first. The emulator gives a fault to the next write, so the transport sends one write after the other.
+    const faults = new Map<string, EmulatorFault>([
+      [
+        "Row 3",
+        {
+          kind: "clockify-429",
+          retryAfter: 1,
+          remaining: 1,
+          operation: "timeEntries.createForUser",
+        },
+      ],
+      [
+        "Row 7",
+        {
+          kind: "after-write",
+          status: 502,
+          remaining: 1,
+          operation: "timeEntries.createForUser",
+        },
+      ],
+      [
+        `Row ${PAGE_SIZE + 2}`,
+        {
+          kind: "before-write",
+          status: 503,
+          remaining: 1,
+          operation: "timeEntries.createForUser",
+        },
+      ],
+    ]);
     let writes = 0;
+    let last: Promise<unknown> = Promise.resolve();
     const faulty: Transport = (clock) => (input, init) => {
       const request = new Request(input, init);
-      const fault = isEntryWrite(request) ? faults[++writes] : undefined;
-      if (fault) clock.inject(fault);
-      return clock.fetch(request);
+      if (!isEntryWrite(request)) return clock.fetch(request);
+      const answer = last.then(async () => {
+        // The refused row of the first page is sent again last. While it waits, the time to look for the row with the
+        // 502 passes, although nobody has looked yet.
+        if (++writes === PAGE_SIZE + 1) await clock.advance(40_000);
+        const { description } = (await request.clone().json()) as {
+          description: string;
+        };
+        const fault = faults.get(description);
+        if (fault) clock.inject(fault);
+        faults.delete(description);
+        return clock.fetch(request);
+      });
+      last = answer.catch(() => undefined);
+      return answer;
     };
     await using run = await lab({
       store,
@@ -167,7 +205,11 @@ for (const store of stores) {
     const values = [...shown];
     assert.equal(count(values, "created"), rows - 1);
     assert.equal(count(values, "uncertain"), 1);
-    assert.match(await run.page(), /Clockify may have added row \d+,/);
+    // The first line of the file has the names of the columns, so a row is one line further down.
+    assert.match(
+      await run.page(),
+      new RegExp(`Clockify may have added row ${PAGE_SIZE + 3},`),
+    );
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "failed");
     assert.equal(writes, rows + 1, "Start looks again and sends nothing.");

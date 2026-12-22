@@ -70,6 +70,7 @@ export type {
   DeliveryResult,
   LostAnswer,
 } from "./deliver";
+export { forEachRecord } from "./each";
 export {
   planImport,
   type ImportPiece,
@@ -229,6 +230,13 @@ export function defineAddon<
 }
 
 /**
+ * Under this name a tool that wraps a compiled add-on, to see what it does, keeps its wrapper. `redefineAddon` puts it
+ * around the new add-on too. Without it the tool sees nothing of an add-on that `checkInvariants` runs.
+ */
+const WRAPPER = Symbol.for("clockify-addon-sdk.wrapper");
+type Wrapped = CompiledAddon & { readonly [WRAPPER]?: (addon: CompiledAddon) => CompiledAddon };
+
+/**
  * The same add-on with other parts: the migrations of an earlier release, another store, or jobs that a tool watches.
  * Use it and not `defineAddon({ ...addon.definition })`. A compiled definition already holds the webhooks and the job
  * of its projection, and defineAddon adds them.
@@ -237,7 +245,8 @@ export function redefineAddon(
   addon: CompiledAddon,
   changes: Partial<Omit<Definition, "projections">>,
 ): CompiledAddon {
-  return compiled(snapshot({ ...addon.definition, ...changes }));
+  const again = compiled(snapshot({ ...addon.definition, ...changes }));
+  return (addon as Wrapped)[WRAPPER]?.(again) ?? again;
 }
 
 function compiled(definition: Definition): CompiledAddon {

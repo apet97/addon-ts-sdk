@@ -38,8 +38,8 @@ npm run verify
 | `import`           | A person uploads a file once, checks the rows and starts the import.      | Not for a source that Clockify must follow, such as a calendar (recipe `import-in-step.md`).                 |
 | `scheduled-export` | Another tool, such as Excel or payroll, fetches the data again and again. | Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape. |
 
-The project has the spec, handlers, a page, `workflow/invariants.ts` and `tests/planted.test.ts`, which plants bugs
-that the invariants must find. `npm run verify` passes as it is. The spec holds each question that the request must
+The project has the spec, handlers, a page, `workflow/invariants.ts` and `tests/planted.json`, which lists bugs that
+the invariants must find. `npm run verify` passes as it is. The spec holds each question that the request must
 answer, with `"by": "open"` and what the code does now: known ones in `decisions`, and ones of this kind in
 `questions` with their options. `--shape` prints them with the field and the values of each answer, and says which
 ones the author may decide and which ones only the requester knows. `npm run ready`, `npm run deploy` and
@@ -180,18 +180,19 @@ files, review the files that `npm run doctor` reports as unused, run
 `npm install` if `package.json` changed, then run `npm run format` and
 `npm run verify`.
 
-| Command               | Behavior                                                                                                                                 |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json`, replaces files of an older generator and creates missing ones. It keeps your edits.       |
-| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                          |
-| `npm run spec:check`  | Also reports missing, extra, edited or outdated generated files, verify scripts and Stop hook. Both checks are read-only.                |
-| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass. |
-| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler with work to do is still the generated stub.                 |
-| `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                |
-| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                    |
-| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                               |
-| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).                                    |
-| `npm run deploy`      | Worker projects only: verifies, deploys with Wrangler and checks the deployed `/manifest`. See [Deploy](#deploy).                        |
+| Command               | Behavior                                                                                                                                           |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json`, replaces files of an older generator and creates missing ones. It keeps your edits.                 |
+| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                                    |
+| `npm run spec:check`  | Also reports missing, extra, edited or outdated generated files, verify scripts and Stop hook. Both checks are read-only.                          |
+| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass.           |
+| `npm run verify`      | Adds ESLint, Prettier, the project's tests and up to 60 s of `npm run planted`. Fails while a handler with work to do is still the generated stub. |
+| `npm run planted`     | Plants bugs in copies of the project and warns for each one that no test notices. See [Planted bugs](#planted-bugs).                               |
+| `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                          |
+| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                              |
+| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                                         |
+| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).                                              |
+| `npm run deploy`      | Worker projects only: verifies, deploys with Wrangler and checks the deployed `/manifest`. See [Deploy](#deploy).                                  |
 
 The generator owns `src/generated/`, `manifest.json` and the
 `build-clockify-addon` skill in `.claude/skills` and `.agents/skills`. The skill
@@ -209,8 +210,10 @@ settings page its title, the default style `/assets/page.css` and the generated
 `@apet97/clockify-addon-sdk/ui/blocks`, so the page can also use the tables,
 lists and forms of that entry. The style follows the Clockify light and dark
 themes, and the page CSP still allows only same-origin styles. The script adds
-one button for each action that the page declares and that needs no fields. A
-button posts to its action with the viewer's token and shows a readable result:
+one button for each action that the page declares and that needs no fields,
+unless your code names the path of the action, as a form of your own does. Run
+`npm run regenerate` after you draw such a form. A button posts to its action
+with the viewer's token and shows a readable result:
 the job start or its refusal reason, a returned string or `message` field, or
 the HTTP error. After a success it draws the page again, so the page handler
 shows the new state. The generated page draws a form for each other action.
@@ -218,7 +221,11 @@ shows the new state. The generated page draws a form for each other action.
 only a caller outside the pages uses the action, name that caller in `calledBy`
 of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
 for a form field that a person may leave empty when the `body` of its action refuses
-an empty one: declare `string?`, or give the field `required: true`.
+an empty one: declare `string?`, or give the field `required: true`. It reports
+`E_BODY_UNDECLARED` when the form of an action has a field that the `body` in the
+spec does not declare: the kit drops such a field. A form with a `secret` field
+needs an action without `body`, because the box that clears the secret cannot be
+declared. `parseForm` then checks every field.
 
 `ctx.clockify` in an action has the rights of the person who calls, so Clockify
 refuses what that person may not do. Clockify checks nothing that a job does,
@@ -339,6 +346,13 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OTHER_STOPPED`                                  | Look for the answer `other-stopped` of `stopTimer`, and tell the person that the timer that they had just started has ended. A `// other-stopped: <reason>` comment accepts a stop where that cannot matter.                                                                            |
 | `E_START_UNREAD`                                   | Read the answer of `ctx.jobs.start`. An open run refuses the start and can be past the data that changed. A `// start-unread: <reason>` comment accepts a start whose work a later run does anyway.                                                                                     |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                                                                            |
+| `E_PLANTED_BUG`                                    | Write the check that the message names. See [Planted bugs](#planted-bugs).                                                                                                                                                                                                              |
+| `E_PLANTED_UNSTABLE`                               | Give the test fixed data. Its answers differ from run to run and hide the effect of the bug.                                                                                                                                                                                            |
+| `E_PLANTED_NONE`                                   | No test notices any planted bug. Compare an answer with a value that the test works out itself.                                                                                                                                                                                         |
+| `E_PLANTED_TEST`                                   | Do not read or change the text of `src` in a test. Use free ports and own files. List your own bug in `tests/planted.json`.                                                                                                                                                             |
+| `E_PLANTED`                                        | Repair the entry of `tests/planted.json` that the message names, or make the project's tests pass.                                                                                                                                                                                      |
+| `E_BODY_UNDECLARED`                                | The action reads a field that its `body` does not declare, or its page has a button that sends no fields. Declare each field of the form. Leave `body` out for a form with a `secret` field.                                                                                            |
+| `E_ROWS_UNSCOPED`                                  | The query takes the rows of every workspace in a table. One database holds the data of all customers, so choose the rows by `workspace_id = ?` too, with `ctx.workspaceId`.                                                                                                             |
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A message or a call with a body is refused without it.                                                                                                                                                                         |
@@ -369,6 +383,53 @@ validates. It prints the URL to install by URL in Clockify and never prints a
 secret. Wrangler must be logged in (`wrangler login`). The steps, and the same
 recipe for Node, are in the
 [deployment guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/deployment-and-operations.md#deploy-a-workers-project).
+
+### Planted bugs
+
+A test that only checks "answers 200 and returns a list" passes with hours that are always 0.
+`npm run planted` (`create-clockify-addon --planted`, `checkPlantedBugs()` from code) finds such
+tests. It changes one thing in a copy of the project, runs the project's tests on the copy and
+expects one of them to fail. Three kinds of bugs are tried, in this order:
+
+- Bugs in the kit's helpers that the add-on calls: the period is one day or one week early, the
+  time zone is ignored, the end of a list is lost, deletes are lost (also those that a projection
+  receives), a running timer counts, an entry exactly on a bound is wrong, or the entries belong to
+  another user. Only the bugs that the add-on's
+  code can meet are tried. For example, a period that the add-on reads in UTC on purpose gets no
+  time-zone bug. Each file of `src` that imports the helper gets the bug by itself, so a test of one
+  file does not hide another one.
+- At most 20 bugs in the add-on's own code: `<` for `<=`, `+` for `-` in arithmetic on time, and a
+  length that is always 0. Only places where the changed value differs in some test are used. A
+  `note` lists the others: limits that no test has as an exact value, code that no test runs, and
+  places after the first 20. They are no warnings, because some limits cannot be reached.
+- The bugs that `tests/planted.json` lists. Each entry is
+  `{ "bug": "a report without the last day", "file": "src/lib/report.ts", "from": "day <= last", "to": "day < last" }`,
+  and `from` must occur in the file exactly once. The changed file must compile.
+
+A test notices a bug when it fails twice with the bug, and the unchanged copy passes the same test
+twice at the same time. A test that fails there needs a port, a file or much time for itself. It is not
+used, with `warning E_PLANTED_TEST`.
+
+A missed bug prints `warning E_PLANTED_BUG` with the place, what somebody would see, and what to
+check. `npm run verify` still passes. `npm run ready` and `--workflow verify` fail.
+
+`npm run verify` ends with `npm run planted -- --within 60`. After 60 s it stops and prints how many
+of the bugs it tried. That is no warning. `npm run planted`, `npm run ready` and `--workflow verify`
+try every bug, which can take some minutes in a project with slow tests.
+
+A bug in the first two kinds is missed only with a reason. Either no test runs the code or
+has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
+write to its store, `ctx.storage` included, in two runs, while the runs without the bug agree. When
+the runs without the bug differ, the bug gets `warning E_PLANTED_UNSTABLE`. An ID that the emulator
+draws at random does not count as a difference. A bug that changes nothing of
+this is printed as a `note`, because the changed code can mean the same. A run in which no test notices any
+bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` fail `npm run ready`.
+
+All test processes start at the same time of the clock, so a shown minute is the same in each run.
+
+The tests run on a copy of `src`. A test must not read the text of `src`: the check leaves out a
+test that fails in an unchanged copy, with `warning E_PLANTED_TEST`. The planted code exists only in these
+copies (`.planted-*`, deleted at the end). Neither package can switch a bug on in an add-on.
 
 ### Readiness
 
@@ -444,6 +505,7 @@ that a tool can read. The checks are:
   A test that tries an answer in another way can name the decision in its title. The check says
   nothing about a question of your own, or about an answer that a rule expects without a word, such
   as `all` for `period.entryTypes`.
+- `planted`: a test notices each [planted bug](#planted-bugs), all of them tried. It runs after the other local checks.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
@@ -469,13 +531,13 @@ that a tool can read. The checks are:
   check corrects it by what the message says, such as "Enter a month as YYYY-MM."
   Then the jobs run, and the check presses the buttons that the pages show now. A
   view or an action that no page shows gets example values. A route that answers
-  HTTP 500 to any of this fails. A route that refuses it all, whose
-  test in `tests/routes.test.ts` is still the generated one, and that no other
-  test calls, fails too: nothing shows that it works. A test calls a route when it
-  has the whole path, with a value for each parameter, and the method, as in
-  `twin.call("/api/imports/" + id + "/undo", { method: "POST" })`. With a test of
-  your own a refusal is a warning. A route whose path got no ID of a record is a
-  warning until a test calls it.
+  HTTP 500 to any of this fails. For a route that refuses it all, the check runs
+  the project's own tests, `tests/*.test.ts`, until the route has answered one of
+  them with success. It does not matter how the test calls the route. A route that
+  never did fails: nothing shows that it works. The generated test of a route in
+  `tests/routes.test.ts` accepts every answer below 500, so it does not count. A
+  route that the check cannot judge is a warning until a test shows it: the
+  emulator has no answer for one of its calls, or no record for its path.
 - `pages.buttons`: it names the forms that the check filled in and the buttons that
   it pressed. A page that opens in a new workspace and breaks after somebody used
   one of them fails, and so does a form that sends to a path that is no action. A
@@ -484,12 +546,33 @@ that a tool can read. The checks are:
   fails too. Declare the fields under `body` of the action, so that it gets no
   button, and draw a form with that action.
 - `actions.access`: the check calls each action that every member can call as a
-  plain member, with the ID of a time entry, an approval or a user of somebody
-  else, or of a row that the add-on keeps about somebody else. The action fails
-  when a job that it starts then changes such a record in Clockify, or when a row
-  about it changes in a table of the add-on and no call for the member named the
-  record. `forOthers` of the action in the spec gives the reason when this is
-  meant. An action whose body the spec does not declare is a warning.
+  plain member who just joined the workspace, so nobody gave this person a right
+  in the settings of the add-on. It sends the ID of a time entry, an approval or
+  a user of somebody else, or of a row that the add-on keeps about somebody
+  else. The action fails when a job that it starts then changes such a record in
+  Clockify, or when a row about it changes in a table of the add-on and no call
+  for the member named the record. `forOthers` of the action in the spec gives
+  the reason when this is meant. The check takes the fields from `body` of the
+  action. When the spec does not declare them, it sends the forms that the owner
+  sees on the pages. An action is a warning when no page has a form for it, or
+  when it refuses every value that the check enters.
+- `links.open`: the check opens the links that the add-on made during the run as a
+  person who has only the link, without a login, and fills in and sends the form of
+  the page. A link page or a form that answers HTTP 500 fails. A link page to which
+  the run made no link is a warning, because nothing shows that it opens. An add-on
+  without `links` has no such line.
+- `names.escaped`: in the emulator, the name of each client, project, task and
+  person and the description of each time entry end with `&lt;b&gt;"Avalon's"`. A
+  page, a link page or an HTML message to an outside service that turns this into
+  a tag does not escape the name, and fails: a name could put a script there.
+  `html` and the blocks of the kit write each value as text, and `unsafeHtml` does
+  not.
+- `workspaces.apart`: the check installs the add-on in a second workspace too, with
+  the same database, and people do the same there. A page, a view or a message for
+  one workspace that holds a record of the other fails, and so does a removal that
+  deletes rows of the other. Something that works in the first workspace only fails
+  too, for example because the key of a table lacks `workspace_id`. `--check` finds
+  a query that takes the rows of every workspace in the code (`E_ROWS_UNSCOPED`).
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
@@ -505,6 +588,13 @@ that a tool can read. The checks are:
   the check runs the job once more and refuses its first message. A job that does
   not send the others fails, and the check names the job and the message. A job
   whose messages no run showed is a warning.
+- `jobs.people`, for a Worker only: the check fills the workspace up to 300 people
+  and runs the jobs once more. A run that sends more than 1,000 queries to D1
+  fails, because Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts
+  as one query. A job that worked with a few people and breaks with 300 fails too:
+  D1 takes at most 100 parameters in one query. The number of queries is only a
+  warning for the job with which the SDK keeps a projection, because most of them
+  are the SDK's own.
 - `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
   job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page
@@ -524,10 +614,9 @@ that a tool can read. The checks are:
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
 - `secrets.stored`: no table holds a secret that a person types in plain text.
-  The check opens each page, types an example into each `secret` form field and
-  into each empty address field, and submits the form. The jobs run after that. It
-  is a warning when the action does not accept the example.
-  Keep such a secret with `ctx.secrets`.
+  When the check fills in a form with a `secret` field, it types an example there
+  and looks for it in every table. It is a warning when the action does not accept
+  the form. Keep such a secret with `ctx.secrets`.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
   catalogue, not from the spec, so a table keyed by another column name fails
@@ -762,7 +851,7 @@ code at an interactive terminal, and refuses in agent or CI runs; `--unattended`
 approval marked `mode: "unattended"`, which the audit reports as a warning and the preview as a
 blocker. `verify` runs `npm run verify` with the generated scripts, then the approved
 `workflow/invariants.ts` from its own runner, so an edited invariants test cannot hide a broken
-rule. It fails when the emulator refused a request of the add-on with 501. `preview` writes `dist/preview/` with a self-contained bundle and `preview.json` holding the
+rule. It fails when the emulator refused a request of the add-on with 501, and when a [planted bug](#planted-bugs) goes unnoticed. `preview` writes `dist/preview/` with a self-contained bundle and `preview.json` holding the
 exact deploy commands, and fails until verify and the audit have passed for the current code;
 `--dry-run` starts a Node bundle offline and compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
 `generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and `runWorkflow` do the same

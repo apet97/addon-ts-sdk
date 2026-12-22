@@ -18,15 +18,33 @@ const names = (row, id) =>
 /** The person to whom a record in Clockify belongs. */
 const personOf = (table, row) =>
   table === "users" ? row.id : (row.userId ?? row.owner?.userId);
+const substitutes = new Map([
+  ["example", "changed"],
+  ["1", "2"],
+  [1, 2],
+]);
+const other = (value) => substitutes.get(value) ?? value;
 /** Another word and number than the owner sent before, so that the same change shows a second time. */
 const reworded = (fields) =>
   fields &&
   Object.fromEntries(
     Object.entries(fields).map(([name, value]) => [
       name,
-      value === "example" ? "changed" : value === 1 ? 2 : value,
+      Array.isArray(value) ? value.map(other) : other(value),
     ]),
   );
+/** What a form sends when a person also chooses something else in it. */
+function rechosen({ fields }, body) {
+  const chosen = { ...reworded(body) };
+  for (const { name, kind, options } of fields) {
+    if (kind !== "choice" || !body[name]) continue;
+    const next = options.find(
+      ({ value }) => value && !body[name].includes(value),
+    );
+    if (next) chosen[name] = [next.value];
+  }
+  return chosen;
+}
 
 /** The rows that only one of two states has: the new, the changed and the deleted ones, as [table, row]. */
 function changed(before, after) {
@@ -41,14 +59,21 @@ function changed(before, after) {
  * Clockify judges what the add-on does with the member's own token. It judges nothing that the add-on does with its
  * own rights, as in a job, and nothing that a handler writes into its own tables: there the add-on must look at who
  * asks. `call(slot, sample, person)` sends a request and returns the answer with the calls that the add-on made.
+ *
+ * `member` is the ID of the person who asks: somebody without a role, and without a right that the add-on itself gives.
+ *
+ * The spec names the fields of an action, or else the forms that the owner sees do: `asOwner(first)` uses the pages as
+ * the owner and gives each request of a form to `first(slot, form, request)` before the owner sends it.
  */
 export async function memberAccess({
   slots,
   clock,
+  member,
   db,
   directory,
   sampleOf,
   call,
+  asOwner,
   isWrite,
 }) {
   const open = slots.filter(
@@ -56,9 +81,6 @@ export async function memberAccess({
   );
   if (!open.length)
     return { none: "The add-on has no action that every member can call." };
-  const member = clock.state.users.find(
-    ({ id, roles }) => id !== clock.userId && !roles.length,
-  ).id;
   const records = () =>
     Object.entries(clock.state).flatMap(([table, rows]) =>
       Array.isArray(rows) ? rows.map((row) => [table, row]) : [],
@@ -78,6 +100,21 @@ export async function memberAccess({
     };
   }
 
+  /** The IDs of the add-on's own rows about another person, each with its table and column. */
+  function* keptAbout(own) {
+    const known = new Set([
+      clock.workspaceId,
+      clock.addonId,
+      ...records().map(([, { id }]) => id),
+    ]);
+    const others = records().filter(isTheirs);
+    for (const [name, row] of own.map((text) => JSON.parse(text)))
+      if (!names(row, member) && others.some(([, { id }]) => names(row, id)))
+        for (const [column, value] of Object.entries(row))
+          if (keyColumn.test(column) && value && !known.has(String(value)))
+            yield [`${name}.${column}`, String(value)];
+  }
+
   /** The IDs to try in a field for a record of `table`, or in one that names no record of Clockify. */
   function theirs(table, own) {
     const { entries, approvals } = clock.state;
@@ -89,18 +126,6 @@ export async function memberAccess({
       return people.map(
         (person) => entries.findLast(({ userId }) => userId === person).id,
       );
-    const known = new Set([
-      clock.workspaceId,
-      clock.addonId,
-      ...records().map(([, { id }]) => id),
-    ]);
-    const others = records().filter(isTheirs);
-    const kept = new Map();
-    for (const [name, row] of own.map((text) => JSON.parse(text)))
-      if (!names(row, member) && others.some(([, { id }]) => names(row, id)))
-        for (const [column, value] of Object.entries(row))
-          if (keyColumn.test(column) && value && !known.has(String(value)))
-            kept.set(`${name}.${column}`, String(value));
     return [
       ...(table
         ? approvals
@@ -108,8 +133,25 @@ export async function memberAccess({
             .slice(0, somePeople)
             .map(({ id }) => id)
         : []),
-      ...kept.values(),
+      ...new Map(keptAbout(own)).values(),
     ];
+  }
+
+  /** The IDs in a request that belong to a record of another person. */
+  function theirsIn({ path, body }, own) {
+    const ids = new Set([
+      ...records()
+        .filter(isTheirs)
+        .map(([, { id }]) => id),
+      ...[...keptAbout(own)].map(([, id]) => id),
+    ]);
+    const found = [
+      ...path.split("/").map(decodeURIComponent),
+      ...Object.values(body).flat(),
+    ].filter((value) => ids.has(value));
+    // A short value beside an ID is a number, such as a version.
+    const long = found.filter(({ length }) => length >= idLength);
+    return unique(long.length ? long : found);
   }
 
   /** What a request changed that belongs to another person, although nobody asked Clockify for the member. */
@@ -150,14 +192,23 @@ export async function memberAccess({
   const failures = [];
   const meant = [];
   const warnings = [];
+  function judge({ route, forOthers }, found, unseen) {
+    const name = `${route.method} ${route.path}`;
+    if (found.length)
+      (forOthers ? meant : failures).push(`${name} (${found.join(", ")})`);
+    else if (unseen) warnings.push(`${name} (${unseen})`);
+  }
+  const noForm =
+    "the spec does not declare its body, and no page has a form for it";
+  /** The actions whose fields only the forms name: what each one changes, and why the check does not know it. */
+  const undeclared = new Map();
   for (const slot of open) {
-    const name = `${slot.route.method} ${slot.route.path}`;
     if (
       !slot.start &&
       !slot.descriptor.body &&
       (await readsBody(directory, handlerFile(slot)))
     ) {
-      warnings.push(`${name} (the spec does not declare its body)`);
+      undeclared.set(slot, { found: [], unseen: noForm });
       continue;
     }
     let found = [];
@@ -188,11 +239,39 @@ export async function memberAccess({
       );
       if (response.ok) found = unasked(before, await state(), sent, calls);
     }
-    if (found.length)
-      (slot.forOthers ? meant : failures).push(`${name} (${found.join(", ")})`);
-    else if (missing)
-      warnings.push(`${name} (no record of another person has such an ID)`);
+    judge(slot, found, missing && "no record of another person has such an ID");
   }
+  if (undeclared.size)
+    await asOwner(async (slot, form, { path, body }) => {
+      const seen = undeclared.get(slot);
+      if (!seen || seen.found.length) return;
+      // A form without the ID of another person's record gives nothing to try.
+      if (seen.unseen === noForm) seen.unseen = undefined;
+      for (const request of [
+        { path, body: rechosen(form, body) },
+        { path, body },
+      ]) {
+        const before = await state();
+        const sent = theirsIn(request, before.own);
+        if (!sent.length) continue;
+        const { value: response, calls } = await call(slot, request, {
+          user: member,
+        });
+        if (response.ok)
+          seen.found = unasked(before, await state(), sent, calls);
+        // A refused value says nothing about the person.
+        if (response.status !== 400 && response.status < 500) {
+          seen.answered = true;
+          seen.unseen = undefined;
+          return;
+        }
+        if (!seen.answered)
+          seen.unseen =
+            "it refused the values that this check entered in its form";
+      }
+    });
+  for (const [slot, { found, unseen }] of undeclared)
+    judge(slot, found, unseen);
   return {
     failures,
     failed:

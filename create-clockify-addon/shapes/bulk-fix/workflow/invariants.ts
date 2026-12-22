@@ -22,6 +22,12 @@ interface TwinEntry {
   };
 }
 
+interface Person {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+}
+
 /** What a run did: the entries that the admin chose, and what each entry was before or a person made of it. */
 interface Done {
   readonly chosen: Set<string>;
@@ -52,6 +58,78 @@ function done(world: InvariantWorld): Done {
 
 const entries = (world: InvariantWorld) =>
   world.clock.state.entries as TwinEntry[];
+/** The entries that the steps of this file may change. */
+const own = (world: InvariantWorld) =>
+  entries(world).filter(({ id }) => !world.everyday(id));
+
+/** The finished working time. The page lists no running timer and no break. */
+const work = (world: InvariantWorld) =>
+  entries(world).filter(
+    ({ type, timeInterval }) =>
+      timeInterval.end && (type ?? "REGULAR") === "REGULAR",
+  );
+/** The entries that an admin can choose in the steps of this file. */
+const choice = (world: InvariantWorld) =>
+  work(world).filter(({ id }) => !world.everyday(id));
+
+/** The label of a person. Two people with one name have their email address beside it. */
+function personName(users: readonly Person[], id: string) {
+  const user = users.find((item) => item.id === id);
+  if (!user) return id;
+  const namesakes = users.filter(({ name }) => name === user.name);
+  return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
+}
+
+/** The calendar day of an instant in a time zone, worked out here and not by the add-on. */
+const dayOf = (instant: number, timeZone: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone }).format(instant);
+
+const dayAfter = (day: string) =>
+  new Date(Date.parse(day) + DAY).toISOString().slice(0, 10);
+
+/** The first instant of a day in a time zone, searched here in steps of 15 minutes. */
+function startOf(day: string, timeZone: string) {
+  let at = Date.parse(day) - 14 * HOUR;
+  while (dayOf(at, timeZone) < day) at += HOUR / 4;
+  return at;
+}
+
+/** The days that the page opens with: the last 30 days and today, in the time zone of the admin. */
+function opened(world: InvariantWorld) {
+  const { timeZone } = world.setting;
+  return {
+    from: dayOf(world.now() - 30 * DAY, timeZone),
+    to: dayOf(world.now(), timeZone),
+    timeZone,
+  };
+}
+
+/** The member saves an entry without a description. Without hours, it is a running timer. */
+async function memberSaves(
+  world: InvariantWorld,
+  start: number,
+  hours?: number,
+) {
+  const response = await world.userFetch(MEMBER)(
+    new Request(
+      `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
+      {
+        method: "POST",
+        headers: { "x-api-key": "local", "content-type": "application/json" },
+        body: JSON.stringify({
+          start: iso(start),
+          ...(hours && { end: iso(start + hours * HOUR) }),
+        }),
+      },
+    ),
+  );
+  if (!response.ok)
+    throw new Error(`Saving an entry returned ${response.status}.`);
+}
+
+/** Clockify keeps the start and the end of an entry in whole seconds. */
+const iso = (at: number) =>
+  new Date(Math.floor(at / 1000) * 1000).toISOString();
 
 /** Every field of an entry as text. The fix may change only the description of a chosen entry without one. */
 const keep = (entry: TwinEntry) => {
@@ -149,14 +227,15 @@ async function lastFix(world: InvariantWorld) {
 export const invariants = defineInvariants({
   runs: 6,
   length: 6,
-  // Entries without a description of two people, some of them outside the 30 days that the page opens with.
+  // Entries of two people. One has a description, one is a break, and one is older than the days that the page opens with.
   emulator: (_seed, { now }) => ({
     seed: {
-      entries: [2, 3, 5, 8, 13, 45].map((days, index) => {
+      entries: [2, 3, 5, 8, 13, 45, 4].map((days, index) => {
         const start = Math.floor(Date.parse(now) / HOUR) * HOUR - days * DAY;
         return {
           id: `5eed0000000000000000000${index}`,
           userId: index % 2 ? MEMBER : "000000000000000000000002",
+          type: index === 6 ? "BREAK" : "REGULAR",
           projectId: index && index % 2 === 0 ? PROJECT : null,
           billable: index % 2 === 0,
           description: index === 3 ? "Done" : "",
@@ -169,6 +248,15 @@ export const invariants = defineInvariants({
       }),
     },
   }),
+  // Entries on both edges of the days that the page opens with, and a timer that runs.
+  async setup(world) {
+    const { from, to, timeZone } = opened(world);
+    const first = startOf(from, timeZone);
+    const over = startOf(dayAfter(to), timeZone);
+    for (const start of [first - HOUR, first, over - HOUR, over])
+      await memberSaves(world, start, 1);
+    await memberSaves(world, world.now() - HOUR);
+  },
   async transport(request, next, world) {
     const state = runs.get(world.clock);
     const id = new URL(request.url).pathname.split("/").at(-1);
@@ -186,28 +274,42 @@ export const invariants = defineInvariants({
   invariants: [
     {
       name: "the page lists exactly the entries that break the rule",
-      description: "None of them is chosen when the page opens.",
+      description:
+        "It opens with the finished working time of the last 30 days and today, in the time zone of the admin, and names the person and the start of each entry. None of them is chosen.",
       async check(world) {
         const page = await (
           await world.clock.sendComponent("/components/fix")
         ).text();
         const boxes = [
           ...page.matchAll(
-            /<input[^>]*name="entries"[^>]* value="(\w+)"[^>]*>/g,
+            /<input[^>]*name="entries"[^>]* value="(\w+)"[^>]*><label[^>]*>(.*?)<\/label>/g,
           ),
         ];
-        const shown = boxes.map(([, id]) => id);
         if (boxes.some(([box]) => /\schecked\b/.test(box)))
           return "An entry is chosen before the admin chooses it.";
-        const wanted = entries(world)
-          .filter(
-            ({ description, timeInterval }) =>
-              !description &&
-              Date.parse(timeInterval.start) > world.now() - 30 * DAY,
+        const { from, to, timeZone } = opened(world);
+        const users = world.clock.state.users as unknown as Person[];
+        const time = new Intl.DateTimeFormat("en-GB", {
+          dateStyle: "medium",
+          timeStyle: "short",
+          timeZone,
+        });
+        const shown = boxes.map(([, id, label]) => `${id}: ${label}`).sort();
+        const wanted = work(world)
+          .filter(({ description, timeInterval }) => {
+            const day = dayOf(Date.parse(timeInterval.start), timeZone);
+            return !description && day >= from && day <= to;
+          })
+          .map(
+            ({ id, userId, timeInterval }) =>
+              `${id}: ${personName(users, userId)}, ${time.format(Date.parse(timeInterval.start))}`,
           )
-          .map(({ id }) => id);
-        if (shown.sort().join() !== wanted.sort().join())
-          return `The page lists [${shown.join()}]. Without a description are [${wanted.join()}].`;
+          .sort();
+        world.compared(wanted.length, "an entry without a description");
+        if (shown.join("; ") !== wanted.join("; "))
+          return `The page lists [${shown.join("; ")}]. Without a description are [${wanted.join("; ")}].`;
+        if (page.includes("The list shows the first"))
+          return "The page says that it leaves entries out, and it lists each one.";
       },
     },
     {
@@ -216,7 +318,8 @@ export const invariants = defineInvariants({
         "An entry that the admin chose gets the text when it still has none. Every other entry and every other field stays as a person left it.",
       check(world) {
         const { chosen, before } = done(world);
-        for (const entry of entries(world)) {
+        world.compared(chosen.size, "an entry that the admin chose");
+        for (const entry of own(world)) {
           const old = JSON.parse(before.get(entry.id)!) as TwinEntry;
           const fixed = chosen.has(entry.id) && !old.description;
           const wanted = JSON.stringify({
@@ -234,6 +337,7 @@ export const invariants = defineInvariants({
         "An entry is fixed, already right, deleted or not sent, as Clockify has it. One entry that Clockify does not give does not stop the others. A fix that stopped says so, and goes on within an hour.",
       async check(world) {
         const { outcomes } = done(world);
+        world.compared(Object.keys(outcomes).length, "an entry of a fix");
         const shown = (await lastFix(world)).outcomes;
         const text = (map: Record<string, string>) =>
           Object.entries(map)
@@ -251,7 +355,7 @@ export const invariants = defineInvariants({
       weight: 2,
       async run(world) {
         // Also entries that a person described or deleted since the admin opened the page.
-        const picked = entries(world).filter(() => world.random.chance(0.4));
+        const picked = choice(world).filter(() => world.random.chance(0.4));
         const [first, second] = picked;
         if (!first) return;
         const state = done(world);
@@ -267,7 +371,7 @@ export const invariants = defineInvariants({
     {
       name: "the process dies while a fix runs",
       async run(world) {
-        const open = entries(world).filter(({ description }) => !description);
+        const open = choice(world).filter(({ description }) => !description);
         if (open.length < 2) return;
         const state = done(world);
         const dead = new Promise<void>((resolve) => (state.dies = resolve));
@@ -287,7 +391,7 @@ export const invariants = defineInvariants({
     {
       name: "the owner changes an entry in Clockify",
       async run(world) {
-        const entry = world.random.pick(entries(world))!;
+        const entry = world.random.pick(choice(world))!;
         done(world).chosen.delete(entry.id);
         await ownerSaves(world, entry, world.random.pick(["", "My text"])!);
       },
@@ -297,7 +401,7 @@ export const invariants = defineInvariants({
       async run(world) {
         const { status } = await world.action(
           "/actions/apply",
-          { entries: entries(world).map(({ id }) => id), text: "No" },
+          { entries: own(world).map(({ id }) => id), text: "No" },
           { user: MEMBER },
         );
         if (status !== 403) throw new Error(`A member got ${status}.`);

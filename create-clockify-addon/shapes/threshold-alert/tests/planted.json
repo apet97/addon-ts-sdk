@@ -1,0 +1,98 @@
+[
+  {
+    "bug": "an add-on that waits until a threshold is passed",
+    "file": "src/lib/usage.ts",
+    "from": "usedMs * 100 >= limitMs",
+    "to": "usedMs * 100 > limitMs"
+  },
+  {
+    "bug": "an add-on that sends a message again after a lost answer",
+    "file": "src/generated/addon.ts",
+    "from": "lostAnswer: \"leave\"",
+    "to": "lostAnswer: \"send-again\""
+  },
+  {
+    "bug": "an add-on that sends the message at each check",
+    "file": "src/handlers/jobs.check.ts",
+    "from": "            period,\n",
+    "to": "            period: `${period} ${raisedAt}`,\n"
+  },
+  {
+    "bug": "an add-on that drops a message that has to wait",
+    "file": "src/lib/alerts.ts",
+    "from": "[status, reason ?? null",
+    "to": "[status === \"waiting\" ? \"refused\" : status, reason ?? null"
+  },
+  {
+    "bug": "an add-on that sends no message again after the address is saved",
+    "file": "src/handlers/jobs.check.ts",
+    "from": "attempt: settings.length",
+    "to": "attempt: 1"
+  },
+  {
+    "bug": "an add-on that reads the month in UTC",
+    "file": "src/handlers/jobs.check.ts",
+    "from": "monthsAt(raisedAt, current.timeZone)",
+    "to": "monthsAt(raisedAt, \"UTC\")"
+  },
+  {
+    "bug": "an add-on that counts the time of both months in the later one",
+    "file": "src/lib/usage.ts",
+    "from": "dayIn(entry.timeInterval.start, timeZone)",
+    "to": "months.at(-1)!.from"
+  },
+  {
+    "bug": "an add-on that never looks at a month again when it has ended",
+    "file": "src/lib/usage.ts",
+    "from": "const LATE_MONTHS = 1;",
+    "to": "const LATE_MONTHS = 0;"
+  },
+  {
+    "bug": "an add-on that compares a month that has ended with the limit of today",
+    "file": "src/handlers/jobs.check.ts",
+    "from": "limitsOf(limits.filter(inMonth))",
+    "to": "limitsOf(limits)"
+  },
+  {
+    "bug": "an add-on that compares a month that has ended with the thresholds of today",
+    "file": "src/handlers/jobs.check.ts",
+    "from": "settings.filter(inMonth).at(-1)",
+    "to": "settings.at(-1)"
+  },
+  {
+    "bug": "an add-on that ignores a limit that is set during the month",
+    "file": "src/handlers/jobs.check.ts",
+    "from": "const { from, end } of months",
+    "to": "const { from, start: end } of months"
+  },
+  {
+    "bug": "an add-on that gives each project the time of all projects",
+    "file": "src/handlers/jobs.check.ts",
+    "from": "used.get(`${period} ${projectId}`) ?? 0",
+    "to": "[...used.values()].reduce((sum, time) => sum + time, 0)"
+  },
+  {
+    "bug": "an add-on that sends the limit as the hours",
+    "file": "src/lib/alerts.ts",
+    "from": "hours: alert.usedMs / 3_600_000",
+    "to": "hours: alert.limitMs / 3_600_000"
+  },
+  {
+    "bug": "an add-on that keeps a limit of 0 hours",
+    "file": "src/lib/config.ts",
+    "from": "if (hours) limits.set",
+    "to": "if (hours >= 0) limits.set"
+  },
+  {
+    "bug": "an add-on that rounds a limit to whole hours",
+    "file": "src/handlers/actions.limit.ts",
+    "from": "    hours,\n  } satisfies",
+    "to": "    hours: Math.round(hours),\n  } satisfies"
+  },
+  {
+    "bug": "an add-on that sends a message without its signature",
+    "file": "src/lib/alerts.ts",
+    "from": "  sign: { header: \"x-alert-signature\", secret },\n",
+    "to": ""
+  }
+]

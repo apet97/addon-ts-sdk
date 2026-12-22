@@ -9,6 +9,7 @@ import {
   timeEntrySteps,
   type CheckInvariantsOptions,
 } from "../src/testing";
+import { bareWorld } from "./bare-world";
 
 /** The bug that the rule of every write has in this test. The shipped rule has no such switch. */
 const planted = vi.hoisted(() => ({
@@ -74,10 +75,10 @@ const options: CheckInvariantsOptions = {
   length: 12,
 };
 
-async function check(bug: typeof planted.bug) {
+async function check(bug: typeof planted.bug, world: typeof bareWorld = {}) {
   planted.bug = bug;
   try {
-    return await checkInvariants(options);
+    return await checkInvariants({ ...options, ...world });
   } finally {
     planted.bug = undefined;
   }
@@ -91,6 +92,7 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
 
   it("names the check of the projections when an error ends it", async () => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon,
       invariants: [],
       steps: [
@@ -126,6 +128,7 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
           async check(world) {
             const rows = await entries.rows(world);
             const held = (world.clock.state.entries as unknown[]).length;
+            world.compared(held, "an entry");
             return rows.length === held ? undefined : `${rows.length} rows for ${held} entries.`;
           },
         },
@@ -138,6 +141,7 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
     const entries = addon.definition.projections![0]!;
     const log = timeEntrySteps.find(({ name }) => name === "a user logs an entry")!;
     const report = await checkInvariants({
+      ...bareWorld,
       addon,
       invariants: [],
       // No step sends an event, so the fault is still queued after the last one.
@@ -151,6 +155,7 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
             const before = (await entries.rows(world)).length;
             await log.run(world);
             const after = (await entries.rows(world)).length;
+            world.compared(1, "a new entry");
             return after === before + 1
               ? undefined
               : `The table had ${before} rows and has ${after}.`;
@@ -214,7 +219,10 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
         invariants: [
           {
             name: "the migration keeps the row",
-            check: async ({ db }) => expect(await ids(db)).toEqual([OLD]),
+            async check(world) {
+              expect(await ids(world.db)).toEqual([OLD]);
+              world.compared(1, "a row of the older table");
+            },
           },
         ],
       },
@@ -223,7 +231,7 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
   });
 
   it("catches a kit that drops deletes", async () => {
-    const report = await check("deletes dropped");
+    const report = await check("deletes dropped", bareWorld);
     expect(report.failures).toMatchObject([{ invariant: INVARIANT_PROJECTION, phase: "settled" }]);
     expect(report.failures[0]!.message).toMatch(
       /^Projection entries differs from Clockify: it holds entry [0-9a-f]{24}, which Clockify does not have/,
@@ -231,7 +239,7 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
   });
 
   it("catches a kit in which an old version wins", async () => {
-    const report = await check("an old version wins");
+    const report = await check("an old version wins", bareWorld);
     expect(report.failures).toMatchObject([{ invariant: INVARIANT_PROJECTION, phase: "settled" }]);
     expect(report.failures[0]!.message).toMatch(
       /^Projection entries differs from Clockify: it holds \{[^}]*\}, but Clockify has \{/,

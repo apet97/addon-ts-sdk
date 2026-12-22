@@ -22,10 +22,18 @@ interface TwinEntry {
   };
 }
 
-/** What a run did: the current address, the old ones, and what the admin who made the export is now. */
+interface Person {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+}
+
+/** What a run did: the export with its address, the old ones, and what the admin who made the export is now. */
 interface Done {
   feed: string | undefined;
   url: string;
+  /** The time zone that the admin gave the export. The admin can live in another one later. */
+  timeZone: string;
   readonly old: string[];
   maker: "an admin" | "a member" | "gone";
 }
@@ -38,12 +46,15 @@ async function act(world: InvariantWorld, path: string, body: object) {
   return (await response.json()) as { feed: string; url: string };
 }
 
-const create = (world: InvariantWorld) =>
-  act(world, "/actions/create", {
+async function create(world: InvariantWorld) {
+  const { timeZone } = world.setting;
+  const made = await act(world, "/actions/create", {
     name: "Payroll",
     days: DAYS,
-    timeZone: world.setting.timeZone,
+    timeZone,
   });
+  return { ...made, timeZone };
+}
 
 const fetchFile = (world: InvariantWorld, url: string) =>
   world.app.fetchHandler(new Request(url));
@@ -58,25 +69,43 @@ function records(text: string) {
   );
 }
 
+/** The calendar day of an instant in the zone of the export, worked out here and not by the add-on. */
+const dayOf = (world: InvariantWorld, instant: number) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: done(world).timeZone,
+  }).format(instant);
+
+/** The first instant of the day a number of days before today in that zone, searched in steps of 15 minutes. */
+function startOf(world: InvariantWorld, daysAgo: number) {
+  const noon = Date.parse(dayOf(world, world.now())) + DAY / 2 - daysAgo * DAY;
+  const day = new Date(noon).toISOString().slice(0, 10);
+  let at = noon - 26 * HOUR;
+  while (dayOf(world, at) < day) at += HOUR / 4;
+  return at;
+}
+
+/** The label of a person. Two people with one name have their email address beside it. */
+function personName(users: readonly Person[], id: string) {
+  const user = users.find((item) => item.id === id);
+  if (!user) return id;
+  const namesakes = users.filter(({ name }) => name === user.name);
+  return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
+}
+
 /** The lines that the file must have, from the twin's own entries. */
 function expected(world: InvariantWorld) {
   const { users, projects, entries } = world.clock.state as unknown as {
-    users: { id: string; name: string }[];
+    users: Person[];
     projects: { id: string; name: string }[];
     entries: TwinEntry[];
   };
-  // The calendar day of an instant in the zone of the export, worked out here and not by the add-on.
-  const dayOf = (instant: number) =>
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: world.setting.timeZone,
-    }).format(instant);
-  const today = dayOf(world.now());
+  const today = dayOf(world, world.now());
   const first = new Date(Date.parse(today) - DAYS * DAY)
     .toISOString()
     .slice(0, 10);
   return entries
     .filter(({ type, timeInterval: { start, end } }) => {
-      const day = dayOf(Date.parse(start));
+      const day = dayOf(world, Date.parse(start));
       return (
         end && (type ?? "REGULAR") === "REGULAR" && day >= first && day < today
       );
@@ -85,8 +114,8 @@ function expected(world: InvariantWorld) {
       const start = Date.parse(timeInterval.start);
       const text = description ?? "";
       return [
-        dayOf(start),
-        users.find(({ id }) => id === userId)?.name ?? userId,
+        dayOf(world, start),
+        personName(users, userId),
         projects.find(({ id }) => id === projectId)?.name ?? "",
         text.startsWith("=") ? `'${text}` : text,
         ((Date.parse(timeInterval.end!) - start) / HOUR).toFixed(2),
@@ -121,7 +150,8 @@ export const invariants = defineInvariants({
           tagIds: [],
           timeInterval: {
             start: new Date(start).toISOString(),
-            end: new Date(start + HOUR / 2).toISOString(),
+            // One timer still runs.
+            end: index === 5 ? null : new Date(start + HOUR / 2).toISOString(),
           },
         };
       }),
@@ -149,12 +179,35 @@ export const invariants = defineInvariants({
       old: [],
       maker: "an admin",
     });
+    // One entry starts at the first instant of the days in the file, and one at the instant at which they are over.
+    for (const daysAgo of [DAYS, 0]) {
+      const start = startOf(world, daysAgo);
+      const saved = await world.userFetch()(
+        new Request(
+          `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
+          {
+            method: "POST",
+            headers: {
+              "x-api-key": "local",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              start: new Date(start).toISOString(),
+              end: new Date(start + HOUR).toISOString(),
+              description: "At midnight",
+            }),
+          },
+        ),
+      );
+      if (!saved.ok)
+        throw new Error(`Saving an entry returned ${saved.status}.`);
+    }
   },
   invariants: [
     {
       name: "the file has exactly the finished entries of its days",
       description:
-        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export. A text that a spreadsheet would run has an apostrophe.",
+        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export, oldest day first. A text that a spreadsheet would run has an apostrophe.",
       async check(world) {
         const { feed, url, maker } = done(world);
         if (!feed || maker !== "an admin") return;
@@ -165,8 +218,12 @@ export const invariants = defineInvariants({
         if (header?.join() !== "date,user,project,description,hours")
           return `The header is ${header?.join()}.`;
         const wanted = expected(world);
+        world.compared(wanted.length, "a finished entry of the last days");
         if (sorted(lines) !== sorted(wanted))
           return `The file has\n${sorted(lines)}\nClockify has\n${sorted(wanted)}`;
+        const days = lines.map(([day]) => day!).join(", ");
+        if (days !== days.split(", ").sort().join(", "))
+          return `The days of the file are not in their order: ${days}.`;
       },
     },
     {
@@ -177,6 +234,7 @@ export const invariants = defineInvariants({
         const { feed, url, maker, old } = done(world);
         const open = feed && maker === "an admin";
         const closed = [...old, ...(open ? [] : [url])];
+        world.compared(closed.length, "a closed address");
         for (const address of closed) {
           const response = await fetchFile(world, address);
           if (
@@ -188,12 +246,27 @@ export const invariants = defineInvariants({
       },
     },
     {
+      name: "the form offers the time zone of the admin",
+      description:
+        "An export has the days of one time zone. Without this, an admin who does not look at the field gets the days of another place.",
+      async check(world) {
+        const response = await world.clock.sendComponent("/components/exports");
+        const zone = / name="timeZone"[^>]* value="([^"]*)"/.exec(
+          await response.text(),
+        )?.[1];
+        world.compared(1, "a form with a time zone");
+        if (zone !== world.setting.timeZone)
+          return `The form offers the zone ${zone}. The admin has ${world.setting.timeZone}.`;
+      },
+    },
+    {
       name: "the page says who made an export",
       description:
         "The page shows the name of the admin, or that this person has left the workspace. Nobody can ask an ID why an address gives nothing.",
       async check(world) {
         const { feed, maker } = done(world);
         if (!feed) return;
+        world.compared(1, "an export");
         const response = await world.clock.sendComponent("/components/exports");
         const page = await response.text();
         const { users } = world.clock.state as unknown as {

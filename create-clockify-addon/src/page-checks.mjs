@@ -3,23 +3,12 @@
  * table or list holds only some of them, and send only what the action takes. scopes.mjs gives the TypeScript program
  * of the project.
  */
-import { wraps } from "./syntax.mjs";
+import { textReader, unknown } from "./code-texts.mjs";
 
 const generated = /\/src\/generated\//;
 const blocks = { table: "rows", list: "items" };
-/** A text with more possible values than this counts as unknown. */
-const maxTexts = 100;
-/** Stands for a part of a text that the code does not show. */
-const unknown = "\0";
 /** A query that gives only its first rows. LIMIT 1 reads one record. */
 const limited = /\bSELECT\b[^]*\bLIMIT\s+(?!1\b)[?\d\0$:@]/i;
-
-/** The expression inside parentheses, casts and `await`. */
-function bare(ts, node) {
-  while (node && (wraps(ts, node) || ts.isAwaitExpression(node)))
-    node = node.expression;
-  return node;
-}
 
 const quoted = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
@@ -79,15 +68,11 @@ export function pageFindings({
   };
   for (const file of files) collect(file);
 
-  const declarationOf = (node) => {
-    let symbol = ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
-    if (symbol && symbol.flags & ts.SymbolFlags.Alias)
-      symbol = checker.getAliasedSymbol(symbol);
-    const found = symbol?.valueDeclaration;
-    return found && own(found) ? found : undefined;
-  };
+  const { bare, declarationOf, listOf, textsOf } = textReader({
+    ts,
+    checker,
+    own,
+  });
   const isArray = (node) => {
     const type = checker.getTypeAtLocation(node);
     return checker.isArrayType(type) || checker.isTupleType(type);
@@ -115,72 +100,6 @@ export function pageFindings({
     return found;
   }
 
-  /** The texts that an expression can have, with `unknown` for each part that the code does not show. */
-  function textsOf(node, seen = new Set()) {
-    node = bare(ts, node);
-    if (!node || seen.has(node)) return [unknown];
-    seen = new Set(seen).add(node);
-    const join = (parts) =>
-      parts.reduce(
-        (all, next) =>
-          all.length * next.length > maxTexts
-            ? [unknown]
-            : all.flatMap((start) => next.map((end) => start + end)),
-        [""],
-      );
-    if (ts.isStringLiteralLike(node)) return [node.text];
-    if (ts.isTemplateExpression(node))
-      return join([
-        [node.head.text],
-        ...node.templateSpans.flatMap(({ expression, literal }) => [
-          textsOf(expression, seen),
-          [literal.text],
-        ]),
-      ]);
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.PlusToken
-    )
-      return join([textsOf(node.left, seen), textsOf(node.right, seen)]);
-    if (ts.isConditionalExpression(node))
-      return [node.whenTrue, node.whenFalse].flatMap((item) =>
-        textsOf(item, seen),
-      );
-    const type = checker.getTypeAtLocation(node);
-    const literals = type.isUnion() ? type.types : [type];
-    if (literals.every((item) => item.isStringLiteral()))
-      return literals.map(({ value }) => value);
-    const declaration = ts.isIdentifier(node) && declarationOf(node);
-    if (declaration && ts.isVariableDeclaration(declaration))
-      return textsOf(declaration.initializer, seen);
-    // `["a", "b"].map((id) => …)`: the parameter has each value of the list.
-    if (
-      declaration &&
-      ts.isParameter(declaration) &&
-      declaration.parent.parameters[0] === declaration
-    ) {
-      const call = declaration.parent.parent;
-      const list =
-        ts.isCallExpression(call) &&
-        call.arguments[0] === declaration.parent &&
-        ts.isPropertyAccessExpression(call.expression) &&
-        ["map", "flatMap", "forEach"].includes(call.expression.name.text) &&
-        listOf(call.expression.expression);
-      if (list) return list.flatMap((item) => textsOf(item, seen));
-    }
-    return [unknown];
-  }
-  function listOf(node) {
-    node = bare(ts, node);
-    const declaration = node && ts.isIdentifier(node) && declarationOf(node);
-    if (declaration && ts.isVariableDeclaration(declaration))
-      return listOf(declaration.initializer);
-    return node &&
-      ts.isArrayLiteralExpression(node) &&
-      !node.elements.some(ts.isSpreadElement)
-      ? node.elements
-      : undefined;
-  }
   /** What a parameter gets: from the call that led here, or from each call of its function. */
   const given = (parameter, from) => {
     const { parent } = parameter;
@@ -192,7 +111,7 @@ export function pageFindings({
   };
   /** Whether a call sends a query with a LIMIT: `db.run(sql("SELECT … LIMIT ?"))`. */
   function sendsLimit(node, from, seen = new Set()) {
-    node = bare(ts, node);
+    node = bare(node);
     if (!node || seen.has(node)) return false;
     seen.add(node);
     const any = (items) => items.some((item) => sendsLimit(item, from, seen));
@@ -237,7 +156,7 @@ export function pageFindings({
    * variables, parameters, members, spreads, choices, returned values, `Promise.all` and methods such as `map`.
    */
   function cutAt(node, path, from = new Map(), seen = new Set()) {
-    node = bare(ts, node);
+    node = bare(node);
     if (!node) return;
     const key = `${node.getSourceFile().fileName}:${node.pos}:${node.end}:${path.join(".")}:${[...from.values()].map(({ pos }) => pos)}`;
     if (seen.has(key)) return;
@@ -336,7 +255,7 @@ export function pageFindings({
    * a constant with one of these. Undefined when the code does not show it here.
    */
   function sets(node, option) {
-    node = bare(ts, node);
+    node = bare(node);
     const declaration = node && ts.isIdentifier(node) && declarationOf(node);
     if (declaration && ts.isVariableDeclaration(declaration))
       return sets(declaration.initializer, option);
@@ -361,7 +280,7 @@ export function pageFindings({
   }
   /** The fields of a form that a person may leave empty and that its action does not take without a value. */
   function emptyFields(form) {
-    const options = bare(ts, form.arguments[0]);
+    const options = bare(form.arguments[0]);
     if (!ts.isObjectLiteralExpression(options)) return [];
     const option = (name) =>
       options.properties.find((item) => item.name?.getText() === name);

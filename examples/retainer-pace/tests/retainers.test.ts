@@ -108,6 +108,15 @@ for (const store of stores) {
       2.5 * 3600,
       "A move out of the project and a restore change the total.",
     );
+    await it.deliver(
+      "TIME_ENTRY_DELETED",
+      entry(id(3), SITE, now - 2 * HOUR, now - HOUR),
+    );
+    assert.equal(
+      await used(),
+      1.5 * 3600,
+      "A deleted entry leaves the total at once.",
+    );
     await it.db.run(
       sql("UPDATE time_entries SET observed_at = observed_at + ?", [HOUR]),
     );
@@ -117,9 +126,48 @@ for (const store of stores) {
     );
     assert.equal(
       await used(),
-      2.5 * 3600,
+      1.5 * 3600,
       "A read that started before the stored one does not replace it.",
     );
+  });
+
+  test(`${store}: a retainer takes the values on its limits and refuses the next ones`, async (t) => {
+    const it = await lab(t, store);
+    for (const values of [
+      { hours: 10_000, days: 1 },
+      { days: MAX_PERIOD_DAYS },
+      { amount: "0.01", currency: "USD" },
+    ])
+      await it.save({ target: "project", id: SITE, ...values });
+    for (const [field, values] of [
+      ["hours", { hours: 10_000.5 }],
+      ["days", { days: 0 }],
+      ["days", { days: MAX_PERIOD_DAYS + 1 }],
+      ["amount", { amount: "0", currency: "USD" }],
+    ] as const) {
+      const { status, body } = await it.action("/actions/save", {
+        target: "project",
+        id: SITE,
+        hours: 40,
+        period: "days",
+        days: 30,
+        startDay: "2026-12-01",
+        timeZone: "UTC",
+        rollover: "none",
+        ...values,
+      });
+      assert.equal(status, 400);
+      assert.deepEqual(Object.keys(body.errors as object), [field]);
+    }
+  });
+
+  test(`${store}: reconciliation finds a running timer whose start was never delivered`, async (t) => {
+    const it = await lab(t, store);
+    await it.save({ target: "project", id: SITE });
+    it.change(entry(id(1), SITE, Date.now() - 2 * HOUR, null), true);
+    await it.reconcile();
+    const { used } = active((await it.totals())[0]);
+    assert.ok(used >= 7200 && used < 7200 + 60, `The timer counts: ${used}`);
   });
 
   test(`${store}: reconciliation corrects missed, changed, moved and removed entries`, async (t) => {
@@ -164,10 +212,13 @@ for (const store of stores) {
 
   test(`${store}: a client retainer counts the client's projects and takes amounts from the report`, async (t) => {
     const now = Date.now();
+    const after = now - (now % DAY) + 20 * DAY;
     const entries = [
       entry(id(1), SITE, now - DAY, now - DAY + 2 * HOUR, 10_000),
       entry(id(2), APP, now - 2 * DAY, now - 2 * DAY + HOUR, 5_000),
       entry(id(3), OTHER, now - 3 * DAY, now - 3 * DAY + HOUR, 10_000),
+      // The first hour after the period of 30 days that starts 10 days ago.
+      entry(id(4), SITE, after, after + HOUR, 10_000),
     ];
     const it = await lab(t, store, { entries });
     await it.save({

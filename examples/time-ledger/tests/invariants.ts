@@ -56,6 +56,7 @@ async function pageDifference(
   const counted = twinEntries(world).filter(
     (entry) => secondsOf(entry) >= minimum,
   );
+  world.compared(counted.length, "a finished entry at or above the minimum");
   const seconds = counted.reduce((sum, entry) => sum + secondsOf(entry), 0);
   const want = `${counted.length} finished entries, ${(seconds / 3600).toFixed(2)} hours in total.`;
   const clock = world.clock as unknown as {
@@ -94,7 +95,10 @@ export const ledgerInvariants = defineInvariants({
       description:
         "The projection's table keeps a deleted entry, marked as gone, until its next hourly run. The page leaves it out.",
       async check(world) {
-        const entry = twinEntries(world).at(-1);
+        // An entry of the steps: the harness has one of a person who left, who sends no request.
+        const entry = twinEntries(world)
+          .filter(({ id }) => !world.everyday(id))
+          .at(-1);
         if (!entry) return;
         const { clock, workspaceId } = world;
         const response = await world.userFetch(entry.userId)(
