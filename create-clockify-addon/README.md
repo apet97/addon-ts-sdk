@@ -410,6 +410,10 @@ A test notices a bug when it fails twice with the bug, and the unchanged copy pa
 twice at the same time. A test that fails there needs a port, a file or much time for itself. It is not
 used, with `warning E_PLANTED_TEST`.
 
+In a project with `"runtime": "worker"`, a test can bundle `src` and run it in a Worker. The bundle has
+the bug too, so such a test counts when it fails. The check records only what runs in Node, so it says "No
+test in Node runs this code" also when a Worker runs it.
+
 A missed bug prints `warning E_PLANTED_BUG` with the place, what somebody would see, and what to
 check. `npm run verify` still passes. `npm run ready` and `--workflow verify` fail.
 

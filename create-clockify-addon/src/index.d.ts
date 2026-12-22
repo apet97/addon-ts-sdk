@@ -870,6 +870,8 @@ export interface PlantedReport {
   readonly unreached: readonly PlantedSite[];
   /** Comparisons and lengths beyond the 20 that one run tries. */
   readonly untried: readonly PlantedSite[];
+  /** True with `runtime: "worker"`: the check records what a test runs in Node, and nothing of what runs in a Worker. */
+  readonly worker: boolean;
   /** Test files that were not used: they fail in an unchanged copy, or (`unstable`) do not always give the same result. */
   readonly skipped: readonly {
     readonly test: string;

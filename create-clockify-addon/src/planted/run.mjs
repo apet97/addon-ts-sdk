@@ -482,7 +482,11 @@ class Trials {
     await mkdir(runtime);
     for (const name of ["runtime.mjs", "steady.mjs"])
       await copyFile(new URL(name, import.meta.url), join(runtime, name));
-    await writeFile(join(runtime, "bug.json"), JSON.stringify(planted));
+    // The bug of this copy: `{ helper, bug }`, or `{}` for a copy without a bug in a helper.
+    await writeFile(
+      join(runtime, "bug.mjs"),
+      `export default ${JSON.stringify(planted)};\n`,
+    );
     for (const [module, name] of helperModules)
       if (this.project.modules.has(module)) {
         await writeFile(join(runtime, name), helperModule(module));
@@ -799,6 +803,7 @@ export async function checkPlantedBugs({
     unreached: [],
     untried: [],
     skipped: [],
+    worker: project.spec.runtime === "worker",
   };
   const helpers = platformBugs(project.uses, project.spec);
   report.planned =
@@ -894,6 +899,7 @@ export async function checkPlantedBugs({
         "tests",
         `No test file passes in a copy of the project, so no planted bug can be tried. Make npm test pass first.\n${report.skipped[0]?.output ?? "There is no tests/*.test.ts."}`,
       );
+    const noTest = report.worker ? "No test in Node" : "No test";
     const differs = (id) => usable.filter(({ sites }) => sites.get(id));
     const place = ({ file, line, original }) => ({
       place: `${file}:${line}`,
@@ -914,10 +920,17 @@ export async function checkPlantedBugs({
     report.untried = differing
       .filter((site) => !chosen.includes(site))
       .map(place);
-    const code = chosen.map((site) => ({
-      ...codeBug(site, project.sources.get(site.file)),
-      tests: differs(site.id),
-    }));
+    const code = chosen.map((site) => {
+      const tests = differs(site.id);
+      return {
+        ...codeBug(site, project.sources.get(site.file)),
+        tests,
+        // Nothing is recorded in a Worker, so any other test may run this place there.
+        others: report.worker
+          ? usable.filter((test) => !tests.includes(test))
+          : [],
+      };
+    });
     const bugs = [...helpers, ...code, ...declared];
     report.planned = bugs.length;
 
@@ -933,8 +946,12 @@ export async function checkPlantedBugs({
         });
       const passed = [];
       const left = [...(bug.tests ?? usable)];
-      while (left.length) {
-        const { test, ms, shown, rights } = takeNext(left, found);
+      const others = [...(bug.others ?? [])];
+      while (left.length || others.length) {
+        const { test, ms, shown, rights } = takeNext(
+          left.length ? left : others,
+          found,
+        );
         if (unstable.has(test)) continue;
         const result = await against(test, ms);
         if (trials.ended) return;
@@ -999,9 +1016,9 @@ export async function checkPlantedBugs({
         passed.length &&
         !passed.some(({ called }) => called)
       )
-        report.missed.push({ ...unnoticed, why: "No test runs this code." });
+        report.missed.push({ ...unnoticed, why: `${noTest} runs this code.` });
       else if (!met && passed.length)
-        report.missed.push({ ...unnoticed, why: `No test has ${needs}.` });
+        report.missed.push({ ...unnoticed, why: `${noTest} has ${needs}.` });
       else if (difference || kind === "declared")
         report.missed.push({ ...unnoticed, ...(difference && { difference }) });
       else if (undecided)
