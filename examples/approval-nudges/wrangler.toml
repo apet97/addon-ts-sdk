@@ -1,0 +1,11 @@
+name = "approval-nudges"
+main = "src/index.ts"
+compatibility_date = "2026-07-12"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "approval-nudges"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[triggers]
+crons = ["*/5 * * * *"]

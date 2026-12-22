@@ -17,6 +17,7 @@ import { compilerHost } from "./compiler-host.mjs";
 import { decisionReadings } from "./decision-readings.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { deliveryFindings } from "./delivery-check.mjs";
+import { expenseChecks } from "./expense-units.mjs";
 import { pageChecks } from "./first-pages.mjs";
 import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
@@ -925,6 +926,8 @@ function analyse(ts, directory, catalog, library = false) {
     time && valueReader({ ts, checker, sourcesOf, callsTo: time.callsTo });
   const updates =
     time && updateChecks({ ts, checker, replacing, packageOf, values });
+  const expenses =
+    time && expenseChecks({ ts, values, bodyOf: updates.bodyOf });
   const lists = time && pageChecks({ ts, checker, directory, values });
   const reach = (name) => {
     if (!memo.has(name)) {
@@ -983,6 +986,7 @@ function analyse(ts, directory, catalog, library = false) {
         for (const finding of [
           time.unnamedCall(operation),
           updates.partialUpdate(operation, node),
+          expenses.expenseInMinorUnits(operation, node),
           lists.firstPage(operation, node),
           writes.bareWrite(operation, node),
         ])
@@ -1280,9 +1284,10 @@ export async function analyseAddon(directory) {
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
- * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), a
- * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that
- * never looks for the answer that another timer ended (`// other-stopped: <reason>`), a start of a job whose answer
+ * (`// rounded-amount: <reason>`), the amount of an expense times 100 (`// expense-units: <reason>`), a sum or
+ * difference with the start of a local day (`// raw-day-hour: <reason>`), a send with `ctx.outside` where nobody waits
+ * for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that never looks for the answer that another
+ * timer ended (`// other-stopped: <reason>`), a start of a job whose answer
  * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
  * leaves out (`// partial-update: <reason>`), a list of which the code reads only the first page
  * (`// first-page: <reason>`), a write of a job that Clockify applies again each time that it comes

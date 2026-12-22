@@ -15,10 +15,13 @@ const addon = () =>
       "projects.updateMemberships",
       "tags.get",
       "tags.update",
+      "tasks.get",
+      "tasks.update",
       "timeEntries.listForUser",
       "timeEntries.startTimer",
+      "timeEntries.update",
     ],
-    'import { projectEstimateBody, projectMembershipsBody, projectUpdate, tagUpdate, timeEntryUpdate } from "@apet97/clockify115-sdk/updates";',
+    'import { projectEstimateBody, projectMembershipsBody, projectUpdate, tagUpdate, taskUpdate, timeEntryUpdate } from "@apet97/clockify115-sdk/updates";',
     `  const [projectId, tagId, userId] = ["5eed00000000000000000001", "5eed00000000000000000002", "5eed00000000000000000003"];
   const project = await ctx.clockify.projects.get({ projectId });
   const tag = await ctx.clockify.tags.get({ tagId });
@@ -34,6 +37,12 @@ const estimate = (body: string) =>
   `await ctx.clockify.projects.updateEstimate({ projectId, body: ${body} });`;
 const bulk = (body: string) =>
   `await ctx.clockify.timeEntries.startTimer({ userId, body: ${body} });`;
+const entry = (body: string) =>
+  `for (const entry of entries)
+    await ctx.clockify.timeEntries.update({ timeEntryId: entry.id, body: ${body} });`;
+const task = (body: string) =>
+  `const task = await ctx.clockify.tasks.get({ projectId, taskId: "5eed00000000000000000004" });
+  await ctx.clockify.tasks.update({ projectId, taskId: task.id, body: ${body} });`;
 
 describe("the check of an update that replaces a record", { timeout: 300_000 }, () => {
   it("rejects a body that leaves out what Clockify resets, and says how to build it", async () => {
@@ -57,6 +66,13 @@ describe("the check of an update that replaces a record", { timeout: 300_000 }, 
       // The record that Clockify returns has `public` and no `isPublic`, so its spread does not carry this field.
       [project('{ ...project, name: "Site" }'), "leaves out isPublic."],
       ['await ctx.clockify.tags.update({ tagId, name: "New" });', "leaves out archived."],
+      // Without `end`, which the record has in `timeInterval`, Clockify makes a running timer of a finished entry.
+      [
+        entry('{ ...entry, start: entry.timeInterval.start, description: "New" }'),
+        "leaves out customFields and end.",
+      ],
+      // Without both lists, Clockify removes the assignees of the task.
+      [task('{ name: "New" }'), "leaves out assigneeIds, budgetEstimate, and userGroupIds."],
       // The same mistake through a name, a branch, and a function of the project.
       [
         `const body = { name: project.name, ...changes };\n  ${project("body")}`,
@@ -128,6 +144,8 @@ describe("the check of an update that replaces a record", { timeout: 300_000 }, 
       ["await ctx.clockify.tags.update({ tagId, name: tag.name, archived: true });"],
       ['await ctx.clockify.tags.update({ ...tag, tagId, name: "New" });'],
       ['await ctx.clockify.tags.update({ tagId, body: tagUpdate.body(tag, { name: "New" }) });'],
+      [entry('timeEntryUpdate.body(entry, { description: "New" })')],
+      [task('taskUpdate.body(task, { name: "New" })')],
       [
         `await ctx.clockify.projects.updateMemberships({ projectId, body: projectMembershipsBody(project, { memberships: [{ userId }] }) });`,
       ],

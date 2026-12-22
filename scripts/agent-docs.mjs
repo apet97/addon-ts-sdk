@@ -672,14 +672,13 @@ export default handler;
 const commands = {
   dev: "Rerun the signed offline test on each change.",
   start: "Start the add-on. It needs the variables in `deploy.md`.",
-  typecheck: "Type-check the project.",
+  typecheck: "Check the types.",
   "spec:check":
-    "Check that the spec, handlers and generated files agree. When an older generator wrote a file, run `npm run regenerate`.",
+    "Check that the spec, handlers and generated files agree. For a file of an older generator, run `npm run regenerate`.",
   doctor: "Check the spec and list missing or unused handler files.",
-  ready:
-    "Check Marketplace readiness, with the add-on running in the emulator.",
+  ready: "Check Marketplace readiness in the emulator.",
   studio:
-    "Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.",
+    "Serve the add-on and the emulator at a local URL, with state, logs and checks.",
   regenerate:
     "Rebuild the generated files and add missing handler files. A `kept` line names a file that you edited and that the generator now writes differently.",
   lint: "Run ESLint.",
@@ -691,7 +690,7 @@ const commands = {
   verify:
     "Run all checks and tests. Its last step is `planted`, for at most 60 s.",
   planted:
-    "Plant each bug in a copy of the project, run the tests on it, and warn when no test notices.",
+    "Plant each bug in a copy of the project, and warn when no test notices it.",
 };
 
 const variables = {
@@ -1179,7 +1178,7 @@ function references(types, scripts, projects) {
         "- **Receive each event that reports the change.** A stopped timer sends `TIMER_STOPPED`, not `NEW_TIME_ENTRY`. An add-on with `migrations` keeps what it learned about a record, so it needs each event that changes, removes or restores the record. The generator names the missing events (`E_WEBHOOK_EVENTS`). To leave one out on purpose, give the reason in `without`. The proposal shows it to the reviewer.",
         "- **Leave `mode` out** unless the work must not run twice and each event can happen only once for a record, such as `NEW_TAG` or `NEW_PROJECT`. `once` drops a delivery whose body was handled before. An entry that goes from 1 h to 2 h and back, or that is deleted, restored and deleted, sends an old body for a new change. The generator refuses `once` for such events (`E_WEBHOOK_MODE`).",
         "- Call an operation with named parameters and without `workspaceId`: `ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id })`. The new handler stub lists the parameters. Do not cast a request with `as never`: a cast hides a wrong name until the call fails.",
-        "- A PUT replaces the whole record. Build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`.",
+        "- A PUT replaces the whole record. Build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`. What a body leaves out can be lost, and the answer is still 200: without `end`, a finished entry becomes a running timer, and `tasks.update` without `assigneeIds` and `userGroupIds` removes the assignees of the task.",
         "- Take the tags and the task from the entry that you read. The payload of a time entry has `tags` and `task`, but no `tagIds` and no `taskId`. Only `TIME_ENTRY_SPLIT` has both.",
       ].join("\n"),
       "Deliveries about one record never run side by side: a delivery that finds its record busy waits in storage. With `reconcile`, the default mode, only the last waiting delivery of an event runs. Its payload can be old, because Clockify sends a refused delivery again later.",
@@ -1342,7 +1341,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
       ].join("\n"),
       "## Read and write Clockify",
       [
-        "- An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record that you read, with the helper that the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`.",
+        "- An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record that you read, with the helper that the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`. What a body leaves out can be lost, and the answer is still 200: `timeEntries.update` without `end` turns a finished entry into a running timer, and `tasks.update` without `assigneeIds` and `userGroupIds` removes the assignees of the task.",
         "- Some PATCH calls replace a whole list or group too: `projects.updateMemberships` with one member removes all others. `npm run verify` refuses a body that leaves out what Clockify then resets (`E_PARTIAL_UPDATE`).",
         '- Read time entries with `timeEntriesIn(ctx.clockify, window, { userId, types: ["REGULAR"] })` from `@apet97/clockify-addon-sdk/define`, with `timeEntries.listForUser` in `uses`. It gives each finished entry of working time that starts in the window, which `ctx.days(from, to, timeZone)` or `dayWindow(from, to, timeZone)` builds. Read entries this way (`time-checks.md` says why). Without `userId` it reads every user, with `users.list` in `uses` too. `local-time.md` has the rules for days.',
         "- `listAll(ctx.clockify.tags.list)` reads every page or throws. `verify` refuses a direct list call that reads only the first page (`E_FIRST_PAGE`).",
@@ -1370,6 +1369,13 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
         "- Show the time zone beside the figures. When the request names a zone, use it.",
         "- A job or webhook handler has no viewer. Read the `settings` of the user from `users.list`.",
         "- For people in several zones, read each person with their own window: `timeEntriesIn(ctx.clockify, localPeriod(day, { timeZone: user.settings.timeZone }), { userId: user.id, types })`. One read for all needs a window that is one day longer on each side; `dayIn(start, timeZone)` then gives each entry its day. Such a window can be in UTC: write `// wide-window: <reason>` above it, because `npm run spec:check` refuses a zone that the decision does not name.",
+      ].join("\n"),
+      "## The week of a timesheet",
+      [
+        "- An approval request covers one week of the person who submits it: seven days from midnight to midnight in that person's time zone, from the first day of the week in that person's profile (measured). The week start of the workspace and of the viewer do not count.",
+        "- Read the week start with `memberProfiles.get({ userId })`, one request for each person. `users.list` says `MONDAY` for everybody.",
+        '- `localPeriod(day, { timeZone, period: "week", weekStart })` is the week that contains the day. The day before its `from` lies in the last full week.',
+        "- Some profiles name no week start, and no recording shows which week Clockify takes for them. `examples/approval-nudges` takes the week start of the workspace. Its `src/lib/days.ts` has the last full week as a function, and its tests have the recorded weeks.",
       ].join("\n"),
       "## Helpers",
       [
@@ -1646,7 +1652,7 @@ twin.addPerson({ name: "Ada", role: "admin" });
 // Each call returns the ID. Call the add-on as this person:
 const page = await twin.call("/api/team", { user: lea });`,
       ),
-      "Test a project with two managers, a project without a manager and a project whose manager is deactivated.",
+      'Test a project with two managers, a project without a manager and a project whose manager is deactivated. To deactivate somebody in a test, set `membershipStatus: "INACTIVE"` in the `memberships` of the person and leave `status` at `ACTIVE`, as Clockify does (measured).',
       "## A view for team managers",
       '`ctx.claims.workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER`. The token of a team manager says `REGULAR_USER`, like the token of a plain member (measured). So give the view or action `accessLevel: "EVERYONE"` and ask Clockify for the roles of the viewer. `entities` names the people of the team. The owner and the admins see everyone here:',
       json("team"),
@@ -2026,7 +2032,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 # Build a Clockify add-on
 
-\`addon.spec.json\` declares the add-on. \`create-clockify-addon\` compiles it into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in \`src/handlers/\` and shared code in \`src/lib/\`. The generator owns \`src/generated/\`, \`manifest.json\` and the copies of this skill, so do not edit them.
+\`create-clockify-addon\` compiles \`addon.spec.json\` into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in \`src/handlers/\` and shared code in \`src/lib/\`. The generator owns \`src/generated/\`, \`manifest.json\` and the copies of this skill, so do not edit them.
 
 ## Done means
 
@@ -2055,7 +2061,7 @@ Where an answer is not what the code does now, change the code and \`workflow/in
 When a person must approve the add-on before you write it, follow \`request-workflow.md\`. It adds a proposal, an approval, the audit and a preview bundle to the steps below.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
-2. Write \`addon.spec.json\`. \`spec.md\` lists the fields. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
+2. Write \`addon.spec.json\`. \`spec.md\` lists the fields. A view or an action needs no component: put it in \`views\` or \`actions\`. Declare a component only when you write its page. In a handler's \`uses\` list, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
 4. Write each new handler file. Its stub shows how to call each operation in \`uses\` on \`ctx.clockify\`, or the helper of the SDK to use instead. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the time entries, \`projection.md\`. For mail, chat or another service, \`outside-service.md\`. For totals by day, week or month, \`local-time.md\`. To end a running timer, \`stop-timer.md\`. For names, managers and people who left, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`. For a value that people change too, such as a rate, \`own-values.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. Recipe: \`offline-test.md\`.
@@ -2073,8 +2079,8 @@ ${Object.keys(scripts)
 
 ## Limits
 
-- Offline checks run against the emulator. It answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit on a real account.
-- Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
+- The emulator answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit.
+- Only a live developer workspace shows the installation, the pages in the real Clockify frame and real webhook deliveries.
 - A handler gets only the operations in its \`uses\` list. An operation without evidence of add-on token access needs \`acceptUnverifiedOperations\`.
 - \`lifecycle.installed\` and \`lifecycle.deleted\` cannot call Clockify. Set up the workspace in a job: \`installation-job.md\`.
 `;
@@ -2302,8 +2308,10 @@ export async function renderLlms(
     "  adding hours to the start of a day or taking them off: a day with a clock change has 23 or 25 hours (`E_RAW_DAY_HOUR`).",
     "- Read the money of a detailed report row with `detailedAmount` (`@apet97/clockify115-sdk/reports`), never from `row.amount`:",
     "  Clockify rounds that field, so its sum differs from the total (`E_ROUNDED_AMOUNT`).",
-    "- Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are",
-    `  ${claim("data.currency-scalar").label} in the model; convert with \`@apet97/clockify115-sdk/money\`.`,
+    "- Keep every amount with its currency and never add amounts in different currencies. Rates, invoice and report amounts are in",
+    "  minor units: 5000 is 50.00. The `amount` of an expense that you write is in major units, and its `total` in minor units:",
+    "  `@apet97/clockify115-sdk/money` converts them. A total across several currencies is",
+    `  ${claim("data.currency-scalar").label} in the model.`,
     "- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`",
     `  fails on a missing or extra scope. Of ${scopes.length} operations, ${statuses.recorded ?? 0} have a recorded add-on scope, ${statuses.unverified ?? 0} are unverified (they`,
     `  need \`acceptUnverifiedOperations\`) and ${statuses.unreachable ?? 0} are unreachable with an add-on token.`,

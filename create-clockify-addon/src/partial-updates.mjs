@@ -285,5 +285,5 @@ export function updateChecks({ ts, checker, replacing, packageOf, values }) {
     }
   }
 
-  return { partialUpdate };
+  return { bodyOf, partialUpdate };
 }
