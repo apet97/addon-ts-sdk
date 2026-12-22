@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { Ajv } from "ajv";
+import { startAddonRequest } from "create-clockify-addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import schema from "../../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
@@ -27,7 +28,6 @@ import {
   doctorAddonSpec,
   checkGeneratedAddon,
   checkAddonReadiness,
-  startAddonRequest,
   startAddonStudio,
 } from "../../create-clockify-addon/src/index.mjs";
 
