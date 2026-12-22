@@ -58,17 +58,20 @@ async function fix(
 const handler: JobHandler<"jobs.fix"> = async (ctx) => {
   const run = (await ctx.storage.get<Run>(RUNS, ctx.subjectId))?.value;
   if (!run) return { status: "nothing to fix" };
-  const outcomes = { ...run.outcomes };
-  for (const [id, outcome] of Object.entries(outcomes)) {
-    if (outcome !== "waiting") continue;
-    outcomes[id] = await fix(ctx, id, run.text).catch((error: unknown) => {
-      // Clockify did not answer the read, so nothing was sent. The other entries still get their fix.
-      if (!classifyClockifyError(error)) throw error;
-      return "not sent";
-    });
+  const entries = [...run.entries];
+  for (const [index, entry] of run.entries.entries()) {
+    if (entry.outcome !== "waiting") continue;
+    const outcome = await fix(ctx, entry.id, run.text).catch(
+      (error: unknown): Outcome => {
+        // Clockify did not answer the read, so nothing was sent. The other entries still get their fix.
+        if (!classifyClockifyError(error)) throw error;
+        return "not sent";
+      },
+    );
+    entries[index] = { ...entry, outcome };
     await ctx.fence();
-    await ctx.storage.put(RUNS, run.id, { ...run, outcomes });
+    await ctx.storage.put(RUNS, run.id, { ...run, entries });
   }
-  return { status: "done", entries: Object.keys(outcomes).length };
+  return { status: "done", entries: entries.length };
 };
 export default handler;
