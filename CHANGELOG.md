@@ -953,6 +953,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   record. It also knows the malformed ID that the SDK refuses to send.
 - The example payload of a time-entry webhook has `task` and `tags`, as Clockify's deliveries have, and
   no `taskId` and `tagIds`.
+- `isWorkspaceAdmin(user)` from `/define` tells whether a person of `users.list` is the owner or an admin. The list calls
+  the owner `WORKSPACE_OWN`, not `OWNER`. It throws for a person that was read without `"include-roles": true`.
 - `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify, userId)` from `/define` find who
   manages a project or a person. The owner and the admins stand in when nobody does, and `standIn`
   says so. `projectManagers` throws when Clockify's list does not say which projects a project manager

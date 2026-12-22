@@ -1200,6 +1200,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         '| Who works here now? | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })` |',
         "| Whose time counts? | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window, { types })` reads them without `userId`. |",
         "| What is the person called? | `userNames(ctx.clockify)`, people who left included. |",
+        '| Who is the owner or an admin? | `isWorkspaceAdmin(user)` for a person of `users.list` with `"include-roles": true`. The list calls the owner `WORKSPACE_OWN`. For the person who uses the page, `isAdmin(ctx)`. |',
         "| Who manages this project? | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`. |",
         "| Who manages this person? | `teamManagers(ctx.clockify, userId)`. It needs the STANDARD plan. |",
       ].join("\n"),

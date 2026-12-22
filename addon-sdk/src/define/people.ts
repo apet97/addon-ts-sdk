@@ -28,10 +28,24 @@ type ManagerReader = UserLister & {
 };
 type Role = { readonly role?: unknown; readonly entities?: unknown };
 
-/** Clockify's codes for the owner and an admin in a user's `roles`. A recorded list says WORKSPACE_OWN for the owner. */
-const ADMIN_ROLES: ReadonlySet<unknown> = new Set(["WORKSPACE_OWN", "OWNER", "WORKSPACE_ADMIN"]);
+/** Clockify's codes for the owner and an admin in a user's `roles`. */
+const ADMIN_ROLES: ReadonlySet<unknown> = new Set(["WORKSPACE_OWN", "WORKSPACE_ADMIN"]);
 
-const rolesOf = (user: UserRow) => (Array.isArray(user.roles) ? (user.roles as Role[]) : []);
+function rolesOf({ roles }: { readonly roles?: unknown }): readonly Role[] {
+  // Clockify's list gives everybody a list of roles, empty for most, and leaves `roles` out when nobody asked for it.
+  if (!Array.isArray(roles))
+    throw new Error('A person without `roles`: read users.list with "include-roles": true.');
+  return roles as Role[];
+}
+
+/**
+ * Whether a person of `users.list` is the owner or an admin of the workspace. The list calls the owner WORKSPACE_OWN,
+ * while the claims of a viewer say OWNER: for the person who uses the page, ask `isAdmin(ctx)`. Read the list with
+ * `"include-roles": true`. A person without `roles` throws, because "no admin" would be a guess.
+ */
+export const isWorkspaceAdmin = (user: { readonly roles?: unknown }): boolean =>
+  rolesOf(user).some(({ role }) => ADMIN_ROLES.has(role));
+
 /** The IDs of the projects that a "project manager" role names. */
 function projectsOf({ entities }: Role): string[] {
   const ids = Array.isArray(entities)
@@ -51,7 +65,7 @@ function person({ id, name, email }: UserRow): Person {
 
 function managers(found: readonly UserRow[], everyone: readonly UserRow[]): Managers {
   if (found.length) return { people: found.map(person), standIn: false };
-  const admins = everyone.filter((user) => rolesOf(user).some(({ role }) => ADMIN_ROLES.has(role)));
+  const admins = everyone.filter(isWorkspaceAdmin);
   if (!admins.length) throw new Error("Clockify named no owner or admin of the workspace.");
   return { people: admins.map(person), standIn: true };
 }

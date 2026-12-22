@@ -5,6 +5,7 @@ import {
   currentRecord,
   defineAddon,
   deliveredEntry,
+  isWorkspaceAdmin,
   planImport,
   projectManagers,
   teamManagers,
@@ -221,6 +222,18 @@ describe("people", () => {
     expect(ids("nobody-manages-it")).toEqual([["olga", "ana"], true]);
     expect(list).toHaveBeenCalledOnce();
     expect(list.mock.calls[0]?.[0]).toMatchObject({ status: "ACTIVE", "include-roles": true });
+  });
+
+  it("knows the owner and the admins in the list of people", () => {
+    const admin = (...roles: object[]) => isWorkspaceAdmin({ roles });
+    // The two codes of the recorded lists. The owner's token says OWNER, and no list does.
+    expect(admin({ role: "WORKSPACE_OWN" })).toBe(true);
+    expect(admin({ role: "WORKSPACE_ADMIN" })).toBe(true);
+    expect(admin(manages("TEAM_MANAGER", "ivan"), { role: "WORKSPACE_ADMIN" })).toBe(true);
+    expect(admin(manages("TEAM_MANAGER", "ivan"), manages("PROJECT_MANAGER", "shop"))).toBe(false);
+    expect(admin()).toBe(false);
+    // The recorded lists leave `roles` out when the request does not ask for them.
+    expect(() => isWorkspaceAdmin({ roles: undefined })).toThrow('"include-roles": true');
   });
 
   it("throws when a project manager comes without the projects of the role", async () => {

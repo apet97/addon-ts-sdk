@@ -8644,9 +8644,8 @@ export interface CheckInvariantsOptions {
      * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
      * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
      * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's.
-     * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
-     * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
-     * allow only recorded answers.
+     * `decisions` defaults to `"model"`: a request no recording covers is answered from the behaviour model's observed
+     * outcomes instead of a local 501. Set `decisions: "recorded"` to allow only recorded answers.
      */
     readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
     /**
@@ -10505,7 +10504,7 @@ export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMi
 export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
-export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
+export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
@@ -10948,6 +10947,14 @@ type ManagerReader = UserLister & {
         findUserTeamManagers(request: never): PromiseLike<readonly UserRow[]>;
     };
 };
+/**
+ * Whether a person of `users.list` is the owner or an admin of the workspace. The list calls the owner WORKSPACE_OWN,
+ * while the claims of a viewer say OWNER: for the person who uses the page, ask `isAdmin(ctx)`. Read the list with
+ * `"include-roles": true`. A person without `roles` throws, because "no admin" would be a guess.
+ */
+export declare const isWorkspaceAdmin: (user: {
+    readonly roles?: unknown;
+}) => boolean;
 /**
  * Who manages each project (`users.list` in `uses`): `const managersOf = await projectManagers(ctx.clockify)`, then
  * `managersOf(projectId)`. It reads the people once, so ask for as many projects as you like. The managers are the
