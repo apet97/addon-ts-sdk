@@ -393,10 +393,23 @@ function surface(r) {
     "sidebar",
   );
   for (const event of events) {
+    // A split names the first part of the entry. The second part comes with its own event.
+    const second = event === "TIME_ENTRY_SPLIT" ? ["NEW_TIME_ENTRY"] : [];
+    if (second.length)
+      reject(
+        r,
+        "a split needs the event of its second part",
+        event,
+        { webhooks: { listen: { events: event } } },
+        "E_SPLIT_WITHOUT_NEW_ENTRY",
+        "NEW_TIME_ENTRY",
+      );
     r.equal(
       "each event has a canonical default path",
       [event],
-      compile({ webhooks: { listen: { events: event } } }).webhooks,
+      compile({
+        webhooks: { listen: { events: [event, ...second] } },
+      }).webhooks.slice(0, 1),
       [
         {
           event,
