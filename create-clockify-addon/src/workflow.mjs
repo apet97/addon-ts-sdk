@@ -510,16 +510,8 @@ function section(title, lines) {
 }
 
 function renderProposal(parts) {
-  const {
-    request,
-    spec,
-    plan,
-    effects,
-    outline,
-    decisions,
-    changes,
-    tables,
-  } = parts;
+  const { request, spec, plan, effects, outline, decisions, changes, tables } =
+    parts;
   const { manifest } = plan;
   const reads = effects.filter((row) => !row.write);
   const writes = effects.filter((row) => row.write);
