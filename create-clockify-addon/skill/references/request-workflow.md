@@ -399,7 +399,15 @@ Write the answers in `addon.spec.json`:
 }
 ```
 
-The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to `src/generated/decisions.ts`. Read them there (`decisions["period.timeZone"]`) and do not write a choice again. `npm run spec:check` reports `E_DECISION_CONTRADICTED` when a handler gives `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` says, when it reads other entry types than `period.entryTypes` says, or when it reads only finished entries and `period.runningTimers` says `counted`. For the choice `user` it also accepts the viewer's time zone, which is right only when the viewer reads their own entries. It cannot check the other answers, so write an invariant for each one that changes a result.
+The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to `src/generated/decisions.ts`. Read them there (`decisions["period.timeZone"]`) and do not write a choice again. `npm run spec:check` reports `E_DECISION_CONTRADICTED` when the code shows another answer. It compares:
+
+- `period.timeZone` with the time zone of `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` and a report request. For the choice `user` it also accepts the viewer's time zone, which is right only when the viewer reads their own entries.
+- `period.weekStart` with `weekStart` of `localPeriod` (without it, Monday) and of a report request.
+- `period.runningTimers` with the timers that the code reads, and with the clock in place of the end that a timer lacks.
+- `period.entryTypes` with the `types` of `timeEntriesIn`. For `work`, code that reads the rows of a detailed report must look at their `type`.
+- `period.rounding` and `records.archivedProjects` with `rounding` and `archived` of a report request.
+
+It judges what the code writes out, and not a value that the code gets later. It cannot check the other answers, so write an invariant for each one that changes a result.
 
 ## 4. Propose, then stop for approval
 
