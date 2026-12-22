@@ -1,10 +1,11 @@
-import { resolve } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { entry, OWNER } from "../../benchmark/grader/fixtures.mjs";
 import { eventually, openTwin } from "../../benchmark/grader/twin.mjs";
-import { startTwin as startNormalizer } from "../../benchmark/solutions/t09-tag-normalizer/platform/tests/twin";
-import { startTwin as startHoliday } from "../../benchmark/solutions/t27-holiday-flag/platform/tests/twin";
-import { startTwin as startSweep } from "../../benchmark/solutions/t28-billable-sweep/platform/tests/twin";
+import { buildSolution } from "../../benchmark/lib/solutions.mjs";
+import type { startTwin } from "../../examples/time-ledger/tests/twin";
 
 /*
  * A write of an entry or a tag sends all of its fields. A solution that writes, or decides, from a read that it made
@@ -18,7 +19,31 @@ interface Twin {
 }
 const ended = {
   after: (work: () => Promise<void>) => onTestFinished(work),
-} as unknown as Parameters<typeof startHoliday>[0];
+} as unknown as Parameters<typeof startTwin>[0];
+
+/** The generator writes the same tests/twin.ts into each project of the Node runtime, so the one of an example has its type. */
+type StartTwin = typeof startTwin;
+let startNormalizer: StartTwin;
+let startHoliday: StartTwin;
+let startSweep: StartTwin;
+let projects: string;
+beforeAll(async () => {
+  const root = resolve(import.meta.dirname, "../..");
+  projects = await mkdtemp(join(tmpdir(), "solution-edits-"));
+  await symlink(join(root, "node_modules"), join(projects, "node_modules"), "dir");
+  const start = async (task: string) => {
+    const project = join(projects, task);
+    await buildSolution(task, "platform", project, root);
+    const twin = (await import(join(project, "tests/twin.ts"))) as { startTwin: StartTwin };
+    return twin.startTwin;
+  };
+  [startNormalizer, startHoliday, startSweep] = await Promise.all([
+    start("t09-tag-normalizer"),
+    start("t27-holiday-flag"),
+    start("t28-billable-sweep"),
+  ]);
+}, timeoutMs);
+afterAll(() => rm(projects, { recursive: true, force: true }));
 
 async function save(twin: Twin, method: string, path: string, body: object): Promise<Row> {
   const answer = await twin.user(method, path, body);

@@ -107,15 +107,11 @@ describe("tooling configuration", () => {
     expect(text("AGENTS.md")).toContain(`a Node older than ${version}`);
   });
 
-  it("checks indexed access in every generated project, example and platform solution", () => {
-    const folders = [
-      ...readdirSync(resolve(repoRoot, "examples")).map((name) => `examples/${name}`),
-      ...readdirSync(resolve(repoRoot, "benchmark/solutions")).flatMap((task) => [
-        `benchmark/solutions/${task}/platform`,
-        `benchmark/solutions/${task}/wrong`,
-      ]),
-    ].filter((folder) => existsSync(resolve(repoRoot, folder, "tsconfig.json")));
-    expect(folders.length).toBeGreaterThan(40);
+  it("checks indexed access in every example", () => {
+    const folders = readdirSync(resolve(repoRoot, "examples"))
+      .map((name) => `examples/${name}`)
+      .filter((folder) => existsSync(resolve(repoRoot, folder, "tsconfig.json")));
+    expect(folders.length).toBeGreaterThan(10);
     for (const folder of folders) {
       const { compilerOptions } = JSON.parse(
         readFileSync(resolve(repoRoot, folder, "tsconfig.json"), "utf8"),

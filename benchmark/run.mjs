@@ -40,6 +40,7 @@ import {
   verifyCheck,
   withoutSandbox,
 } from "./lib/outcome.mjs";
+import { buildSolution } from "./lib/solutions.mjs";
 import { PLANNED_FAILURES, failsAsPlanned } from "./lib/wrong-solutions.mjs";
 
 const here = import.meta.dirname;
@@ -610,16 +611,16 @@ async function dryRunOne(task, ctx) {
     ["wrong", false, "platform"],
     ["wrong-raw", false, "raw"],
   ]) {
-    const solution = join(here, "solutions", task.id, kind);
-    if (!existsSync(solution)) continue;
+    if (!existsSync(join(here, "solutions", task.id, kind))) continue;
     const paths = runPaths(ctx, `${task.id}__${kind}`, condition);
     await prepareScratch(task, condition, paths.scratch, ctx.toolkits);
-    cpSync(
-      solution,
+    await buildSolution(
+      task.id,
+      kind,
       condition === "platform" ? join(paths.scratch, "addon") : paths.scratch,
-      { recursive: true },
+      paths.scratch,
     );
-    // Before the grading, so that verify sees the solution as it is committed, as an agent's last step does.
+    // Before the grading, so that verify sees the solution as it is built, as an agent's last step does.
     if (kind === "platform") {
       const invocation = agentInvocation("npm run verify", ctx, paths);
       const verified = verifyCheck(

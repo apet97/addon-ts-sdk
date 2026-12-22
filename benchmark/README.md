@@ -223,15 +223,15 @@ and `other`.
 
 ## Layout
 
-| Path                                                        | Contents                                                                                           |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `tasks/<id>/request.md`, `task.json`                        | The 33 requests and their categories. This is all the agent sees of a task.                        |
-| `CONTRACT.md`                                               | How the add-on is started and called. Appended to every request.                                   |
-| `hidden/<id>.test.mjs`                                      | The hidden acceptance tests.                                                                       |
-| `grader/`                                                   | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
-| `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper.       |
-| `solutions/<id>/platform`, `raw`, `wrong`, `wrong-raw`      | Reference solutions, and deliberately wrong ones for `t10`, `t30` and `t33`.                       |
-| `lib/`                                                      | Toolkit builder, results table, statistics, run outcomes, process cleanup, tests and a fake agent. |
+| Path                                                        | Contents                                                                                                                                                                                      |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tasks/<id>/request.md`, `task.json`                        | The 33 requests and their categories. This is all the agent sees of a task.                                                                                                                   |
+| `CONTRACT.md`                                               | How the add-on is started and called. Appended to every request.                                                                                                                              |
+| `hidden/<id>.test.mjs`                                      | The hidden acceptance tests.                                                                                                                                                                  |
+| `grader/`                                                   | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on.                                                                                            |
+| `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper.                                                                                                  |
+| `solutions/<id>/platform`, `raw`, `wrong`, `wrong-raw`      | Reference solutions, and deliberately wrong ones for `t10`, `t30` and `t33`. A platform solution holds only the spec, the handlers and its own tests; `lib/solutions.mjs` builds the project. |
+| `lib/`                                                      | Toolkit builder, results table, statistics, run outcomes, process cleanup, tests and a fake agent.                                                                                            |
 
 ## The dry run
 
@@ -239,10 +239,9 @@ and `other`.
 
 - checks the files;
 - grades the stub add-on: the hidden tests must run against the twin without a harness error, and must fail;
-- runs `npm run verify` in every platform reference solution, in its scratch folder under the run sandbox, as an
-  agent does. It must pass, so a correct add-on made with the kit passes the kit's own checks. After a template
-  of the creator changes, this fails with `E_GENERATED_DRIFT` until you run
-  `node create-clockify-addon/bin/create-clockify-addon.mjs <solution> --regenerate` for each named solution;
+- builds every platform reference solution in its scratch folder: the generator of the kit under test writes the
+  project from `addon.spec.json`, and the written files go on top. Then it runs the project's own `npm run verify` under
+  the run sandbox, as an agent does. It must pass, so a correct add-on made with the kit passes the kit's own checks;
 - grades every reference solution, which must pass under the run sandbox;
 - grades the wrong solutions. Each one must fail exactly the hidden tests that `lib/wrong-solutions.mjs` names for
   its planted fault, and pass all others. The wrong one of `t30` calls Clockify while it handles `INSTALLED`.
@@ -255,8 +254,8 @@ sandbox, so there the dry run says "not checked on this system" and counts the p
 It builds the raw-twin toolkit and checks that its twin helper starts the stub add-on, installs it and opens its page.
 It writes `dry-run.md` and `dry-run.json`. It exits non-zero when a check fails.
 
-To test the runner end to end without model calls, run the fake agent. It copies a reference
-solution into the scratch folder. Raw-twin uses the raw solution:
+To test the runner end to end without model calls, run the fake agent. It builds a reference
+solution in the scratch folder. Raw-twin uses the raw solution:
 
 ```sh
 node benchmark/run.mjs --sandbox off --tasks t01,t10,t11 --agent "node $PWD/benchmark/lib/fake-agent.mjs"

@@ -1,16 +1,28 @@
-import { readdir } from "node:fs/promises";
-import { resolve } from "node:path";
-import { expect, it } from "vitest";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import { buildSolution } from "../../benchmark/lib/solutions.mjs";
 import { checkGeneratedAddon } from "../../create-clockify-addon/src/index.mjs";
 
-const solutions = resolve(import.meta.dirname, "../../benchmark/solutions");
+const root = resolve(import.meta.dirname, "../..");
+const solutions = join(root, "benchmark/solutions");
 
-// The examples run this check in their own verify. Nothing runs the verify of a solution before the next benchmark.
-it("keeps the platform solutions of the benchmark as the generator writes them today", async () => {
-  const drifted: string[] = [];
-  for (const task of await readdir(solutions))
-    await checkGeneratedAddon({ directory: resolve(solutions, task, "platform") }).catch(
-      (error: Error) => drifted.push(`${task}: ${error.message}`),
-    );
-  expect(drifted, "Run npm run regenerate in each of these projects.").toEqual([]);
+// git holds only the written files of a solution. Nothing else builds the projects before the next dry run.
+it("builds each platform solution of the benchmark from its spec and its written files", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "solutions-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const tasks = await readdir(solutions);
+  const problems: string[] = [];
+  const next = async (): Promise<void> => {
+    const task = tasks.pop();
+    if (!task) return;
+    const project = join(directory, task);
+    await buildSolution(task, "platform", project, root)
+      .then(() => checkGeneratedAddon({ directory: project, strict: true }))
+      .catch((error: Error) => problems.push(`${task}: ${error.message}`));
+    return next();
+  };
+  await Promise.all([next(), next(), next(), next()]);
+  expect(problems).toEqual([]);
 }, 300_000);
