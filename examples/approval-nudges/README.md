@@ -74,7 +74,7 @@ Cloudflare stops a run that makes more than 1,000 D1 queries or 10,000 subreques
 
 | Run                                                     | D1 queries | Subrequests |
 | ------------------------------------------------------- | ---------- | ----------- |
-| It reads 20 profiles                                    | 50         | 80          |
+| It reads 20 profiles                                    | 50         | 70          |
 | It also sends 20 messages on Monday                     | 150        | 220         |
 | It finds the managers of 300 open timesheets, Wednesday | 340        | 650         |
 
