@@ -79,22 +79,22 @@ test("an update that overlaps the deletion of its entry does not bring the entry
   assert.equal(await at.rows(), 1);
   at.meanwhile = at.remove;
   await at.edit();
+  assert.equal(await at.rows(), 0);
   assert.deepEqual(at.webhooks(), [
     ["TIME_ENTRY_UPDATED", 204],
     ["TIME_ENTRY_DELETED", 202],
   ]);
-  assert.equal(await at.rows(), 0);
 });
 
 test("a deletion that overlaps the restoring of its entry does not take the entry out", async (t) => {
   const at = await office(t);
   at.meanwhile = at.restore;
   await at.remove();
+  assert.equal(await at.rows(), 1);
   assert.deepEqual(at.webhooks(), [
     ["TIME_ENTRY_DELETED", 204],
     ["TIME_ENTRY_RESTORED", 202],
   ]);
-  assert.equal(await at.rows(), 1);
 });
 
 test("a refused read is no proof of a deletion: the delivery fails and the entry stays", async (t) => {
