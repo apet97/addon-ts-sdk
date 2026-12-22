@@ -13,8 +13,8 @@ export const metadata = {
 export const operations = {
   "lifecycle.deleted": [],
   "components.audit": ["workspaces.get"],
-  "webhooks.count": ["workspaces.get"],
-  "webhooks.changes": ["workspaces.get"],
-  settings: [],
+  "webhooks.count": ["workspaces.get", "timeEntries.get"],
+  "webhooks.changes": ["workspaces.get", "timeEntries.get"],
+  settings: ["workspaces.get"],
   "jobs.backfill": ["workspaces.get", "users.list", "timeEntries.listForUser"],
 } as const;

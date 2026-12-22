@@ -56,7 +56,7 @@ import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { JobHandler } from "../generated/handlers.js";
-import { database, recordEntry } from "../lib/entries.js";
+import { database, forgetUnlisted, recordEntry } from "../lib/entries.js";
 
 const BACKFILL_DAYS = policy.addon.auditWindow;
 const DAY_MS = 86_400_000;
@@ -123,6 +123,10 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
         if (batch.length === PAGE_SIZE) await store();
       }
       await store();
+      await ctx.fence();
+      await db.atomic([
+        forgetUnlisted(ctx.workspaceId, user.id, window, startedAt),
+      ]);
     }
   }
   return { users, entries };
