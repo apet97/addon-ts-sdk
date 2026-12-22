@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { peer } from "./compile.mjs";
 import { hideSecrets } from "./host.mjs";
-import { placeholderKey } from "./ready.mjs";
+import { placeholderKey } from "./spec-rules.mjs";
 import { refuse } from "./schema.mjs";
 import {
   bundleAddon,

@@ -243,14 +243,26 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     const asked = new Map<string, readonly string[]>();
     const alarms: string[] = [];
     const misses: string[] = [];
-    for (const { task, open: left, stated, ...idea } of decisionRequests) {
+    const rows = [...decisionRequests.entries()];
+    const proposals: { directory: string; found: string[]; request: string }[] = [];
+    const propose = async (index: number, { task, ...idea }: (typeof decisionRequests)[number]) => {
       const read = (path: string) => readFile(join(repository, "benchmark", path), "utf8");
       const request = task ? await read(`tasks/${task}/request.md`) : idea.request!;
       const spec = task
         ? (JSON.parse(await read(`solutions/${task}/platform/addon.spec.json`)) as object)
-        : { ...base, ...idea.spec };
-      const { directory, at } = await started(request, { ...spec, decisions: {} });
+        : { ...base, minimalSubscriptionPlan: "PRO", ...idea.spec };
+      const { directory } = await started(request, { ...spec, decisions: {} });
       const found = open(await proposeAddon({ directory }));
+      proposals[index] = { directory, found, request };
+    };
+    // Each proposal loads its invariants in a process of its own, so a few are written at a time.
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        for (let next = rows.shift(); next; next = rows.shift()) await propose(...next);
+      }),
+    );
+    for (const [index, { task, open: left, stated }] of decisionRequests.entries()) {
+      const { directory, found, request } = proposals[index]!;
       const name = task ?? request.split(".")[0]!;
       asked.set(name, found);
       for (const id of found) if (![...left, ...stated].includes(id)) alarms.push(`${name}: ${id}`);
@@ -258,7 +270,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       for (const id of missed) misses.push(`${name}: ${id}`);
       // A question that the kit misses is still in the proposal, among those that were not asked.
       if (missed.length) {
-        const rest = (await readFile(at("workflow/PROPOSAL.md"), "utf8")).split("### Not asked")[1];
+        const rest = (await readFile(join(directory, "workflow/PROPOSAL.md"), "utf8")).split(
+          "### Not asked",
+        )[1];
         for (const id of missed) expect(rest, name).toContain(`- \`${id}\`: `);
       }
     }

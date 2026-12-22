@@ -8,13 +8,12 @@ import { pathToFileURL } from "node:url";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
+import { keyRule, listingRule, planRule, storageRule } from "./spec-rules.mjs";
 
 const sdkPackage = "@apet97/clockify-addon-sdk";
 const probeTimeoutMs = 120_000;
 const auditTimeoutMs = 60_000;
 const placeholderDatabase = "00000000-0000-0000-0000-000000000000";
-/** The manifest key that a project made without --key has until the developer sets the key from the Developer Portal. */
-export const placeholderKey = "replace-with-your-unique-addon-key";
 const sourceFile = /\.(?:[cm]?[jt]s|html|css)$/;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const nodeWarning =
@@ -130,56 +129,6 @@ async function sources(directory, prefix = "src/") {
   return found;
 }
 
-/** The operations listed in each uses array of a spec. */
-export function uses(value) {
-  if (Array.isArray(value)) return value.flatMap(uses);
-  if (value === null || typeof value !== "object") return [];
-  return Object.entries(value).flatMap(([key, item]) =>
-    key === "uses" && Array.isArray(item) ? item : uses(item),
-  );
-}
-
-function capabilities(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("@apet97/clockify115-sdk/capabilities");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
-}
-
-function plan(directory, manifest, spec, chosen) {
-  const sdk = capabilities(directory);
-  if (!sdk)
-    return {
-      id: "plan",
-      status: "skip",
-      message: "Run npm install to check plan requirements.",
-    };
-  // A plan switch audits against another plan; the add-on's own minimum is the default.
-  const target = chosen ?? manifest.minimalSubscriptionPlan;
-  const gaps = [];
-  for (const operation of new Set(uses(spec))) {
-    const capability = sdk.canPerform(operation, {
-      plan: target,
-      tokenType: "addonToken",
-    });
-    if (capability.reason === "plan_feature_unavailable")
-      gaps.push(
-        `${operation} needs ${capability.requiredPlan} (${capability.requiredFeatures.join(", ")})`,
-      );
-  }
-  return result(
-    "plan",
-    gaps,
-    `Every operation is available on the ${target} plan.`,
-    chosen
-      ? `These operations are unavailable on the ${target} plan:`
-      : "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation:",
-  );
-}
-
 function deployment(target, files, schedules) {
   const { wrangler = "", ignore = "" } = files;
   const config = [];
@@ -195,18 +144,7 @@ function deployment(target, files, schedules) {
     if (!ignore.split("\n").some((line) => line.startsWith(name)))
       config.push(`ignore ${name} files in .gitignore`);
   return [
-    target.store === "memory"
-      ? {
-          id: "storage",
-          status: "fail",
-          message:
-            "Memory storage loses installations on restart. Choose sqlite, postgres or d1 in addon.spec.json.",
-        }
-      : {
-          id: "storage",
-          status: "pass",
-          message: `Installations persist in ${target.store}.`,
-        },
+    storageRule(target.store),
     result(
       "deployment",
       config,
@@ -214,19 +152,6 @@ function deployment(target, files, schedules) {
       "Before deployment,",
     ),
   ];
-}
-
-function listing(manifest) {
-  const missing = ["description", "iconPath"].filter(
-    (field) => !manifest[field],
-  );
-  return result(
-    "listing",
-    missing,
-    "The manifest has a description and an icon.",
-    "Add to addon.spec.json:",
-    "warn",
-  );
 }
 
 function run(command, args, cwd, timeout, signal) {
@@ -459,20 +384,10 @@ export async function checkAddonReadiness(options = {}) {
   const target = JSON.parse(pkg).clockifyAddon;
   const compiled = JSON.parse(manifest);
   checks.push(
-    plan(directory, compiled, parsed, options.plan),
+    planRule(directory, compiled, parsed, options.plan),
     ...deployment(target, { wrangler, ignore }, schedules),
-    compiled.key === placeholderKey
-      ? {
-          id: "key",
-          status: "fail",
-          message: `The manifest key is the placeholder ${placeholderKey}. Set key in addon.spec.json to the key of the add-on in the Developer Portal, then run npm run regenerate.`,
-        }
-      : {
-          id: "key",
-          status: "pass",
-          message: `The manifest key is ${compiled.key}.`,
-        },
-    listing(compiled),
+    keyRule(compiled.key),
+    listingRule(compiled),
   );
   if (checks[0].status === "pass")
     checks.push(...(await runtime(directory, target.store, options.signal)));

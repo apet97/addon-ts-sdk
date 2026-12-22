@@ -50,6 +50,15 @@ it. An answer that the author chose has `by: "defaulted"` and a `reason`, and th
 `approve` refuses with `E_WORKFLOW_UNDECIDED` until each question has an entry. The project's code
 reads the choices from `src/generated/decisions.ts`.
 
+## What `propose` refuses
+
+A correction after the approval needs a second approval. So `propose` checks everything that a later
+step would refuse and that needs no generated code: the plan that each operation needs, the store,
+the key, the migrations, the types and options of `workflow/invariants.ts`, and each action, view,
+page, webhook and setting that its steps name. It refuses with `E_WORKFLOW_FINDINGS`, gives every
+finding with its advice in one list, and writes no proposal. The
+[creator README](../../create-clockify-addon/README.md#request-workflow) lists the findings.
+
 ## What the reviewer approves
 
 `workflow/PROPOSAL.md` is generated from the request, the spec and the invariants, so it always
@@ -57,14 +66,17 @@ matches them. It shows:
 
 - the request, word for word
 - the [open questions](#the-open-questions) of the request, each with an example and its answer
-- the add-on: pages and who can open them, routes, webhooks and their events, jobs, lifecycle
-  hooks, settings, stored tables and the manifest scopes
+- the add-on: pages and who can open them, each route with its method, path and access level (also
+  one that only starts a job), webhooks and their events, jobs, lifecycle hooks, stored tables and
+  the manifest scopes
+- the settings, each with its default, its description and who can change it
 - the plan of API effects: each Clockify operation the add-on calls, its request, whether it
   reads or writes, the scope it needs, and whether a retry is safe, each claim with its evidence
   label from the behaviour model in `@apet97/clockify115-sdk/behavior`
 - the invariants, the steps that exercise them and the faults injected between steps
 - risks: writes that a retry could apply twice, operations without evidence of add-on access,
-  and a missing description or placeholder key
+  fields that need a higher plan than the lowest plan of the add-on, tables that uninstall does not
+  empty, and a missing description or icon
 
 The approval records the reviewer's name and a digest of the request, the spec, the invariants
 and the proposal. If any of them changes afterwards, `generate`, `verify`, `audit` and `preview`

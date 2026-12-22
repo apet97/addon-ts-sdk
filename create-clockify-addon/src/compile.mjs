@@ -15,7 +15,7 @@ export const targets = {
 };
 
 /** Where a module of a peer package is, seen from the project, the creator or the current folder. */
-function locate(name, directory) {
+export function locate(name, directory) {
   for (const base of [
     resolve(directory, "package.json"),
     import.meta.url,

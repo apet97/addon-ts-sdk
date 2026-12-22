@@ -5,7 +5,7 @@ export const metadata = {
   description:
     "Asks an approver at each client to approve or reject a submitted timesheet through a link that works once.",
   schemaVersion: "1.6",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "STANDARD",
   runtime: "node",
   store: "sqlite",
   scopes: ["APPROVAL_READ", "APPROVAL_WRITE", "CLIENT_READ"],

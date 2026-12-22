@@ -393,6 +393,24 @@ The generator writes the choices to `src/generated/decisions.ts` for the project
 kit cannot check the other answers in code; the reviewer and the invariants cover them.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
+A correction after the approval costs the reviewer a second approval. So `propose` first checks
+everything that a later step would refuse and that needs no generated code. It refuses with
+`E_WORKFLOW_FINDINGS`, lists every finding with its advice and writes no proposal:
+
+| Finding                     | What is wrong                                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, the store is `memory`, or the key is the placeholder.                     |
+| `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                 |
+| `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                    |
+| `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                              |
+| `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have, or a fault names an operation that no `uses` list has. |
+| `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                  |
+
+These checks load `typescript`, `tsx` and `@apet97/clockify115-testkit` from the project or from
+beside the creator. A point that a person can accept is in the proposal, under "Risks to review":
+the fields of an operation that need a higher plan, such as `billable: true` on FREE, and a table
+that uninstall does not empty.
+
 The proposal then lists the spec, the plan of API effects from the behaviour model (each operation's
 effect, scope and retry safety with its evidence label), the invariants and the risks. A change to
 the request, spec or invariants after approval makes `generate`, `verify`, `audit` and `preview`

@@ -3,6 +3,7 @@
   "key": "client-approval",
   "name": "Client approval",
   "description": "Asks an approver at each client to approve or reject a submitted timesheet through a link that works once.",
+  "minimalSubscriptionPlan": "STANDARD",
   "runtime": "node",
   "store": "sqlite",
   "components": {

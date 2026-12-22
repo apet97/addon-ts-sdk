@@ -24,10 +24,24 @@ import {
   summarizeDecisions,
 } from "./decisions.mjs";
 import { project, reachedScripts } from "./project.mjs";
-import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
+import { invariantFindings } from "./invariants-check.mjs";
+import {
+  addonLines,
+  planRisks,
+  settingLines,
+  tableRisks,
+} from "./proposal-parts.mjs";
+import { blocked, checkAddonReadiness } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
 import { generateFromSpec } from "./spec.mjs";
+import {
+  keyRule,
+  listingRule,
+  placeholderKey,
+  planRule,
+  storageRule,
+} from "./spec-rules.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -246,23 +260,25 @@ export async function startAddonRequest({ directory, request, key, name }) {
   return { directory: target, files: Object.values(workflowFiles).slice(0, 3) };
 }
 
-/** The objects in the invariants file, by the list that holds them, read with the TypeScript parser. */
-function invariantOutline(text, directory) {
-  let ts;
+/** TypeScript, from the project or beside the creator. */
+function typescriptFor(directory) {
   for (const base of [join(directory, "package.json"), import.meta.url]) {
     try {
-      ts = createRequire(base)("typescript");
-      break;
+      return createRequire(base)("typescript");
     } catch (error) {
       if (error.code !== "MODULE_NOT_FOUND") throw error;
     }
   }
-  if (!ts)
-    refuse(
-      "E_WORKFLOW",
-      workflowFiles.invariants,
-      "Install typescript to read the invariants.",
-    );
+  refuse(
+    "E_WORKFLOW",
+    workflowFiles.invariants,
+    "Install typescript to read the invariants.",
+  );
+}
+
+/** The objects in the invariants file, by the list that holds them, read with the TypeScript parser. */
+function invariantOutline(text, directory) {
+  const ts = typescriptFor(directory);
   const source = ts.createSourceFile(
     "invariants.ts",
     text,
@@ -387,24 +403,9 @@ function effectRows(plan, { operations, behavior }) {
   });
 }
 
-function tablesOf(spec) {
-  const tables = new Set();
-  for (const migration of spec.migrations ?? [])
-    for (const statement of migration.statements) {
-      const text =
-        typeof statement === "string"
-          ? statement
-          : (statement.sql ?? Object.values(statement).join(" "));
-      for (const match of text.matchAll(
-        /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([A-Za-z_]\w*)/gi,
-      ))
-        tables.add(match[1]);
-    }
-  return [...tables];
-}
-
-function risks(spec, effects, outline, decisions) {
+function risks({ spec, plan, effects, outline, decisions, directory }) {
   const found = decisionRisks(decisions, spec);
+  found.push(...planRisks(directory, plan, effects), ...tableRisks(spec));
   for (const row of effects) {
     if (row.write && row.repeat !== "safe")
       found.push(
@@ -420,9 +421,10 @@ function risks(spec, effects, outline, decisions) {
       found.push(
         `${code("webhooks." + id)} uses reconcile mode but calls no operation to read the current state. Use mode once if the payload is enough.`,
       );
-  if (spec.key === placeholderKey || !spec.description)
+  const listing = listingRule(plan.manifest);
+  if (listing.status !== "pass")
     found.push(
-      "The spec has no description or keeps the placeholder key, so the audit will fail until both are set.",
+      `The audit will warn about the Marketplace listing. ${listing.message}`,
     );
   if (!outline.faults.length)
     found.push(
@@ -435,71 +437,22 @@ function section(title, lines) {
   return `## ${title}\n\n${lines.filter((line) => typeof line === "string").join("\n")}\n`;
 }
 
-function renderProposal({ request, spec, plan, effects, outline, decisions }) {
+function renderProposal(parts) {
+  const { request, spec, plan, effects, outline, decisions } = parts;
   const { manifest } = plan;
-  const slotsOf = (prefix) =>
-    plan.slots.filter((slot) => slot.id.startsWith(prefix) && !slot.start);
-  // A page's own actions and views (components.<id>.views.<view>) are routes, not pages.
-  const nested = (slot) => slot.id.split(".").length > 2;
-  const usesOf = (slot) =>
-    slot.uses.length ? `, calls ${slot.uses.map(code).join(", ")}` : "";
-  const settings = spec.settings
-    ? spec.settings.kind === "managed"
-      ? spec.settings.tabs.flatMap((tab) =>
-          tab.settings.map(
-            (field) =>
-              `- ${code(field.id)} "${field.name}" (${field.type}, default ${JSON.stringify(field.value ?? null)})`,
-          ),
-        )
-      : ["- A settings page that the add-on serves (hosted)."]
-    : ["- None."];
   const reads = effects.filter((row) => !row.write);
   const writes = effects.filter((row) => row.write);
   const rule = ({ name, description }) =>
     `- ${name}${description ? `: ${description}` : ""}`;
-  const found = risks(spec, effects, outline, decisions);
+  const found = risks(parts);
   return [
     `# Proposal: ${spec.name} (${code(spec.key)})`,
     `Generated by ${code("create-clockify-addon . --workflow propose")} from ${code(workflowFiles.request)}, ${code(workflowFiles.spec)} and ${code(workflowFiles.invariants)}. Do not edit it; change those files and propose again.`,
     `Review the request, the spec, the plan of API effects and the invariants below. To approve exactly this proposal, run ${code('create-clockify-addon . --workflow approve --by "<your name>"')} in the project directory. Any later change to these files needs a new proposal and a new approval before code is generated or verified.`,
     section("Request", [request]),
     section("Decisions", renderDecisions(decisions)),
-    section("Add-on", [
-      `- Runtime ${code(spec.runtime)}, store ${code(spec.store)}, manifest schema ${manifest.schemaVersion}, lowest plan ${manifest.minimalSubscriptionPlan}.`,
-      `- Description: ${spec.description || "(none)"}`,
-      `- Manifest scopes: ${manifest.scopes.length ? manifest.scopes.map(code).join(", ") : "none"}.`,
-      ...slotsOf("components.")
-        .filter((slot) => !nested(slot))
-        .map(
-          (slot) =>
-            `- Page ${code(slot.id)}: ${slot.descriptor.type} "${slot.descriptor.label ?? spec.name}", ${slot.descriptor.accessLevel ?? "EVERYONE"}${usesOf(slot)}.`,
-        ),
-      ...[
-        ...slotsOf("components.").filter(nested),
-        ...slotsOf("settings."),
-        ...slotsOf("actions."),
-        ...slotsOf("views."),
-        ...slotsOf("links."),
-      ].map(
-        (slot) =>
-          `- Route ${code(slot.id)}${slot.descriptor?.accessLevel ? `, ${slot.descriptor.accessLevel}` : ""}${usesOf(slot)}.`,
-      ),
-      ...Object.entries(spec.webhooks ?? {}).map(
-        ([id, hook]) =>
-          `- Webhook ${code("webhooks." + id)} on ${[hook.events].flat().join(", ")}, mode ${hook.mode ?? "reconcile"}${hook.uses?.length ? `, calls ${hook.uses.map(code).join(", ")}` : ""}.`,
-      ),
-      ...Object.entries(spec.jobs ?? {}).map(
-        ([id, job]) =>
-          `- Job ${code("jobs." + id)}${job.every ? `, every ${job.every}` : ", started on demand"}${job.concurrency ? `, ${job.concurrency}` : ""}${job.uses?.length ? `, calls ${job.uses.map(code).join(", ")}` : ""}.`,
-      ),
-      ...slotsOf("lifecycle.").map(
-        (slot) => `- Lifecycle ${code(slot.id)}${usesOf(slot)}.`,
-      ),
-      tablesOf(spec).length
-        ? `- Stored tables: ${tablesOf(spec).map(code).join(", ")}. Uninstall deletes the workspace's rows from each.`
-        : "- Stored tables: none.",
-    ]),
-    section("Settings", settings),
+    section("Add-on", addonLines(spec, plan)),
+    section("Settings", settingLines(spec.settings, plan.bindings.settings)),
     section("Plan of API effects", [
       effects.length
         ? `Clockify operations the add-on calls: ${effects.length} (${reads.length} read, ${writes.length} write). Effects and retry safety come from the behaviour model in ${code(client + "/behavior")}, with its evidence label.`
@@ -597,6 +550,7 @@ async function draft(directory) {
       effects,
       outline,
       decisions,
+      directory,
     }),
   );
   const inputs = {
@@ -618,8 +572,43 @@ async function draft(directory) {
     effects,
     outline,
     spec,
+    plan,
     decisions,
   };
+}
+
+/**
+ * Everything that a later step would refuse and that shows without generated code, as one list. A change to the
+ * spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
+ */
+async function findingsOf(directory, { spec, plan }) {
+  const rules = [
+    planRule(directory, plan.manifest, spec),
+    storageRule(spec.store),
+    keyRule(plan.manifest.key),
+  ];
+  return [
+    ...rules
+      .filter(({ status }) => status === "fail")
+      .map(({ id, message }) => ({
+        code: "E_NOT_READY",
+        message: `${id}: ${message}`,
+      })),
+    ...(await invariantFindings(typescriptFor(directory), directory, plan)),
+  ];
+}
+
+/** Refuse a proposal with findings, before a person reads it. */
+function requireNoFindings(findings, decisions) {
+  if (!findings.length) return;
+  const open = decisions
+    .filter((state) => state.open)
+    .map(({ point }) => point.id);
+  refuse(
+    "E_WORKFLOW_FINDINGS",
+    `${findings.length} finding${findings.length === 1 ? "" : "s"}`,
+    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. No proposal was written.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${open.length ? `\n\nThe proposal will also ask: ${open.join(", ")}.` : ""}`,
+  );
 }
 
 /** Refuse while a question that the spec raises has no entry in its `decisions` block. */
@@ -650,6 +639,7 @@ export async function proposeAddon({ directory = "." } = {}) {
       result.missing.join(", "),
       "Write these files first. Start with --workflow start.",
     );
+  requireNoFindings(await findingsOf(target, result), result.decisions);
   await writeFile(join(target, workflowFiles.proposal), result.proposal);
   return {
     directory: target,
