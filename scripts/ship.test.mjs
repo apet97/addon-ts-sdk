@@ -57,7 +57,10 @@ function world(t) {
   writeFileSync(join(bin, "gh"), fakeGh);
   chmodSync(join(bin, "gh"), 0o755);
   const fixtures = (list, view = {}, log = "") => {
-    writeFileSync(join(fixture, "list.json"), JSON.stringify(list));
+    writeFileSync(
+      join(fixture, "list.json"),
+      JSON.stringify(list.map((run) => ({ headBranch: "main", ...run }))),
+    );
     writeFileSync(join(fixture, "view.json"), JSON.stringify(view));
     writeFileSync(join(fixture, "log.txt"), log);
   };
@@ -93,6 +96,17 @@ test("a green commit lands on main and on the branch", (t) => {
   assert.match(run.stdout, /every run of .* is green/);
   assert.equal(w.git(w.remote, "rev-parse", "main"), sha);
   assert.equal(w.git(w.remote, "rev-parse", "work-branch"), sha);
+});
+
+test("a green run of the same commit on another branch does not count", (t) => {
+  const w = world(t);
+  const sha = w.commit(w.work, "second");
+  w.fixtures([{ ...green[0], headBranch: "integration" }]);
+  const run = w.ship();
+  assert.equal(run.status, 1);
+  assert.doesNotMatch(run.stdout, /green/);
+  assert.match(run.stderr, /GitHub lists no run for it/);
+  assert.equal(w.git(w.remote, "rev-parse", "main"), sha);
 });
 
 test("a commit that does not contain origin/main is not pushed", (t) => {
