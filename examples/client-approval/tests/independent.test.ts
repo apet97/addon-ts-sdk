@@ -690,3 +690,40 @@ test("When Clockify refuses or does not confirm the status change, the tab says 
   assert.doesNotMatch(await other.tab(), /Decision recorded, not applied/);
   assert.equal(other.patches.length, 1);
 });
+
+test("An approval ends each time its time changes, also when the same change comes again", async (t) => {
+  const app = await start(t, WEEK);
+  await app.submit(BEN);
+  /** Approve the time as it is now, make a change, and see the approval end. */
+  const ends = async (total: string, change: () => Promise<unknown>) => {
+    assert.equal((await app.post("/actions/renew")).status, 200);
+    const link = (await app.links())["Ben/Acme"];
+    assert.match((await app.open(link)).text, new RegExp(`Total: ${total}`));
+    await app.answer(link);
+    assert.doesNotMatch(await app.status("Ben", "Acme"), /changed/i);
+    await change();
+    assert.match(await app.status("Ben", "Acme"), /changed/i, total);
+  };
+  const until = (end: string) => () =>
+    app.change(BEN, "PUT", "/time-entries/" + entryId(1), {
+      start: "2026-12-08T09:00:00Z",
+      end: `2026-12-08T${end}:00Z`,
+      projectId: STUDIO,
+      description: "Ben draws",
+      billable: true,
+    });
+  // 2:00 + 3:30, then 2:00 + 4:30 and back, twice.
+  for (let round = 0; round < 2; round++) {
+    await ends("5:30", until("13:30"));
+    await ends("6:30", until("12:30"));
+  }
+  // Ana, the owner, deletes the entry of 3:30 and restores it, twice.
+  for (let round = 0; round < 2; round++) {
+    await ends("5:30", () =>
+      app.change(ANA, "DELETE", "/time-entries/" + entryId(1)),
+    );
+    await ends("2:00", () =>
+      app.clock.act("timeEntries.restore", { timeEntryId: entryId(1) }),
+    );
+  }
+});

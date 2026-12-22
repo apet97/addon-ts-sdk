@@ -161,7 +161,7 @@ export function parseWorkerManifest(body, variant, wranglerOutput) {
   }
 
   const expectedLifecycle = variant.features === "all" ? 2 : 0;
-  const expectedWebhooks = variant.features === "all" ? 1 : 0;
+  const expectedWebhooks = variant.features === "all" ? 2 : 0;
   if (
     !manifest ||
     typeof manifest !== "object" ||

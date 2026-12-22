@@ -6,14 +6,21 @@ Declare the subscription in `webhooks`. The generator adds `src/handlers/webhook
 {
   "webhooks": {
     "entries": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+      "events": [
+        "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_SPLIT"
+      ],
       "uses": ["timeEntries.get"]
     }
   }
 }
 ```
 
-Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. With `reconcile`, the default, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most 3 runs in all. So when the result depends on the order of the changes, read the entity again with an operation in `uses`, such as `timeEntries.get`, and keep what the read returns, not the payload. With `once`, identical payloads are one business event and the handler runs once for them.
+Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. With `reconcile`, the default mode, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most 3 runs in all. So when the result depends on the order of the changes, read the entity again with an operation in `uses`, such as `timeEntries.get`, and keep what the read returns, not the payload. Leave `mode` out unless the work must not run twice and each event can happen only once for a record, such as `NEW_TAG` or `NEW_PROJECT`. `once` drops a delivery whose body was handled before. An entry that goes from 1 h to 2 h and back to 1 h, or that is deleted, restored and deleted, sends an old body for a new change, so the generator refuses `once` for such events (`E_WEBHOOK_MODE`).
+
+Receive every event that reports the change. A stopped timer sends `TIMER_STOPPED`, not `NEW_TIME_ENTRY`. An add-on with `migrations` keeps what it learned about a record, so it needs each event that changes, removes or restores the record. The generator names the missing events (`E_WEBHOOK_EVENTS`). To leave one out on purpose, give the reason in `without`; the proposal shows it to the reviewer.
 
 The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` is on `ctx.clockify`, bound to the workspace.
 

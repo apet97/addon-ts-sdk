@@ -187,6 +187,18 @@ test("An edited entry is listed with its new length, and leaves the page when it
   assert.deepEqual(await listed(twin), []);
 });
 
+test("A long entry that is split is listed when its first part is short", async (t) => {
+  const twin = await start(t);
+  const owner = person(twin, twin.clock.fetch);
+  const id = await owner.add("2026-11-02T09:00:00Z", "2026-11-02T10:00:00Z");
+  assert.deepEqual(await listed(twin), []);
+  await twin.clock.act("timeEntries.split", {
+    timeEntryId: id,
+    at: "2026-11-02T09:02:00Z",
+  });
+  assert.deepEqual(await listed(twin), ["2 min 0 s"]);
+});
+
 test("A deleted entry leaves the page, and comes back when a person restores it", async (t) => {
   const twin = await start(t);
   const owner = person(twin, twin.clock.fetch);

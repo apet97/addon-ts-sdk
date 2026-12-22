@@ -16,7 +16,7 @@ export const valid: readonly AddonSpec[] = [
   b,
   { ...b, runtime: "worker", store: "memory", settings: { kind: "managed", tabs } },
   { ...b, settings: { kind: "hosted", actions: { go: {} } } },
-  { ...b, webhooks: { w: { events: ["TIME_ENTRY_UPDATED", "NEW_TAG"], mode: "once" } } },
+  { ...b, webhooks: { w: { events: ["NEW_PROJECT", "NEW_TAG"], mode: "once" } } },
   { ...b, jobs: { go: { ...custom, states: ["a", "b"], oneOpenPerWorkspace: { job: "go" } } } },
   {
     ...b,

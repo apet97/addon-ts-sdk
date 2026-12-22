@@ -28,7 +28,10 @@ const spec = {
   store: "sqlite",
   components: { panel: { type: "sidebar", uses: ["workspaces.get"] } },
   webhooks: {
-    entries: { events: ["NEW_TIME_ENTRY"], uses: ["timeEntries.get", "tags.create"] },
+    entries: {
+      events: ["NEW_TIME_ENTRY", "TIMER_STOPPED"],
+      uses: ["timeEntries.get", "tags.create"],
+    },
   },
   // The time entry event raises this question, and an approval needs an answer to it.
   decisions: {

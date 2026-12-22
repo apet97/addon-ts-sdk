@@ -19,6 +19,7 @@
   "components": [],
   "webhooks": [
     { "event": "NEW_TIME_ENTRY", "path": "/webhooks/entry" },
+    { "event": "TIMER_STOPPED", "path": "/webhooks/entry" },
     { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/entry" }
   ],
   "description": "Flags time entries that start on a company holiday and makes them non-billable."

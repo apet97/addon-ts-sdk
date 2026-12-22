@@ -21,6 +21,7 @@
   ],
   "webhooks": [
     { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "NEW_TIMER_STARTED", "path": "/webhooks/new-timer-started" },
     { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" }
   ],
   "description": "Counts the time entries each person has created since the add-on was installed."

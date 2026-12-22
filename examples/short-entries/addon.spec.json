@@ -37,6 +37,7 @@
         "NEW_TIME_ENTRY",
         "TIMER_STOPPED",
         "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_SPLIT",
         "TIME_ENTRY_DELETED",
         "TIME_ENTRY_RESTORED"
       ],
@@ -66,7 +67,7 @@
     "records.deletedEntries": {
       "choice": "follow",
       "by": "answered",
-      "reason": "The request says to take a deleted entry off the list. No restore event is received, so a restored entry returns only at its next update."
+      "reason": "The request says to take a deleted entry off the list. A restored entry comes back with its own event."
     }
   }
 }

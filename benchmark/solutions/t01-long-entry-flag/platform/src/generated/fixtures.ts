@@ -8,7 +8,30 @@ export const webhookExamples: readonly {
   {
     event: "NEW_TIME_ENTRY",
     path: "/webhooks/new-time-entry",
-    once: true,
+    once: false,
+    payload: {
+      id: "00000000000000006974656d",
+      userId: "000000000000000075736572",
+      projectId: null,
+      taskId: null,
+      tagIds: [],
+      description: "Test",
+      timeInterval: {
+        start: "2026-01-01T00:00:00Z",
+        end: null,
+        duration: null,
+      },
+      billable: false,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+    },
+  },
+  {
+    event: "TIMER_STOPPED",
+    path: "/webhooks/timer-stopped",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",

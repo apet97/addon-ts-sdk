@@ -55,6 +55,7 @@ export const addon = defineAddon({
         "NEW_TIMER_STARTED",
         "TIMER_STOPPED",
         "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_SPLIT",
         "TIME_ENTRY_DELETED",
         "TIME_ENTRY_RESTORED",
       ],

@@ -6,21 +6,6 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { Context } from "./context.js";
 
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
-export function deliveryKey(payload: unknown) {
-  const text = JSON.stringify(payload, (_, value: unknown) =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.entries(value).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : value,
-  );
-  return bytesToHex(sha256(new TextEncoder().encode(text)));
-}
-
 export const handlers = handlersFor();
 export type ActionHandler<
   K extends

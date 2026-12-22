@@ -16,8 +16,7 @@ Lists finished time entries that miss a project, task, tag or description when t
   again. Until then, the list shows what each entry missed when it was last checked.
 - For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the
   backfill a minute after the last edit.
-- It does not list a running timer, and it gets no event when a timer stops. Clockify itself refuses to stop a timer that
-  misses a required project.
+- It does not list a running timer. Clockify itself refuses to stop a timer that misses a required project.
 - It does not check required custom fields.
 - A change counts once however often Clockify sends it. Clockify's webhooks have no change ID, so two changes within two
   days that leave an entry exactly the same also count once.

@@ -25,8 +25,7 @@
   },
   "webhooks": {
     "entries": {
-      "events": ["NEW_TIME_ENTRY"],
-      "mode": "once",
+      "events": ["NEW_TIME_ENTRY", "TIMER_STOPPED"],
       "uses": ["timeEntries.get", "timeEntries.update"]
     }
   },

@@ -14,7 +14,11 @@ export const project = {
   runtime: "node",
   store: "sqlite",
   components: { audit: { type: "sidebar", uses: ["workspaces.get"] } },
-  webhooks: { count: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] } },
+  webhooks: {
+    count: {
+      events: ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_SPLIT"],
+    },
+  },
   lifecycle: { installed: {}, deleted: {}, settingsUpdated: {}, statusChanged: {} },
   jobs: { backfill: { concurrency: "one-per-workspace", every: "hour" } },
   settings: { kind: "hosted", actions: { start: { start: "backfill" } } },

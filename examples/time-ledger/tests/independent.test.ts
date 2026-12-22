@@ -177,7 +177,31 @@ test("A deleted entry leaves the ledger, and the other entries stay", async (t) 
   assert.equal(await sidebar(), "3 entries, 2.50 hours");
 });
 
-test("A running timer does not count until it is stopped and the hourly job has run", async (t) => {
+test("A restored entry counts again, and a split entry counts its first part at once and its second part after the hourly job", async (t) => {
+  const { clock, save, sidebar, runDueJobs, nextHour } = await start(t);
+  await runDueJobs();
+  assert.equal(await sidebar(), "2 entries, 2.00 hours");
+  const { id } = await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+  );
+  for (let round = 0; round < 2; round++) {
+    await save("DELETE", "/time-entries/" + id);
+    assert.equal(await sidebar(), "2 entries, 2.00 hours");
+    await clock.act("timeEntries.restore", { timeEntryId: id });
+    assert.equal(await sidebar(), "3 entries, 4.00 hours");
+  }
+  await clock.act("timeEntries.split", {
+    timeEntryId: id,
+    at: "2026-11-02T09:30:00Z",
+  });
+  assert.equal(await sidebar(), "3 entries, 3.50 hours");
+  await nextHour();
+  assert.equal(await sidebar(), "4 entries, 4.00 hours");
+});
+
+test("A running timer does not count until it is stopped", async (t) => {
   const { clock, save, sidebar, runDueJobs, nextHour } = await start(t);
   await save("POST", "/time-entries", entry("2026-11-02T11:30:00Z"));
   assert.equal(await sidebar(), "0 entries, 0.00 hours");
@@ -186,6 +210,7 @@ test("A running timer does not count until it is stopped and the hourly job has 
   await save("PATCH", `/user/${clock.userId}/time-entries`, {
     end: "2026-11-02T11:45:00Z",
   });
+  assert.equal(await sidebar(), "3 entries, 2.25 hours");
   // The hour is not over, so nothing is due.
   assert.deepEqual(await runDueJobs(), ["not-due"]);
   assert.deepEqual(await nextHour(), ["succeeded"]);

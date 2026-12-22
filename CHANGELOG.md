@@ -85,9 +85,20 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   or from the second argument of an `emulator` function, `(seed, drawn) => options`, whose
   `drawn.now` is where the twin's clock starts. A read under a `// raw-clock: <reason>` comment passes, and the check prints
   it with the reason. `ScopeReport.escapes` entries gain `code`, and `operation` is now optional.
+- The creator refuses a spec that receives one event of a record and misses another that completes it
+  (`E_WEBHOOK_EVENTS`). A stopped timer sends only `TIMER_STOPPED`, so a spec with `NEW_TIME_ENTRY` or
+  `TIME_ENTRY_UPDATED` needs it. An add-on with `migrations` that follows a record needs every event
+  that adds, changes, removes or restores it. To leave an event out on purpose, give the reason in the
+  new webhook field `without`; the proposal shows it. Every command that reads the spec gives the error.
+- The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
+  (`E_WEBHOOK_MODE`), such as `TIME_ENTRY_UPDATED` or `TIME_ENTRY_DELETED`: 1 h, 2 h, 1 h ended at 2 h.
+  Migration: remove `mode`, and read the record again in the handler.
 
 ### Changed
 
+- A project made without a spec also receives `TIMER_STOPPED`, at `/webhooks/timer-stopped`.
+- The proposal no longer advises `mode: "once"` for a webhook without operations when a job of the
+  add-on reads from Clockify: such a webhook starts the job, and `once` would drop a real change.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
@@ -206,6 +217,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The examples approval-payroll, budget-alerts and client-approval handle a change that returns to an
+  earlier state, and they and required-fields-audit, retainer-pace, short-entries and time-ledger
+  receive the entry events that they missed.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper

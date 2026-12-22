@@ -14,7 +14,7 @@ export interface Context {
     Settings
   >;
   "webhooks.entries": SDK.WebhookContext<
-    "NEW_TIME_ENTRY" | "TIME_ENTRY_DELETED",
+    "NEW_TIME_ENTRY" | "NEW_TIMER_STARTED" | "TIME_ENTRY_DELETED",
     Uses<"webhooks.entries">,
     Settings
   >;

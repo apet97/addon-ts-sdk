@@ -36,7 +36,7 @@ export const addon = defineAddon({
   },
   webhooks: {
     entries: handlers.webhook({
-      events: ["NEW_TIME_ENTRY", "TIME_ENTRY_DELETED"],
+      events: ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIME_ENTRY_DELETED"],
       handler: webhooks$entries,
     }),
   },

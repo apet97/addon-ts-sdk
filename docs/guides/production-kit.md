@@ -145,8 +145,9 @@ Read it with `ctx.jobs.progress(subjectId)` from a page or action.
 ## Webhooks: verification, deduplication and replay
 
 The SDK verifies each delivery's signature, event, installation and stored webhook token before
-the handler runs, and deduplicates with `mode: "once"` or coalesces with the default
-`"reconcile"`. A delivery whose handler throws or answers 5xx is kept with its verified payload.
+the handler runs. The default mode, `"reconcile"`, coalesces overlapping deliveries of one record, and
+the handler reads the record again. `mode: "once"` drops a repeated body, so it fits only an event that
+[cannot return to an earlier state](webhooks-and-idempotency.md#what-the-sdk-does). A delivery whose handler throws or answers 5xx is kept with its verified payload.
 `AddonInstance.failedWebhooks(identity)` lists them and `replayWebhooks(identity)` runs them again
 through the same deduplication; each success is removed.
 

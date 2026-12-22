@@ -8,7 +8,10 @@ export interface Context {
   "lifecycle.deleted": SDK.DeletedContext;
   "components.audit": SDK.ComponentContext<Uses<"components.audit">, Settings>;
   "webhooks.count": SDK.WebhookContext<
-    "NEW_TIME_ENTRY" | "TIME_ENTRY_UPDATED",
+    | "NEW_TIME_ENTRY"
+    | "TIMER_STOPPED"
+    | "TIME_ENTRY_UPDATED"
+    | "TIME_ENTRY_SPLIT",
     Uses<"webhooks.count">,
     Settings
   >;

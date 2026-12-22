@@ -129,8 +129,11 @@ function lifecycleSource(builder) {
       return { status: 204 };
     }),
   );
-  const webhook = ClockifyWebhook.${builder}().onNewTimeEntry().path("/webhooks/time-entry").build();
-  addon.registerVerifiedWebhook(
+  // Clockify reports a finished entry with NEW_TIME_ENTRY, and the entry of a stopped timer only with TIMER_STOPPED.
+  for (const webhook of [
+    ClockifyWebhook.${builder}().onNewTimeEntry().path("/webhooks/time-entry").build(),
+    ClockifyWebhook.${builder}().onTimerStopped().path("/webhooks/timer-stopped").build(),
+  ]) addon.registerVerifiedWebhook(
     webhook,
     {
       parser,
@@ -141,9 +144,13 @@ function lifecycleSource(builder) {
     async (request, claims, { eventType }) => {
       if (!idempotencyStore?.claimState || (!dependencies.onWebhook && !ephemeral)) return { status: 503 };
       const body = request.body;
-      const id = body && typeof body === "object" && "id" in body ? body.id : undefined;
+      const { id, timeInterval } = (body ?? {}) as {
+        readonly id?: unknown;
+        readonly timeInterval?: { readonly end?: unknown } | null;
+      };
       if (typeof id !== "string" || !id.trim()) return { status: 400 };
-      const key = JSON.stringify([claims.workspaceId, claims.addonId, eventType, id]);
+      // A stopped timer can run again and stop at another time, so its end is part of the key.
+      const key = JSON.stringify([claims.workspaceId, claims.addonId, eventType, id, timeInterval?.end]);
       const result = await runClockifyIdempotentWebhook(
         idempotencyStore,
         { key, leaseMs: 30_000, distinguishInProgress: true },
@@ -373,7 +380,7 @@ Choose a unique add-on key when generating this project (\`--key\`). If you kept
 ${
   all
     ? `- \`INSTALLED\` persists the installation credentials and signed Marketplace URL together.
-- \`NEW_TIME_ENTRY\` verifies the stored webhook token and claims a lease for the installation and time entry. A completed duplicate receives 204. A concurrent delivery receives 503.
+- \`NEW_TIME_ENTRY\` and \`TIMER_STOPPED\` report a finished time entry: Clockify sends only \`TIMER_STOPPED\` when a timer stops. Each route verifies the stored webhook token and claims a lease for the installation and time entry. A completed duplicate receives 204. A concurrent delivery receives 503.
 - \`DELETED\` removes the installation and invokes the optional cleanup hook.`
     : "Lifecycle and webhook routes were not generated for this minimal project."
 }

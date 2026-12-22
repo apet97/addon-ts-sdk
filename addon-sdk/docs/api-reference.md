@@ -74,7 +74,8 @@ returns 503. If a pass throws or returns 429 or 5xx, the SDK reports that failur
 when it runs another pass or loses the lease.
 
 For reconciliation, choose either `coalesceKey` or `key`, or omit both to use the entity key.
-Use `once` with a stable `key` to retain successful completion for the configured interval.
+Use `once` with a stable `key` to retain successful completion for the configured interval. Use it
+only for an event that cannot return to an earlier state: a repeated key is dropped.
 A `once` webhook rejects `coalesceKey`.
 Throws, 429 and 5xx responses release that lease. See the [delivery guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).
 

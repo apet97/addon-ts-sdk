@@ -237,6 +237,8 @@ interface Spec extends Pages {
       readonly events: WebhookEvent | List<WebhookEvent>;
       readonly path?: string;
       readonly mode?: "reconcile" | "once";
+      /** The events that the check asks for and the add-on leaves out on purpose, each with the reason. */
+      readonly without?: Readonly<Partial<Record<WebhookEvent, string>>>;
     }
   >;
   readonly settings?:

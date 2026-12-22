@@ -50,13 +50,38 @@ work when the key is busy or complete, and calls `release` after a throw, HTTP 4
 of 500 or greater. Other results complete the key. If both `work` and cleanup fail, the helper
 preserves the `work` error. A failed release after a retryable response propagates once.
 
-With `defineAddon`, use `once` for a stable business event and `reconcile` for changes to the
-same entity. The modes have separate keys even if the application supplies the same string.
+With `defineAddon`, use `reconcile`, the default, for changes to an entity. `once` drops a delivery
+whose key was handled before. It fits only work that must not run twice, for an event that happens
+once for each record, such as `NEW_PROJECT`. It is wrong for an event that can return to an earlier
+state. An entry that goes from 1 h to 2 h and back to 1 h sends the first body again, and so does an
+entry that is deleted, restored and deleted: `once` drops that last change. `create-clockify-addon`
+refuses such a spec with `E_WEBHOOK_MODE`. The modes have separate keys even if the application supplies the same string.
 A reconciliation pass uses the original event to identify the entity. Read its current state on
 each pass. Overlapping deliveries return 202 and request another pass. An earlier exception goes
 to `onError`. A successful later pass can complete the request. If a third pass also overlaps,
 the SDK releases the key and returns 503 so the sender can retry. SQL acquisitions that expire
 while waiting for the database fail before the handler runs.
+
+## Which events to receive
+
+One kind of change can arrive with more than one event. The recorded deliveries and the emulator of
+`clockify-ts-sdk` show which request sends which event:
+
+| Change of a time entry                   | Event                                                                  |
+| ---------------------------------------- | ---------------------------------------------------------------------- |
+| A finished entry is added                | `NEW_TIME_ENTRY`                                                       |
+| A timer starts                           | `NEW_TIMER_STARTED`                                                    |
+| A timer stops                            | `TIMER_STOPPED`, and neither `NEW_TIME_ENTRY` nor `TIME_ENTRY_UPDATED` |
+| An entry is edited, or set running again | `TIME_ENTRY_UPDATED`                                                   |
+| An entry is split                        | `TIME_ENTRY_SPLIT`, which names the first part                         |
+| An entry is deleted, then restored       | `TIME_ENTRY_DELETED`, then `TIME_ENTRY_RESTORED`                       |
+
+The events for a split and a restore come from the emulator. No live delivery of them is recorded.
+
+`create-clockify-addon` refuses a spec that receives one of these events and misses another that
+completes it (`E_WEBHOOK_EVENTS`). An add-on with tables of its own needs every event that changes,
+removes or restores a record that it follows. To leave an event out on purpose, write the reason in
+the webhook's `without` field. The proposal shows it.
 
 ## What your application must do
 
@@ -65,7 +90,7 @@ path in the lookup closure because `getExpectedWebhookAuthToken` receives verifi
 event context, not a path.
 
 Choose a stable event key from verified installation context, event type, and a provider/business
-event identifier. Do not use a random value or processing timestamp as the key, and do not include a
+event identifier. The ID of a record identifies the record, not one change of it. Do not use a random value or processing timestamp as the key, and do not include a
 credential. Give every processing attempt a distinct nonblank owner and a bounded lease duration.
 
 Use a durable lease store in production. Distributed `claim`, `complete`, and `release` operations

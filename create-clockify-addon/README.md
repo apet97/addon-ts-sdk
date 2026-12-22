@@ -56,7 +56,12 @@ Save this as `addon.spec.json`.
   },
   "webhooks": {
     "count": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+      "events": [
+        "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_SPLIT"
+      ],
       "uses": ["timeEntries.get"]
     }
   },
@@ -191,8 +196,9 @@ Keep it in a secret store. Offline tests use a fresh key.
 | Node           | `postgres` | Set `DATABASE_URL` for the service. Export `CLOCKIFY_TEST_POSTGRES_URL` for tests to create and drop an isolated schema in a test database. |
 | Worker         | `d1`       | `npm run deploy` creates the database and writes its ID over the placeholder in `wrangler.toml`. Miniflare supplies a local `DB` in tests.  |
 
-The default `reconcile` webhook mode handles changes to an entity. Use `once`
-when identical decoded payloads represent the same event. The generator hashes
+The default `reconcile` webhook mode handles changes to an entity. `once` drops a
+delivery whose decoded payload was handled before. A spec can use it only for events
+that cannot return to an earlier state, such as `NEW_PROJECT`. The generator hashes
 the payload with sorted object keys. The SDK scopes the key to the installation,
 path and event. For jobs, pick `parallel`, `one-per-job` or `one-per-workspace`,
 or supply `initial`, `open`, `moves` and `kinds` for validation by `defineJobStates`.
@@ -202,22 +208,24 @@ or supply `initial`, `open`, `moves` and `kinds` for validation by `defineJobSta
 Errors include a code, the affected item and a reason. Leave `scopes` out to
 derive the exact sorted set from all handlers. If supplied, it must match.
 
-| Code                                               | What to check                                                                                                                         |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`         | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions. |
-| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES` | Check the store, state table, job name and concurrency policy.                                                                        |
-| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                       |
-| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                  |
-| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
-| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                             |
-| `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
-| `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
-| `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
-| `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
-| `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
-| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
-| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                          |
-| `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                  |
+| Code                                               | What to check                                                                                                                           |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`         | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions.   |
+| `E_WEBHOOK_EVENTS`                                 | Add the events that the message names, or give the reason in the webhook's `without` field. A stopped timer sends only `TIMER_STOPPED`. |
+| `E_WEBHOOK_MODE`                                   | Remove `mode: "once"`. The event can repeat an earlier body for a new change. Read the record again in the handler.                     |
+| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES` | Check the store, state table, job name and concurrency policy.                                                                          |
+| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                         |
+| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                    |
+| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                          |
+| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                               |
+| `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.            |
+| `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.    |
+| `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.            |
+| `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                   |
+| `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                        |
+| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                          |
+| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                            |
+| `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                    |
 
 ### Deploy
 

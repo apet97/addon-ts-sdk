@@ -392,18 +392,21 @@ function surface(r) {
     "E_SPEC_SCHEMA",
     "sidebar",
   );
-  for (const event of events) {
-    r.equal(
-      "each event has a canonical default path",
-      [event],
-      compile({ webhooks: { listen: { events: event } } }).webhooks,
-      [
-        {
-          event,
-          path: "/webhooks/" + event.toLowerCase().replaceAll("_", "-"),
+  // Thirds of the catalog keep the events of one record together, because the creator asks for the ones that miss.
+  const third = events.length / 3;
+  const paths = [0, 1, 2].flatMap(
+    (part) =>
+      compile({
+        webhooks: {
+          listen: { events: events.slice(part * third, (part + 1) * third) },
         },
-      ],
-    );
+      }).webhooks,
+  );
+  for (const [index, event] of events.entries()) {
+    r.equal("each event has a canonical default path", [event], paths[index], {
+      event,
+      path: "/webhooks/" + event.toLowerCase().replaceAll("_", "-"),
+    });
     r.equal(
       "each generated example passes the installed decoder",
       [event],
@@ -413,7 +416,7 @@ function surface(r) {
       true,
     );
   }
-  const first = { events: events.slice(0, 20), mode: "once" };
+  const first = { events: events.slice(0, 20) };
   r.equal(
     "twenty subscriptions fit",
     ["one handler"],

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkDecisions } from "./decisions.mjs";
+import { checkWebhookEvents } from "./events.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 
 export const sdk = "@apet97/clockify-addon-sdk";
@@ -335,7 +336,8 @@ function declarations(spec, directory) {
         ...routes(item, `components.${id}.`),
       }),
     ),
-    webhooks: map(spec.webhooks, (id, item) => {
+    // The reasons in without are for the proposal. The runtime does not know them.
+    webhooks: map(spec.webhooks, (id, { without: _without, ...item }) => {
       for (const event of [item.events].flat())
         if (!events.has(event))
           refuse(
@@ -544,6 +546,7 @@ export function compileSpec(
   }
   validateSpec(spec);
   checkDecisions(spec.decisions);
+  checkWebhookEvents(spec);
   const {
     runtime,
     store,

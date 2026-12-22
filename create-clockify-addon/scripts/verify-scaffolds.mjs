@@ -89,7 +89,7 @@ await scaffoldClockifyAddon({ directory, runtime, features, sdkSpec });
 
 function runtimeProbeSource({ runtime, features }) {
   const expectedLifecycle = features === "all" ? 2 : 0;
-  const expectedWebhooks = features === "all" ? 1 : 0;
+  const expectedWebhooks = features === "all" ? 2 : 0;
   const runtimeProbe =
     runtime === "node"
       ? `const { startNodeAddon } = await import("./src/index.ts");

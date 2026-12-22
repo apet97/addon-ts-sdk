@@ -25,7 +25,7 @@ Example: Ana started a timer at 09:00. It is still running at 11:00, when the ad
 
 ### `people.viewers`: Who may see the result or get the message? Who counts as a "manager" or a "team lead"?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the add-on has a page.
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the add-on has a page.
 
 **Answer: `admins`, given by the requester.** The request asks for an admin-only page.
 
@@ -41,9 +41,9 @@ Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan
 
 ### `records.deletedEntries`: What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the request says "deleted".
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "deleted".
 
-**Answer: `follow`, given by the requester.** The request says to take a deleted entry off the list. No restore event is received, so a restored entry returns only at its next update.
+**Answer: `follow`, given by the requester.** The request says to take a deleted entry off the list. A restored entry comes back with its own event.
 
 Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. The next day an admin restores it.
 
@@ -63,7 +63,7 @@ The spec has the part for these questions, but the request does not mention them
 - Description: Lists finished time entries shorter than an admin-set minimum on an admin sidebar page. It keeps the length of each finished entry, so a changed minimum applies at once.
 - Manifest scopes: `TIME_ENTRY_READ`, `WORKSPACE_READ`.
 - Page `components.review`: sidebar "Short entries", ADMINS, calls `workspaces.get`.
-- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`.
+- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`.
 - Stored tables: `entry_lengths`. Uninstall deletes the workspace's rows from each.
 
 ## Settings
@@ -79,7 +79,7 @@ Clockify operations the add-on calls: 2 (2 read, 0 write). Effects and retry saf
 | `timeEntries.get` | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented) | TIME_ENTRY_READ (recorded) | safe (inferred) | `webhooks.entries`  |
 | `workspaces.get`  | `GET /workspaces/{workspaceId}`                            | read (documented) | WORKSPACE_READ (recorded)  | safe (inferred) | `components.review` |
 
-Clockify sends: NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED.
+Clockify sends: NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED.
 
 ## Invariants
 
@@ -96,4 +96,4 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 ## Risks to review
 
-- `records.deletedEntries` is `follow`, but no webhook receives TIME_ENTRY_RESTORED. The add-on then learns of that change only when a handler reads the entries again.
+- None found.

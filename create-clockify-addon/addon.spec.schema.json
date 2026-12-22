@@ -464,12 +464,24 @@
               "uniqueItems": true
             }
           ],
-          "description": "One event, or a list of up to 20 events, from the event catalog of the installed client."
+          "description": "One event, or a list of up to 20 events, from the event catalog of the installed client. Some changes arrive only with another event: a stopped timer sends TIMER_STOPPED, not NEW_TIME_ENTRY. The check names each event that the spec misses."
         },
         "mode": {
           "enum": ["reconcile", "once"],
           "default": "reconcile",
-          "description": "reconcile handles changes to one entity and reads its current state. once handles identical payloads once."
+          "description": "reconcile runs the handler for each change; the handler reads the current state of the record. once drops a delivery whose body was handled before, so the spec may use it only for events that cannot return to an earlier state, such as NEW_TAG or NEW_PROJECT."
+        },
+        "without": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Z]+(_[A-Z]+)+$": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "description": "The events that the check asks for and this add-on leaves out on purpose, each with the reason. The proposal shows them to the reviewer."
         },
         "uses": {
           "$ref": "#/definitions/names",

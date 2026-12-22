@@ -81,7 +81,7 @@ entries changed after the approval. A rejection stays until the request ends in 
 ## Reconciliation and duplicates
 
 Approval webhooks, time-entry webhooks and each request from a link read the pending requests from Clockify again.
-Thus a duplicate, repeated or late delivery changes nothing twice. The time-entry webhooks use `once` delivery.
+Thus a duplicate, repeated or late delivery changes nothing twice.
 
 ## Bounds
 

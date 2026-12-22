@@ -8,13 +8,14 @@ these fields when an entry is saved, so entries from before the requirement can 
 - **Settings page**: the number of these entries for each user, and the Backfill button. Only workspace admins can open it.
 - **Backfill**: checks the entries of every user that started in the last 30 days, and removes entries from the list that
   Clockify no longer has.
-- **Webhooks**: created, edited, deleted and restored entries update the list. The add-on reads the entry again, so a
-  repeated or late delivery of a new or edited entry does not bring back an older state.
+- **Webhooks**: created, stopped, edited, split, deleted and restored entries update the list. The add-on reads the entry
+  again, so a repeated or late delivery of a new or edited entry does not bring back an older state.
 
 ## What it does not do
 
 - It does not list a running timer. Clockify does not let a timer stop before the required fields are set.
 - It does not check required custom fields.
+- When an entry is split, Clockify names its first part. The second part shows after its next change or the next backfill.
 - When the workspace requires another field, entries that were checked before show it only after the next backfill. When
   the workspace no longer requires a field, it leaves the list at once.
 - An entry older than 30 days is checked only when it changes.

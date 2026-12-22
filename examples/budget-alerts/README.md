@@ -17,7 +17,8 @@ order, so the add-on does not store its payload:
   returns it again after a restore.
 - When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the
   event again.
-- A second delivery of an identical payload runs nothing (`"mode": "once"`).
+- A repeated delivery reads the entry again and counts it once (`"mode": "reconcile"`). `"mode": "once"` would be wrong
+  here: an entry that returns to an earlier length sends a payload that Clockify has sent before.
 
 After it stores the entry, the add-on evaluates the time budgets of the projects that the entry is on and was on.
 It decides each crossing from the stored entries, never from a payload, so a late delivery of an older version

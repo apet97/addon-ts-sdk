@@ -798,7 +798,7 @@ test("the add-on marks a new entry", async (t) => {
         {
           webhooks: {
             entries: {
-              events: ["NEW_TIME_ENTRY"],
+              events: ["NEW_TIME_ENTRY", "TIMER_STOPPED"],
               uses: ["timeEntries.get", "timeEntries.update"],
             },
           },

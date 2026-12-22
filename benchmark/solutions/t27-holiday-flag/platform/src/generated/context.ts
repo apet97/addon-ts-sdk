@@ -6,7 +6,7 @@ type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
 export interface Context {
   "webhooks.entries": SDK.WebhookContext<
-    "NEW_TIME_ENTRY" | "TIME_ENTRY_UPDATED",
+    "NEW_TIME_ENTRY" | "TIMER_STOPPED" | "TIME_ENTRY_UPDATED",
     Uses<"webhooks.entries">,
     Settings
   >;

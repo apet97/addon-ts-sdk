@@ -23,6 +23,7 @@ export interface Context {
     | "NEW_TIMER_STARTED"
     | "TIMER_STOPPED"
     | "TIME_ENTRY_UPDATED"
+    | "TIME_ENTRY_SPLIT"
     | "TIME_ENTRY_DELETED"
     | "TIME_ENTRY_RESTORED",
     Uses<"webhooks.entries">,

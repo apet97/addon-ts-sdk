@@ -23,6 +23,7 @@ import {
   renderDecisions,
   summarizeDecisions,
 } from "./decisions.mjs";
+import { returningEvents } from "./events.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
@@ -415,10 +416,19 @@ function risks(spec, effects, outline, decisions) {
         `${code(row.operation)} has no evidence that an add-on token may call it. It needs acceptUnverifiedOperations and a live check in the developer workspace.`,
       );
   }
+  // A webhook without operations can start a job that reads. The spec does not say which webhook starts which job.
+  const jobReads = effects.some(
+    ({ write, callers }) =>
+      !write && callers.some((caller) => caller.startsWith("jobs.")),
+  );
   for (const [id, hook] of Object.entries(spec.webhooks ?? {}))
-    if ((hook.mode ?? "reconcile") === "reconcile" && !hook.uses?.length)
+    if (
+      (hook.mode ?? "reconcile") === "reconcile" &&
+      !hook.uses?.length &&
+      !jobReads
+    )
       found.push(
-        `${code("webhooks." + id)} uses reconcile mode but calls no operation to read the current state. Use mode once if the payload is enough.`,
+        `${code("webhooks." + id)} calls no operation to read the current state, so it can only use the payload, which can be late or out of order. ${returningEvents(hook).length ? "Add an operation that reads the record to its uses." : "Use mode once if the payload is enough."}`,
       );
   if (spec.key === placeholderKey || !spec.description)
     found.push(
@@ -487,6 +497,12 @@ function renderProposal({ request, spec, plan, effects, outline, decisions }) {
       ...Object.entries(spec.webhooks ?? {}).map(
         ([id, hook]) =>
           `- Webhook ${code("webhooks." + id)} on ${[hook.events].flat().join(", ")}, mode ${hook.mode ?? "reconcile"}${hook.uses?.length ? `, calls ${hook.uses.map(code).join(", ")}` : ""}.`,
+      ),
+      ...Object.entries(spec.webhooks ?? {}).flatMap(([id, hook]) =>
+        Object.entries(hook.without ?? {}).map(
+          ([event, reason]) =>
+            `- Webhook ${code("webhooks." + id)} leaves out ${event} on purpose: ${reason}`,
+        ),
       ),
       ...Object.entries(spec.jobs ?? {}).map(
         ([id, job]) =>

@@ -42,7 +42,14 @@ const stores = {
     },
   ],
 };
-const entryEvents = ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"];
+const entryEvents = [
+  "NEW_TIME_ENTRY",
+  "TIMER_STOPPED",
+  "TIME_ENTRY_UPDATED",
+  "TIME_ENTRY_SPLIT",
+  "TIME_ENTRY_DELETED",
+  "TIME_ENTRY_RESTORED",
+];
 
 export const decisionRequests: readonly DecisionRequest[] = [
   { task: "t01-long-entry-flag", open: [], stated: [running] },
