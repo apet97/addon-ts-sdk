@@ -103,6 +103,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
   `users.getCurrentUser` in `uses`.
+- With the choice `counted` of `period.runningTimers`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED`
+  for a `timeEntriesIn` without `running: true`, in a handler that reads no timers another way. It also reports an add-on
+  that knows time only from reports, which list no running timer, or from a projection with `running: false`. Migration:
+  read the timers, or change the decision.
 
 - `form()` of `/ui/blocks` does not type-check without `values` when it has fields to fill in, and
   needs the present value of each field when it also has a `hidden` field. A form that changes a saved
@@ -117,14 +121,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   pages uses names that caller in the new spec field `calledBy`, and the proposal shows it. `--check`
   reports `E_ROWS_CUT` for a `table` or `list` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the
   first page of `ctx.storage.list` and that does not give `total`. It follows variables, helpers and
-  spreads. A query in a loop reads all rows and passes.
+  spreads. A query in a loop reads all rows and passes. `--check` reports `E_FIELD_EMPTY` for a form field without
+  `required: true` whose action declares it in `body` without `?`. The kit refuses an empty field there, so a person
+  could not switch off a rule by emptying its field. Migration: declare `string?`, or mark the field as required.
 - The creator refuses a spec that receives one event of a record and misses another that completes it
   (`E_WEBHOOK_EVENTS`). A stopped timer sends only `TIMER_STOPPED`, only `NEW_TIME_ENTRY` names the second part of a
   split, and only `TIME_ENTRY_UPDATED` reports the end of the first part when a person splits a running timer. So
   `NEW_TIME_ENTRY` needs `TIMER_STOPPED` and `TIME_ENTRY_UPDATED`, those two need each other, and `TIME_ENTRY_SPLIT`
   needs all three. An add-on with `migrations` that follows a record needs every event that adds, changes, removes or
   restores it. To leave an event out on purpose, give the reason in the new webhook field `without`; the proposal shows
-  it. Every command that reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
+  it. The events of a time-off request are one record too: a policy without approval approves a request at the moment that
+  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. Every command that
+  reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
   `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
   (`E_WEBHOOK_MODE`), such as `TIME_ENTRY_UPDATED` or `TIME_ENTRY_DELETED`: 1 h, 2 h, 1 h ended at 2 h.

@@ -184,7 +184,11 @@ the HTTP error. After a success it draws the page again, so the page handler
 shows the new state. The generated page draws a form for each other action.
 `--check` reports `E_ACTION_UNREACHABLE` for an action that no page can call. When
 only a caller outside the pages uses the action, name that caller in `calledBy`
-of the action in the spec. The proposal shows it. Nested actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
+of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
+for a form field that a person may leave empty when the `body` of its action refuses
+an empty one: declare `string?`, or give the field `required: true`.
+
+Nested actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
 `path` when two pages declare the same ID.
 
 An action with `start` has no handler file. The generated handler starts the
@@ -575,7 +579,9 @@ answers it. The approval covers the answers, so a changed answer needs a new app
 The generator writes the choices to `src/generated/decisions.ts` for the project's code.
 `npm run spec:check` reports `E_DECISION_CONTRADICTED` for a handler that gives `ctx.days`,
 `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` records, or
-that reads other entry types than `period.entryTypes` records. `ctx.days` without a time zone and
+that reads other entry types than `period.entryTypes` records. With the choice `counted` of
+`period.runningTimers` it reports `timeEntriesIn` without `running: true`, and an add-on that knows
+time only from reports or from a projection without timers. `ctx.days` without a time zone and
 `ctx.timeZone` hold the zone of the viewer's token, which is UTC for a workspace owner, so they do not
 count as `viewer`: take the zone from `viewerCalendar`. That zone also counts for `user`, because on a
 page of the viewer's own entries both are one person. The proposal lists a risk when `people.viewers`

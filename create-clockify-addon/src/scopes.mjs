@@ -84,7 +84,29 @@ const readings = {
     all: "reads entries of every type",
     chosen: "reads a list of entry types",
   },
+  "period.runningTimers": { skipped: "reads finished entries only" },
 };
+/** The helpers of the kit that read a person's entries and still give no running timer to the code. */
+const withoutTimers = [kitEntryReader, "stopTimer"];
+const timerReads = ["timeEntries.listForUser", "timeEntries.listInProgress"];
+/** The reports of time. No running timer is in one: the recorded reports beside a timer are empty. */
+const timeReports = ["reports.detailed", "reports.summary", "reports.weekly"];
+/** The events that bring a time entry or a timer to the add-on. */
+const entryEvent = /^(?:NEW_)?TIME(?:R|_ENTRY)_?/;
+
+/** The finding for code, or a part of the spec, that shows another reading than the recorded choice. */
+function contradicted(id, decision, reading, how, choice, at) {
+  const { label } = decisionPoints
+    .find((point) => point.id === decision)
+    .options.find((option) => option.id === choice);
+  return {
+    code: "E_DECISION_CONTRADICTED",
+    item: id,
+    decision,
+    ...(at && { at }),
+    message: `${id} ${readings[decision][reading]}${at ? ` at ${at}` : ""} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
+  };
+}
 
 /** The text of a name that the source shows, or undefined for a computed one. */
 function nameText(ts, name) {
@@ -765,6 +787,26 @@ function analyse(ts, directory, catalog, library = false) {
     );
   }
 
+  /** The reading of a `timeEntriesIn` that leaves out running timers, as it does unless `running` is true. */
+  function finishedOnly(call, declaration) {
+    if (
+      declaration.name?.getText?.() !== kitEntryReader ||
+      packageOf(declaration.getSourceFile().fileName) !== sdk ||
+      !call.arguments[2]
+    )
+      return;
+    const options = checker.getTypeAtLocation(call.arguments[2]);
+    if (options.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
+    const running = member(options, "running", call.arguments[2]);
+    // `running` that the code decides later has the type boolean.
+    if (running && checker.typeToString(running) !== "false") return;
+    return {
+      decision: "period.runningTimers",
+      reading: "skipped",
+      how: `${kitEntryReader} ${running ? "with running: false" : "without running: true"}`,
+    };
+  }
+
   const readOutside = outsideReader({
     ts,
     program,
@@ -1048,9 +1090,11 @@ function analyse(ts, directory, catalog, library = false) {
           );
           addHelper(called, node);
         }
-        const reading =
-          declaration && !own(declaration) && readingOf(node, declaration);
-        if (reading) shown.push({ ...reading, at: where(node) });
+        for (const read of [readingOf, finishedOnly]) {
+          const reading =
+            declaration && !own(declaration) && read(node, declaration);
+          if (reading) shown.push({ ...reading, at: where(node) });
+        }
         if (time) {
           note(time.staleResend(node, declaration), node);
           note(time.otherStopped(declaration), node);
@@ -1183,6 +1227,8 @@ export async function checkAddonScopes(options = {}) {
   const services = new Set();
   /** The npm packages whose code a handler runs. Nothing here looks inside them. */
   const external = new Set();
+  /** The first report of time that each handler reads. */
+  const reportReads = [];
   let unwritten = false;
   for (const slot of plan.slots) {
     if (slot.start) continue;
@@ -1208,6 +1254,14 @@ export async function checkAddonScopes(options = {}) {
     const raw = [];
     const shown = [];
     const timing = [];
+    const timersToo = group.files.some((file) =>
+      analysis
+        .reach(file)
+        ?.calls.some(
+          ({ operation, via }) =>
+            timerReads.includes(operation) && !withoutTimers.includes(via),
+        ),
+    );
     for (const file of group.files) {
       const found = analysis.reach(file);
       for (const { operation, at, may } of found?.calls ?? []) {
@@ -1227,6 +1281,7 @@ export async function checkAddonScopes(options = {}) {
       for (const call of found?.shown ?? []) {
         const choice = spec.decisions?.[call.decision]?.choice;
         if (call.against && call.against !== choice) continue;
+        if (timersToo && call.decision === "period.runningTimers") continue;
         const place = `${call.decision} ${call.at}`;
         if (reported.has(place)) continue;
         reported.add(place);
@@ -1253,6 +1308,13 @@ export async function checkAddonScopes(options = {}) {
     for (const [operation, at] of optional)
       if (declared.includes(operation) && !called.has(operation))
         called.set(operation, at);
+    const report = timeReports.find((operation) => called.has(operation));
+    if (report)
+      reportReads.push({
+        id,
+        how: `${report}, which lists no running timer`,
+        at: called.get(report),
+      });
     for (const [operation, at] of called) {
       if (!used.has(operation)) used.set(operation, at);
       if (!declared.includes(operation))
@@ -1349,16 +1411,7 @@ export async function checkAddonScopes(options = {}) {
       if (!choice || choice === reading || choice === "chosen") continue;
       // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
       if (reading === "viewer" && choice === "user") continue;
-      const option = decisionPoints
-        .find((point) => point.id === decision)
-        .options.find((item) => item.id === choice);
-      findings.push({
-        code: "E_DECISION_CONTRADICTED",
-        item: id,
-        decision,
-        at,
-        message: `${id} ${readings[decision][reading]} at ${at} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${option.label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
-      });
+      findings.push(contradicted(id, decision, reading, how, choice, at));
     }
     for (const item of timing) {
       const { code, operation, at, says, advice, escape, reason } = item;
@@ -1387,6 +1440,30 @@ export async function checkAddonScopes(options = {}) {
       declared,
       calls: [...called.keys()].sort(),
     };
+  }
+  // An add-on that knows time only from reports, or from a copy of finished entries, has no timer to count.
+  if (
+    spec.decisions?.["period.runningTimers"]?.choice === "counted" &&
+    !Object.values(slots).some(({ calls }) =>
+      timerReads.some((operation) => calls.includes(operation)),
+    ) &&
+    !Object.values(spec.webhooks ?? {}).some(({ events }) =>
+      [events].flat().some((event) => entryEvent.test(event)),
+    )
+  ) {
+    const copies = Object.entries(spec.projections ?? {});
+    const reads = copies.length
+      ? copies
+          .filter(([, { running }]) => !running)
+          .map(([name]) => ({
+            id: `projections.${name}`,
+            how: "running: false",
+          }))
+      : reportReads;
+    for (const { id, how, at } of reads)
+      findings.push(
+        contradicted(id, "period.runningTimers", "skipped", how, "counted", at),
+      );
   }
   for (const service of Object.keys(spec.outside ?? {}))
     if (!services.has(service))
