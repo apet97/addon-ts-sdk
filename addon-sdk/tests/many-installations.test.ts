@@ -255,7 +255,7 @@ describe(
       });
       expect(await twin.finished("setup")).toBe("interrupted");
       expect(sent.length).toBeGreaterThan(100);
-      const runs = [];
+      const runs: string[] = [];
       while (runs.length < 10 && !runs.includes("succeeded")) runs.push(...(await check()));
       expect(runs.at(-1)).toBe("succeeded");
       // Each row once.
