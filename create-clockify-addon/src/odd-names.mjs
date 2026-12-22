@@ -1,10 +1,15 @@
 import { partsOf } from "./page-forms.mjs";
 import { verdict } from "./verdict.mjs";
 
-/** A tag and both kinds of quotes. A page that writes them as they are shows bold text, or ends an attribute too early. */
-const ending = ` <b>"Avalon's"</b>`;
+/**
+ * A tag in entities, and both kinds of quotes. HTML that escapes the name shows them as they are, and HTML that does
+ * not shows the tag, or ends an attribute too early. The tag itself would also break a right add-on: Clockify takes no
+ * < and no > in the name of a tag, and an add-on may give a tag the name of a client.
+ */
+const ending = ` &lt;b&gt;"Avalon's"`;
+const unescaped = `<b>"Avalon`;
 /** What an attribute holds that ended at the first quote, or at the second one. */
-const cut = [`<b>`, `<b>"Avalon`];
+const cut = [`<b>`, `&lt;b&gt;`, `&lt;b&gt;"Avalon`];
 const isHtml =
   /<(?:!doctype|html|body|table|t[dhr]|div|span|p|br|[uo]l|li|h[1-6]|a|img)\b/i;
 
@@ -48,15 +53,14 @@ export function giveOddNames(state) {
     if (entry.description) entry.description += ending;
 }
 
-/** Whether a document shows such a name as markup: the tag became an element, or a quote ended an attribute. */
+/** Whether a document does not escape such a name: it shows the tag, or a quote ended an attribute. */
 export function showsMarkup(html) {
-  let before;
-  for (const part of partsOf(html)) {
-    if (before === "b" && part.text?.startsWith('"Avalon')) return true;
-    const values = Object.values(part.attributes ?? {});
+  for (const { text, attributes = {} } of partsOf(html)) {
+    const values = Object.values(attributes);
+    if ([text, ...values].some((shown) => shown?.includes(unescaped)))
+      return true;
     if (values.some((value) => cut.some((end) => value.endsWith(end))))
       return true;
-    before = part.start;
   }
   return false;
 }
@@ -95,9 +99,9 @@ export function watchNames() {
           : "No page and no HTML message showed the name of a client, a project, a task or a person.",
         failures,
         failed:
-          "These put a name from Clockify into HTML as it is, so a tag in a name or in a description becomes part of the page. Write it with html`…` of @apet97/clockify-addon-sdk/ui/blocks, which escapes each value, and keep unsafeHtml for HTML of your own:",
+          "These put a name from Clockify into HTML as it is, so &lt;b&gt; in a name or in a description becomes <b>, and a quote ends an attribute. Write it with html`…` of @apet97/clockify-addon-sdk/ui/blocks, which escapes each value, and keep unsafeHtml for HTML of your own:",
         passed:
-          "Every page and HTML message shows a name with a tag and quotes in it as text.",
+          "Every page and HTML message shows a name with &lt;b&gt; and quotes in it as text.",
       });
     },
   };

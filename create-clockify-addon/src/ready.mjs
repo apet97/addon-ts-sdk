@@ -117,7 +117,7 @@ export const readinessGuidance = {
     "local check: the forms and buttons of the pages work, and the pages still open after them",
   "actions.access": publishing + "#authentication-authorization",
   "links.open": "local check: a link opens for a person without a login",
-  "names.escaped": "local check: a name with a tag in it stays text",
+  "names.escaped": "local check: a name with &lt;b&gt; and quotes stays text",
   "workspaces.apart":
     "local check: two workspaces in one database do not see each other",
   "jobs.people":

@@ -339,8 +339,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   who has only the link, sends the form of the page, and fails one that breaks. It warns about a link page to which
   the run made no link.
 - `--ready` has the check `names.escaped`. In the emulator, the names of clients, projects, tasks and people and the
-  descriptions of time entries end with a tag and quotes, and a page or an HTML message that holds the tag as markup
-  fails.
+  descriptions of time entries end with `&lt;b&gt;` and quotes, and a page or an HTML message that shows a tag there or
+  an attribute that ends at a quote fails.
 - `--ready` has the check `workspaces.apart`: it installs the add-on in a second workspace with the same database, and
   fails when one of the two sees, sends or deletes a record of the other.
 - A page gets no generated button for an action whose path the code of the project names, as a form of the page does.

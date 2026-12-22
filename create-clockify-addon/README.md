@@ -499,10 +499,11 @@ that a tool can read. The checks are:
   the run made no link is a warning, because nothing shows that it opens. An add-on
   without `links` has no such line.
 - `names.escaped`: in the emulator, the name of each client, project, task and
-  person and the description of each time entry end with a tag and quotes. A page,
-  a link page or an HTML message to an outside service that holds this tag as
-  markup fails: whoever may rename a project could put a script there. `html` and
-  the blocks of the kit write each value as text, and `unsafeHtml` does not.
+  person and the description of each time entry end with `&lt;b&gt;"Avalon's"`. A
+  page, a link page or an HTML message to an outside service that turns this into
+  a tag does not escape the name, and fails: a name could put a script there.
+  `html` and the blocks of the kit write each value as text, and `unsafeHtml` does
+  not.
 - `workspaces.apart`: the check installs the add-on in a second workspace too, with
   the same database, and people do the same there. A page, a view or a message for
   one workspace that holds a record of the other fails, and so does a removal that
