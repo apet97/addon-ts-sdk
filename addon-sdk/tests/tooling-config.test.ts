@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ciSteps } from "./ci-steps.js";
 
 describe("tooling configuration", () => {
   const packageRoot = process.cwd();
@@ -15,7 +16,7 @@ describe("tooling configuration", () => {
     expect(rootPackageJson.scripts["test:coverage"]).toBe(
       "npm run test:coverage -w @apet97/clockify-addon-sdk",
     );
-    const ciVerifySteps = rootPackageJson.scripts["ci:verify"].split(" && ");
+    const ciVerifySteps = ciSteps("ci:verify");
     expect(ciVerifySteps).toContain("npm run test:coverage");
     expect(
       ciVerifySteps.slice(0, ciVerifySteps.indexOf("npm run test:coverage")),
@@ -46,14 +47,14 @@ describe("tooling configuration", () => {
   it("includes every root release tool in the canonical lint and format gates", () => {
     const rootPackageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
     const rootEslintConfigPath = resolve(repoRoot, "eslint.config.mjs");
-    const ciVerifySteps = rootPackageJson.scripts["ci:verify"].split(" && ");
+    const ciVerifySteps = ciSteps("ci:verify");
     const marketplaceDocsIndex = ciVerifySteps.indexOf("npm run verify:marketplace-docs");
 
     expect(existsSync(rootEslintConfigPath)).toBe(true);
     const rootEslintConfig = readFileSync(rootEslintConfigPath, "utf8");
     expect(rootEslintConfig).toContain("./addon-sdk/eslint.config.mjs");
     expect(rootPackageJson.scripts["verify:docs"]).toBe("node scripts/verify-docs.mjs");
-    expect(rootPackageJson.scripts["ci:verify"]).toContain("npm run verify:docs");
+    expect(ciVerifySteps).toContain("npm run verify:docs");
     expect(marketplaceDocsIndex).toBeGreaterThanOrEqual(0);
     expect(ciVerifySteps[marketplaceDocsIndex + 1]).toBe("npm run verify:docs");
     for (const area of ["scripts", "create-clockify-addon", "workers-compat"]) {
@@ -93,9 +94,11 @@ describe("tooling configuration", () => {
       vitest: "^4.1.10",
     });
     const minimum = rootPackageJson.engines.node.replace(">=", "").replaceAll(".", "\\.");
-    expect(workflow).toMatch(new RegExp(`- node-version: ${minimum}\\s+gate: minimum`));
-    expect(workflow).toMatch(/- node-version: 24\.x\s+gate: full/);
-    expect(workflow).toContain("run: npm run type-check && npm run test:minimum");
+    expect(workflow).toMatch(new RegExp(`- node-version: ${minimum}\\s+script: ci:minimum`));
+    expect(workflow).toMatch(/- node-version: 24\.x\s+script: ci:sdk/);
+    expect(rootPackageJson.scripts["ci:minimum"]).toBe(
+      "npm run type-check && npm run test:minimum",
+    );
     expect(rootPackageJson.scripts["test:minimum"]).toBe(
       "npm run build && npm run test:minimum -w @apet97/clockify-addon-sdk",
     );

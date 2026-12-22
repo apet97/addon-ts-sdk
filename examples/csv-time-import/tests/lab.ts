@@ -36,6 +36,13 @@ export const OWNER = {
 /** The other member of the emulated workspace. */
 export const MEMBER = { id: "0000000000000000000000b2", name: "Other User" };
 const PUMP_MS = 500;
+/**
+ * The most virtual time in one step of the import job. The clock runs 50 times faster than real time, so without this
+ * limit a slow database uses up the time in which the job looks for an entry. An entry is due for the next look after 5 s.
+ */
+const STEP_MS = 10_000;
+/** The import job reads the status at the start of each step. */
+const STEP_STARTS = "SELECT status FROM csv_imports";
 const POLLS = 2_000;
 const POLL_MS = 10;
 /** The job lease in virtual time. Leases renew often in real time, because the status polls move the clock fast. */
@@ -203,6 +210,27 @@ export async function lab(options: LabOptions): Promise<Lab> {
   };
   const db = open();
   let running: RunningAddon | undefined;
+  /** Virtual time that has passed in the current step of the import job. */
+  let stepMs = 0;
+  const watched = (own: SqlDatabase): SqlDatabase => {
+    const watch = (statements: readonly SqlStatement[]) => {
+      if (statements.some(({ sql }) => sql.startsWith(STEP_STARTS))) stepMs = 0;
+    };
+    return {
+      dialect: own.dialect,
+      run: (statement) => {
+        watch([statement]);
+        return own.run(statement);
+      },
+      atomic: (statements) => {
+        watch(statements);
+        return own.atomic(statements);
+      },
+      ...(own.withMigrationLock && {
+        withMigrationLock: own.withMigrationLock.bind(own),
+      }),
+    };
+  };
   const clock = emulateAddon({
     manifest,
     role: "owner",
@@ -225,7 +253,7 @@ export async function lab(options: LabOptions): Promise<Lab> {
       parentOrigin: PARENT_ORIGIN,
       publicKey: clock.publicKeyPem,
       fetch: transport ? transport(clock) : clock.fetch,
-      db: options.pause ? options.pause.wrap(open()) : open(),
+      db: options.pause ? options.pause.wrap(watched(open())) : watched(open()),
       codec: tokenCodec(key),
       schedule: "manual",
       now: () => clock.now(),
@@ -291,7 +319,10 @@ export async function lab(options: LabOptions): Promise<Lab> {
           );
           return String(row?.status);
         }
-        await clock.advance(PUMP_MS);
+        if (stepMs < STEP_MS) {
+          stepMs += PUMP_MS;
+          await clock.advance(PUMP_MS);
+        }
         await delay(POLL_MS);
       }
       assert.fail(`Import ${importId} did not settle in ${POLLS} polls.`);
