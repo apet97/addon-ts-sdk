@@ -9111,9 +9111,10 @@ export interface RefusalLog {
     readonly refusals: readonly TwinRefusal[];
     /**
      * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
-     * log is added and written as a warning. A request without an add-on token is a person's and is not logged.
+     * log is added and written as a warning. A request without an add-on token is a person's and is not logged, and
+     * neither is one that comes while `quiet` says so.
      */
-    watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch;
+    watch(fetch: typeof globalThis.fetch, quiet?: () => boolean): typeof globalThis.fetch;
     /**
      * Put the result in the place of a test's `transport`. It answers the same. When the transport itself answers a write
      * of the add-on with a success, the twin never gets the write, so no refusal can say that its answer is not measured.
