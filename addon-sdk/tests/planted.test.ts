@@ -620,7 +620,7 @@ test("reads src", () => assert.match(readFileSync("src/a.ts", "utf8"), /"@apet97
       /^warning E_PLANTED_TEST tests\/port\.test\.ts does not give the same result/m,
     );
     expect(lines).toMatch(
-      /^warning E_PLANTED_TEST tests\/source\.test\.ts fails in an unchanged copy .* It failed in "reads src"/m,
+      /^warning E_PLANTED_TEST Run npm test: tests\/source\.test\.ts fails in an unchanged copy .* If npm test passes, the test reads or changes the text of src, or it needs a file.* It failed in "reads src"/m,
     );
     expect(lines).toMatch(/^note No test has a value exactly on these limits.*src\/a\.ts:2 `/m);
     expect(lines).toMatch(/^note No test runs these comparisons.*src\/a\.ts:3 `/m);
@@ -789,6 +789,67 @@ export default { fetch: () => Response.json([long(28_800), today(), typeof free(
     const lines = plantedLines(report);
     expect(lines[0]).toMatch(/^warning E_PLANTED_NONE No test .* any of the 1 planted bugs/);
     expect(plantedVerdict(lines.join("\n"))?.ok).toBe(false);
+  });
+
+  it("tries each bug in exactly one of two parts, also when their number is odd", async () => {
+    // Two bugs in dayIn, two limits and three entries of its own list. The test runs everything and checks nothing.
+    const directory = await project({
+      "src/a.ts": `import { dayIn } from "@apet97/clockify115-sdk/dates";
+export const today = () => dayIn("2026-12-22T03:00:00Z", "America/New_York");
+export const long = (seconds: number) => seconds > 28_800;
+export const short = (seconds: number) => seconds < 60;
+export const one = 1;
+export const two = 2;
+export const three = 3;
+`,
+      "tests/a.test.ts": testFile(`import * as a from "../src/a.js";
+test("runs everything", () => void [a.today(), a.long(28_800), a.short(60)]);`),
+      "tests/planted.json": declaredList(
+        ["one = 1", "one = 9"],
+        ["two = 2", "two = 9"],
+        ["three = 3", "three = 9"],
+      ),
+    });
+    const bugs = async (part?: { number: number; of: number }) => {
+      const report = await checkPlantedBugs({ directory, part });
+      const all = [...report.missed, ...report.unseen].map(({ places, bug }) => `${places} ${bug}`);
+      expect([report.planned, report.tried]).toEqual([all.length, all.length]);
+      return all.toSorted();
+    };
+    const all = await bugs();
+    const one = await bugs({ number: 1, of: 2 });
+    const two = await bugs({ number: 2, of: 2 });
+    expect([all.length, one.length, two.length]).toEqual([7, 4, 3]);
+    expect([...one, ...two].toSorted()).toEqual(all);
+  });
+
+  it("says that a part has no bug, and takes no part for an answer about all bugs", async () => {
+    const directory = await project(quiet);
+    const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
+    const run = (part: string) => {
+      const words = [creator, directory, "--planted", "--part", part];
+      const { status, stdout, stderr } = spawnSync(process.execPath, words, { encoding: "utf8" });
+      return { status, stdout, stderr };
+    };
+    expect(run("2/2")).toEqual({
+      status: 0,
+      stdout: "Planted bugs, part 2 of 2: this part has no bug.\n",
+      stderr: "",
+    });
+    // The only bug has no effect. Another part may have one that a test notices, so this is no failure here.
+    const { status, stdout } = run("1/2");
+    expect([status, stdout]).toEqual([
+      0,
+      expect.stringMatching(
+        /^note src\/a\.ts:3: .*\nPlanted bugs, part 1 of 2: 1 tried, 0 noticed, 0 missed, 1 without a visible effect \(\d+ s\)\.\n$/,
+      ),
+    ]);
+    expect(plantedVerdict(stdout)).toBe(undefined);
+    for (const wrong of ["0/2", "3/2", "1"])
+      expect(run(wrong), wrong).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining("such as 1/2"),
+      });
   });
 
   it("notices a failed test whose long report arrives in one piece", async () => {
@@ -962,7 +1023,7 @@ test("two", () => {
     });
     const report = await checkPlantedBugs({ directory });
     const named =
-      /^E_PLANTED_TEST tests\/two\.test\.ts fails in an unchanged copy .* a bug that only this test notices counts as missed\. .* It failed in "two": 'Set A_DATABASE'\nE_PLANTED_BUG src\/a\.ts:2: /;
+      /^E_PLANTED_TEST Run npm test: tests\/two\.test\.ts fails in an unchanged copy .* a bug that only this test notices counts as missed\. .* It failed in "two": 'Set A_DATABASE'\nE_PLANTED_BUG src\/a\.ts:2: /;
     expect(plantedCheck(report)).toEqual({ ok: false, message: expect.stringMatching(named) });
     expect(plantedVerdict(plantedLines(report).join("\n"))).toEqual(plantedCheck(report));
     // It is no failure of its own.

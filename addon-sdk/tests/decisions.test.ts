@@ -18,7 +18,11 @@ import {
   startAddonRequest,
 } from "create-clockify-addon";
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
-import { decisionsOf, summarizeDecisions } from "../../create-clockify-addon/src/decisions.mjs";
+import {
+  decisionRisks,
+  decisionsOf,
+  summarizeDecisions,
+} from "../../create-clockify-addon/src/decisions.mjs";
 import { decisionRequests } from "./fixtures/decision-requests.js";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -325,36 +329,33 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     }
   });
 
-  it("asks about money only when the request is about money", async () => {
+  it("asks about money only when the request is about money", () => {
     const reads = {
       ...base,
       components: { page: { type: "sidebar", uses: ["reports.summary", "clients.list"] } },
     };
-    const money = async (request: string) => {
-      const { directory } = await started(request, reads);
-      return open(await proposeAddon({ directory })).filter((id) => id.startsWith("money."));
-    };
-    expect(await money("Show how profitable each client is.")).toEqual([
+    const money = (request: string) => asks(request, reads).filter((id) => id.startsWith("money."));
+    expect(money("Show how profitable each client is.")).toEqual([
       "money.amount",
       "money.currency",
     ]);
     // Time is spent, a rate limit is no rate, and an amount of time is no amount of money.
-    expect(
-      await money("Show the amount of time spent on each client. Respect the rate limit."),
-    ).toEqual([]);
+    expect(money("Show the amount of time spent on each client. Respect the rate limit.")).toEqual(
+      [],
+    );
     for (const request of [
       "Show the utilization rate of each person for a date range.",
       "Show how many minutes each person spent on support tasks.",
       "Show how much time was spent on each client.",
     ])
-      expect(await money(request), request).toEqual([]);
+      expect(money(request), request).toEqual([]);
     for (const request of [
       "Show the hourly rate of each person.",
       "Show each person's rate.",
       "Set new rates for the clients.",
       "Show how much we spent on each client.",
     ])
-      expect(await money(request), request).toEqual(["money.amount", "money.currency"]);
+      expect(money(request), request).toEqual(["money.amount", "money.currency"]);
   });
 
   it("knows the common words for money, roles, weeks, rounding and finished projects", () => {
@@ -403,14 +404,11 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
 
   it("asks about people who left when a report has their time", async () => {
     const reads = viewPage(["reports.summary"]);
-    const left = await proposed(
+    for (const request of [
       "Compare hours this year with last year for everybody, including people who have left.",
-      reads,
-    );
-    expect(left.asked).toContain("people.inactiveUsers");
-    expect((await proposed("Leave out former colleagues.", reads)).asked).toContain(
-      "people.inactiveUsers",
-    );
+      "Leave out former colleagues.",
+    ])
+      expect(asks(request, reads), request).toContain("people.inactiveUsers");
     const silent = await proposed("Compare hours this year with last year.", reads);
     expect(silent.asked).not.toContain("people.inactiveUsers");
     expect(silent.result.notAsked.map(({ id }) => id)).toContain("people.inactiveUsers");
@@ -660,38 +658,31 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     );
   });
 
-  it("names the recorded viewers that the access level of a page contradicts as a risk", async () => {
-    const risks = async (choice: string, spec: object) => {
-      const decisions = { "people.viewers": { choice, by: "answered" } };
-      const { proposal } = await proposed("Show the hours of each client.", { ...spec, decisions });
-      return (
-        proposal
-          .split("## Risks")[1]!
-          .split("\n")
-          .filter((line) => line.includes("`people.viewers`"))
-          // The generated invariants try no answer yet, which is a risk of its own.
-          .filter((line) => !line.includes("No rule and no step"))
-      );
+  it("names the recorded viewers that the access level of a page contradicts as a risk", () => {
+    const risks = (choice: string, draft: object) => {
+      const spec = { ...draft, decisions: { "people.viewers": { choice, by: "answered" } } };
+      const states = decisionsOf(spec, compileSpec(spec), "Show the hours of each client.");
+      return decisionRisks(states, spec).filter((risk) => risk.includes("`people.viewers`"));
     };
     const reads = ["reports.summary"];
     const openPage = viewPage(reads);
     const adminPage = viewPage(reads, "ADMINS");
     for (const choice of ["admins", "recipients"])
-      expect(await risks(choice, openPage), choice).toEqual([
+      expect(risks(choice, openPage), choice).toEqual([
         expect.stringContaining("every person can open `components.page.views.list`"),
       ]);
-    expect(await risks("everyone", adminPage)).toEqual([
+    expect(risks("everyone", adminPage)).toEqual([
       expect.stringContaining("only admins can open the pages"),
     ]);
-    expect(await risks("own", adminPage)).toHaveLength(1);
-    expect(await risks("admins", adminPage)).toEqual([]);
-    expect(await risks("everyone", openPage)).toEqual([]);
-    expect(await risks("own", openPage)).toEqual([]);
+    expect(risks("own", adminPage)).toHaveLength(1);
+    expect(risks("admins", adminPage)).toEqual([]);
+    expect(risks("everyone", openPage)).toEqual([]);
+    expect(risks("own", openPage)).toEqual([]);
 
     // A view that is for admins only, in a page without reads that every person can open.
     const adminView = structuredClone(openPage);
     Object.assign(adminView.components.page.views.list, { accessLevel: "ADMINS" });
-    expect(await risks("admins", adminView)).toEqual([]);
+    expect(risks("admins", adminView)).toEqual([]);
 
     // A page that shows the add-on's own records names no operation.
     const stored = {
@@ -701,16 +692,16 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
         { version: 1, statements: ["CREATE TABLE hours (workspace_id TEXT PRIMARY KEY)"] },
       ],
     };
-    expect(await risks("admins", stored)).toEqual([
+    expect(risks("admins", stored)).toEqual([
       expect.stringContaining("every person can open `components.page`"),
     ]);
 
     // The holder of a link is not one of the admins.
     const link = { ...base, links: { hours: { uses: reads } } };
-    expect(await risks("admins", link)).toEqual([
+    expect(risks("admins", link)).toEqual([
       expect.stringContaining("whoever holds the link `links.hours` sees what it shows"),
     ]);
-    expect(await risks("recipients", link)).toEqual([]);
+    expect(risks("recipients", link)).toEqual([]);
   });
 
   it("prints the edit for each open question, with the default and the rule that it needs", async () => {
