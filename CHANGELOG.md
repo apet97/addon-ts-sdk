@@ -1497,6 +1497,7 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
   many bugs it tried. After 30 s it goes on with the test files that have passed and names the others.
   When it tried no bug, its last line says so (`E_PLANTED_TIME`).
+  `npm run planted -- --part 1/2` tries half of the bugs, so that two CI jobs can share a long run.
   `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
   `checkAddonReadiness({ planted: false })` leaves it out. The verify script of a project changes: run
   `npm run regenerate` once.

@@ -906,6 +906,8 @@ export interface PlantedReport {
   readonly onlySlow: readonly string[];
   /** True with `runtime: "worker"`: the check records what a test runs in Node, and nothing of what runs in a Worker. */
   readonly worker: boolean;
+  /** The part of the bugs that this run tried. The numbers are about this part. */
+  readonly part?: { readonly number: number; readonly of: number };
   /** Test files that were not used: they fail in an unchanged copy, or (`unstable`) do not always give the same result. */
   readonly skipped: readonly {
     readonly test: string;
@@ -935,6 +937,8 @@ export function checkPlantedBugs(options?: {
    * have passed in the first half of the time.
    */
   readonly within?: number;
+  /** Try only this part of the bugs, such as `{ number: 1, of: 2 }`. All parts together try each bug once. */
+  readonly part?: { readonly number: number; readonly of: number };
 }): Promise<PlantedReport>;
 
 /** The report as the lines that `create-clockify-addon --planted` prints. */

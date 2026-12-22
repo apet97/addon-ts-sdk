@@ -445,7 +445,8 @@ last. After 30 s the check goes on with the files that have passed. A `note` the
 too slow, and the places whose bug only they could notice. When the run tried no bug at all, its last line
 is `warning E_PLANTED_TIME`: such a run proves nothing about the tests. `npm run planted`,
 `npm run ready` and `--workflow verify` have no time limit and try every bug, which can take some minutes
-in a project with slow tests.
+in a project with slow tests. CI jobs can share such a run: `npm run planted -- --part 1/2` in one job and
+`--part 2/2` in another one try each bug once.
 
 A bug in the first two kinds is missed only with a reason. Either no test runs the code or
 has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
@@ -455,7 +456,7 @@ show the same change. When each run with the bug shows something new, but the ru
 themselves, the bug gets `warning E_PLANTED_UNSTABLE`. What comes and goes from run to run is no effect of
 the bug: an ID that the emulator draws at random, the order of two rows that only such an ID decides, or one
 more state of a page that a test reads until a job ends. A bug without an effect is printed as a `note`,
-because the changed code can mean the same. A run in which no test notices any
+because the changed code can mean the same. A run without `--part` in which no test notices any
 bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` and `E_PLANTED_TIME` fail
 `npm run ready`.
 

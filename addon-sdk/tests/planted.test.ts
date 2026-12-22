@@ -787,6 +787,67 @@ export default { fetch: () => Response.json([long(28_800), today(), typeof free(
     expect(plantedVerdict(lines.join("\n"))?.ok).toBe(false);
   });
 
+  it("tries each bug in exactly one of two parts, also when their number is odd", async () => {
+    // Two bugs in dayIn, two limits and three entries of its own list. The test runs everything and checks nothing.
+    const directory = await project({
+      "src/a.ts": `import { dayIn } from "@apet97/clockify115-sdk/dates";
+export const today = () => dayIn("2026-12-22T03:00:00Z", "America/New_York");
+export const long = (seconds: number) => seconds > 28_800;
+export const short = (seconds: number) => seconds < 60;
+export const one = 1;
+export const two = 2;
+export const three = 3;
+`,
+      "tests/a.test.ts": testFile(`import * as a from "../src/a.js";
+test("runs everything", () => void [a.today(), a.long(28_800), a.short(60)]);`),
+      "tests/planted.json": declaredList(
+        ["one = 1", "one = 9"],
+        ["two = 2", "two = 9"],
+        ["three = 3", "three = 9"],
+      ),
+    });
+    const bugs = async (part?: { number: number; of: number }) => {
+      const report = await checkPlantedBugs({ directory, part });
+      const all = [...report.missed, ...report.unseen].map(({ places, bug }) => `${places} ${bug}`);
+      expect([report.planned, report.tried]).toEqual([all.length, all.length]);
+      return all.toSorted();
+    };
+    const all = await bugs();
+    const one = await bugs({ number: 1, of: 2 });
+    const two = await bugs({ number: 2, of: 2 });
+    expect([all.length, one.length, two.length]).toEqual([7, 4, 3]);
+    expect([...one, ...two].toSorted()).toEqual(all);
+  });
+
+  it("says that a part has no bug, and takes no part for an answer about all bugs", async () => {
+    const directory = await project(quiet);
+    const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
+    const run = (part: string) => {
+      const words = [creator, directory, "--planted", "--part", part];
+      const { status, stdout, stderr } = spawnSync(process.execPath, words, { encoding: "utf8" });
+      return { status, stdout, stderr };
+    };
+    expect(run("2/2")).toEqual({
+      status: 0,
+      stdout: "Planted bugs, part 2 of 2: this part has no bug.\n",
+      stderr: "",
+    });
+    // The only bug has no effect. Another part may have one that a test notices, so this is no failure here.
+    const { status, stdout } = run("1/2");
+    expect([status, stdout]).toEqual([
+      0,
+      expect.stringMatching(
+        /^note src\/a\.ts:3: .*\nPlanted bugs, part 1 of 2: 1 tried, 0 noticed, 0 missed, 1 without a visible effect \(\d+ s\)\.\n$/,
+      ),
+    ]);
+    expect(plantedVerdict(stdout)).toBe(undefined);
+    for (const wrong of ["0/2", "3/2", "1"])
+      expect(run(wrong), wrong).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining("such as 1/2"),
+      });
+  });
+
   it("notices a failed test whose long report arrives in one piece", async () => {
     const directory = await project({
       "src/a.ts": "export const long = (seconds: number) => seconds > 28_800;\n",
