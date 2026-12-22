@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { cronLine, unkeptPeriods } from "./cron.mjs";
+import { cronAdvice } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
 import { AddonSpecError } from "./schema.mjs";
@@ -189,13 +189,8 @@ function deployment(target, files, jobs) {
   if (target.store === "d1") {
     if (wrangler.includes(placeholderDatabase))
       config.push("replace the D1 database ID in wrangler.toml");
-    const unkept = unkeptPeriods(wrangler, jobs);
-    if (unkept.length)
-      config.push(
-        /^crons\s*=/m.test(wrangler)
-          ? `set ${cronLine} in wrangler.toml, because the trigger there does not keep the period of ${unkept.join(" and ")}`
-          : "add the cron trigger to wrangler.toml",
-      );
+    const advice = cronAdvice(wrangler, jobs);
+    if (advice) config.push(advice);
     if (/^ADDON_KEY\s*=/m.test(wrangler))
       config.push("store ADDON_KEY with wrangler secret put");
   }

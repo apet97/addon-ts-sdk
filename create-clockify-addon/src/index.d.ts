@@ -497,8 +497,8 @@ export interface ScopeReport {
  * Compare the Clockify calls that the code in src reaches from each handler, through helpers, aliases and casts,
  * with the operations its spec declares, and the scopes those calls need with the manifest scopes. An operation
  * that a called kit or SDK helper uses counts, as that package's helper-operations.json lists it. A resource passed
- * to a function of the project counts as the resource that the call passes. A call on a resource that the check
- * cannot name is the finding E_CALL_UNFOLLOWED. A direct call
+ * to a function of the project counts as the resource that the call passes. A resource that the check
+ * cannot name, or cannot follow to the call of a declared operation, is the finding E_CALL_UNFOLLOWED. A direct call
  * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.

@@ -14,7 +14,7 @@ import {
 } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { project } from "./project.mjs";
-import { resourceFlow } from "./resource-flow.mjs";
+import { isChoice, resourceFlow } from "./resource-flow.mjs";
 import { refuse } from "./schema.mjs";
 
 const handlers = "src/handlers/";
@@ -136,78 +136,133 @@ function analyse(ts, directory, catalog, library = false) {
       .some((property) =>
         isClientFn(checker.getTypeOfSymbolAtLocation(property, node)),
       );
+  /** Whether a type is a resource of the client: its own type, `Pick` and such of it, or a choice of several. */
+  const isClientResource = (type, node) =>
+    type.isUnion()
+      ? type.types.some((part) => isClientResource(part, node))
+      : type
+          .getProperties()
+          .some(
+            (property) =>
+              methods.has(property.name) &&
+              isClientFn(checker.getTypeOfSymbolAtLocation(property, node)),
+          ) &&
+        ((type.symbol?.declarations ?? []).some((declaration) =>
+          [sdk, client].includes(
+            packageOf(declaration.getSourceFile().fileName),
+          ),
+        ) ||
+          (type.aliasTypeArguments ?? []).some((part) =>
+            isClientResource(part, node),
+          ));
+  /** The key of `value.key` and `value["key"]`. */
+  const keyOf = (node) =>
+    ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : ts.isElementAccessExpression(node) &&
+          ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression.text
+        : undefined;
+  /** The key that an element of an object pattern reads. */
+  const patternKey = ({ propertyName, name }) =>
+    propertyName && ts.isStringLiteralLike(propertyName)
+      ? propertyName.text
+      : (propertyName ?? name).getText();
   /** The resources that the current walk passes to functions of the project. */
   let flow;
-  /** The name and type of each resource that an expression can hold. Only a parameter can hold more than one. */
+  /**
+   * The resources that an expression can hold: the name and type of each one that the code names, and whether it can
+   * hold one that the code does not name.
+   */
   function resourcesOf(input, seen = new Set()) {
     const node = bare(ts, input);
-    if (ts.isPropertyAccessExpression(node)) {
+    const both = (one, other) => {
+      const [a, b] = [resourcesOf(one, seen), resourcesOf(other, seen)];
+      return {
+        named: [...a.named, ...b.named],
+        unnamed: a.unnamed || b.unnamed,
+      };
+    };
+    if (ts.isConditionalExpression(node))
+      return both(node.whenTrue, node.whenFalse);
+    if (ts.isBinaryExpression(node) && isChoice(ts, node))
+      return both(node.left, node.right);
+    const unnamed = () => ({
+      named: [],
+      unnamed:
+        !library && isClientResource(checker.getTypeAtLocation(node), node),
+    });
+    const one = (name, type) =>
+      library || resources.has(name)
+        ? { named: [{ name, type }], unnamed: false }
+        : unnamed();
+    const key = keyOf(node);
+    if (key !== undefined) {
       const type = member(
         checker.getTypeAtLocation(bare(ts, node.expression)),
-        node.name.text,
+        key,
         node,
       );
-      if (type && isResource(type, node))
-        return [{ name: node.name.text, type }];
+      if (type && isResource(type, node)) return one(key, type);
       // A cast or a narrower type hides the resource. The name still says which operation runs.
-      return isWorkspace(node.expression)
-        ? [{ name: node.name.text, type: undefined }]
-        : [];
+      return isWorkspace(node.expression) ? one(key) : unnamed();
     }
-    if (!ts.isIdentifier(node) || seen.has(node)) return [];
+    if (!ts.isIdentifier(node)) return unnamed();
+    if (seen.has(node)) return { named: [], unnamed: false };
     seen.add(node);
-    const symbol = checker.getSymbolAtLocation(node);
-    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-    if (!declaration) return [];
+    const declaration = declarationOf(node);
+    if (!declaration) return unnamed();
     const type = checker.getTypeAtLocation(node);
     const typed = isResource(type, node);
+    const from = declaration.initializer
+      ? resourcesOf(declaration.initializer, seen)
+      : { named: [], unnamed: false };
+    const named = (list) =>
+      list.map(({ name }) => ({ name, type: typed ? type : undefined }));
     // The type of a parameter can describe the resource by shape. The calls say which resource it is.
     if (ts.isParameter(declaration))
-      return [
-        ...flow.names(declaration).map((name) => ({ name })),
-        ...(declaration.initializer
-          ? resourcesOf(declaration.initializer, seen)
-          : []),
-      ].map(({ name }) => ({ name, type: typed ? type : undefined }));
-    if (!typed) return [];
+      return {
+        named: named([
+          ...flow.names(declaration).map((name) => ({ name })),
+          ...from.named,
+        ]),
+        unnamed:
+          from.unnamed ||
+          (!flow.isBound(declaration) &&
+            !from.named.length &&
+            unnamed().unnamed),
+      };
     if (
       ts.isBindingElement(declaration) &&
-      ts.isObjectBindingPattern(declaration.parent)
+      ts.isObjectBindingPattern(declaration.parent) &&
+      !declaration.dotDotDotToken
+    ) {
+      const source = declaration.parent.parent.initializer;
+      return typed || (!library && source && isWorkspace(source))
+        ? one(patternKey(declaration), typed ? type : undefined)
+        : unnamed();
+    }
+    if (
+      ts.isVariableDeclaration(declaration) &&
+      (typed || !library) &&
+      (from.named.length || from.unnamed)
     )
-      return [
-        {
-          name: (declaration.propertyName ?? declaration.name).getText(),
-          type,
-        },
-      ];
-    return ts.isVariableDeclaration(declaration) && declaration.initializer
-      ? resourcesOf(declaration.initializer, seen).map(({ name }) => ({
-          name,
-          type,
-        }))
-      : [];
+      return { named: named(from.named), unnamed: from.unnamed };
+    return unnamed();
   }
-  /**
-   * The operations that the type of an expression has when the code does not show which resource it holds. An
-   * object of the client's helpers, such as timeEntryUpdate, has none.
-   */
-  function unnamed(node) {
-    const target = bare(ts, node);
-    if (library || resourcesOf(target).some(({ name }) => resources.has(name)))
-      return [];
-    return checker
-      .getTypeAtLocation(target)
-      .getProperties()
-      .filter(
-        (property) =>
-          methods.has(property.name) &&
-          isClientFn(checker.getTypeOfSymbolAtLocation(property, target)),
-      )
-      .map(({ name }) => name);
+  /** The declaration of the variable, parameter or pattern element that a name stands for. */
+  function declarationOf(name) {
+    const symbol = ts.isShorthandPropertyAssignment(name.parent)
+      ? checker.getShorthandAssignmentValueSymbol(name.parent)
+      : checker.getSymbolAtLocation(name);
+    return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
   }
   function isWorkspace(node) {
     const target = bare(ts, node);
     const type = checker.getTypeAtLocation(target);
+    const declaration = ts.isIdentifier(target)
+      ? declarationOf(target)
+      : undefined;
     return (
       /\bBridgeWorkspace</.test(checker.typeToString(type)) ||
       type
@@ -215,11 +270,9 @@ function analyse(ts, directory, catalog, library = false) {
         .some((property) =>
           isResource(checker.getTypeOfSymbolAtLocation(property, node), node),
         ) ||
-      (library &&
-        ts.isIdentifier(target) &&
-        (checker.getSymbolAtLocation(target)?.declarations ?? []).some(
-          ts.isParameter,
-        ))
+      (declaration !== undefined &&
+        ts.isParameter(declaration) &&
+        (library || flow.isClient(declaration)))
     );
   }
   const packages = new Map();
@@ -250,11 +303,7 @@ function analyse(ts, directory, catalog, library = false) {
         ts.isDefaultClause(parent) ||
         (ts.isBinaryExpression(parent) &&
           child === parent.right &&
-          [
-            ts.SyntaxKind.AmpersandAmpersandToken,
-            ts.SyntaxKind.BarBarToken,
-            ts.SyntaxKind.QuestionQuestionToken,
-          ].includes(parent.operatorToken.kind))
+          isChoice(ts, parent))
       )
         return true;
     }
@@ -404,9 +453,11 @@ function analyse(ts, directory, catalog, library = false) {
     const raw = [];
     const shown = [];
     const clocks = [];
-    /** The operation name of each call on a resource that the walk cannot name, by its node. */
+    /** What the code does with each resource that the walk cannot name, by its node. */
     const unfollowed = new Map();
-    flow = resourceFlow(ts, checker, own);
+    /** The names of the resources that go where the walk does not follow them, by the node. */
+    const left = new Map();
+    flow = resourceFlow(ts, checker, own, (node) => bare(ts, node));
     /** Each walked declaration, and whether it was reached only inside a branch. */
     const visited = new Map();
     const queue = [[root, false]];
@@ -470,10 +521,7 @@ function analyse(ts, directory, catalog, library = false) {
     const destructured = (pattern, held) => {
       for (const element of pattern.elements)
         for (const { name } of held)
-          direct(
-            `${name}.${(element.propertyName ?? element.name).getText()}`,
-            element,
-          );
+          direct(`${name}.${patternKey(element)}`, element);
     };
     const visit = (node) => {
       unfollowed.delete(node);
@@ -484,17 +532,20 @@ function analyse(ts, directory, catalog, library = false) {
           at: where(node),
           reason: escapeReason(node, "raw-clock"),
         });
-      if (ts.isPropertyAccessExpression(node)) {
-        for (const { name, type } of resourcesOf(node.expression))
-          if (!type || isClientFn(member(type, node.name.text, node) ?? type))
-            direct(`${name}.${node.name.text}`, node);
-        if (unnamed(node.expression).includes(node.name.text))
-          unfollowed.set(node, node.name.text);
+      const key = keyOf(node);
+      if (key !== undefined) {
+        const held = resourcesOf(node.expression);
+        for (const { name, type } of held.named)
+          if (!type || isClientFn(member(type, key, node) ?? type))
+            direct(`${name}.${key}`, node);
+        if (held.unnamed && methods.has(key))
+          unfollowed.set(node, `uses ${key} of`);
       } else if (ts.isElementAccessExpression(node)) {
         const target = bare(ts, node.expression);
+        const { named, unnamed } = resourcesOf(target);
         if (
-          !ts.isStringLiteralLike(node.argumentExpression) &&
-          (isWorkspace(target) || resourcesOf(target).length)
+          !ts.isNumericLiteral(node.argumentExpression) &&
+          (isWorkspace(target) || named.length || unnamed)
         )
           dynamic.push(where(node));
       } else if (
@@ -502,21 +553,41 @@ function analyse(ts, directory, catalog, library = false) {
         ts.isObjectBindingPattern(node.name) &&
         node.initializer
       ) {
-        destructured(node.name, resourcesOf(node.initializer));
-        if (unnamed(node.initializer).length)
-          unfollowed.set(node, node.name.getText());
+        const { named, unnamed } = resourcesOf(node.initializer);
+        destructured(node.name, named);
+        if (unnamed) unfollowed.set(node, `uses ${node.name.getText()} of`);
       } else if (ts.isParameter(node) && ts.isObjectBindingPattern(node.name)) {
-        const names = flow.names(node);
         destructured(
           node.name,
-          names.map((name) => ({ name })),
+          flow.names(node).map((name) => ({ name })),
         );
-        if (!names.length && unnamed(node.name).length)
-          unfollowed.set(node, node.name.getText());
-      } else if (ts.isNewExpression(node)) {
-        flow.pass(node, resourcesOf).forEach(again);
-      } else if (ts.isCallExpression(node)) {
-        flow.pass(node, resourcesOf).forEach(again);
+        if (
+          !library &&
+          !flow.isBound(node) &&
+          isClientResource(checker.getTypeAtLocation(node.name), node)
+        )
+          unfollowed.set(node, `uses ${node.name.getText()} of`);
+      } else if (
+        ts.isBindingElement(node) &&
+        ts.isObjectBindingPattern(node.name) &&
+        resources.has(patternKey(node)) &&
+        isResource(checker.getTypeAtLocation(node.name), node)
+      ) {
+        destructured(node.name, [{ name: patternKey(node) }]);
+      }
+      if (ts.isNewExpression(node) || ts.isCallExpression(node)) {
+        const { gained, unnamed } = flow.pass(node, resourcesOf, isWorkspace);
+        gained.forEach(again);
+        if (unnamed) unfollowed.set(node, "passes");
+      }
+      left.delete(node);
+      if (
+        !library &&
+        (key !== undefined || ts.isIdentifier(node)) &&
+        flow.leaves(node)
+      )
+        left.set(node, resourcesOf(node).named);
+      if (ts.isCallExpression(node)) {
         const declaration = checker.getResolvedSignature(node)?.declaration;
         const called = declaration && !own(declaration) && helper(declaration);
         if (called) {
@@ -538,16 +609,20 @@ function analyse(ts, directory, catalog, library = false) {
       branch = optional;
       visit(node);
     }
+    for (const call of flow.untypedCalls()) unfollowed.set(call, "passes");
     return {
       calls,
       dynamic,
       raw,
       clocks,
       shown,
-      unfollowed: [...unfollowed].map(([node, name]) => ({
-        name,
+      unfollowed: [...unfollowed].map(([node, what]) => ({
+        what,
         at: where(node),
       })),
+      left: [...left].flatMap(([node, held]) =>
+        held.map(({ name }) => ({ name, at: where(node) })),
+      ),
     };
   }
   return {
@@ -617,7 +692,7 @@ export async function checkAddonScopes(options = {}) {
   const groups = new Map();
   /** Operations that only unimplemented generated stubs declare. */
   const pending = new Set();
-  /** Operations that a call on an unnamed resource can be. Their scopes are not reported as unused. */
+  /** Operations that a call which the check cannot follow can be. Their scopes are not reported as unused. */
   const unproven = new Set();
   for (const slot of plan.slots) {
     if (slot.start) continue;
@@ -643,8 +718,10 @@ export async function checkAddonScopes(options = {}) {
     /** Operations that a called helper uses only for some arguments. */
     const optional = new Map();
     const dynamic = new Set();
-    /** What the code calls on a resource that the check cannot name, by its place. */
+    /** What the code does with a resource that the check cannot name, by its place. */
     const unfollowed = new Map();
+    /** The first place where each resource goes out of the check's sight. */
+    const left = new Map();
     const raw = [];
     const shown = [];
     const clocks = [];
@@ -655,8 +732,10 @@ export async function checkAddonScopes(options = {}) {
         if (!calls.has(operation)) calls.set(operation, at);
       }
       for (const at of found?.dynamic ?? []) dynamic.add(at);
-      for (const { name, at } of found?.unfollowed ?? [])
-        unfollowed.set(at, name);
+      for (const { what, at } of found?.unfollowed ?? [])
+        unfollowed.set(at, what);
+      for (const { name, at } of found?.left ?? [])
+        if (!left.has(name)) left.set(name, at);
       for (const call of found?.raw ?? []) {
         if (reported.has(call.at)) continue;
         reported.add(call.at);
@@ -689,16 +768,30 @@ export async function checkAddonScopes(options = {}) {
           message: `${id} calls ${operation} at ${at}, but its uses in addon.spec.json do not list it.`,
         });
     }
-    // One of the unnamed calls can be the operation that looks unused, so the advice is to name the resource.
-    for (const [at, name] of unfollowed)
+    const way =
+      "Write the resource by its name in a direct call of the function, as in budgetsOf(project, ctx.clockify.tasks), or pass ctx.clockify and call ctx.clockify.<resource>.<operation>.";
+    // A call that the check cannot name can be the operation that looks unused, so the advice is to name it.
+    for (const [at, what] of unfollowed)
       findings.push({
         code: "E_CALL_UNFOLLOWED",
         item: id,
         at,
-        message: `${id} uses ${name} of a Clockify resource at ${at}, and the check cannot see which resource it is. Pass the resource as its own argument, as in budgetsOf(project, ctx.clockify.tasks), or pass ctx.clockify and call ctx.clockify.<resource>.<operation>.`,
+        message: `${id} ${what} a Clockify resource at ${at}, and the check cannot see which resource it is. ${way}`,
       });
-    for (const operation of declared)
-      if (!called.has(operation) && !unfollowed.size)
+    for (const operation of declared) {
+      if (called.has(operation)) continue;
+      const at = left.get(operation.split(".")[0]);
+      if (unfollowed.size || dynamic.size || at) unproven.add(operation);
+      if (unfollowed.size || dynamic.size) continue;
+      if (at)
+        findings.push({
+          code: "E_CALL_UNFOLLOWED",
+          item: id,
+          operation,
+          at,
+          message: `${id} hands on ctx.clockify.${operation.split(".")[0]} at ${at} where the check cannot follow it, so it cannot see whether the code calls ${operation}. ${way} If nothing calls ${operation}, remove it from uses.`,
+        });
+      else
         findings.push({
           code: "E_OPERATION_UNUSED",
           item: id,
@@ -708,6 +801,7 @@ export async function checkAddonScopes(options = {}) {
             ? `${id} lists ${operation} in uses, but its handler is still the generated stub. Implement it.`
             : `${id} lists ${operation} in uses, but no code it reaches calls it. Remove it from uses.`,
         });
+    }
     for (const at of dynamic)
       findings.push({
         code: "E_CALL_DYNAMIC",
@@ -783,8 +877,6 @@ export async function checkAddonScopes(options = {}) {
         });
     }
     if (stub) for (const operation of declared) pending.add(operation);
-    if (unfollowed.size)
-      for (const operation of declared) unproven.add(operation);
     slots[id] = {
       files: group.files,
       declared,

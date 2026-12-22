@@ -9,6 +9,7 @@ import {
   checkAddonScopes,
   generateFromSpec,
 } from "../../create-clockify-addon/src/index.mjs";
+import { cronAdvice } from "../../create-clockify-addon/src/cron.mjs";
 import {
   nodeNotice,
   packageNode,
@@ -208,6 +209,16 @@ describe("the cron trigger of a Worker", () => {
   it.each([
     ['["*/5 * * * *"]', undefined],
     ['["* * * * *"]', undefined],
+    // A trigger at another time adds a check. It delays no job.
+    ['["*/5 * * * *", "3 4 * * *"]', undefined],
+    ['["*/2 * * * *"]', undefined],
+    ['["*/5 * 1-31 */1 1-7"]', undefined],
+    ['["*/10 * * * *"]', "jobs.often (every 5 minutes)"],
+    // The comment holds the trigger that the job needs.
+    [
+      '[\n  # "*/5 * * * *",\n  "0 3 * * *", # once a day\n]',
+      "jobs.often (every 5 minutes) and jobs.hourly (every hour)",
+    ],
     ['["0,15,30,45 * * * *"]', "jobs.often (every 5 minutes)"],
     ['["*/15 * * * *"]', "jobs.often (every 5 minutes)"],
     ['["0 * * * *"]', "jobs.often (every 5 minutes)"],
@@ -249,6 +260,39 @@ describe("the cron trigger of a Worker", () => {
   );
 });
 
+describe("the advice for the triggers in wrangler.toml", () => {
+  const jobs = { often: { every: "5 minutes" }, manual: {} };
+  const kept = '[triggers]\ncrons = ["*/5 * * * *"]\n';
+  const daily = 'crons = ["0 3 * * *"]\n';
+  const set = 'set crons = ["*/5 * * * *"] in wrangler.toml, because';
+  it.each([
+    ["accepts a trigger that keeps the period", kept, undefined],
+    [
+      "judges the top level without the triggers of an environment",
+      `[triggers]\n${daily}[env.staging.triggers]\ncrons = ["*/5 * * * *"]\n`,
+      `${set} the trigger there does not keep the period of jobs.often (every 5 minutes)`,
+    ],
+    [
+      "judges an environment without the triggers of the top level",
+      `${kept}[env.staging.triggers]\n${daily}`,
+      `${set} the trigger in [env.staging.triggers] does not keep the period of jobs.often (every 5 minutes)`,
+    ],
+    [
+      "asks for a trigger when only an environment has one",
+      kept.replace("triggers", "env.staging.triggers"),
+      "add the cron trigger to wrangler.toml",
+    ],
+    [
+      "says that it cannot read a trigger with names",
+      kept.replace("*/5 * * * *", "*/5 * * * MON-SUN"),
+      `${set} this check cannot read the trigger "*/5 * * * MON-SUN" there`,
+    ],
+  ])("%s", (_, wrangler, advice) => {
+    expect(cronAdvice(wrangler, jobs)).toBe(advice);
+    expect(cronAdvice(wrangler, { manual: {} })).toBeUndefined();
+  });
+});
+
 describe("a resource that the code passes to a helper", () => {
   const helpers = `import type { Context } from "../generated/context.js";
 type Clockify = Context["jobs.count"]["clockify"];
@@ -264,6 +308,29 @@ export class Budgets {
     void tasks.list({ projectId: "p" });
   }
 }
+type Read = (tasks: Tasks) => Promise<unknown>;
+export const aliased: Read = async (tasks) => tasks.list({ projectId: "p" });
+export function overloaded(tasks: Tasks): Promise<unknown>;
+export function overloaded(tasks: Tasks, projectId: string): Promise<unknown>;
+export function overloaded(tasks: Tasks, projectId = "p"): Promise<unknown> {
+  return tasks.list({ projectId });
+}
+export const api: { read: Read } = { read: async (tasks) => tasks.list({ projectId: "p" }) };
+export const literal = (tasks: Tasks) => tasks["list"]({ projectId: "p" });
+export const whole = (client: { tasks: { list(request: { projectId: string }): Promise<unknown> } }) =>
+  client.tasks.list({ projectId: "p" });
+export const operation = (one: { list: Tasks["list"] }) => one.list({ projectId: "p" });
+export const operationOnly = ({ list }: { list: Tasks["list"] }) => list({ projectId: "p" });
+interface Lister {
+  list(request: object): Promise<unknown>;
+}
+export const count = (one: Lister) => one.list({});
+export async function chain(one: Lister, next?: Lister): Promise<void> {
+  await one.list({});
+  if (next) await chain(next);
+}
+export const shapedDeps = (deps: { source: { list(request: { projectId: string }): Promise<unknown> } }) =>
+  deps.source.list({ projectId: "p" });
 export const renamed = (deps: { source: Tasks }) => deps.source.list({ projectId: "p" });
 export const spread = (...all: Tasks[]) => all.map((one) => one.list({ projectId: "p" }));
 `;
@@ -297,6 +364,28 @@ export default handler;
       "to a function that the handler defines before the call",
       'const read = (tasks: typeof clockify.tasks) => tasks.list({ projectId: "p" }); await read(clockify.tasks);',
     ],
+    ["to a function typed by a type alias", "await lib.aliased(clockify.tasks);"],
+    ["to an overloaded function", "await lib.overloaded(clockify.tasks);"],
+    ["to a method of an object typed by a type", "await lib.api.read(clockify.tasks);"],
+    ["to a function that uses a literal key", "await lib.literal(clockify.tasks);"],
+    ["with a literal key", 'await clockify["tasks"]["list"]({ projectId: "p" });'],
+    [
+      "through a variable typed by shape",
+      'const one: { list(request: { projectId: string }): Promise<unknown> } = clockify.tasks; await one.list({ projectId: "p" });',
+    ],
+    ["with the whole client typed by shape", "await lib.whole(clockify);"],
+    [
+      "when an object holds only the operation",
+      "await lib.operation({ list: clockify.tasks.list });",
+    ],
+    [
+      "when a destructured object holds only the operation",
+      "await lib.operationOnly({ list: clockify.tasks.list });",
+    ],
+    [
+      "when a constant holds only the operation",
+      'const one = { list: clockify.tasks.list }; await one.list({ projectId: "p" });',
+    ],
   ])(
     "counts as a call of its operation %s",
     async (_, body) => {
@@ -306,27 +395,110 @@ export default handler;
   );
 
   it(
-    "reports the operation of each resource that the spec does not list",
+    "counts both sides of a condition",
     async () => {
-      const both = await findings(
-        "const read = (one: { list(request: never): unknown }) => one.list({} as never); read(clockify.tasks); read((clockify as any).tags);",
-      );
+      const body =
+        "await lib.count(clockify.tags); await lib.count(Date.length > 1 ? clockify.tags : clockify.clients);";
+      expect(await findings(body, ["clients.list", "tags.list"])).toEqual([]);
+    },
+    timeoutMs,
+  );
+
+  it.each([
+    [
+      "by a cast in the call",
+      "lib.count(clockify.tags as never); lib.count((clockify as any).clients);",
+    ],
+    [
+      "by a cast before the call",
+      "await lib.count(clockify.tags); const other = (clockify as any).clients; await lib.count(other);",
+    ],
+    [
+      "by a function that calls itself",
+      "await lib.chain(clockify.tags, (clockify as any).clients);",
+    ],
+  ])(
+    "reports the operation of a resource that the spec does not list, passed %s",
+    async (_, body) => {
+      const both = await findings(body, ["tags.list"]);
       expect(both.map((line) => line.split(" ").slice(0, 4).join(" "))).toEqual([
-        "E_CALL_UNDECLARED jobs.count calls tags.list",
+        "E_CALL_UNDECLARED jobs.count calls clients.list",
         "E_SCOPE_MISSING The manifest does",
       ]);
     },
     timeoutMs,
   );
 
+  const way =
+    "Write the resource by its name in a direct call of the function, as in budgetsOf(project, ctx.clockify.tasks), or pass ctx.clockify and call ctx.clockify.<resource>.<operation>.";
   it.each([
-    ["under another name", "await lib.renamed({ source: clockify.tasks });", "15"],
-    ["in a rest parameter", "lib.spread(clockify.tasks);", "16"],
+    [
+      "from a loop",
+      "for (const one of [clockify.tags, clockify.clients]) await lib.count(one);",
+      ["tags.list", "clients.list"],
+    ],
+    [
+      "from a function, beside one with a name",
+      "const pick = () => clockify.clients; await lib.count(clockify.tags); await lib.count(pick());",
+      ["tags.list", "clients.list"],
+    ],
+    [
+      "of the type any, beside one with a name",
+      "await lib.count(clockify.tags); for (const one of [(clockify as any).clients]) await lib.count(one);",
+      ["tags.list"],
+    ],
+  ])(
+    "names the call that passes a resource %s, because the check cannot see which one it is",
+    async (_, body, uses) => {
+      expect(await findings(body, uses)).toEqual([
+        `E_CALL_UNFOLLOWED jobs.count passes a Clockify resource at src/handlers/jobs.count.ts:4, and the check cannot see which resource it is. ${way}`,
+      ]);
+    },
+    timeoutMs,
+  );
+
+  it.each([
+    [
+      "in an object typed by shape",
+      "await lib.shapedDeps({ source: clockify.tasks });",
+      "tasks.list",
+    ],
+    [
+      "in a second assignment",
+      "let one: { list(request: object): Promise<unknown> } = clockify.tags; one = clockify.clients; await one.list({});",
+      "clients.list",
+    ],
+  ])(
+    "names the place where a resource leaves its sight %s, and only for an operation that no call shows",
+    async (_, body, operation) => {
+      const uses = operation === "clients.list" ? ["tags.list", operation] : [operation];
+      expect(await findings(body, uses)).toEqual([
+        `E_CALL_UNFOLLOWED jobs.count hands on ctx.clockify.${operation.split(".")[0]} at src/handlers/jobs.count.ts:4 where the check cannot follow it, so it cannot see whether the code calls ${operation}. ${way} If nothing calls ${operation}, remove it from uses.`,
+      ]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "does not advise to remove an operation that a computed name can call",
+    async () => {
+      const codes = await findings(
+        'const name = String(clockify.workspaceId) as "list"; await clockify.tags[name]({});',
+        ["tags.list"],
+      );
+      expect(codes.map((line) => line.split(" ")[0])).toEqual(["E_CALL_DYNAMIC"]);
+    },
+    timeoutMs,
+  );
+
+  it.each([
+    ["under another name", "await lib.renamed({ source: clockify.tasks });", "38"],
+    ["in a rest parameter", "lib.spread(clockify.tasks);", "39"],
   ])(
     "says that it cannot follow a resource %s, and does not advise to remove the operation",
     async (_, body, line) => {
       expect(await findings(body)).toEqual([
-        `E_CALL_UNFOLLOWED jobs.count uses list of a Clockify resource at src/lib/tasks.ts:${line}, and the check cannot see which resource it is. Pass the resource as its own argument, as in budgetsOf(project, ctx.clockify.tasks), or pass ctx.clockify and call ctx.clockify.<resource>.<operation>.`,
+        `E_CALL_UNFOLLOWED jobs.count uses list of a Clockify resource at src/lib/tasks.ts:${line}, and the check cannot see which resource it is. ${way}`,
       ]);
     },
     timeoutMs,

@@ -28,7 +28,7 @@ The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.
 - `settings`: The managed setting values. A field without a saved value has its declared value.
 - `workspaceId`: The workspace ID from the verified Clockify token.
 - `addonId`: The add-on ID from the verified Clockify token.
-- `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `request`: The request: method, path, headers, query and body.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
