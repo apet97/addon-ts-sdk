@@ -208,6 +208,11 @@ export function e2e({ spec, kept, slots }) {
     Boolean(spec.lifecycle?.settingsUpdated) &&
     spec.settings?.kind === "managed" &&
     !Object.values(spec.jobs ?? {}).some(({ every }) => every);
+  /** The settings event may have started a job. A database has the table of the job runs only when the add-on has one. */
+  const wait =
+    !memory && (kept.length || slots.some(({ type }) => type === "Job"))
+      ? `{settled:()=>settled(${local.finished ? "" : "()=>true"})}`
+      : "";
   const uses = own.length
     ? `[...Object.values(operations).flat(),${own.join(",")}]`
     : "Object.values(operations).flat()";
@@ -294,7 +299,7 @@ export function e2e({ spec, kept, slots }) {
           saves
             ? `
       // Clockify refuses a write that comes too fast, and it must come again.
-      assert.deepEqual(await limited.lost(${memory ? "" : `{settled:()=>settled(${local.finished ? "" : "()=>true"})}`}),[]);`
+      assert.deepEqual(await limited.lost(${wait}),[]);`
             : ""
         }
       assert.ok((await clock.sendLifecycle("DELETED")).ok);
