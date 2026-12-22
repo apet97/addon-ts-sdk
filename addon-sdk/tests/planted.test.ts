@@ -227,6 +227,10 @@ describe("whether a bug has an effect", () => {
     const signed = (ms: number) => steady(`{"at":${Math.floor(ms / 1000)}}`, now);
     expect(signed(now)).toBe(signed(now - 130_000));
     expect(signed(now - 900_000)).not.toBe(signed(now + 900_000));
+    // The signature of a webhook ends 100 years later.
+    const ends = (ms: number) => signed(ms + 100 * 365 * 86_400_000);
+    expect(ends(now)).toBe(ends(now - 130_000));
+    expect(ends(now - 900_000)).not.toBe(ends(now + 900_000));
   });
 
   it("hides a random secret whatever it starts with", () => {
