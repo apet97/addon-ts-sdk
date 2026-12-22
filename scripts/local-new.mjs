@@ -4,12 +4,20 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isBuilt } from "../addon-sdk/scripts/build-record.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [target, ...rest] = process.argv.slice(2);
 if (!target || target.startsWith("-")) {
   console.error(
     'Usage: npm run local:new -- <directory> --request "<what the add-on should do>" (with --shape <shape> to start from a working add-on; or creator options such as --key <key>)',
+  );
+  process.exit(1);
+}
+// An older build refuses what the source allows, and nothing in that error names the build.
+if (!isBuilt()) {
+  console.error(
+    "addon-sdk/dist is not the build of the source in addon-sdk/src. Run npm run build first.",
   );
   process.exit(1);
 }

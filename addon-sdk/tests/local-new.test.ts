@@ -1,0 +1,55 @@
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+
+const root = resolve(import.meta.dirname, "../..");
+
+it("starts no project with a build that is not of the source beside it", () => {
+  const home = mkdtempSync(join(tmpdir(), "local-new-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const checkout = join(home, "addon-ts-sdk");
+  const write = (name: string, text: string) => {
+    mkdirSync(dirname(join(checkout, name)), { recursive: true });
+    writeFileSync(join(checkout, name), text);
+  };
+  for (const name of ["scripts/local-new.mjs", "addon-sdk/scripts/build-record.mjs"]) {
+    write(name, "");
+    copyFileSync(join(root, name), join(checkout, name));
+  }
+  write("node_modules/.keep", "");
+  write("create-clockify-addon/bin/create-clockify-addon.mjs", 'console.log("created");\n');
+  write("addon-sdk/src/index.ts", "export const every = 1;\n");
+
+  const node = (...args: string[]) => {
+    const run = spawnSync(process.execPath, args, { cwd: checkout, encoding: "utf8" });
+    return { status: run.status, output: run.stdout + run.stderr };
+  };
+  const project = join(home, "my-addon");
+  const start = () => node("scripts/local-new.mjs", project, "--key", "my-addon");
+  /** The last step of the build. */
+  const build = () => {
+    mkdirSync(join(checkout, "addon-sdk/dist"), { recursive: true });
+    expect(node("addon-sdk/scripts/build-record.mjs").status).toBe(0);
+  };
+  const refused = {
+    status: 1,
+    output: expect.stringMatching(/addon-sdk\/dist is not the build .* Run npm run build first\./),
+  };
+
+  expect(start()).toEqual(refused);
+  build();
+  write("addon-sdk/src/index.ts", "export const every = 2;\n");
+  expect(start()).toEqual(refused);
+  // A refused start leaves nothing that the next one would trip over.
+  expect(existsSync(project)).toBe(false);
+
+  build();
+  expect(start()).toEqual({ status: 0, output: expect.stringContaining("created") });
+  // What the editor or the system puts there is no source.
+  write("addon-sdk/src/.DS_Store", "x");
+  expect(start().status).toBe(0);
+  write("addon-sdk/src/jobs/new.ts", "export {};\n");
+  expect(start()).toEqual(refused);
+});

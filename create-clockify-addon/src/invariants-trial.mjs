@@ -7,7 +7,8 @@ import { ownMigrations } from "./stored-tables.mjs";
 
 /**
  * Run by `invariantFindings` in a process of its own, since it loads the author's file. It writes the findings as
- * JSON. No handler exists yet, so no step and no rule runs: the harness only builds the emulator of each run.
+ * JSON. No handler exists yet, so no step and no rule runs: the harness only builds the emulator of each run and runs
+ * the setup up to the point where it needs the add-on.
  */
 
 const file = "workflow/invariants.ts";
@@ -135,14 +136,49 @@ async function checkSuite(suite, manifest, checkInvariants) {
 
   // The harness itself builds the emulators, so each option meets the check that the invariants test makes.
   const each = typeof suite.emulator === "function";
+  // Called when something asks the add-on or its database. Nothing after that shows whether the setup is right.
+  let needed = () => {};
+  const without = (parts) =>
+    new Proxy(parts, {
+      get(target, name) {
+        if (!(name in target) && name !== "then") needed();
+        return target[name];
+      },
+    });
   const empty = {
-    definition: {},
+    definition: { outside: spec.outside, variables: spec.variables },
     compile: async () => ({ manifest }),
-    instantiate: async () => ({
-      fetchHandler: async () => new Response(null, { status: 204 }),
-      shutdown: async () => {},
-    }),
+    instantiate: async () =>
+      without({
+        fetchHandler: async (request) => {
+          // Clockify's own deliveries need no answer of a handler.
+          if (!request.headers.has("clockify-webhook-event-type")) needed();
+          return new Response(null, { status: 204 });
+        },
+        shutdown: async () => {},
+      }),
   };
+  /** Run the setup of the suite until it ends or needs the add-on. An error before that stops each later run too. */
+  async function trySetup(world) {
+    let asked = false;
+    const reached = new Promise((stop) => {
+      needed = () => {
+        asked = true;
+        stop();
+      };
+    });
+    try {
+      await Promise.race([suite.setup(world), reached]);
+    } catch (error) {
+      if (asked || findings.some(({ code }) => code === "E_INVARIANTS_SETUP"))
+        return;
+      const line = /workflow\/invariants\.ts:(\d+)/.exec(error?.stack)?.[1];
+      report(
+        "E_INVARIANTS_SETUP",
+        `${file}${line ? `:${line}` : ""} setup() stops the run with seed ${world.seed}: ${text(error).replace(/\.?$/, ".")} Each run of the invariants begins with it.`,
+      );
+    }
+  }
   let last = suite.seed;
   let planOf;
   const refuses = (seed, message) =>
@@ -155,10 +191,10 @@ async function checkSuite(suite, manifest, checkInvariants) {
     invariants: [],
     steps: suite.steps.map(({ name, weight }) => ({ name, weight, run() {} })),
     length: 0,
-    runs: each ? suite.runs : 1,
+    runs: each || suite.setup ? suite.runs : 1,
     seed: suite.seed,
     cleanup: false,
-    database: async () => ({ db: {} }),
+    database: async () => ({ db: without({}) }),
     setting: suite.setting,
     emulator(seed, drawn) {
       last = seed;
@@ -167,7 +203,8 @@ async function checkSuite(suite, manifest, checkInvariants) {
       planOf = options?.plan === undefined ? "setting" : "emulator";
       return options;
     },
-    setup({ clock }) {
+    async setup(world) {
+      const { clock } = world;
       const { plan } = clock.environment();
       if (!clock.plans.includes(plan))
         report(
@@ -185,6 +222,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
         }
         clock.clearFaults();
       }
+      if (suite.setup) await trySetup(world);
     },
   }).catch((error) => {
     refuses(last, text(error));
