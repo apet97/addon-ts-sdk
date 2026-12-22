@@ -290,7 +290,9 @@ describe("openTwin", { timeout: 60_000 }, () => {
         greet: (action as unknown as (route: object) => object)({
           async handler({ outside: { mail } }: { outside: { mail: OutsideService } }) {
             const body = mail.variables.MAIL_FROM;
-            return json({ status: (await mail.fetch("/messages", { method: "POST", body })).status });
+            return json({
+              status: (await mail.fetch("/messages", { method: "POST", body })).status,
+            });
           },
         }),
       }),

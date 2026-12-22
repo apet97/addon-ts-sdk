@@ -106,14 +106,13 @@ describe("the entry of a delivery", () => {
       },
     });
     const { manifest } = await addon.compile();
-    let app: Awaited<ReturnType<typeof addon.instantiate>> | undefined;
     let down = false;
     const clock = emulateAddon({
       manifest,
       handler: async (request) =>
-        down ? new Response(null, { status: 503 }) : app!.fetchHandler(request),
+        down ? new Response(null, { status: 503 }) : app.fetchHandler(request),
     });
-    app = await addon.instantiate({
+    const app: Awaited<ReturnType<typeof addon.instantiate>> = await addon.instantiate({
       parentOrigin: "https://app.clockify.me",
       publicKey: clock.publicKeyPem,
       fetch: clock.fetch,
@@ -121,7 +120,7 @@ describe("the entry of a delivery", () => {
       onError: () => undefined,
     });
     onTestFinished(async () => {
-      await app!.shutdown();
+      await app.shutdown();
       await clock.close();
     });
     expect((await clock.sendLifecycle("INSTALLED")).ok).toBe(true);
