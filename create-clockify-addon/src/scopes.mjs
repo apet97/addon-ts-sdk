@@ -619,7 +619,7 @@ export async function analyseAddon(directory) {
       directory,
       `TypeScript cannot resolve ${sdk} and ${client} from src. Run npm install.`,
     );
-  return { spec, catalog, plan, analysis };
+  return { ts, spec, catalog, plan, analysis };
 }
 
 /**
@@ -640,7 +640,7 @@ export async function checkAddonScopes(options = {}) {
     if (options.optional && error.code === "E_SCOPE_CHECK_UNAVAILABLE") return;
     throw error;
   }
-  const { spec, catalog, plan, analysis } = analysed;
+  const { ts, spec, catalog, plan, analysis } = analysed;
   const rows = new Map(catalog.map((row) => [row.operation, row]));
   const findings = [];
   const escapes = [];
