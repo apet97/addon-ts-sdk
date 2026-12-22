@@ -295,7 +295,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook. It keeps the files that you edited.                                                                                                                                                      |
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                                                                                                                                                                            |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                                                                                                                                                                    |
-| `E_APPROVAL_STALE`                                 | A `pending` line, which fails nothing: `workflow/approval.json` does not cover the request, the spec or the invariants as they are. Run `--workflow propose`. Then a person reviews the proposal and runs `--workflow approve`. `--ready` and `--deploy` refuse the project until then. |
+| `E_APPROVAL_STALE`                                 | A `pending` line, which fails nothing: the approval in `workflow/approval.json` is out of date for the request, spec or invariants. Run `--workflow propose`. Then a person reviews the proposal and runs `--workflow approve`. `--ready` and `--deploy` refuse the project until then. |
 
 ### Deploy
 
@@ -611,7 +611,8 @@ The invariants can import packages, files in `workflow/` and the files that `gen
 
 These checks load `typescript`, `tsx`, `eslint`, `typescript-eslint` and `@apet97/clockify115-testkit` from the project, from beside
 the creator or from the folder that the command runs in. Before `generate`, do not run `npm install`
-in the project's folder: `generate` refuses a folder that has another `package.json`.
+in the project's folder: `generate` refuses a folder that has another `package.json`. The lint uses the
+`eslint.config.mjs` of the project. When you changed that file, run `npm install` in the project first.
 
 A point that a person can accept is in the proposal, under "Risks to review": each operation that
 deletes or overwrites a record, with who can start it, the fields of an operation that need a higher

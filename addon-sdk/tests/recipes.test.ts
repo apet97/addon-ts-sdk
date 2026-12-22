@@ -203,7 +203,7 @@ async function office(t: TestContext) {
   /** Set the calendar and run the job, as the schedule does an hour later. */
   const follow = (...occurrences: Occurrence[]) => run({ occurrences });
   const undo = () => run({ occurrences: [third, fifth], undone: true });
-  const run = async (source: { occurrences: Occurrence[]; undone?: boolean }) => {
+  const run = async (source: { occurrences: Occurrence[]; undone?: boolean; timeZone?: string }) => {
     const calendar = JSON.stringify({ userId: clock.userId, timeZone: "UTC", ...source });
     // What ctx.storage.put("source", "calendar", …) writes.
     await server.addon.stores.db!.run(sql("INSERT INTO clockify_addon_data (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at) VALUES (?, ?, 'source', 'calendar', ?, 1, 0) ON CONFLICT DO UPDATE SET value_json = excluded.value_json", [clock.workspaceId, clock.addonId, calendar]));
@@ -213,14 +213,14 @@ async function office(t: TestContext) {
     assert.equal(outcome!.status, "started");
     const done = await (outcome as { completion: Promise<{ status: string; result?: unknown }> }).completion;
     assert.equal(done.status, "succeeded", JSON.stringify(done));
-    return (done as { result: { created: number; removed: number; left: number; held: number; theirs: number; unresolved: number } }).result;
+    return (done as { result: { created: number; removed: number; left: number; deleted: number; held: number; theirs: number; unresolved: number } }).result;
   };
   const find = (title: string, time = "") => clock.state.entries.find((entry) => entry.description === title && (entry.timeInterval as { start: string }).start.includes(time))!.id as string;
   const person = async (method: string, path: string, body?: unknown) => {
     const { ok, status } = await clock.fetch(workspace + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     assert.ok(ok, String(status));
   };
-  return { clock, entries, follow, undo, find, person };
+  return { clock, entries, follow, run, undo, find, person };
 }
 
 test("the entries follow the calendar", async (t) => {
@@ -332,6 +332,25 @@ test("an undo takes back what the add-on made, and nothing that a person changed
   // The import starts again: the entries that a person changed or deleted do not come back.
   assert.deepEqual((await follow(third, other, lost)).left, 2);
   assert.deepEqual(entries(), ["lost 11-05T09:00 11-05T10:00", ...theirs]);
+});
+
+test("an entry outside the days of the undo is deleted only when Clockify does not have it", async (t) => {
+  const { entries, run, find, person } = await office(t);
+  const timeZone = "Pacific/Auckland";
+  // The first hours of 3 November in Auckland are 2 November in UTC.
+  const early = event("early", "2026-11-02T12:00:00Z", "2026-11-02T13:00:00Z");
+  const [far, gone] = ["far", "gone"].map((uid) => ({ ...third, uid, title: uid }));
+  const occurrences = [early, far!, gone!];
+  assert.equal((await run({ timeZone, occurrences })).created, 3);
+  await person("PUT", "/" + find("far"), { start: "2026-11-20T09:00:00Z", end: "2026-11-20T10:00:00Z", description: "far" });
+  await person("DELETE", "/" + find("gone"));
+  const lists = async (undone: boolean) => {
+    const { removed, left, deleted } = await run({ timeZone: undone ? "UTC" : timeZone, occurrences, undone });
+    return { removed, left, deleted };
+  };
+  assert.deepEqual(await lists(false), { removed: 0, left: 2, deleted: 1 });
+  assert.deepEqual(await lists(true), { removed: 1, left: 2, deleted: 1 });
+  assert.deepEqual(entries(), ["far 11-20T09:00 11-20T10:00"]);
 });
 
 test("a source time with milliseconds is not a change by the person", async (t) => {

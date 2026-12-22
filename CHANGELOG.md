@@ -169,14 +169,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   each installation, and none went away. The receipts of open runs and the newest receipt stay.
 - `npm run lint` and `npm run typecheck` of a project with `workflow/invariants.ts` read the `workflow/` folder too. Run
   `npm run regenerate` in an existing project. `--workflow propose` refuses the same mistakes with `E_INVARIANTS_LINT`,
-  so that a correction does not cost a second approval. It loads `eslint` and `typescript-eslint` for this.
+  so that a correction does not cost a second approval. It loads `eslint` and
+  `typescript-eslint` for this, and uses the `eslint.config.mjs` of the project when there is one.
 - `checkInvariants` names the place of an error that no rule reports: `setup`, `step`, `settle`, `upgrade` or
   `uninstall`. Before, an error in `settle` was reported as "failed in install". `InvariantPhase` has the new members
   `setup` and `settle`.
 - The kit stores a digest of the statements of each migration beside its version, on SQLite, PostgreSQL and D1. When a
   version that ran has other statements at a later start, the add-on does not start, and the error names the version and
   says what to do. Before, the kit skipped the changed version in silence, and the add-on failed later with "no such
-  column". A database without digests gets them at the next start. A new layout of a statement is no change.
+  column". A database without digests gets them at the next start. A new layout of a statement is no change: line breaks,
+  comments, the last semicolon, and white space beside a bracket or a comma.
 - New projects set `noUncheckedIndexedAccess` in `tsconfig.json`, with and without a spec. A match
   or a list item that can be missing has `undefined` in its type, so the lint rule
   `no-unnecessary-condition` accepts the guard. An existing project keeps its `tsconfig.json`; add
@@ -916,11 +918,11 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   exist, such as 30 February, and says when a clock change skipped it.
 - The recipe `import-in-step.md` says how an add-on undoes only its own import. Its job gives `planImport` an empty source
   for all days that have a stored piece: it deletes what is still as the add-on wrote it, and leaves what a person
-  changed, deleted or made.
+  changed, moved, deleted or made. An entry counts as deleted only when Clockify does not find it by its ID.
 - The recipe `offline-test.md` describes the fault option `operation`, and names the kinds that do not take it.
 - `create-clockify-addon --check` (and so `npm run verify`) prints `pending E_APPROVAL_STALE` when
-  `workflow/approval.json` does not cover the request, the spec or the invariants as they are. The line does not fail
-  the check, because only a person can approve. `--ready` and `--deploy` refuse the project until the person has.
+  the approval in `workflow/approval.json` is out of date: it does not cover the request, the spec or the invariants
+  as they are. The line does not fail the check, because only a person can approve. `--ready` and `--deploy` refuse the project until the person has.
 - A scheduled job can have a period in minutes: `every` takes `5 minutes`, `10 minutes`,
   `15 minutes`, `20 minutes` and `30 minutes` as well as `hour` and `day`. The recipe
   `scheduled-job.md` says what a period promises.

@@ -333,7 +333,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     await writeFile(at("workflow/invariants.ts"), invariants + "const unused = 1;\n");
     // The approval no longer covers the file. The check says so, and passes, because only a person can approve.
     const uncovered =
-      "E_APPROVAL_STALE workflow/approval.json does not cover workflow/invariants.ts, which changed since the approval. Run create-clockify-addon --workflow propose.";
+      "E_APPROVAL_STALE The approval in workflow/approval.json is out of date. It does not cover workflow/invariants.ts, which changed since. Run create-clockify-addon --workflow propose.";
     expect(check()).toMatchObject({
       status: 0,
       stdout: expect.stringContaining("pending " + uncovered),

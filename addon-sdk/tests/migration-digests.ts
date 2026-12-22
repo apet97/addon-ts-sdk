@@ -34,17 +34,24 @@ export function migrationDigestTests(open: () => Promise<SqlDatabase>) {
     for (const statements of [
       [table.replace("note TEXT", "body TEXT"), insert],
       [table.replace("a  b", "a b"), insert],
+      [table.replace("a  b", "--"), insert],
       [table, sql("INSERT INTO digest_notes (id) VALUES (?)", ["second"])],
       [table],
     ])
       await expect(run({ version: 1, statements }, more)).rejects.toThrow(
-        /^Migration 1 of addon:digests ran in this database with other statements.* Put back the statements of version 1 that ran, and give the change a new version above 2\./,
+        /^Migration 1 of addon:digests ran in this database with other statements.* Put back the statements of version 1 that ran, and give the change a new version above 2\. .*If the kit or one of its helpers wrote them, .*stay on the version of the kit before it\./,
       );
     expect(await digests(db)).toEqual(stored);
 
     // A new layout is no change, and the version after the refused one still runs.
-    const laidOut = table.replace("(id", "\n(id").replace(", note", ",\n  note") + "\n";
-    expect(await run({ version: 1, statements: [laidOut, insert] }, more)).toEqual([2]);
+    for (const laidOut of [
+      "CREATE TABLE digest_notes\n(id TEXT NOT NULL,\n  note TEXT NOT NULL DEFAULT 'a  b')\n",
+      "CREATE TABLE digest_notes (\n  id TEXT NOT NULL,\n  note TEXT NOT NULL DEFAULT 'a  b'\n);",
+      "CREATE TABLE digest_notes(id TEXT NOT NULL,note TEXT NOT NULL DEFAULT 'a  b')",
+      "-- Notes, (one row each);\r\nCREATE TABLE digest_notes (\r\n  id/* key */TEXT NOT NULL, -- the ID's text\r\n  note TEXT NOT NULL DEFAULT 'a  b'\r\n)",
+    ])
+      expect(await run({ version: 1, statements: [laidOut, insert] })).toEqual([]);
+    expect(await run(created, more)).toEqual([2]);
     expect(await db.run(sql("SELECT note FROM digest_notes"))).toEqual([{ note: "a  b" }]);
   });
 

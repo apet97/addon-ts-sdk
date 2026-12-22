@@ -116,8 +116,8 @@ export default handler;
 `,
   },
   sync: {
-    "src/handlers/jobs.sync.ts": `import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
-import {
+    "src/handlers/jobs.sync.ts": `import {
+  currentRecord,
   dayWindow,
   planImport,
   timeEntriesIn,
@@ -155,6 +155,19 @@ const DAY_MS = 86_400_000;
 const DAYS_AHEAD = 13;
 const fingerprint = ({ start, end, description }: Entry) =>
   JSON.stringify([Date.parse(start), Date.parse(end), description]);
+
+/** What this job compares. A running timer has no end, so it is never equal to an entry that the job wrote. */
+const contentOf = ({
+  timeInterval: { start, end },
+  description,
+}: {
+  timeInterval: { start?: string | null; end?: string | null };
+  description?: string | null;
+}): Entry => ({
+  start: start ?? "",
+  end: end ?? "",
+  description: description ?? "",
+});
 
 /** Clockify keeps whole seconds. A fraction would look like a change by the person in the next run. */
 const wholeSecond = (instant: string) =>
@@ -201,15 +214,16 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
 
   const current = new Map<string, Entry>();
   const window = dayWindow(from, to, timeZone);
-  for await (const entry of timeEntriesIn(ctx.clockify, window, { userId, types: "all" })) {
-    const { start, end } = entry.timeInterval;
-    if (start && end)
-      current.set(entry.id, {
-        start,
-        end,
-        description: entry.description ?? "",
-      });
-  }
+  for await (const entry of timeEntriesIn(ctx.clockify, window, { userId, types: "all" }))
+    current.set(entry.id, contentOf(entry));
+  /**
+   * The entry as Clockify has it now, or undefined when Clockify does not find it. currentRecord reads it as after a
+   * deletion: once, and any other failure is thrown.
+   */
+  const find = (entryId: string) =>
+    currentRecord({ event: "TIME_ENTRY_DELETED" }, () =>
+      ctx.clockify.timeEntries.get({ timeEntryId: entryId }),
+    );
   /** Store a piece. Without an entry ID it says that this job is about to create the entry. */
   const save = (
     piece: { occurrence: string; day: string; entry: Entry },
@@ -261,6 +275,13 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
       stored.push({ ...piece, entryId });
     } else await forget(piece);
   }
+  // The list lacks an entry that a person moved to a day outside it, or whose timer runs again. Only an entry that
+  // Clockify does not find was deleted.
+  for (const { day, entryId } of stored) {
+    if (day < from || day > to || current.has(entryId)) continue;
+    const entry = await find(entryId);
+    if (entry) current.set(entryId, contentOf(entry));
+  }
   const plan = planImport({
     window: { from, to },
     // Every day of each event, also the days before the window: they show whether an event moved. An undo wants none.
@@ -274,19 +295,10 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
 
   /** The entry as it is right before a write, or undefined when it is no longer what this job read. */
   const unchanged = async (entryId: string) => {
-    const now = await ctx.clockify.timeEntries
-      .get({ timeEntryId: entryId })
-      .catch(async (error: unknown) => {
-        if (await isClockifyNotFound(error)) return undefined;
-        throw error;
-      });
-    const { start, end } = now?.timeInterval ?? {};
+    const now = await find(entryId);
     const read = current.get(entryId);
-    if (!now || !read || !start || !end) return undefined;
-    const same =
-      fingerprint({ start, end, description: now.description ?? "" }) ===
-      fingerprint(read);
-    return same ? now : undefined;
+    if (!now || !read) return undefined;
+    return fingerprint(contentOf(now)) === fingerprint(read) ? now : undefined;
   };
 
   let created = 0;
@@ -341,6 +353,7 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     updated: plan.update.length,
     removed: plan.remove.length,
     left: plan.left.length,
+    deleted: plan.left.filter(({ by }) => by === "deleted").length,
     held: plan.held.length,
     theirs,
     unresolved,
