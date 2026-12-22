@@ -39,14 +39,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   you send the mutation again.
 - `@apet97/clockify-addon-sdk/define` no longer exports `JOB_RATE_LIMIT_WAITS`. The job bridge's
   limits now come from the paired Clockify SDK's behaviour model, and a job's read repeats within
-  one budget per call, shared by the bridge guard and the Clockify SDK's retry loop: the call's own
-  `maxRetries`, or `policy.addon.waits` (5) when it sets none. Before, the guard's 5 waits came on
+  one budget per call, shared by the bridge guard and the Clockify SDK's retry loop:
+  `policy.addon.waits` (5). `ctx.clockify` and `bridge.workspace` ignore a call's own `maxRetries`;
+  on the full client, `bridge.client`, it sets the budget. Before, the guard's 5 waits came on
   top of any SDK retries, and a per-call `maxRetries` could multiply them. A job read answered with
   a 5xx is now repeated too, after the fence check; a failed fence check ends the call. Bound
   workspace calls no longer pass an explicit `maxRetries: 0`; the client's 0 still applies outside
   jobs. Before: `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
-  `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`, or pass
-  `maxRetries` per call to set the budget.
+  `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`.
 - `AddonJobContext` gained the required members `deliver`, `outside`, `variables` and `secrets`, every other handler
   context `outside`, `variables` and `secrets`, and `DeletedContext` `outside` and `variables`. Code that only receives a
   context is unaffected. A test double that implements one needs the members.
@@ -1413,10 +1413,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `replace-with-your-unique-addon-key` and tells you to set `key` in `addon.spec.json`.
 - In a job, `ctx.clockify` waits out a rate-limited read: an operation whose effect is `read`,
   including a POST report such as `reports.detailed`. It waits as long as Clockify asks, at most
-  `policy.addon.hintCap` (30 seconds), checks the job's fence and sends the read again, within the
-  call's one budget: its `maxRetries`, or `policy.addon.waits` (5) when it sets none. It never repeats
-  a write. Page, action and view handlers (a viewer token) send a `GET` or `HEAD` answered with 429
-  again after the workspace pause, at most twice; webhook and link handlers send each request once.
+  `policy.addon.hintCap` (30 seconds), checks the job's fence and sends the read again, at most
+  `policy.addon.waits` (5) times for each call. It never repeats a write. Page, action and view
+  handlers (a viewer token) send a `GET` or `HEAD` answered with 429 again after the workspace pause,
+  at most twice; webhook and link handlers send each request once.
   `createClockifyBridgeClient` takes `repeatFence` for the job behavior.
 - A defined add-on without `onError` writes each failure to stderr as one redacted line. An
   `onError` replaces this default.
