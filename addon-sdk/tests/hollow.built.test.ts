@@ -380,7 +380,7 @@ it(
     expect(undeclared.found("pages.buttons")).toMatchObject({
       status: "fail",
       message: expect.stringContaining(
-        'in its handler: components.panel.actions.addNote (400 {"errors":{"text":"Enter a value."}}).',
+        "in its handler: components.panel.actions.addNote (400 text: Enter a value.).",
       ),
     });
     expect(undeclared.report.ready).toBe(false);
@@ -398,7 +398,10 @@ it(
         ),
       }),
     );
-    expect(declared.found("pages.buttons")?.status).toBe("skip");
+    expect(declared.found("pages.buttons")).toMatchObject({
+      status: "pass",
+      message: expect.stringContaining("filled in the forms of components.panel.actions.addNote."),
+    });
     expect(declared.report.checks.filter(({ status }) => status === "fail")).toEqual([]);
   },
   readinessTimeoutMs,

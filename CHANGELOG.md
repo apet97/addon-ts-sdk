@@ -297,6 +297,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists and, unless it reports a new record, about one that is gone. `lifecycle.cleanup` warns about each table
   that held no row to delete. Requests to addresses outside the machine are answered locally with an empty 200, and
   those to a service in `outside` with `{}`. A run that fails after such a request is a warning that names it.
+- `--ready` uses the pages of an add-on as a person does. It fills in each form with what the page offers, corrects a
+  field that the action refuses by what `errors` says about it, lets the jobs work on what was saved, and presses
+  the buttons that the pages show then. An action that no page shows still gets example values. So a job that waits
+  for the data of a form is no warning, and an error that needs a saved row is found. `pages.buttons` names the
+  forms and buttons, and fails for a page that breaks after one was used and for a form that sends to no action.
+- `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
+  other checks then say only that nothing broke.
 - `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member, with the
   ID of another person's time entry, approval, user or row, and fails when a started job or a table of the add-on then
   changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
