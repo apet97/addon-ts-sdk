@@ -15,19 +15,21 @@ const loadWriteOutcome = /* @__PURE__ */ once(
   () => import("@apet97/clockify115-sdk/write-outcome"),
 );
 const loadUpdates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/updates"));
+const loadErrors = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/errors"));
 
 const DEFAULT_ATTEMPTS = 3;
 const FIRST_PAUSE_MS = 1_000;
 const MAX_PAUSE_MS = 10_000;
+const REQUEST_TIMEOUT = 408;
 /** As `runWrite` of the Clockify SDK does it: `retry.refusedWrites` in its policy. */
 const RESENDS_AFTER_REFUSAL = 10;
 
 export interface WriteOnceOptions<T> {
   /**
    * Look for the write's effect after an answer that does not settle it: a 429 with another body than Clockify's own
-   * rate-limit message, a 5xx, another error reply, a
-   * timeout or a lost answer. Return the record when Clockify has it (for an update: when the record shows the new
-   * value), or `undefined`. It only decides whether the write is known to be applied; it never starts a resend.
+   * rate-limit message, a 5xx, a timeout or a lost answer. Return the record when Clockify has it (for an update: when
+   * the record shows the new value), or `undefined`. It only decides whether the write is known to be applied; it never
+   * starts a resend. After a refusal it looks once, at once, because somebody else can have made the same change.
    */
   readonly readBack?: () => Promise<T | undefined>;
   /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
@@ -74,10 +76,16 @@ export type WriteOnceResult<T> =
   /** Clockify answered with the record, or the read-back found it. */
   | { readonly status: "applied"; readonly value: T; readonly readBack: boolean }
   /**
-   * Clockify is known to refuse this input, so it was not sent. `message` is Clockify's own text, such as "Tag name
-   * cannot be longer than 100." Show it to the person. The same input is refused again.
+   * Clockify said no, so nothing was applied. `message` is its own text, such as "Tag name cannot be longer than 100."
+   * Show it to the person. The same write is refused again until something changes in Clockify.
    */
-  | { readonly status: "refused"; readonly message: string; readonly error: unknown }
+  | {
+      readonly status: "refused";
+      readonly message: string;
+      /** The HTTP status of the answer. Without it, Clockify is known to refuse this input, so it was not sent. */
+      readonly statusCode?: number;
+      readonly error: unknown;
+    }
   /**
    * The request never left the add-on, in any attempt. Sending it later is safe, except for a write that does not name
    * its record: see `rate-limited`.
@@ -110,6 +118,13 @@ export type WriteOnceResult<T> =
       readonly error: unknown;
     };
 
+/** Clockify's own sentence in an error reply. A page of something in front of Clockify has none. */
+function sentenceOf(error: unknown): string | undefined {
+  const body = (error as { readonly body?: { readonly message?: unknown } | null }).body;
+  const message = typeof body === "object" ? body?.message : undefined;
+  return typeof message === "string" && message.trim() ? message : undefined;
+}
+
 /**
  * Errors that end the handler or job instead of becoming an outcome: a lost job lease, a call outside `uses`, and an
  * update body that could not be built from the record (`UnsafeUpdateError`, thrown before anything was sent).
@@ -134,7 +149,8 @@ function rethrowOwn(error: unknown, unsafeUpdate: typeof UnsafeUpdateError): voi
  * write again after the refusal's `Retry-After` or a pause of 1 s doubling up to 10 s, plus jitter, at most 10 times, checking
  * `beforeResend` (and, through a job's `ctx.clockify`, the job's fence) before each resend; refused every time, the
  * outcome is `rate-limited`. A request that provably never left the add-on is sent again at most `attempts` times with
- * a growing pause. Any other answer that does not settle the write, a 429 with another body included, runs
+ * a growing pause. When Clockify says no (a 4xx with its message, but no timeout and no rate limit), the outcome is
+ * `refused` at once. Any other answer that does not settle the write, a 429 with another body included, runs
  * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
  *
  * A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After a pause
@@ -194,7 +210,8 @@ async function send<T, R>(
     { createClockifyLag },
     { refusalPauseMs, resolveUncertainWrite, runWrite },
     { UnsafeUpdateError },
-  ] = await Promise.all([loadLag(), loadWriteOutcome(), loadUpdates()]);
+    { PartialOperationError },
+  ] = await Promise.all([loadLag(), loadWriteOutcome(), loadUpdates(), loadErrors()]);
   /** The time of the request that sends the write. A job has none. */
   let time: RequestTime | undefined;
   const asking = <A>(call: () => A) =>
@@ -261,6 +278,21 @@ async function send<T, R>(
       continue;
     }
     const { cause, statusCode, retryAfterMs } = outcome;
+    // A timeout says nothing, and of an operation with several calls some can be applied.
+    const no =
+      cause === "error-reply" &&
+      statusCode !== REQUEST_TIMEOUT &&
+      !(error instanceof PartialOperationError)
+        ? sentenceOf(error)
+        : undefined;
+    if (no !== undefined) {
+      const found = await readBack?.().catch((failure: unknown) => {
+        rethrowOwn(failure, UnsafeUpdateError);
+        return undefined;
+      });
+      if (found !== undefined) return { status: "applied", value: found, readBack: true };
+      return { status: "refused", message: no, ...(statusCode && { statusCode }), error };
+    }
     const unresolved = (look: "absent" | "unreadable" | "skipped") =>
       ({
         status: "unresolved",
