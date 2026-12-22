@@ -37,6 +37,7 @@ export type AddonSpecErrorCode =
   | "E_GENERATED_DRIFT"
   | "E_SPEC_PEER"
   | "E_SPEC_TARGET"
+  | "E_IMPACT"
   | "E_WORKFLOW"
   | "E_WORKFLOW_UNAPPROVED";
 
@@ -413,6 +414,71 @@ export function checkAddonScopes(
 export function checkAddonScopes(
   options?: ScopeCheckOptions,
 ): Promise<ScopeReport>;
+
+/** A handler, its file and what runs it. */
+export interface ImpactHandler {
+  readonly handler: string;
+  readonly file: string;
+  /** What runs the handler, such as `webhook on NEW_TIME_ENTRY` or `job, every hour`. */
+  readonly trigger: string;
+}
+
+export interface AddonImpact {
+  readonly directory: string;
+  /** False when a project could not be checked. Its `error` says why. */
+  readonly ok: boolean;
+  /** The drift report that named the operations. `unjudged` lists the operations with an inconclusive check. */
+  readonly report?: {
+    readonly file: string;
+    readonly verdict: string;
+    readonly unjudged: readonly string[];
+  };
+  readonly operations: readonly {
+    readonly operation: string;
+    readonly request: string;
+    readonly effect: string;
+    readonly write: boolean;
+    readonly scope: string;
+    /** The drifted checks of the report. */
+    readonly drift?: readonly string[];
+  }[];
+  readonly addons: readonly (
+    | { readonly directory: string; readonly error: string }
+    | {
+        readonly directory: string;
+        readonly key: string;
+        readonly name: string;
+        readonly uses: readonly (ImpactHandler & {
+          readonly operation: string;
+          /** The file and line of the call, relative to the project. */
+          readonly at: string;
+          /** The helper of the SDK or the kit that makes the call. */
+          readonly via?: string;
+          /** True when the helper calls the operation only for some inputs. */
+          readonly may: boolean;
+        })[];
+        /** Operations in a handler's `uses` that no code it reaches calls. */
+        readonly declared: readonly {
+          readonly handler: string;
+          readonly operation: string;
+        }[];
+        /** Places that pick an operation by a computed name, so the operation is unknown. */
+        readonly unresolved: readonly (ImpactHandler & {
+          readonly at: string;
+        })[];
+      }
+  )[];
+}
+
+/**
+ * Find each handler and file line that uses the operations, in one project or in each project of a folder.
+ * Give operations by name, or the path of a drift report of clockify-ts-sdk to take its drifted operations.
+ */
+export function findAddonImpact(
+  options:
+    | { readonly directory?: string; readonly operations: readonly string[] }
+    | { readonly directory?: string; readonly report: string },
+): Promise<AddonImpact>;
 
 export interface ReadinessReport {
   readonly directory: string;

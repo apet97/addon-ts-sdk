@@ -296,6 +296,28 @@ or `SIGHUP`.
 The Developer Portal also asks for descriptions, a privacy policy, screenshots
 and pricing. Enter them yourself. The checker never contacts the Marketplace.
 
+### Impact of a Clockify change
+
+`--impact` answers which add-ons use a Clockify operation:
+
+```bash
+npx create-clockify-addon ./my-addon --impact projects.create,tags.list
+npx create-clockify-addon ./addons --impact @drift-report.json --json
+```
+
+The directory is one project, or a folder that holds projects. The command prints each handler that uses the
+operation, what runs the handler (a webhook with its events, a job, a page), and the file and line of each call. A
+call in shared code shows under each handler that reaches it. A call that a helper such as `timeEntriesIn` makes
+shows at the line that calls the helper: the command reads the `helper-operations.json` of the helper's package.
+`through` names the helper, and `for some inputs only` marks an operation that the helper does not always call.
+
+With `@`, the operations are the ones with a drifted check in the `drift-report.json` of the `clockify-ts-sdk` drift
+check (`npm run drift:live -- --out <dir>`). The output also names the operations that the report could not judge.
+
+The command also prints what the code does not prove: an operation in `uses` that no code calls, and a line that
+picks an operation by a computed name. A project that cannot be checked shows its error, and the exit code is 1.
+`findAddonImpact({ directory, operations })` and `findAddonImpact({ directory, report })` return the same report.
+
 ### Studio
 
 `npm run studio` runs `create-clockify-addon --studio` and prints a local URL,

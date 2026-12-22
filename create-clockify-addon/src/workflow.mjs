@@ -331,7 +331,7 @@ function invariantOutline(text, directory) {
   return outline;
 }
 
-function catalogFor(directory) {
+export function catalogFor(directory) {
   const operations = peer(
     client + "/addon-scopes",
     directory,
@@ -345,39 +345,43 @@ function catalogFor(directory) {
   return { operations, behavior };
 }
 
-/** One row per Clockify operation that the spec's handlers call, with the behaviour model's claims. */
-function effectRows(plan, { operations, behavior }) {
-  const rows = new Map(operations.map((row) => [row.operation, row]));
+/** What one Clockify operation does, the scope it needs and whether a repeat is safe, with the behaviour model's claims. */
+export function operationFacts(operation, { operations, behavior }) {
+  const row = operations.find((item) => item.operation === operation);
+  let model;
+  try {
+    model = behavior?.(operation);
+  } catch {
+    model = undefined;
+  }
+  const effectClaim = model?.effect.find(({ id }) => id.endsWith(".effect"));
+  const kind =
+    effectClaim?.value?.kind ?? (row?.method === "GET" ? "read" : "write");
+  const repeat = model?.repeatSafe[0];
+  const scope = row?.addonScope;
+  return {
+    operation,
+    request: row ? `${row.method} ${row.path}` : "unknown",
+    effect: kind,
+    write: kind !== "read",
+    evidence: effectClaim ? effectClaim.label : "inferred from the method",
+    scope: scope?.scope ?? "none",
+    scopeEvidence: scope?.status ?? "unknown",
+    repeat: repeat?.value?.repeat ?? "unknown",
+    repeatEvidence: repeat?.label ?? "unknown",
+  };
+}
+
+/** One row per Clockify operation that the spec's handlers call. */
+function effectRows(plan, catalog) {
   const callers = new Map();
   for (const slot of plan.slots)
     for (const operation of slot.uses)
       callers.set(operation, [...(callers.get(operation) ?? []), slot.id]);
-  return [...callers.keys()].sort().map((operation) => {
-    const row = rows.get(operation);
-    let model;
-    try {
-      model = behavior?.(operation);
-    } catch {
-      model = undefined;
-    }
-    const effectClaim = model?.effect.find(({ id }) => id.endsWith(".effect"));
-    const kind =
-      effectClaim?.value?.kind ?? (row?.method === "GET" ? "read" : "write");
-    const repeat = model?.repeatSafe[0];
-    const scope = row?.addonScope;
-    return {
-      operation,
-      request: row ? `${row.method} ${row.path}` : "unknown",
-      effect: kind,
-      write: kind !== "read",
-      evidence: effectClaim ? effectClaim.label : "inferred from the method",
-      scope: scope?.scope ?? "none",
-      scopeEvidence: scope?.status ?? "unknown",
-      repeat: repeat?.value?.repeat ?? "unknown",
-      repeatEvidence: repeat?.label ?? "unknown",
-      callers: callers.get(operation),
-    };
-  });
+  return [...callers.keys()].sort().map((operation) => ({
+    ...operationFacts(operation, catalog),
+    callers: callers.get(operation),
+  }));
 }
 
 function tablesOf(spec) {

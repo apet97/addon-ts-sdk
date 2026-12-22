@@ -458,6 +458,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `create-clockify-addon [directory] --impact <operation>[,<operation>]` (and `findAddonImpact`) lists each add-on,
+  handler and file line that uses a Clockify operation, directly or through a helper of the SDK or the kit, and
+  what runs the handler. `--impact @drift-report.json` takes the drifted operations of a `clockify-ts-sdk` drift
+  report. The directory is one project or a folder of projects.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
   `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
   database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,

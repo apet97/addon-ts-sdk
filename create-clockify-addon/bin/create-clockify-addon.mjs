@@ -13,6 +13,7 @@ import {
   checkGeneratedAddon,
   deployAddon,
   doctorAddonSpec,
+  findAddonImpact,
   generateApprovedAddon,
   generateFromSpec,
   proposeAddon,
@@ -24,11 +25,13 @@ import {
   startAddonTunnel,
   verifyAddon,
 } from "../src/index.mjs";
+import { impactLines } from "../src/impact.mjs";
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check [--strict] | --doctor]
        create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
        create-clockify-addon [directory] --ready [--plan PLAN] [--json]
+       create-clockify-addon [directory] --impact <operation[,operation]|@drift-report.json> [--json]
        create-clockify-addon [directory] --deploy [--force]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
@@ -46,7 +49,11 @@ Options:
   --doctor                     Check the spec and handler list without writing.
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
   --plan PLAN                  With --ready, check the operations against PLAN instead of minimalSubscriptionPlan.
-  --json                       Print the readiness report as JSON.
+  --impact <operations|@file>  List each handler and file line that uses the Clockify operations, such as
+                               projects.create,tags.list, directly or through a helper. With @ and the
+                               drift-report.json of clockify-ts-sdk, take the drifted operations from it. The
+                               directory is one project or a folder of projects.
+  --json                       With --ready, --impact or --workflow: print the report as JSON.
   --deploy                     Worker projects: run npm run verify, build, create the D1 database on the
                                first deploy, deploy with wrangler as the Worker named in wrangler.toml,
                                then check that the deployed /manifest answers 200 and validates.
@@ -246,6 +253,7 @@ try {
       strict: { type: "boolean" },
       doctor: { type: "boolean" },
       ready: { type: "boolean" },
+      impact: { type: "string" },
       deploy: { type: "boolean" },
       force: { type: "boolean" },
       json: { type: "boolean" },
@@ -383,6 +391,29 @@ try {
       log: (line) => console.log(line),
     });
     if (!result.ok) process.exitCode = 1;
+  } else if (values.impact !== undefined) {
+    if (
+      positionals.length > 1 ||
+      Object.keys(values).some((key) => !["impact", "json"].includes(key))
+    )
+      throw new Error("Use --impact with at most one directory and --json.");
+    const impact = await findAddonImpact({
+      directory: positionals[0],
+      ...(values.impact.startsWith("@")
+        ? { report: values.impact.slice(1) }
+        : {
+            operations: values.impact
+              .split(",")
+              .map((name) => name.trim())
+              .filter(Boolean),
+          }),
+    });
+    console.log(
+      values.json
+        ? JSON.stringify(impact, null, 2)
+        : impactLines(impact).join("\n"),
+    );
+    if (!impact.ok) process.exitCode = 1;
   } else if (values.ready) {
     if (
       positionals.length > 1 ||
