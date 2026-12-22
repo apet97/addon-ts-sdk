@@ -8678,9 +8678,14 @@ export interface InvariantSetting {
     readonly currency: string;
     /**
      * The installing user's first day of the week (`settings.weekStart` of `users.getCurrentUser`): MONDAY, SUNDAY or
-     * SATURDAY. The workspace's own `weekStart` setting stays as the twin has it.
+     * SATURDAY.
      */
     readonly weekStart: "MONDAY" | "SUNDAY" | "SATURDAY";
+    /**
+     * The workspace's first day of the week (`workspaceSettings.weekStart` of `workspaces.get`), which can differ from
+     * the user's: MONDAY, SUNDAY or SATURDAY.
+     */
+    readonly workspaceWeekStart: "MONDAY" | "SUNDAY" | "SATURDAY";
     /**
      * The time zone of the process that runs the add-on (`TZ`): UTC, America/Los_Angeles, Europe/Belgrade or
      * Asia/Kolkata. It decides what `getHours()`, `getDay()` and `toLocaleDateString()` answer. The harness sets it
