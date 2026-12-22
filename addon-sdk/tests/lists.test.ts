@@ -124,6 +124,22 @@ describe("the names and the currency of a workspace", () => {
     ]);
   });
 
+  it("adds the client to a name that two projects have, so that a table shows two different rows", async () => {
+    const rows = [
+      { id: "p1", name: "Website", clientName: "Acme" },
+      { id: "p2", name: "Website", clientName: "Globex" },
+      { id: "p3", name: "Website", clientName: "" },
+      { id: "p4", name: "Shop", clientName: "Acme" },
+    ];
+    const names = await projectNames({ projects: { list: async () => rows } });
+    expect([...names.values()]).toEqual([
+      "Website (Acme)",
+      "Website (Globex)",
+      "Website (no client)",
+      "Shop",
+    ]);
+  });
+
   it.each([
     [
       "the default currency",

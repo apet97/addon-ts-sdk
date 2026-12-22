@@ -953,6 +953,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists, and an older read or list does not replace a newer one. Overlapping or late deliveries no longer take
   hours out of a client's total or add them to a client that the project left. Migration 2 adds the time of the read to
   `project_clients`.
+- `projectNames` adds the client to a name that two projects share, such as `Site (Acme)` and `Site (no client)`. Before,
+  both had the same label in tables, forms, messages and files, such as the alerts of the shape `threshold-alert` and the
+  CSV file of `scheduled-export`.
 - The form of the `data-feeds` example lists projects, clients and people by name. Before, an admin had to type their
   IDs. The example needs the scopes `PROJECT_READ` and `CLIENT_READ` for these lists.
 - The forms of the `retainer-pace` example take the name of a project or client. Its pages show an ID only where two

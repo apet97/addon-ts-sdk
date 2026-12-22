@@ -75,10 +75,23 @@ function personName(users: readonly InvariantUser[], id: string) {
   return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
 }
 
+/** The label of a project. Two projects with one name have their client beside it. */
+function projectName(world: InvariantWorld, id: string | null | undefined) {
+  const projects = world.clock.state.projects as {
+    id: string;
+    name: string;
+    clientName?: string;
+  }[];
+  const project = projects.find((item) => item.id === id);
+  if (!project) return "";
+  const { name, clientName } = project;
+  const namesakes = projects.filter((item) => item.name === name);
+  return namesakes.length > 1 ? `${name} (${clientName || "no client"})` : name;
+}
+
 /** The lines that the file must have, from the twin's own entries. */
 function expected(world: InvariantWorld) {
   const { users, entries } = world.clock.state;
-  const projects = world.clock.state.projects as { id: string; name: string }[];
   const today = dayOf(world, world.now());
   const first = new Date(Date.parse(today) - DAYS * DAY)
     .toISOString()
@@ -96,7 +109,7 @@ function expected(world: InvariantWorld) {
       return [
         dayOf(world, start),
         personName(users, userId),
-        projects.find(({ id }) => id === projectId)?.name ?? "",
+        projectName(world, projectId),
         text.startsWith("=") ? `'${text}` : text,
         ((Date.parse(timeInterval.end!) - start) / HOUR).toFixed(2),
       ];

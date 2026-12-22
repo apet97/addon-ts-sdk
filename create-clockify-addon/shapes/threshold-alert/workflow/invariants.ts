@@ -131,8 +131,22 @@ async function check(world: InvariantWorld) {
     }
 }
 
-const projectsOf = (world: InvariantWorld) =>
-  world.clock.state.projects as unknown as { id: string; name: string }[];
+/** The projects with their labels. Two projects with one name have their client beside it. */
+const projectsOf = (world: InvariantWorld) => {
+  const projects = world.clock.state.projects as unknown as {
+    id: string;
+    name: string;
+    clientName?: string;
+  }[];
+  return projects.map(({ id, name, clientName }) => {
+    const namesakes = projects.filter((one) => one.name === name);
+    return {
+      id,
+      name:
+        namesakes.length > 1 ? `${name} (${clientName || "no client"})` : name,
+    };
+  });
+};
 const nameOf = (world: InvariantWorld, project: string) =>
   projectsOf(world).find(({ id }) => id === project)?.name;
 
@@ -333,7 +347,7 @@ export const invariants = defineInvariants({
     {
       name: "the page shows each limit as the admin set it",
       description:
-        "A limit can have a fraction, such as 7.5 hours. The form offers each project by its name.",
+        "A limit can have a fraction, such as 7.5 hours. The form offers each project by its name, and with its client when two projects have one name.",
       async check(world) {
         const { page, rows } = await read(world, "Limits for each month");
         const shown = rows.map((cells) => cells.join(": ")).sort();

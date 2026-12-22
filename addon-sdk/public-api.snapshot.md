@@ -11532,16 +11532,19 @@ export declare function hoursToMilliseconds(hours: number): number;
 export declare function entryHours(entry: Entry): number;
 /** Round half away from zero to `digits` decimals, without binary drift: round(1.005, 2) is 1.01. */
 export declare function round(value: number, digits?: number): number;
+interface ProjectRow {
+    readonly id: string;
+    readonly name?: string;
+    readonly clientName?: string | null;
+}
 /**
- * A map from project ID to project name, archived projects included (`projects.list` in `uses`). Look up a
- * missing project as you need it, such as `names.get(id) ?? "No project"`.
+ * A map from project ID to project name, archived projects included (`projects.list` in `uses`), to label records. Two
+ * projects with the same name get their client added, such as `Site (Acme)` and `Site (no client)`: Clockify has no two
+ * with one name and one client. Look up a missing project as you need it, such as `names.get(id) ?? "No project"`.
  */
 export declare function projectNames(clockify: {
     readonly projects: {
-        list(request: never): PromiseLike<readonly {
-            id: string;
-            name?: string;
-        }[]>;
+        list(request: never): PromiseLike<readonly ProjectRow[]>;
     };
 }): Promise<Map<string, string>>;
 /**

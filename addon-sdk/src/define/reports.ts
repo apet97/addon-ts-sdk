@@ -256,19 +256,30 @@ export function round(value: number, digits = 2): number {
   return (Math.sign(value) * Math.round(Math.abs(value) * factor * (1 + Number.EPSILON))) / factor;
 }
 
+interface ProjectRow {
+  readonly id: string;
+  readonly name?: string;
+  readonly clientName?: string | null;
+}
+
 /**
- * A map from project ID to project name, archived projects included (`projects.list` in `uses`). Look up a
- * missing project as you need it, such as `names.get(id) ?? "No project"`.
+ * A map from project ID to project name, archived projects included (`projects.list` in `uses`), to label records. Two
+ * projects with the same name get their client added, such as `Site (Acme)` and `Site (no client)`: Clockify has no two
+ * with one name and one client. Look up a missing project as you need it, such as `names.get(id) ?? "No project"`.
  */
 export async function projectNames(clockify: {
-  readonly projects: {
-    list(request: never): PromiseLike<readonly { id: string; name?: string }[]>;
-  };
+  readonly projects: { list(request: never): PromiseLike<readonly ProjectRow[]> };
 }): Promise<Map<string, string>> {
-  const projects = await listAll(
-    clockify.projects.list as Lister<object, { id: string; name?: string }>,
+  const projects = await listAll(clockify.projects.list as Lister<object, ProjectRow>);
+  const once = new Set<string>();
+  const shared = new Set<string>();
+  for (const { name = "" } of projects) (once.has(name) ? shared : once).add(name);
+  return new Map(
+    projects.map(({ id, name = "", clientName }) => [
+      id,
+      name && shared.has(name) ? `${name} (${clientName || "no client"})` : name,
+    ]),
   );
-  return new Map(projects.map((project) => [project.id, project.name ?? ""]));
 }
 
 /**
