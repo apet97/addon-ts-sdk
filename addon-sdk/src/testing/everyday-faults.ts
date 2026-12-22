@@ -1,6 +1,7 @@
 /** What goes wrong around a default step of `checkInvariants`: in Clockify's answers, its deliveries or the process. */
 import { isPresent, type Declared, type People } from "./everyday";
 import type { DefaultName } from "./invariants";
+import { isWrite } from "./limited-writes";
 import type { VirtualTime } from "./virtual-time";
 import { cloneOf } from "../shared/clone";
 
@@ -59,9 +60,6 @@ export interface EverydayFault {
 const reads = ({ operations }: Declared) => operations.length > 0;
 const hears = ({ events }: Declared) => events.some((name) => /TIME_ENTRY|TIMER/.test(name));
 const updates = ({ operations }: Declared) => operations.includes("timeEntries.update");
-/** A write of the add-on to Clockify. A report is read with POST. */
-const isWrite = ({ method, url }: Request) =>
-  method !== "GET" && !/\/reports?\//.test(new URL(url).pathname);
 const writes = ({ operations }: Declared) =>
   operations.some((name) => !/^reports\./.test(name) && !/\.(?:get|list|find|search)/.test(name));
 

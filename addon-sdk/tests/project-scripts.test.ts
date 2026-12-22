@@ -108,6 +108,25 @@ export function label({ type }: Entry) {
   );
 });
 
+describe("the start code in the README of the benchmark's platform toolkit", () => {
+  // Agents copy it word for word. In benchmark run 2 it was not in the project's format, and correct add-ons failed
+  // their own verify only because of it.
+  it(
+    "passes the format check, lint and the type check of a generated project",
+    async () => {
+      const file = new URL("../../benchmark/templates/platform/README.md", import.meta.url);
+      const [, code] = /^```ts\n(.*?)^```$/ms.exec(await readFile(file, "utf8"))!;
+      const directory = await addon([entryList]);
+      await writeFile(join(directory, "src/index.ts"), code!);
+      for (const name of ["format:check", "lint", "typecheck"]) {
+        const { status, output } = script(directory, name);
+        expect(status, `${name}\n${output}`).toBe(0);
+      }
+    },
+    timeoutMs,
+  );
+});
+
 describe("the Stop hook of a generated project", () => {
   it(
     "formats the project, then reports a lint error on stderr with exit code 2",
