@@ -404,7 +404,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   build the body from the record, as those of a PUT do. `E_STALE_RESEND` covers these PATCHes too.
 - `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
   and still count against the 2 seconds of `performance`. The time that the emulator takes to answer does not count, so
-  a busy computer fails no page that is right.
+  a busy computer fails no page that is right. The kit loads its modules before that clock starts, so a slow loader ends
+  no deadline of a request.
 - The generated `tests/addon.e2e.test.ts` runs in the same workspace, sends the same deliveries of each webhook
   event, accepts a scheduled job that the installation or an action started first, and lets scheduled jobs with one
   open run per workspace take turns. `jobs.schedules` of `--ready` does the same. An existing project keeps its

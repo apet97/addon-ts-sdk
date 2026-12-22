@@ -3,6 +3,9 @@ import { errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { findCause } from "../shared/cause";
 import { BridgeGuardError, IncompleteResponseError, MalformedClockifyIdError } from "./guard";
+import { once } from "../shared/once";
+
+const loadErrors = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/errors"));
 
 export type ClockifyFailure =
   | { readonly kind: "expired" }
@@ -45,7 +48,7 @@ async function providerFailure(
     classifyClockifyError,
     PartialOperationError,
     promoteApiError,
-  } = await import("@apet97/clockify115-sdk/errors");
+  } = await loadErrors();
   const transport = transportError(error);
   if (transport instanceof BridgeGuardError) return transport;
   const failure = fields(error);
@@ -132,7 +135,7 @@ export async function classifyClockifyFailure(error: unknown): Promise<ClockifyF
  */
 export async function isClockifyNotFound(error: unknown): Promise<boolean> {
   if (findCause(error, (value) => value instanceof MalformedClockifyIdError)) return true;
-  const sdk = await import("@apet97/clockify115-sdk/errors").catch(() => undefined);
+  const sdk = await loadErrors().catch(() => undefined);
   if (!sdk) return false;
   return (
     findCause(
