@@ -99,6 +99,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
   the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
   tell the person, or give the reason in a `// other-stopped: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_START_UNREAD` for a `ctx.jobs.start` whose answer nobody reads, when another
+  run can refuse it: the `subjectId` is one fixed text, or the job has `concurrency` `one-per-job` or `one-per-workspace`.
+  The open run may be past the data that the handler changed, and the page said that the add-on checks it now. A handler
+  that no person waits for may leave the answer when the started job runs on a schedule, because its next run does the
+  work. Migration: read `status` of the answer, or give the reason in a `// start-unread: <reason>` comment above the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with

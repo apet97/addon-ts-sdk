@@ -525,6 +525,7 @@ export interface ScopeFinding {
     | "E_HOURS_FRACTION"
     | "E_RECORD_UNNAMED"
     | "E_OTHER_STOPPED"
+    | "E_START_UNREAD"
     | "E_RAW_CLOCK"
     | "E_OUTSIDE_UNDECLARED"
     | "E_OUTSIDE_ADDRESS"
@@ -627,6 +628,7 @@ export interface ScopeReport {
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
+ * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */
 export function checkAddonScopes(

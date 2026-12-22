@@ -14,6 +14,7 @@ import {
 import { compilerHost } from "./compiler-host.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { deliveryFindings } from "./delivery-check.mjs";
+import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
@@ -1099,6 +1100,7 @@ function analyse(ts, directory, catalog, library = false) {
           note(time.staleResend(node, declaration), node);
           note(time.otherStopped(declaration), node);
         }
+        if (!library) note(droppedStart({ ts, checker }, node), node);
       }
       if (ts.isIdentifier(node)) follow(node);
       ts.forEachChild(node, visit);
@@ -1193,9 +1195,10 @@ export async function analyseAddon(directory) {
  * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
  * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), a
- * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), and a `stopTimer` in a project
- * that never looks for the answer that another timer ended (`// other-stopped: <reason>`). The result lists the
- * accepted ones as escapes.
+ * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that
+ * never looks for the answer that another timer ended (`// other-stopped: <reason>`), and a start of a job whose answer
+ * nobody reads although an open run can refuse it (`// start-unread: <reason>`). The result lists the accepted ones as
+ * escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
@@ -1239,6 +1242,11 @@ export async function checkAddonScopes(options = {}) {
     groups.set(id, group);
   }
   const stubs = await handlerStubs(directory, plan);
+  const written = plan.slots.filter(({ start }) => !start);
+  let due;
+  /** The handlers that run on a schedule. Few add-ons need the list, so it is made once and only when asked for. */
+  const scheduled = () =>
+    (due ??= onSchedule({ ...analysis, ts, jobs: spec.jobs, slots: written }));
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
     const stub = group.files.every((file) => stubs.untouched.has(file));
@@ -1298,6 +1306,7 @@ export async function checkAddonScopes(options = {}) {
         (finding.reason ? escapes : findings).push(finding);
       }
       for (const item of found?.timing ?? []) {
+        if (item.applies && !item.applies(id, spec, scheduled())) continue;
         const place = `${item.code} ${item.at} ${item.what ?? ""}`;
         if (reported.has(place)) continue;
         reported.add(place);
@@ -1479,7 +1488,7 @@ export async function checkAddonScopes(options = {}) {
       ...analysis,
       ts,
       spec,
-      slots: plan.slots.filter(({ start }) => !start),
+      slots: written,
     }),
     ...pageFindings({
       ...analysis,

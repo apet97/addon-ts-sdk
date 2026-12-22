@@ -284,6 +284,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                            |
 | `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                                                           |
 | `E_OTHER_STOPPED`                                  | Look for the answer `other-stopped` of `stopTimer`, and tell the person that the timer that they had just started has ended. A `// other-stopped: <reason>` comment accepts a stop where that cannot matter.                 |
+| `E_START_UNREAD`                                   | Read the answer of `ctx.jobs.start`. An open run refuses the start and can be past the data that changed. A `// start-unread: <reason>` comment accepts a start whose work a later run does anyway.                          |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                 |
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                     |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                  |
@@ -360,7 +361,9 @@ that a tool can read. The checks are:
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
   the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), and a `stopTimer`
   in a project that never looks for the answer that another timer ended fails with
-  `E_OTHER_STOPPED` (`// other-stopped: <reason>`). In a Worker
+  `E_OTHER_STOPPED` (`// other-stopped: <reason>`). A `ctx.jobs.start` that an
+  open run can refuse and whose answer nobody reads fails with `E_START_UNREAD`
+  (`// start-unread: <reason>`). In a Worker
   project, code in `src` that uses a global of Node that Workers do not have,
   such as `Buffer`, fails with `E_WORKER_GLOBAL`. The check fails when it cannot
   run.
