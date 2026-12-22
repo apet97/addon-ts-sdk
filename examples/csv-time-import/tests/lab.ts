@@ -247,6 +247,11 @@ export async function lab(options: LabOptions): Promise<Lab> {
   let running: RunningAddon | undefined;
   /** Virtual time that has passed in the current step of the import job. */
   let stepMs = 0;
+  /**
+   * Statements of the add-on that the database has not answered yet. The clock stands meanwhile. Otherwise statements
+   * that take 0.1 s in all use up the 4 s of a step, and the job then waits forever for the second between two pages.
+   */
+  let unanswered = 0;
   const watched = (own: SqlDatabase): SqlDatabase => {
     const watch = (statements: readonly SqlStatement[]) => {
       if (
@@ -256,15 +261,23 @@ export async function lab(options: LabOptions): Promise<Lab> {
       )
         stepMs = 0;
     };
+    const answered = async <T>(answer: Promise<T>) => {
+      unanswered++;
+      try {
+        return await answer;
+      } finally {
+        unanswered--;
+      }
+    };
     return {
       dialect: own.dialect,
       run: (statement) => {
         watch([statement]);
-        return own.run(statement);
+        return answered(own.run(statement));
       },
       atomic: (statements) => {
         watch(statements);
-        return own.atomic(statements);
+        return answered(own.atomic(statements));
       },
       ...(own.withMigrationLock && {
         withMigrationLock: own.withMigrationLock.bind(own),
@@ -369,7 +382,7 @@ export async function lab(options: LabOptions): Promise<Lab> {
           );
           return String(row?.status);
         }
-        if (stepMs < STEP_MS) {
+        if (!unanswered && stepMs < STEP_MS) {
           stepMs += PUMP_MS;
           await clock.advance(PUMP_MS);
         }
