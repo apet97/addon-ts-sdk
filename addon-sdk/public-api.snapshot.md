@@ -8365,6 +8365,8 @@ export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_U
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { outsideReceiver, type OutsideCall, type OutsideReceiver } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
+export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
+export type { TwinEmulator } from "./emulator.js";
 ```
 
 ### testing/requests.d.ts
@@ -8457,6 +8459,10 @@ export interface InvariantEmulator {
         readonly path: string;
         readonly action: string;
         readonly kind: string;
+        /** Why the twin had no answer, on a request of the kind `unknown`. */
+        readonly refusal?: {
+            readonly reason: string;
+        };
     }[];
     asUser(userId: string, options: {
         readonly settings: unknown;
@@ -8520,8 +8526,8 @@ export interface InvariantWorld {
     readonly setting: InvariantSetting;
     /**
      * The add-on's clock: what a handler reads from `ctx.now()` at this instant. It is the twin's clock (`clock.now()`)
-     * plus the real time the run has taken, since the add-on's clock also ticks, plus each `laterMs` of a restart. A
-     * rule about "today" or "this week" takes the day from here.
+     * plus each `laterMs` of a restart. It moves when something waits, not while code runs. Each
+     * request adds one millisecond, so that no two come at the same time. A rule about "today" or "this week" takes the day from here.
      */
     now(): number;
     /** Errors the add-on reported through onError, as text without tokens. */
@@ -8821,6 +8827,10 @@ export declare function outsideReceiver(outside: OutsideDeclarations | undefined
 ### testing/refusals.d.ts
 
 ```ts
+/** The header that the Clockify twin puts on each answer of its own. */
+export declare const TWIN_HEADER = "X-Clockify-Emulator";
+/** The twin refused the request, because it has no measured answer. */
+export declare const isRefusal: (response: Response) => boolean;
 /**
  * A request of the add-on that the Clockify twin refused with HTTP 501, because no recording and no rule says what
  * Clockify answers. An add-on that uses the operation was not tested there, whatever its tests say.
@@ -8850,6 +8860,138 @@ export declare function refusalLog(): RefusalLog;
  * tests: `npm run verify` shows it, and `--ready` and `--workflow verify` fail.
  */
 export declare function formatRefusal({ operation, method, path, reason }: TwinRefusal): string;
+```
+
+### testing/twin.d.ts
+
+```ts
+import type { CompiledAddon, RuntimeEnv } from "../define/index.js";
+import type { AddonInstance } from "../define/instance.js";
+import type { SqlDatabase } from "../stores/sql.js";
+import { type TwinEmulator } from "./emulator.js";
+import { type OutsideReceiver } from "./outside.js";
+export interface TwinReply {
+    readonly status: number;
+    readonly body: any;
+}
+export interface OpenTwinOptions<E extends TwinEmulator> {
+    readonly addon: CompiledAddon;
+    /** `emulateAddon` from `@apet97/clockify115-testkit/addon`. */
+    readonly emulate: (options: never) => E;
+    /**
+     * Options for `emulateAddon`, such as `role`, `now`, `timeZone` or `seed`. As in `checkInvariants`, `decisions`
+     * defaults to `"model"`: a request that no recording covers is answered from the behaviour model.
+     */
+    readonly emulator?: Readonly<Record<string, unknown>>;
+    /** Runtime options for the add-on, such as `codec`. */
+    readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
+    /** Open a fresh, empty database. Leave it out for an add-on that stores nothing. */
+    readonly database?: () => Promise<{
+        readonly db: SqlDatabase;
+        close?(): unknown;
+    }>;
+    /**
+     * Stand between the add-on and Clockify, as in `checkInvariants`. Call `next` to reach the emulator; change or count
+     * the request, change the answer, or never settle.
+     */
+    readonly transport?: (request: Request, next: (request: Request) => Promise<Response>) => Promise<Response>;
+}
+/** What a scheduled job did in `runSchedules`. */
+export interface TwinRun {
+    readonly job: string;
+    /** How the run ended: `succeeded`, `failed` or `interrupted`. `skipped` and `refused` did not start. */
+    readonly status: string;
+    /** Why it did not start, such as `not-due`. */
+    readonly reason?: string;
+    readonly result?: unknown;
+    readonly error?: string;
+}
+export interface Twin<E extends TwinEmulator> {
+    /** The emulator, with its records in `clock.state`. */
+    readonly clock: E;
+    /** The running add-on, for `app.jobs`, `app.residualData` and the like. */
+    readonly app: AddonInstance;
+    /** The add-on's database, when it has one. */
+    readonly db: SqlDatabase | undefined;
+    /**
+     * Stands in for the add-on's outside services: `outside.calls` lists what the add-on sent, and a test replaces
+     * `outside.answer`. Each variable of the add-on has an example value; set another one in `env.variables`.
+     */
+    readonly outside: OutsideReceiver;
+    /** Errors that the add-on reported, as text without tokens. */
+    readonly errors: readonly string[];
+    /**
+     * The time that a handler reads from `ctx.now()`: the emulator's clock. It moves when something waits, not while
+     * code runs. Each request adds one millisecond, so that no two come at the same time.
+     */
+    now(): number;
+    /** Call a view (GET) or an action (POST) as the add-on's page does. `role` and `user` sign it for another member. */
+    call(path: string, options?: Parameters<E["sendFromComponent"]>[1]): Promise<TwinReply>;
+    /** Call the add-on with no token and no page headers, as a stranger does. */
+    anonymous(path: string, init?: RequestInit): Promise<TwinReply>;
+    /**
+     * Act as the workspace owner on the emulated Clockify REST API, under `/workspaces/{id}`. The emulator sends the
+     * webhooks of a change to the add-on before it answers.
+     */
+    user(method: string, path: string, body?: unknown): Promise<TwinReply>;
+    /** Let time pass for Clockify and the add-on. Deliveries that are due by then are made on the way. */
+    advance(ms: number): Promise<void>;
+    /**
+     * Start the scheduled jobs that are due at a time, and wait for each to end. `at` is an ISO instant or epoch
+     * milliseconds, not before `now()`. Without it, one hour passes first.
+     */
+    runSchedules(options?: {
+        readonly at?: string | number;
+    }): Promise<TwinRun[]>;
+    /** Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock. */
+    finished(subjectId: string): Promise<string | undefined>;
+    close(): Promise<void>;
+}
+/**
+ * Start the add-on in this process against the Clockify emulator and install it. The add-on and the emulator share one
+ * clock, which starts at the emulator's `now`: a pause of the add-on ends at once in real time and moves that clock.
+ * The generated `tests/twin.ts` calls this with the project's add-on and store.
+ */
+export declare function openTwin<E extends TwinEmulator>(options: OpenTwinOptions<E>): Promise<Twin<E>>;
+```
+
+### testing/emulator.d.ts
+
+```ts
+/** What `checkInvariants` and `openTwin` share about the Clockify emulator: starting it, and saying why it refused. */
+import type { InvariantEmulator } from "./invariants.js";
+import type { VirtualTime } from "./virtual-time.js";
+interface RateLimit {
+    readonly limit: number;
+    readonly windowMs: number;
+}
+/** The emulator as the harness uses it. The testkit gives `state` a type of its own. */
+export type TwinEmulator = Omit<InvariantEmulator, "state"> & {
+    readonly state: object;
+};
+type Emulator = TwinEmulator & {
+    readonly rateLimit?: RateLimit | false;
+};
+/** Why requests to the emulator got no usable answer, for the lines a test prints. */
+export declare function emulatorRefusals(clock: Emulator): {
+    /**
+     * Remember the reason of a refusal that the add-on got. Returns it once, for the trace. An answer with the same
+     * status and another cause, such as an injected fault, takes the reason's place.
+     */
+    read(response: Response): Promise<string | undefined>;
+    /** The text of an error, with the emulator's reason when the error is about one of these refusals. */
+    explain(text: string): string;
+};
+/**
+ * The emulator refuses more than 50 requests in one second of its clock. A person who prepares data in a test is not
+ * that fast, so each request of a person waits on the test's clock and goes out again: `fetch`, and the `fetch` that
+ * `asUser` and `asRole` give. The emulator checks its limit before it changes a record. Returns the plain `fetch`, for
+ * the add-on.
+ */
+export declare function letPeopleWait(clock: Emulator, time: VirtualTime): typeof fetch;
+/** A fault hits the add-on's own requests unless it names a caller, so a person of a test never gets one. */
+export declare function aimFaults(clock: Pick<InvariantEmulator, "inject">): void;
+export {};
 ```
 
 ## clockify115

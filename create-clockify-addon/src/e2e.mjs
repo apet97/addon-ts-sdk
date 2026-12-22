@@ -230,167 +230,85 @@ export function e2e({ runtime, store, outside, variables }) {
     });`;
 }
 
-/** How tests/twin.ts starts the add-on for each target: imports, start code and what it returns. */
-function twinTarget({ runtime, store }, local) {
-  const memory = store === "memory";
-  const codec = memory ? "" : "codec:tokenCodec(secret),";
-  if (runtime === "worker") {
-    const d1 = store === "d1";
-    return {
-      imports: `import {build} from "esbuild";
-    import {Miniflare, convertV4MiniflareOptions, Response as WorkerResponse} from "miniflare";`,
-      shared: `// One bundle of the Worker per test run; each test gets its own Miniflare instance.
-    let bundled: Promise<string> | undefined;
-    function bundle():Promise<string> {
-      bundled ??= build({
-        bundle:true, format:"esm", write:false, target:"es2022", external:["cloudflare:workers"],
-        stdin:{ resolveDir:process.cwd(), contents:[
-          'import {env} from "cloudflare:workers";',
-          'import {worker} from "@apet97/clockify-addon-sdk/runtime/worker";',
-          'import {addon} from "./src/generated/addon.ts";',
-          ${d1 ? `'import {tokenCodec} from "./src/generated/codec.ts";',` : ""}
-          'export default worker(addon,{publicKey:env.PUBLIC_KEY${d1 ? ",codec:tokenCodec(env.ADDON_KEY)" : ""}});',
-        ].join("\\n") },
-      }).then(result=>result.outputFiles[0]!.text);
-      return bundled;
+/** How tests/twin.ts opens a fresh database for each store: imports and the function that opens it. */
+const twinDatabase = {
+  sqlite: {
+    imports:
+      'import {createSqliteDatabase} from "@apet97/clockify-addon-sdk/stores/sqlite";',
+    open: `async function database() {
+      const db = createSqliteDatabase(":memory:");
+      return {db, close:()=>db.close()};
     }`,
-      start: `const twinFetch = refusalLog().watch(clock.fetch);
-      const runtime = new Miniflare(convertV4MiniflareOptions({
-        modules:true, script:await bundle(), compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
-        bindings:{PUBLIC_BASE_URL:manifest.baseUrl, CLOCKIFY_PARENT_ORIGIN:parentOrigin, PUBLIC_KEY:clock.publicKeyPem, ${local.bindings} ${d1 ? "ADDON_KEY:secret" : ""}},
-        ${d1 ? 'd1Databases:["DB"],' : ""}
-        async outboundService(request) {
-          const response = await ${local.fetch}(request.url, {
-            method:request.method, headers:Object.fromEntries(request.headers),
-            body:request.body && await request.arrayBuffer(),
-          });
-          return new WorkerResponse(response.body && await response.arrayBuffer(), {
-            status:response.status, headers:Object.fromEntries(response.headers),
-          });
-        },
-      }));
-      t.after(()=>runtime.dispose());
-      async function dispatch(request:Request):Promise<Response> {
-        const response = await runtime.dispatchFetch(request.url, {
-          method:request.method, headers:Object.fromEntries(request.headers),
-          body:request.body && await request.arrayBuffer(),
-        });
-        return new Response(response.body && await response.arrayBuffer(), {
-          status:response.status, headers:Object.fromEntries(response.headers),
-        });
-      }`,
-      handle: "runtime",
-      handleDoc: "the Miniflare instance running the Worker",
-    };
-  }
-  const postgres = store === "postgres";
-  return {
-    imports: `import {serve} from "@apet97/clockify-addon-sdk/runtime/node";
-    import {addon} from "../src/generated/addon.js";
-    ${postgres ? 'import {Pool} from "pg"; import {createPostgresDatabase} from "@apet97/clockify-addon-sdk/stores/postgres";' : ""}`,
-    shared: "",
-    start: `${
-      postgres
-        ? `// Each test gets its own schema in the test database, dropped again afterwards.
+  },
+  postgres: {
+    imports: `import {Pool} from "pg";
+    import {createPostgresDatabase} from "@apet97/clockify-addon-sdk/stores/postgres";`,
+    open: `/** Each test gets its own schema in the test database, dropped again afterwards. */
+    async function database() {
       const connectionString = process.env.CLOCKIFY_TEST_POSTGRES_URL;
       if (!connectionString) throw new Error("Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
       const pool = new Pool({connectionString, connectionTimeoutMillis:5000});
       const schema = "addon_" + crypto.randomUUID().replaceAll("-", "");
       await pool.query("CREATE SCHEMA " + schema);
-      const db = createPostgresDatabase(pool, {schema});`
-        : ""
-    }
-      const server = await serve(addon, {
-        ${local.env} port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:refusalLog().watch(clock.fetch),
-        ${postgres ? "db," : memory ? "" : 'databasePath:":memory:", allowEphemeralStorage:true,'}
-        ${memory ? "" : `${codec} schedule:"manual",`}
-      });
-      t.after(async ()=>{
-        await server.close();
-        ${postgres ? 'await pool.query("DROP SCHEMA " + schema + " CASCADE"); await pool.end();' : ""}
-      });
-      function dispatch(request:Request):Promise<Response> {
-        return fetch(server.url + request.url.slice(manifest.baseUrl.length), request);
-      }`,
-    handle: "server",
-    handleDoc: "the running add-on server",
-  };
-}
+      return {
+        db:createPostgresDatabase(pool, {schema}),
+        async close() {
+          await pool.query("DROP SCHEMA " + schema + " CASCADE");
+          await pool.end();
+        },
+      };
+    }`,
+  },
+  d1: {
+    imports: `import {Miniflare, convertV4MiniflareOptions} from "miniflare";
+    import {createD1Database} from "@apet97/clockify-addon-sdk/stores/d1";`,
+    open: `/** Each test gets its own local D1 database. */
+    async function database() {
+      const runtime = new Miniflare(convertV4MiniflareOptions({
+        modules:true, script:"export default {}", d1Databases:["DB"],
+      }));
+      return {db:createD1Database(await runtime.getD1Database("DB")), close:()=>runtime.dispose()};
+    }`,
+  },
+};
 
 /**
- * tests/twin.ts: start the add-on against the Clockify emulator on the project's own runtime and
- * store, install it and return helpers that call a view or action with a signed viewer token and
- * act as a workspace user, whose changes reach the add-on's webhooks.
+ * tests/twin.ts: the project's add-on, store and codec for the kit's `openTwin`, which starts the
+ * add-on against the Clockify emulator on one clock. The add-on runs in the test process on every
+ * target; tests/addon.e2e.test.ts runs it on the project's own runtime.
  */
 export function twinHelper(spec) {
-  const memory = spec.store === "memory";
-  const services = receiver(spec);
-  const target = twinTarget(spec, services);
+  const store = twinDatabase[spec.store];
   return `import type {TestContext} from "node:test";
-    import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
-    import {${services.testing}} from "@apet97/clockify-addon-sdk/testing";
+    import {openTwin, type OpenTwinOptions} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
-    import expected from "../manifest.json" with {type:"json"};
-    ${target.imports}${services.imports}
-    ${memory || spec.runtime === "worker" ? "" : `import {tokenCodec} from "../src/generated/codec.js";`}
+    import {addon} from "../src/generated/addon.js";
+    ${store ? 'import {tokenCodec} from "../src/generated/codec.js";' : ""}
+    ${store?.imports ?? ""}
 
     type Emulator = ReturnType<typeof emulateAddon>;
-    type CallOptions = NonNullable<Parameters<Emulator["sendFromComponent"]>[1]>;
-    export interface Reply {
-      status:number;
-      // A test reads the reply's fields freely; a wrong guess fails the test, which is what it is for.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      body:any;
-    }
+    /** The options of emulateAddon, such as role, now, timeZone, seed or decisions, and two of openTwin. */
+    export type TwinOptions = Partial<Omit<Parameters<typeof emulateAddon>[0], "manifest" | "handler">> &
+      Pick<OpenTwinOptions<Emulator>, "transport" | "env">;
 
-    async function reply(response:Response):Promise<Reply> {
-      const text = await response.text();
-      let body: unknown = text;
-      try { body = text ? JSON.parse(text) : undefined; } catch { /* not JSON */ }
-      return {status:response.status, body};
-    }
-    ${target.shared}
+    ${store?.open ?? ""}
 
     /**
      * Start the add-on in this process against the local Clockify emulator (one workspace with seeded
      * users, projects, clients, tags and entries) and install it. The emulator signs every token, so
-     * no Clockify account or API key is needed. Options pass to emulateAddon, such as role or now.
+     * no Clockify account or API key is needed.
+     *
+     * ctx.now() is the emulator's clock. It starts at the option now, and a pause of the add-on moves it
+     * without waiting. transport stands between the add-on and Clockify, to count or change a request.
      */
-    export async function startTwin(t:TestContext, options:Partial<Parameters<typeof emulateAddon>[0]> = {}) {
-      const validated = validateClockifyManifest(expected);
-      if (!validated.ok) throw new Error("manifest.json is invalid: run npm run regenerate.");
-      const manifest = validated.value;
-      const parentOrigin = "https://app.clockify.me";
-      const clock = emulateAddon({manifest, role:"owner", decisions:"model", handler:request=>dispatch(request), ...options});
-      t.after(()=>clock.close());
-      ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
-      ${target.start}
-      const installed = await clock.sendLifecycle("INSTALLED");
-      if (!installed.ok) throw new Error("INSTALLED answered " + installed.status);
-      const workspace = clock.backendUrl + "/workspaces/" + clock.workspaceId;
-      return {
-        clock,
-        /** ${target.handleDoc[0].toUpperCase() + target.handleDoc.slice(1)}. */
-        ${target.handle},${spec.outside ? "\n        /** Stands in for the outside services: outside.calls lists what the add-on sent, and a test replaces outside.answer. */\n        outside," : ""}
-        /**
-         * Call a view (GET) or action (POST) as the add-on's page script does: a fresh signed viewer
-         * token in x-addon-token and same-origin headers. options.role signs it for another role,
-         * such as "member" or "admin".
-         */
-        call: async (path:string, options:CallOptions = {}) => reply(await clock.sendFromComponent(path, options)),
-        /** Call the add-on with no token and no page headers, as a stranger does: expect 401. */
-        anonymous: async (path:string, init:RequestInit = {}) => reply(await dispatch(new Request(manifest.baseUrl + path, init))),
-        /**
-         * Act as the workspace owner on the emulated Clockify REST API, to seed or read back what the
-         * handler uses: user("POST", "/tags", {name:"Old"}), user("GET", "/projects"). The emulator sends
-         * the webhooks of a change to the add-on before it answers, so the next line can check what a
-         * webhook handler did.
-         */
-        user: async (method:string, path:string, body?:unknown) => reply(await clock.fetch(workspace + path, {
-          method, headers:{"content-type":"application/json"},
-          ...(body !== undefined && {body:JSON.stringify(body)}),
-        })),
-      };
+    export async function startTwin(t:TestContext, {transport, env, ...emulator}:TwinOptions = {}) {
+      ${store ? 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");' : ""}
+      const twin = await openTwin({
+        addon, emulate:emulateAddon, emulator, transport,
+        ${store ? "env:{codec:tokenCodec(secret), ...env}, database," : "env,"}
+      });
+      t.after(()=>twin.close());
+      return twin;
     }`;
 }
 

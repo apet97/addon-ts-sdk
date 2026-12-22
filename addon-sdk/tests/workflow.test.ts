@@ -4,7 +4,7 @@ import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { format } from "prettier";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   AddonSpecError,
   approveAddon,
@@ -460,6 +460,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
         "The approved invariants in workflow/invariants.ts",
       );
+      expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
+        "run by the workflow itself",
+      );
 
       // A preview needs a passing audit after the last verify.
       const record = JSON.parse(await readFile(join(directory, "workflow/verified.json"), "utf8"));
@@ -494,6 +497,69 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       const broken = await buildPreview({ directory, dryRun: true });
       expect(broken.ok).toBe(false);
       expect(broken.dryRun?.message).toContain("differs from manifest.json");
+    },
+  );
+
+  it(
+    "runs the approved invariants once and itself, so a filtered test run cannot hide a broken rule",
+    { timeout: 300_000 },
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "workflow-once-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await cp(join(repository, "examples/short-entries"), directory, {
+        recursive: true,
+        filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
+      });
+      await symlink(modules, join(directory, "node_modules"), "dir");
+      // The other tests of the example import the suite too.
+      await rm(join(directory, "tests/reverted.test.ts"));
+      const file = join(directory, "workflow/invariants.ts");
+      const runs = directory + "-runs.log";
+      onTestFinished(() => rm(runs, { force: true }));
+      // The test spreads the invariants when it runs, not when the file loads.
+      await writeFile(
+        file,
+        `import { appendFileSync } from "node:fs";\n${await readFile(file, "utf8")}
+const { steps } = invariants;
+Object.defineProperty(invariants, "steps", {
+  enumerable: true,
+  get: () => (appendFileSync(${JSON.stringify(runs)}, "run\\n"), steps),
+});
+`,
+      );
+      await proposeAddon({ directory });
+      await approveAddon({ directory, by: "A test", unattended: true });
+      const verified = async () => {
+        await rm(runs, { force: true });
+        const { checks } = await verifyAddon({ directory, offline: false });
+        expect(checks.filter(({ ok }) => !ok)).toEqual([]);
+        return (await readFile(runs, "utf8")).trim().split("\n").length;
+      };
+      expect(await verified()).toBe(1);
+
+      // A test that the project changed runs too, and does not replace the workflow's run.
+      const own = join(directory, "tests/invariants.test.ts");
+      const generated = await readFile(own, "utf8");
+      await writeFile(own, generated.replace("!== undefined", '=== "never"'));
+      expect(await verified()).toBe(2);
+      await writeFile(own, generated);
+
+      // Every listed entry gets the wrong length, and the options of Node leave the tests out.
+      const code = join(directory, "src/lib/short.ts");
+      const seconds = "[workspaceId, entry.id, entry.userId, seconds]";
+      const right = await readFile(code, "utf8");
+      expect(right).toContain(seconds);
+      await writeFile(code, right.replace(seconds, seconds.replace("seconds", "seconds + 1")));
+      const filter = "--test-name-pattern=^zzz";
+      await writeFile(join(directory, ".npmrc"), `node-options=${filter}\n`);
+      vi.stubEnv("NODE_OPTIONS", filter);
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const { checks } = await verifyAddon({ directory, offline: false });
+      expect(checks.find(({ id }) => id === "verify")?.ok).toBe(true);
+      expect(checks.find(({ id }) => id === "invariants")).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/is listed with 241 s, but Clockify has 240 s/),
+      });
     },
   );
 

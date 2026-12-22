@@ -550,15 +550,15 @@ describe("a project with outside services", () => {
         writeFile(join(directory, "addon.spec.json"), JSON.stringify({ ...base, ...fields })).then(
           () => generateFromSpec({ directory }),
         );
-      const names = ["tests/twin.ts", "tests/addon.e2e.test.ts", "AGENTS.md"];
+      // tests/twin.ts stays the same: openTwin of the SDK stands in for the services.
+      const names = ["tests/addon.e2e.test.ts", "AGENTS.md"];
       const texts = () => Promise.all(names.map(text));
       const plain = await texts();
       expect(plain.join()).not.toMatch(/outside|\.env\.example/);
       await regenerate({ outside });
       const declared = await texts();
       expect(declared[0]).toContain("outsideReceiver");
-      expect(declared[1]).toContain("outsideReceiver");
-      expect(declared[2]).toContain(".env.example");
+      expect(declared[1]).toContain(".env.example");
       await regenerate({ outside: { hook: outside.hook } });
       await regenerate({ outside, variables: outside.mail.variables });
       await regenerate({ variables: outside.mail.variables });
@@ -572,7 +572,7 @@ describe("a project with outside services", () => {
       await writeFile(join(directory, ".env.example"), "MY_SETTING=1\n");
       await expect(regenerate({ outside })).rejects.toThrow("This file is your own");
       expect(await text(".env.example")).toBe("MY_SETTING=1\n");
-      expect(await text("tests/twin.ts")).toBe(plain[0]);
+      expect(await text("tests/addon.e2e.test.ts")).toBe(plain[0]);
       await regenerate({});
       expect(await text(".env.example")).toBe("MY_SETTING=1\n");
       await rm(join(directory, ".env.example"));

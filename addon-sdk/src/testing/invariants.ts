@@ -2,17 +2,24 @@ import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { aimFaults, emulatorRefusals, letPeopleWait } from "./emulator";
+import { finishedJob } from "./finished-job";
+import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { formatRefusal, refusalLog, type TwinRefusal } from "./refusals";
+import { databaseOn, virtualTime } from "./virtual-time";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
-const JOB_WAIT_MS = 30_000;
-const JOB_POLL_MS = 5;
 const DEFAULT_RUNS = 20;
 const DEFAULT_LENGTH = 12;
 const DEFAULT_FAULT_RATE = 0.3;
+/**
+ * One process serves a run's database, so the budget that processes share through it has nothing to share. Its slots
+ * follow the real clock, which stands still while a run waits.
+ */
+const REQUEST_BUDGET = { shared: false } as const;
 /** Virtual time between steps, so the twin's per-second rate limit applies to each step rather than to the whole run. */
 const STEP_MS = 1_000;
 /** A bound on redelivery rounds while the world settles, so a misbehaving twin cannot loop forever. */
@@ -116,6 +123,8 @@ export interface InvariantEmulator {
     readonly path: string;
     readonly action: string;
     readonly kind: string;
+    /** Why the twin had no answer, on a request of the kind `unknown`. */
+    readonly refusal?: { readonly reason: string };
   }[];
   asUser(
     userId: string,
@@ -184,8 +193,8 @@ export interface InvariantWorld {
   readonly setting: InvariantSetting;
   /**
    * The add-on's clock: what a handler reads from `ctx.now()` at this instant. It is the twin's clock (`clock.now()`)
-   * plus the real time the run has taken, since the add-on's clock also ticks, plus each `laterMs` of a restart. A
-   * rule about "today" or "this week" takes the day from here.
+   * plus each `laterMs` of a restart. It moves when something waits, not while code runs. Each
+   * request adds one millisecond, so that no two come at the same time. A rule about "today" or "this week" takes the day from here.
    */
   now(): number;
   /** Errors the add-on reported through onError, as text without tokens. */
@@ -409,6 +418,10 @@ export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 /** The name a report gives to a run that ended with an error instead of a broken rule. */
 const RUN_COMPLETES = "the run completes";
+/** Its message: the error, and what was going on. The same error at another step is the same failure. */
+const endedDuring = (error: string, what: string) => `${error} (during ${what})`;
+const endedWith = ({ message }: InvariantFailure) =>
+  message.slice(0, message.lastIndexOf(" (during "));
 
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(
@@ -502,12 +515,13 @@ const zoneName = (timeZone?: string) =>
  * worker thread and other runtimes do not. Returns the zone the process then has and how to restore the earlier one.
  */
 function enterZone(timeZone: string): { readonly timeZone: string; leave(): void } {
+  const wanted = zoneName(timeZone);
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
     ?.env;
   const earlier = env?.TZ;
   if (env) env.TZ = timeZone;
   return {
-    timeZone: zoneName() === zoneName(timeZone) ? timeZone : zoneName(),
+    timeZone: zoneName() === wanted ? timeZone : zoneName(),
     leave() {
       if (!env) return;
       if (earlier === undefined) delete env.TZ;
@@ -540,6 +554,12 @@ const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const text = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(jwt, "[token]");
 
+/** What was going on when a run ended with an error: the phase, and words for the message. */
+interface Doing {
+  readonly phase: InvariantPhase;
+  readonly what: string;
+}
+
 type Emulate = (options: Record<string, unknown>) => InvariantEmulator;
 
 async function loadEmulator(): Promise<Emulate> {
@@ -569,11 +589,15 @@ function earlier(addon: CompiledAddon, from: number): CompiledAddon {
   return defineAddon({ ...definition, migrations } as unknown as Parameters<typeof defineAddon>[0]);
 }
 
-/** One trace line for each request the twin had no recording for, so a 501 names its operation. */
+/** One trace line for each request the twin had no recording for, so a 501 names its operation and the reason. */
 function unrecorded(clock: InvariantEmulator): string[] {
   const seen = new Set<string>();
-  for (const { kind, action, method, path } of clock.requests ?? [])
-    if (kind === "unknown") seen.add(`twin has no recording for ${action} (${method} ${path})`);
+  for (const { kind, action, method, path, refusal } of clock.requests ?? [])
+    if (kind === "unknown")
+      seen.add(
+        `twin has no recording for ${action} (${method} ${path})` +
+          (refusal ? `: ${refusal.reason}` : ""),
+      );
   return [...seen];
 }
 
@@ -592,6 +616,7 @@ function unrecorded(clock: InvariantEmulator): string[] {
  * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning.
  */
 export async function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport> {
+  checkSuite(options);
   const emulate = await loadEmulator();
   const runs = options.runs ?? DEFAULT_RUNS;
   const length = options.length ?? DEFAULT_LENGTH;
@@ -618,23 +643,20 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const trace: string[] = [];
     const errors: string[] = [];
     const events: AddonEvent[] = [];
-    const storage = await open();
-    const outside = await outsideReceiver(
-      options.addon.definition.outside,
-      options.addon.definition.variables,
-    );
     let app: AddonInstance | undefined;
     const inbound = { lose: 0, repeat: 0 };
     const { weekStart, workspaceWeekStart, processTimeZone, ...twin } = drawn;
+    const chosen =
+      typeof options.emulator === "function" ? options.emulator(seed, drawn) : options.emulator;
+    knownOptions("emulator", chosen, EMULATOR_OPTIONS);
     const clock = emulate({
       manifest,
       decisions: "model",
       ...twin,
-      ...(typeof options.emulator === "function"
-        ? options.emulator(seed, drawn)
-        : options.emulator),
+      ...chosen,
       handler: async (request: Request) => {
         if (!app) return new Response(null, { status: 503 });
+        time.event();
         const event = request.headers.get("clockify-webhook-event-type");
         if (event && inbound.lose > 0) {
           inbound.lose--;
@@ -649,6 +671,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return app.fetchHandler(request);
       },
     });
+    aimFaults(clock);
+    const reasons = emulatorRefusals(clock);
+    // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
+    const time = await virtualTime(clock);
+    const reach = letPeopleWait(clock, time);
     // The twin has no option for a week start: the installing user's record and the workspace's settings take them.
     const installer = (clock.state.users as { id: string; settings: { weekStart: string } }[]).find(
       (user) => user.id === clock.userId,
@@ -669,19 +696,24 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       workspaceWeekStart,
       processTimeZone: zone.timeZone,
     };
-    // A twin fault is aimed at the add-on unless it names a caller, so the steps' own requests never receive it.
-    const injectAny = clock.inject.bind(clock);
-    clock.inject = (fault: InvariantFault) => injectAny({ caller: "addon", ...fault });
-    // The add-on reads the twin's clock. It also ticks while the run executes, so a wait on it ends, and a restart
-    // may shift it.
-    const began = Date.now();
+    // What stays open is opened last, so that a wrong option above leaves nothing behind.
+    const storage = await open();
+    const outside = await outsideReceiver(
+      options.addon.definition.outside,
+      options.addon.definition.variables,
+    );
+    const db = databaseOn(time, storage.db);
     let later = 0;
-    const now = options.env?.now ?? (() => clock.now() + later + (Date.now() - began));
-    const twinFetch = watch(clock.fetch);
+    const now = options.env?.now ?? (() => time.addonNow() + later);
     const transport = options.transport;
-    const outbound: typeof globalThis.fetch = transport
-      ? (input, init) => transport(new Request(input, init), (request) => twinFetch(request), world)
-      : twinFetch;
+    // The log sees what the add-on gets: a refusal that the suite answers in its transport is none.
+    const outbound = watch(async (input, init) => {
+      const request = new Request(input, init);
+      const response = await (transport ? transport(request, reach, world) : reach(request));
+      const reason = await reasons.read(response);
+      if (reason) trace.push(reason);
+      return response;
+    });
     const observe = options.env?.observe;
     const start = (addon: CompiledAddon) =>
       addon.instantiate({
@@ -691,12 +723,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         parentOrigin: PARENT_ORIGIN,
         publicKey: clock.publicKeyPem,
         fetch: outbound,
-        db: storage.db,
+        db,
+        requestBudget: { ...REQUEST_BUDGET, ...options.env?.requestBudget },
         observe: (event) => {
           events.push(event);
           observe?.(event);
         },
-        onError: (error, context) => errors.push(`${context.source}: ${text(error)}`),
+        onError: (error, context) =>
+          errors.push(reasons.explain(`${context.source}: ${text(error)}`)),
       });
     const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
     const world: InvariantWorld = {
@@ -705,7 +739,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return app;
       },
       clock,
-      db: storage.db,
+      db,
       outside,
       ...identity,
       random,
@@ -719,6 +753,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
       async runSchedules() {
         await clock.advance(HOUR_MS);
+        time.event();
         const outcomes = await world.app.runSchedules();
         const ended = [];
         for (const outcome of outcomes)
@@ -735,16 +770,20 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       repeatWebhooks(count = 1) {
         inbound.repeat += count;
       },
-      action: (path, body, as) =>
-        clock.sendFromComponent(path, {
+      async action(path, body, as) {
+        knownOptions("world.action", as, ["user", "role"]);
+        return clock.sendFromComponent(path, {
           method: "POST",
           body: body ?? {},
           ...(as?.user !== undefined &&
             as.user !== clock.userId && { user: as.user, role: "member" }),
           ...(as?.role !== undefined && { role: as.role }),
-        }),
-      advance: (ms) => clock.advance(ms),
-      async restart({ crash = false, laterMs = 0 } = {}) {
+        });
+      },
+      advance: (ms) => time.advance(ms),
+      async restart(how = {}) {
+        knownOptions("world.restart", how, ["crash", "laterMs"]);
+        const { crash = false, laterMs = 0 } = how;
         const previous = world.app;
         app = undefined;
         if (crash) void previous.shutdown().catch(() => undefined);
@@ -754,22 +793,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         trace.push(`${crash ? "crash" : "restart"}${laterMs ? ` ${laterMs} ms later` : ""}`);
         app = await start(options.addon);
       },
-      async finished(subjectId) {
-        const jobs = world.app.jobs.forInstallation(identity, () =>
-          Promise.reject(new Error("A status read needs no Clockify client.")),
-        );
-        const until = Date.now() + JOB_WAIT_MS;
-        let subject = await jobs.status(subjectId);
-        while (subject?.status !== "unowned" && Date.now() < until) {
-          await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
-          subject = await jobs.status(subjectId);
-        }
-        if (subject?.status !== "unowned")
-          throw new Error(`Job subject ${subjectId} did not end in ${JOB_WAIT_MS} ms.`);
-        return subject.state;
-      },
+      finished: (subjectId) => finishedJob(world.app, time, identity, subjectId),
     };
 
+    let doing: Doing = { phase: "install", what: "the installation" };
     let step: number | undefined;
     const failureTrace = (...extra: string[]) => [
       ...trace,
@@ -822,6 +849,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
     /** Let virtual time pass, for every clock, until Clockify has no delivery attempt left to make. */
     const redeliver = async () => {
+      const before = doing;
+      doing = { ...before, what: `the wait for Clockify's redeliveries after ${before.what}` };
       for (let round = 0; round < MAX_REDELIVERY_ROUNDS; round++) {
         let due: number | undefined;
         for (const event of clock.events ?? [])
@@ -831,7 +860,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             (due === undefined || event.dueAt < due)
           )
             due = event.dueAt;
-        if (due === undefined) return describeDeliveries();
+        if (due === undefined) {
+          doing = before;
+          return describeDeliveries();
+        }
         const elapsed = Math.max(0, due - clock.now());
         // A rate limit lasts its quota window or its Retry-After, not the half minute before Clockify redelivers.
         const lifted =
@@ -872,12 +904,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (status >= 300) throw new Error(`${what} returned ${status}.`);
     };
 
-    try {
+    const play = async () => {
       if (upgrade) {
         app = await start(earlier(options.addon, upgrade.from));
         trace.push(`install release with migrations up to ${upgrade.from}`);
         await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        doing = { phase: "upgrade", what: "upgrade.before" };
         await upgrade.before?.(world);
+        doing = { phase: "upgrade", what: "the upgrade" };
         await app.shutdown();
         app = await start(options.addon);
         trace.push("upgrade");
@@ -892,10 +926,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         app = await start(options.addon);
         trace.push("install");
         await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        doing = { phase: "install", what: "setup" };
         if (options.setup) await options.setup(world);
         await settled(options.invariants, "install");
       }
-      for (step = 0; step < length; step++) {
+      for (let index = 0; index < length; index++) {
+        step = undefined;
+        doing = { phase: "step", what: `the wait before step ${index}` };
         await clock.advance(STEP_MS);
         if (options.faults?.length && random.chance(rate)) {
           const fault = random.pick(options.faults)!;
@@ -906,15 +943,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           trace.push(`fault ${JSON.stringify({ remaining, ...fault })}`);
         }
         let roll = random.next() * totalWeight;
-        const index = weights.findIndex((weight) => (roll -= weight) < 0);
-        const chosen = options.steps[index < 0 ? options.steps.length - 1 : index]!;
-        trace.push(`step ${step}: ${chosen.name}`);
+        const picked = weights.findIndex((weight) => (roll -= weight) < 0);
+        const chosen = options.steps[picked < 0 ? options.steps.length - 1 : picked]!;
+        step = index;
+        doing = { phase: "step", what: `step ${step}: ${chosen.name}` };
+        trace.push(doing.what);
         await chosen.run(world);
         await settled(options.invariants, "step");
       }
       step = undefined;
+      doing = { phase: "settled", what: "the end of the steps" };
       if (options.settle) {
         await clock.advance(STEP_MS);
+        doing = { phase: "settled", what: "settle" };
         trace.push("settle");
         await options.settle(world);
       }
@@ -922,6 +963,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       // Each projection the add-on declares gets its rule, with no rule or settle of the add-on's own.
       const projections = options.addon.definition.projections ?? [];
       if (projections.length) {
+        doing = { phase: "settled", what: "the check of the projections" };
         await builtIn(INVARIANT_PROJECTION, "settled", () =>
           reconcileProjections(world, projections),
         );
@@ -930,6 +972,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             projectionDifference(world, projection),
           );
       }
+      doing = { phase: "uninstall", what: "the uninstall" };
       trace.push("uninstall");
       await expect(clock.sendLifecycle("DELETED"), "DELETED");
       if (options.cleanup !== false) {
@@ -953,21 +996,27 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         });
       }
       await verify(options.removed ?? [], "uninstall");
+    };
+    try {
+      await time.run(play);
     } catch (error) {
-      if (!(error instanceof Violation))
+      if (!(error instanceof Violation)) {
+        const message = reasons.explain(text(error));
         failure = {
           invariant: RUN_COMPLETES,
-          phase: step === undefined ? "install" : "step",
+          phase: doing.phase,
           seed,
           setting: held,
           needs: [],
           step,
-          message: text(error),
-          trace: failureTrace(`error: ${text(error)}`),
+          message: endedDuring(message, doing.what),
+          trace: failureTrace(`error during ${doing.what}: ${message}`),
         };
+      }
     } finally {
-      await app?.shutdown();
+      await time.run(async () => app?.shutdown());
       await clock.close();
+      time.close();
       await outside.close();
       await storage.close?.();
       zone.leave();
@@ -989,7 +1038,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const failure = await attempt(found.seed, world, upgrade, (fetch) => fetch);
       return failure?.invariant === found.invariant &&
         // Another error in a simpler world is another failure.
-        (found.invariant !== RUN_COMPLETES || failure.message === found.message)
+        (found.invariant !== RUN_COMPLETES || endedWith(failure) === endedWith(found))
         ? failure
         : undefined;
     };

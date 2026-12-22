@@ -90,10 +90,8 @@ const notFound = () =>
   );
 const clockifyFetch =
   (during?: (request: Request) => unknown) =>
-  (clock: Pick<Twin["clock"], "fetch">): typeof fetch =>
-  async (input, init) => {
-    const request = new Request(input, init);
-    const response = await clock.fetch(request.clone());
+  async (request: Request, next: (request: Request) => Promise<Response>) => {
+    const response = await next(request.clone());
     const other = await during?.(request);
     if (other instanceof Response) return other;
     if (
@@ -168,9 +166,8 @@ function actions(twin: Twin, t: TestContext) {
       assert.equal(status, 200);
       assert.equal(body.status, "started");
       const { workspaceId, addonId } = clock;
-      const jobs = twin.server.addon.jobs.forInstallation(
-        { workspaceId, addonId },
-        () => Promise.reject(new Error("Reading a status calls no Clockify.")),
+      const jobs = twin.app.jobs.forInstallation({ workspaceId, addonId }, () =>
+        Promise.reject(new Error("Reading a status calls no Clockify.")),
       );
       for (let i = 0; i < 500; i += 1) {
         const job = await jobs.status(body.subjectId);

@@ -250,6 +250,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit. |
 | `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                             |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                   |
+| `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.              |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside` and call it with `ctx.outside.<id>.fetch()`. Keep its address out of the code.                                                                                |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A call with a body is refused without it.                                                                                             |
 | `E_OUTSIDE_UNUSED`                                 | Call the declared outside service, or remove it from `outside`.                                                                                                                                |
@@ -308,8 +309,10 @@ that a tool can read. The checks are:
   again with an old body (`E_STALE_RESEND`) and a stop of whichever timer runs
   (`E_RECORD_UNNAMED`) fail too, and have no such comment. A limit in hours with
   a fraction fails with `E_HOURS_FRACTION`, unless a `// hours-fraction: <reason>`
-  comment above it says why the number is whole or is no number of hours. It
-  fails when it cannot run.
+  comment above it says why the number is whole or is no number of hours. In a
+  Worker project, code in `src` that uses a global of Node that Workers do not
+  have, such as `Buffer`, fails with `E_WORKER_GLOBAL`. The check fails when it
+  cannot run.
 - `outside`: for an add-on with `outside` or `variables` in its spec, the
   services that it talks to and the variables that the operator sets.
 - `packages`: a warning that names the npm packages whose code the handlers run.

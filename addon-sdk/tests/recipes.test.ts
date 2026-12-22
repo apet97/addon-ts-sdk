@@ -63,9 +63,9 @@ describe("the recipes about records and people", () => {
         "webhook",
         `${imports}import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 test("the table holds what Clockify has", async (t) => {
-  const { clock, server, user } = await startTwin(t);
+  const { clock, db, user } = await startTwin(t);
   const table = async () => {
-    const rows = await server.addon.stores.db!.run(sql("SELECT entry_id, start_at, end_at FROM seen_entries ORDER BY start_at"));
+    const rows = await db!.run(sql("SELECT entry_id, start_at, end_at FROM seen_entries ORDER BY start_at"));
     return rows.map((row) => [row.entry_id, row.start_at, row.end_at]);
   };
   const times = { start: "2026-11-02T09:00:00Z", end: "2026-11-02T13:00:00Z" };
@@ -177,7 +177,7 @@ test("the entries follow the calendar", async (t) => {
         "managers",
         `${imports}
 test("the right people are told", async (t) => {
-  const { clock, server, user } = await startTwin(t, { plan: "ENTERPRISE" } as never);
+  const { clock, db, user } = await startTwin(t, { plan: "ENTERPRISE" });
   const other = clock.state.users.find(({ id }) => id !== clock.userId)!;
   const website = (await user("POST", "/projects", { name: "Website" })).body.id;
   const shop = (await user("POST", "/projects", { name: "Shop" })).body.id;
@@ -187,7 +187,7 @@ test("the right people are told", async (t) => {
   ] });
   const storage = async (id: string) => {
     const { sql } = await import("@apet97/clockify-addon-sdk/stores/sql");
-    const [row] = await server.addon.stores.db!.run(sql("SELECT value_json FROM clockify_addon_data WHERE collection = 'told' AND item_key = ?", [id]));
+    const [row] = await db!.run(sql("SELECT value_json FROM clockify_addon_data WHERE collection = 'told' AND item_key = ?", [id]));
     return JSON.parse(String(row!.value_json));
   };
   const told = async (projectId?: string) => {

@@ -1,5 +1,8 @@
-/** The header the Clockify twin puts on each answer; `unknown` marks a refusal. */
-const MARKER = "X-Clockify-Emulator";
+/** The header that the Clockify twin puts on each answer of its own. */
+export const TWIN_HEADER = "X-Clockify-Emulator";
+/** The twin refused the request, because it has no measured answer. */
+export const isRefusal = (response: Response) =>
+  response.status === 501 && response.headers.get(TWIN_HEADER) === "unknown";
 /** An ID in a path: 24 hexadecimal digits, as Clockify writes them. */
 const ID = /\b[0-9a-f]{24}\b/gi;
 
@@ -39,7 +42,7 @@ export function refusalLog(): RefusalLog {
       const { method } = request;
       const path = new URL(request.url).pathname.replace(ID, "{id}");
       const response = await fetch(request);
-      if (response.status !== 501 || response.headers.get(MARKER) !== "unknown") return response;
+      if (!isRefusal(response)) return response;
       const body = (await response.clone().json()) as {
         operation: string | null;
         parameter: string | null;

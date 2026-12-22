@@ -118,7 +118,8 @@ the project's tests. It then runs the approved invariants itself: it writes a ru
 generator's template into a temporary folder, checks that `workflow/invariants.ts` still has the
 hash the approval recorded, and checks the invariants with seeded random steps against the
 Clockify twin, with faults and removal. An edited `tests/invariants.test.ts` or verify script
-therefore cannot hide a broken invariant. Last, it runs the [local host](local-host.md) with
+therefore cannot hide a broken invariant, and neither can Node options in an `.npmrc`. The project's
+own invariants test skips itself during this step, so the runs take their time once. Last, it runs the [local host](local-host.md) with
 `--offline`: install, open and screenshot every page, uninstall, and check that no data remains.
 Inside an outer sandbox where `sandbox-exec` cannot nest, pass `--no-offline` (`offline: false`
 from code); the host still refuses non-loopback fetches. The `twin` check fails when the Clockify

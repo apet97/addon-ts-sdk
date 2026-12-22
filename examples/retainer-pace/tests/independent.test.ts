@@ -103,8 +103,8 @@ async function workspace(
       entries: seeded,
     },
   });
-  const { clock, server } = twin;
-  const jobs = server.addon.jobs.forInstallation(
+  const { clock, app } = twin;
+  const jobs = app.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read needs no Clockify client.")),
   );
@@ -180,7 +180,7 @@ async function workspace(
     },
     /** Run what is due on the hourly timer, to its end. */
     async timer() {
-      const outcomes = await server.addon.runSchedules();
+      const outcomes = await app.runSchedules();
       for (const outcome of outcomes)
         if (outcome.status === "started") await finished(outcome.job);
       return outcomes.map(({ status }) => status);
@@ -496,7 +496,7 @@ test("every hour the detailed report adds missed entries, corrects changed ones 
   assert.deepEqual(await timer(), ["started"]);
   const { Used, Reconciled } = await row("Site (project)");
   assert.equal(Used, "6.5 h of 10.0 h"); // 2.5 + 4
-  assert.match(Reconciled ?? "", /^2026-11-18T13:00:01.000Z: 3 corrected$/);
+  assert.match(Reconciled ?? "", /^2026-11-18T13:00:01\.\d+Z: 3 corrected$/);
 });
 
 test("a project that leaves the client leaves the client's total at the next reconciliation", async (t) => {

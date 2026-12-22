@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
+import {
+  outsideReceiver,
+  refusalLog,
+} from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import {
   routes,
@@ -15,7 +18,6 @@ import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { outsideReceiver } from "@apet97/clockify-addon-sdk/testing";
 import { metadata } from "../src/generated/operations.js";
 const jobPolls = 500;
 const pollMs = 10;

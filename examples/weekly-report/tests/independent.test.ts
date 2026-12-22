@@ -460,7 +460,7 @@ test("The week starts and ends at midnight in the chosen time zone, also at a mo
     body: { ...TOKYO, timeZone: "America/New_York", destination: "" },
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  for (const outcome of await twin.server.addon.runSchedules())
+  for (const outcome of await twin.app.runSchedules())
     if (outcome.status === "started") await outcome.completion;
   const page = await (
     await twin.clock.sendComponent("/components/reports")

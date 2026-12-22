@@ -151,6 +151,11 @@ export const scopedSubjectId = (workspaceId: string, addonId: string, id: string
 
 /** The longest real wait between two fence checks of `ctx.sleep`. */
 export const JOB_SLEEP_TICK_MS = 250;
+/**
+ * How long the add-on's clock may show the same time before `ctx.sleep` gives up. Longer than the step of a clock that
+ * counts whole seconds, and shorter than the usual 5 s limit of a test.
+ */
+const STILL_CLOCK_MS = 3_000;
 
 /** How long after a lease expires a start that the lease refused tries once more. */
 export const JOB_LEASE_EXPIRY_MARGIN_MS = 1_000;
@@ -431,13 +436,24 @@ export async function startRunners(
                   if (!Number.isFinite(ms) || ms < 0)
                     throw new RangeError("Sleep a finite, non-negative number of milliseconds.");
                   const until = now() + ms;
+                  let seen: number | undefined;
+                  let still = 0;
                   for (;;) {
                     await context.fence();
-                    const left = until - now();
+                    const time = now();
+                    const left = until - time;
                     if (left <= 0) return;
-                    await new Promise((done) =>
-                      setTimeout(done, Math.min(left, JOB_SLEEP_TICK_MS)),
-                    );
+                    if (time !== seen) still = 0;
+                    if (still >= STILL_CLOCK_MS)
+                      throw new AddonDefinitionError(
+                        `ctx.sleep(${ms}) cannot end: the add-on's clock stands still at ${new Date(time).toISOString()}. ` +
+                          "In a test, use a clock that a wait moves: startTwin and checkInvariants have one. " +
+                          "Else give the add-on a `now` that moves.",
+                      );
+                    seen = time;
+                    const tick = Math.min(left, JOB_SLEEP_TICK_MS);
+                    await new Promise((done) => setTimeout(done, tick));
+                    still += tick;
                   }
                 },
                 async progress({ done, total, message }) {

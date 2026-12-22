@@ -448,8 +448,13 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
       length: 1,
     });
     expect(report.ok).toBe(false);
-    expect(report.failures[0]?.trace).toContain(
-      `twin has no recording for timeEntries.update (PUT /workspaces/000000000000000000000001/time-entries/${ENTRY})`,
+    const { trace } = report.failures[0]!;
+    const operation = `twin has no recording for timeEntries.update (PUT /workspaces/000000000000000000000001/time-entries/${ENTRY}): `;
+    // The operation, and the emulator's own reason.
+    expect(trace.find((line) => line.startsWith(operation))).toMatch(/: \S.*\.$/);
+    // The error that the add-on reports says it too, because the kit's client drops the body of an answer.
+    expect(trace.find((line) => line.startsWith("reported: job:"))).toMatch(
+      /HTTP 501\)\. The emulator cannot answer timeEntries\.update/,
     );
   });
 
@@ -1205,9 +1210,35 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
       length: 1,
     });
     expect(report.failures[0]).toMatchObject({
-      message: "The admin's page broke.",
+      message: "The admin's page broke. (during step 0: the page opens)",
       setting: { ...PLAINEST, role: "admin" },
       needs: ["role"],
+    });
+  });
+
+  it("takes the same error at another step of a simpler world for the same failure", async () => {
+    let opened = 0;
+    const report = await checkInvariants({
+      addon,
+      invariants: [],
+      setup() {
+        opened = 0;
+      },
+      steps: [
+        {
+          name: "the page opens",
+          run({ setting: { now } }) {
+            // In the plainest world only the second page breaks.
+            if (now !== PLAINEST.now || ++opened > 1) throw new Error("The page broke.");
+          },
+        },
+      ],
+      length: 2,
+    });
+    expect(report.failures[0]).toMatchObject({
+      message: "The page broke. (during step 1: the page opens)",
+      setting: PLAINEST,
+      needs: [],
     });
   });
 

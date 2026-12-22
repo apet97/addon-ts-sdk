@@ -504,9 +504,10 @@ export interface ScopeFinding {
     | "E_VARIABLE_UNDECLARED"
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
+    | "E_WORKER_GLOBAL"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
-  /** The handler slot, or the scope for a scope finding. */
+  /** The handler slot, the scope for a scope finding, or the file for E_WORKER_GLOBAL. */
   readonly item: string;
   readonly operation?: string;
   /** The decision ID, for E_DECISION_CONTRADICTED. */
@@ -573,6 +574,7 @@ export interface ScopeReport {
  * E_VARIABLE_UNDECLARED.
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
+ * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */
 export function checkAddonScopes(
   options: ScopeCheckOptions & { readonly optional: true },

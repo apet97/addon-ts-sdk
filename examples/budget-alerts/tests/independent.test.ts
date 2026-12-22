@@ -133,14 +133,14 @@ async function office(
     settings: emulatorSettings(),
     seed: seed as never,
   });
-  const { clock, server } = twin;
+  const { clock, app } = twin;
   const inbox = inboxes.get(t);
   if (inbox)
     twin.outside.answer = ({ headers, body }) => {
       inbox.received.push({ headers: Object.fromEntries(headers), body });
       return new Response(null, { status: inbox.answer.status });
     };
-  const jobs = server.addon.jobs.forInstallation(
+  const jobs = app.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read calls no Clockify.")),
   );
@@ -254,7 +254,7 @@ async function office(
     async pass(ms: number) {
       t.mock.timers.setTime(Date.now() + ms);
       await clock.advance(ms);
-      for (const job of await server.addon.runSchedules())
+      for (const job of await app.runSchedules())
         if ("completion" in job) await job.completion;
     },
   };

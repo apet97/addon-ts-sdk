@@ -156,6 +156,27 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   a link page.
   action with `start` included. It draws none for an action with a required `query` field, because a
   form sends no query.
+- `checkInvariants` runs the add-on on the emulator's clock alone. A pause of the add-on (`ctx.sleep`,
+  the wait after a 429 or a 5xx, `writeOnce`, the job runner, `setTimeout`) lets all other work run
+  first and then moves that clock, with no wait in real time. Two waits end in the order of their
+  times. Work outside the event loop (files, `node:crypto`, `node:zlib`, WebCrypto, `node:http`, child
+  processes, the database) keeps its real time, so a deadline next to it does not come early. The
+  invariants of the examples run 3 to 5 times faster where they wait.
+- The generated `tests/twin.ts` starts the add-on in the test process on every target with `openTwin`
+  of `@apet97/clockify-addon-sdk/testing`. `ctx.now()` is the emulator's clock, and `decisions` is
+  `"model"` by default. `startTwin` takes `transport` for the requests to Clockify and returns
+  `runSchedules({ at })`, `advance`, `now`, `finished`, `app`, `db`, `errors` and `outside`, what the
+  add-on sent to its outside services.
+- `checkInvariants`, `world.action`, `world.restart` and `startTwin` refuse an option that they do
+  not know.
+- `create-clockify-addon --check` refuses a Worker project whose code in `src` uses a global that Node
+  has and Workers do not, such as `Buffer`, `process` or `setImmediate` (`E_WORKER_GLOBAL`). The tests
+  with `tests/twin.ts` run the handlers in Node, where such code passes. A project with
+  `nodejs_compat` in `wrangler.toml` may use them.
+- `create-clockify-addon --workflow verify` runs the approved invariants once, always with its own
+  runner. The generated `tests/invariants.test.ts` skips itself during that step. Node options in an
+  `.npmrc` or in `NODE_OPTIONS`, such as `--test-name-pattern`, do not reach the runner. A project
+  that keeps an older invariants test runs them twice.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
@@ -195,8 +216,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   or actions, on Node (SQLite, memory or Postgres, in a fresh schema of `CLOCKIFY_TEST_POSTGRES_URL`)
   and on Workers (memory or D1, in Miniflare): one passing test per view and action that calls it with
   a signed viewer token against the emulator (`startTwin`, `twin.call`, `twin.user`,
-  `twin.anonymous`; `twin.server` on Node, `twin.runtime` on Workers). The e2e smoke
-  test accepts any answer below 500 that accepts the caller from a route that starts no job. A
+  `twin.anonymous`). The e2e smoke test accepts any answer below 500 that accepts the caller from a route that starts no job. A
   handler stub shows a replace-style update such as `tags.update` with
   `body: tagUpdate.body(current, { ...changes })` first.
 - `PlanJournalRecord` lists the fields the paired SDK now stores in a plan journal record:
@@ -245,8 +265,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A request of the add-on that the twin refuses with HTTP 501 no longer passes in silence.
   `InvariantReport.refusals` lists each one, and `checkInvariants` writes one line
   `warning E_TWIN_REFUSAL <operation> …`: the offline result says nothing about that operation.
-  `refusalLog` (`@apet97/clockify-addon-sdk/testing`) does the same for a test's own twin, and the
-  generated `tests/twin.ts` and `tests/addon.e2e.test.ts` use it.
+  `refusalLog` (`@apet97/clockify-addon-sdk/testing`) does the same for a test's own twin. `openTwin`
+  and the generated `tests/addon.e2e.test.ts` use it.
 - `create-clockify-addon --ready` has two new checks. `invariants` runs the project's
   `tests/invariants.test.ts`, and warns when the project has none. `twin.refusals` fails when the
   Clockify twin refused a request of the add-on with 501, in the runtime checks or in the invariants.
@@ -404,6 +424,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   before the week was prepared again. Before, it reopened the week although the approved time was right.
 - After an export, the approval-payroll example adds one `changed-after-export` step for each change of time. Before, a
   repeated webhook could add the same change again. A change back to the exported time is a step too.
+- `ctx.sleep` fails with the reason when the add-on's clock stands still, as in a test with a fixed
+  `now`. Before, it never returned.
+- Under `checkInvariants` and `startTwin`, an error of a request that the emulator cannot answer
+  (HTTP 501) names the operation and the emulator's reason. A person of a test who sends more
+  requests than the emulator allows in one second of its clock waits on that clock instead of
+  getting a 429 for ever, and a refused request of the add-on says why.
+- A failure of `checkInvariants` while the harness waits names that wait and its phase, not the step
+  before it.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper

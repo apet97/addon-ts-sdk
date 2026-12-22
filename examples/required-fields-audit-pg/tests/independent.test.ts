@@ -92,10 +92,8 @@ const notFound = () =>
   );
 const clockifyFetch =
   (during?: (request: Request) => unknown) =>
-  (clock: Pick<Twin["clock"], "fetch">): typeof fetch =>
-  async (input, init) => {
-    const request = new Request(input, init);
-    const response = await clock.fetch(request.clone());
+  async (request: Request, next: (request: Request) => Promise<Response>) => {
+    const response = await next(request.clone());
     const other = await during?.(request);
     if (other instanceof Response) return other;
     if (
@@ -116,14 +114,14 @@ async function open(
     during?: Parameters<typeof clockifyFetch>[0];
   } = {},
 ) {
-  // The add-on reads the real clock, so the emulator starts at the same instant.
+  // The entries of these tests lie around the real time, so the clock of the emulator and the add-on starts there.
   const twin = await startTwin(t, {
     now: new Date().toISOString(),
     seed: { entries },
     transport: clockifyFetch(during),
     ...options,
   });
-  const { clock, user, call, server } = twin;
+  const { clock, user, call, app } = twin;
   // The emulator seeds one entry for each user; these tests count only their own.
   for (const { id } of Object.values(clock.fixtures.entries)) {
     const found = clock.state.entries.findIndex((entry) => entry.id === id);
@@ -184,7 +182,7 @@ async function open(
       });
       assert.equal(status, 200, JSON.stringify(body));
       assert.equal(body.status, "started");
-      const jobs = server.addon.jobs.forInstallation(
+      const jobs = app.jobs.forInstallation(
         { workspaceId: clock.workspaceId, addonId: clock.addonId },
         () => Promise.reject(new Error("A status read calls no Clockify.")),
       );
@@ -361,8 +359,7 @@ test("An entry that Clockify does not return right after its restore is listed b
   assert.equal(trailing.armed(), false);
   assert.deepEqual(await twin.listed(), []);
   // A webhook outranks a backfill for one minute (see the README).
-  const real = Date.now.bind(Date);
-  t.mock.method(Date, "now", () => real() + 61_000);
+  await twin.advance(61_000);
   await twin.backfill();
   assert.deepEqual(await twin.listed(), ["Call: project"]);
 });
@@ -420,8 +417,7 @@ test("A webhook that Clockify repeats after a backfill counts as one change", as
   const sent = twin.clock.events.at(-1);
   assert.ok(sent);
   // A webhook outranks a backfill for one minute (see the README).
-  const real = Date.now.bind(Date);
-  t.mock.method(Date, "now", () => real() + 61_000);
+  await twin.advance(61_000);
   await twin.backfill();
   const again = await twin.clock.sendWebhook(
     "TIME_ENTRY_UPDATED",
@@ -446,8 +442,7 @@ test("A repeated webhook of an entry that a backfill found deleted does not coun
     entries.findIndex(({ id }) => id === entry.id),
     1,
   );
-  const real = Date.now.bind(Date);
-  t.mock.method(Date, "now", () => real() + 122_000);
+  await twin.advance(61_000);
   await twin.backfill();
   assert.deepEqual(await twin.listed(), []);
   await twin.clock.sendWebhook(
@@ -555,8 +550,7 @@ test("After the workspace changes its required fields, a backfill checks every e
   assert.deepEqual(await twin.listed(), []);
   twin.require({ forceProjects: true });
   // A webhook outranks a backfill for one minute (see the README), so the admin presses the button after that.
-  const real = Date.now.bind(Date);
-  t.mock.method(Date, "now", () => real() + 61_000);
+  await twin.advance(61_000);
   assert.deepEqual(await twin.listed(), []);
   await twin.backfill();
   assert.deepEqual(await twin.listed(), ["Call: project"]);

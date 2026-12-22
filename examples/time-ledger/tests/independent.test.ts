@@ -34,7 +34,7 @@ async function start(t: TestContext) {
     timeZone: "America/New_York",
     decisions: "model",
   });
-  const { clock, server } = twin;
+  const { clock, app } = twin;
   const other = clock.asUser(otherUser, {
     settings: clock.settings,
     scope: clock.scope,
@@ -70,7 +70,7 @@ async function start(t: TestContext) {
   /** Run the jobs that are due and return how each ended. */
   async function runDueJobs() {
     const ends: string[] = [];
-    for (const job of await server.addon.runSchedules())
+    for (const job of await app.runSchedules())
       ends.push(
         job.status === "started" ? (await job.completion).status : job.reason,
       );
@@ -466,9 +466,9 @@ test("A new backfill covers everyone again, also after a person joined", async (
 });
 
 test("A stopped backfill continues with everyone it did not finish, also when the members changed", async (t) => {
-  const { clock, server, call, sidebar } = await start(t);
+  const { clock, app, call, sidebar } = await start(t);
   const { entries, users } = clock.state;
-  const jobs = server.addon.jobs.forInstallation(
+  const jobs = app.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read needs no client.")),
   );
@@ -566,12 +566,12 @@ test("A repeated or skipped page from Clockify fails the job and removes nothing
 });
 
 test("Uninstalling removes the ledger, so a new installation starts from zero", async (t) => {
-  const { clock, server, sidebar, runDueJobs } = await start(t);
+  const { clock, app, sidebar, runDueJobs } = await start(t);
   await runDueJobs();
   assert.equal(await sidebar(), "2 entries, 2.00 hours");
   const { workspaceId, addonId } = clock;
   assert.ok((await clock.sendLifecycle("DELETED")).ok);
-  const left = await server.addon.residualData({ workspaceId, addonId });
+  const left = await app.residualData({ workspaceId, addonId });
   assert.deepEqual(Object.values(left).filter(Boolean), []);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
   assert.equal(await sidebar(), "0 entries, 0.00 hours");

@@ -57,6 +57,8 @@ const seededStart = Date.UTC(2025, 10, 3, 9);
 const recent = (world: InvariantWorld) => (world.clock.state.entries as TwinEntry[]).slice(-8);
 const members = (world: InvariantWorld) =>
   (world.clock.state.users as { id: string }[]).map(({ id }) => id);
+/** Clockify refuses a billable entry on the plan FREE. */
+const canBill = (world: InvariantWorld) => world.setting.plan !== "FREE";
 const twinNow = (world: InvariantWorld) => new Date(world.clock.now!()).toISOString();
 /** The deleted entries of each run that a later step can restore. */
 const deleted = new Map<number, string[]>();
@@ -105,7 +107,7 @@ const options: CheckInvariantsOptions = {
         const response = await send(world, userId, "POST", "/time-entries", {
           start: new Date(start).toISOString(),
           end: new Date(start + (1 + world.random.int(14_400)) * 1000).toISOString(),
-          billable: world.random.chance(0.5),
+          billable: world.random.chance(0.5) && canBill(world),
           description: `Step ${world.random.int(1000)}`,
         });
         world.note(`${userId} logged ${((await response.json()) as TwinEntry).id}`);
@@ -150,7 +152,7 @@ const options: CheckInvariantsOptions = {
         await send(world, entry.userId, "PUT", `/time-entries/${entry.id}`, {
           start: entry.timeInterval.start,
           end: new Date(start + (1 + world.random.int(14_400)) * 1000).toISOString(),
-          billable: !entry.billable,
+          billable: !entry.billable && canBill(world),
           description: `Changed ${world.random.int(1000)}`,
         });
         world.note(`changed ${entry.id}`);
@@ -214,6 +216,28 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
   it("holds for the kit after webhooks, faults and reconciles in any order", async () => {
     const report = await check(undefined);
     expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("names the check of the projections when an error ends it", async () => {
+    const report = await checkInvariants({
+      addon,
+      invariants: [],
+      steps: [
+        {
+          name: "the check will fail",
+          run({ clock }) {
+            clock.clearFaults = () => {
+              throw new Error("no answer");
+            };
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures).toMatchObject([
+      { phase: "settled", message: "no answer (during the check of the projections)" },
+    ]);
   });
 
   it("catches a kit that drops deletes", async () => {

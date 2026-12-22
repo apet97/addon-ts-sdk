@@ -20,6 +20,7 @@ import { refuse } from "./schema.mjs";
 import { formatted, sameText } from "./text.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
+import { workerGlobals } from "./worker-globals.mjs";
 
 const handlers = "src/handlers/";
 /** The SDK's helper that reads time entries. The other helpers for the same list belong to the client. */
@@ -1194,6 +1195,8 @@ export async function checkAddonScopes(options = {}) {
       stubs: drafts.some(Boolean),
     }),
   );
+  if (plan.spec.runtime === "worker")
+    findings.push(...(await workerGlobals(ts, analysis, directory)));
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {
