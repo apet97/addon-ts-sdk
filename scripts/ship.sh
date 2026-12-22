@@ -54,7 +54,11 @@ fi
 for id in $bad; do
   gh run view "$id" --json workflowName,conclusion,jobs --jq \
     '"ship: \(.workflowName) run '"$id"' is \(.conclusion).", (.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "  job \(.name): \(.conclusion); failed steps: \([.steps[] | select(.conclusion == "failure") | .name] | join(", "))")'
-  # Three failures that do not come from the commit. Read the log before you trust the hint.
+  # Four failures that do not come from the commit. Read the log before you trust the hint.
+  git fetch --quiet origin
+  if [ "$(gh run view "$id" --json conclusion --jq .conclusion)" = cancelled ] && [ "$(git rev-parse origin/main)" != "$sha" ]; then
+    echo "  hint: a newer push to main replaced this run. Follow that commit: $(git rev-parse origin/main)"
+  fi
   if [ "$(gh run view "$id" --json jobs --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and (.steps | length) == 0)] | length')" != 0 ]; then
     echo "  hint: a job ran no step, so it got no runner. Rerun: gh run rerun $id --failed"
   fi
