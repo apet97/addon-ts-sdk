@@ -56,7 +56,9 @@ async function send(
     throw new Error(`${method} ${path} returned ${response.status}${failure}`);
 }
 
-const iso = (at: number) => new Date(at).toISOString();
+/** Clockify keeps the start and the end of an entry in whole seconds. */
+const iso = (at: number) =>
+  new Date(Math.floor(at / 1000) * 1000).toISOString();
 /** What a person fills in, or leaves out. */
 const filled = ({ random }: InvariantWorld) => ({
   description: random.chance(0.5) ? `Task ${random.int(100)}` : "",

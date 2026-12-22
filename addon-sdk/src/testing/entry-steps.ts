@@ -29,7 +29,8 @@ const entriesOf = (world: InvariantWorld) => world.clock.state.entries as readon
 const recent = (world: InvariantWorld) => entriesOf(world).slice(-RECENT);
 const memberOf = (world: InvariantWorld) =>
   world.random.pick(world.clock.state.users as readonly { readonly id: string }[])!.id;
-const iso = (ms: number) => new Date(ms).toISOString();
+/** Clockify keeps the start and the end of an entry in whole seconds. */
+const iso = (ms: number) => new Date(Math.floor(ms / SECOND) * SECOND).toISOString();
 /** Clockify refuses a billable entry on the plan FREE. */
 const canBill = (world: InvariantWorld) => world.setting.plan !== "FREE";
 
