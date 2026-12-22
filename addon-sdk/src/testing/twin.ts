@@ -3,7 +3,13 @@ import type { AddonInstance } from "../define/instance";
 import { redactClockifyError } from "../clockify/clockify-observability";
 import { withOwnErrors } from "../shared/own-errors";
 import type { SqlDatabase } from "../stores/sql";
-import { aimFaults, emulatorRefusals, letPeopleWait, type TwinEmulator } from "./emulator";
+import {
+  aimFaults,
+  emulatorRefusals,
+  explainTimeouts,
+  letPeopleWait,
+  type TwinEmulator,
+} from "./emulator";
 import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
@@ -169,6 +175,7 @@ export async function openTwin<E extends TwinEmulator>(
   Object.assign(clock, { fetch: log.watch(clock.fetch) });
   const updates = watchUpdates(clock);
   const time = await virtualTime(clock);
+  const follow = explainTimeouts(clock);
   runOn(time, clock, EMULATOR_CALLS);
   const next = letPeopleWait(clock, time);
   const refusals = emulatorRefusals(clock);
@@ -199,7 +206,9 @@ export async function openTwin<E extends TwinEmulator>(
         requestBudget: { shared: false, ...env?.requestBudget },
         fetch: async (input, init) => {
           const request = new Request(input, init);
-          const response = await (transport ? transport(request, next) : next(request));
+          const response = await follow(request, () =>
+            transport ? transport(request, next) : next(request),
+          );
           await refusals.read(response);
           return response;
         },

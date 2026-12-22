@@ -3,7 +3,14 @@ import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
 import { withOwnErrors } from "../shared/own-errors";
-import { aimFaults, answeredOnly, emulatorRefusals, letPeopleWait } from "./emulator";
+import {
+  aimFaults,
+  answeredOnly,
+  emulatorRefusals,
+  explainTimeouts,
+  holdFaults,
+  letPeopleWait,
+} from "./emulator";
 import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
@@ -306,7 +313,10 @@ export interface CheckInvariantsOptions {
    * its hourly job runs after this.
    */
   settle?(world: InvariantWorld): unknown;
-  /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
+  /**
+   * Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. One
+   * that no request has met waits for a later step: it never hits what a rule opens.
+   */
   readonly faults?: readonly InvariantFault[];
   /** The chance of a fault before each step, and of one of an outside service for each message. The default is 0.3. */
   readonly faultRate?: number;
@@ -700,8 +710,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       },
     });
     aimFaults(clock);
+    const withoutFaults = holdFaults(clock);
     // Watch at the twin itself, so that a transport that calls the twin past `next` hides no refusal of the add-on.
     if (into) Object.assign(clock, { fetch: into.watch(clock.fetch) });
+    const follow = explainTimeouts(clock);
     const updates = watchUpdates(clock);
     const reasons = emulatorRefusals(clock);
     // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
@@ -747,9 +759,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const transport = options.transport && (into?.standIns(options.transport) ?? options.transport);
     const outbound: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
-      const response = await (transport && !direct
-        ? transport(request, reach, world)
-        : reach(request));
+      const response = await follow(request, () =>
+        transport && !direct ? transport(request, reach, world) : reach(request),
+      );
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
       return response;
@@ -870,7 +882,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         checks++;
         let outcome: unknown;
         try {
-          outcome = await rule.check(world);
+          outcome = await withoutFaults(async () => rule.check(world));
         } catch (error) {
           fail(rule.name, phase, text(error));
         }

@@ -1445,7 +1445,7 @@ return {
         "",
         "On every runtime the add-on runs in Node here. For a Worker, `tests/addon.e2e.test.ts` runs it in workerd, and `npm run verify` refuses a global of Node that Workers do not have, such as `Buffer` (`E_WORKER_GLOBAL`).",
         "",
-        "That clock does not run by itself. When the add-on waits (`ctx.sleep`, a pause after a 429, `writeOnce`, `setTimeout`), the test does not: all other work runs first, then the clock goes to the end of the wait. A file, a hash, a compressor, a child process or a request to a local server keeps its real time, and a deadline next to it does not come early. So a test can check a pause of an hour. Do not wait in a test for time to pass on that clock; call `advance`.",
+        "That clock does not run by itself. When the add-on waits (`ctx.sleep`, a pause after a 429, `writeOnce`, `setTimeout`), the test does not: all other work runs first, then the clock goes to the end of the wait. A file, a hash, a compressor, a child process or a request to a local server keeps its real time, and a deadline next to it does not come early. So a test can check a pause of an hour. A page, an action or a hook that waits longer than Clockify does fails the test, and the error names the path, the wait and the answer of Clockify that was missing. Do not wait in a test for time to pass on that clock; call `advance`.",
         "",
         "No Clockify account, API key or running server is needed, and `npm test` runs it. Fill in each test: seed, call, then check the exact reply, the workspace and the failure cases.",
       ].join("\n"),

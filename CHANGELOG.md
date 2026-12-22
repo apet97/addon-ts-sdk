@@ -465,6 +465,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `twin.refusals` warns when the `transport` of the project's tests answers a write of the add-on itself. The emulator
   never got such a write, but the check said that it had "a measured answer for each request". `startTwin` and
   `checkInvariants` write one line `warning E_TWIN_STAND_IN <operation>` for each such operation.
+- `checkInvariants` takes the faults that no step has met yet away while its rules run, and puts them back for the next
+  step. Before, a rule that opened a page could meet the fault that a step was to meet.
 - `checkInvariants` aims each twin fault at the add-on's own requests (those that send
   `X-Addon-Token`) unless the fault sets `caller`, and so does `world.clock.inject` inside a run.
   Before, an injected fault such as `clockify-429` took the next matching request from any caller,
@@ -504,6 +506,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A request to the add-on that gets no answer in time names its path, the time and the Clockify request that it waited for.
+  Before, a test with `sendComponent` and the other send functions of the emulator ended with `error: ''`.
 - `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
   a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, so all of them
   arrive in one run.

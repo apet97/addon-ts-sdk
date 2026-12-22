@@ -1,5 +1,6 @@
 /** What `checkInvariants` and `openTwin` share about the Clockify emulator: starting it, and saying why it refused. */
 import type { InvariantEmulator, InvariantFault } from "./invariants";
+import { operationAt } from "./operations";
 import { isRefusal, TWIN_HEADER } from "./refusals";
 import type { VirtualTime } from "./virtual-time";
 
@@ -118,8 +119,85 @@ export function letPeopleWait(clock: Emulator, time: VirtualTime): typeof fetch 
   return plain;
 }
 
+type Send<T> = (what: string, options?: { readonly method?: string }) => T;
+
+/** What the emulator sends to the add-on, for a person or for Clockify, and a name for each. */
+const SENDS: Record<string, Send<string>> = {
+  sendComponent: (path) => `GET ${path}`,
+  sendFromComponent: (path, options) => `${options?.method ?? "GET"} ${path}`,
+  sendLifecycle: (type) => `The lifecycle event ${type}`,
+  sendWebhook: (event) => `The webhook ${event}`,
+};
+
+/**
+ * The emulator gives up on an add-on that answers too late, with an error that names no request and no cause. Let the
+ * error say which request it was, how long it waited and what Clockify still owed. Returns a function through which each
+ * request of the add-on to Clockify must go.
+ */
+export function explainTimeouts(clock: Emulator) {
+  /** The latest request of the add-on for each path, the newest one last. */
+  const asked = new Map<
+    string,
+    { readonly request: Request; readonly at: number; answer?: Response }
+  >();
+  const waitedFor = async (began: number) => {
+    const open = [...asked.values()].filter(({ at, answer }) => at >= began && !answer?.ok).at(-1);
+    if (!open)
+      return "It waited for no answer of Clockify, so look for a pause of its own or an outside service.";
+    const { request, answer } = open;
+    const { pathname } = new URL(request.url);
+    const name = (await operationAt(request.method, pathname))?.name ?? pathname;
+    if (!answer) return `Clockify did not answer ${name}.`;
+    const wait = answer.headers.get("retry-after");
+    return `Clockify answered ${name} with HTTP ${answer.status}${wait ? ` and Retry-After ${wait}` : ""}.`;
+  };
+  const methods = clock as unknown as Record<string, Send<Promise<Response>> | undefined>;
+  for (const [name, label] of Object.entries(SENDS)) {
+    const send = methods[name]?.bind(clock);
+    if (!send) continue;
+    methods[name] = async (...args) => {
+      const began = clock.now();
+      try {
+        return await send(...args);
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
+        const seconds = (clock.now() - began) / 1_000;
+        const message = `${label(...args)} did not answer in ${seconds} s. ${await waitedFor(began)}`;
+        // An Error and not the DOMException of the emulator, of which Node's test runner prints an empty message.
+        throw Object.assign(new Error(message), { name: "TimeoutError" });
+      }
+    };
+  }
+  return async (request: Request, send: () => Promise<Response>): Promise<Response> => {
+    const key = `${request.method} ${request.url}`;
+    const entry: { request: Request; at: number; answer?: Response } = { request, at: clock.now() };
+    asked.delete(key);
+    asked.set(key, entry);
+    return (entry.answer = await send());
+  };
+}
+
 /** A fault hits the add-on's own requests unless it names a caller, so a person of a test never gets one. */
 export function aimFaults(clock: Pick<InvariantEmulator, "inject">) {
   const inject = clock.inject.bind(clock);
   clock.inject = (fault: InvariantFault) => inject({ caller: "addon", ...fault });
+}
+
+/**
+ * Take the queued faults away while the result runs its work, and put them back after it. A rule often opens a page, and
+ * a fault that no request of the steps has met yet would make that page fail in a right add-on.
+ */
+export function holdFaults(clock: Pick<InvariantEmulator, "inject" | "clearFaults">) {
+  const inject = clock.inject.bind(clock);
+  const clear = clock.clearFaults?.bind(clock);
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    const held: InvariantFault[] = [];
+    // The emulator goes from the last fault to the first one.
+    clear?.((fault) => held.unshift(fault) > 0);
+    try {
+      return await work();
+    } finally {
+      for (const fault of held) inject(fault);
+    }
+  };
 }
