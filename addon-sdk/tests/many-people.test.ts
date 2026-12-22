@@ -1,6 +1,18 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { dayWindow, defineAddon, job, json, teamManagers, timeEntriesIn } from "../src/define";
+import {
+  dayWindow,
+  defineAddon,
+  defineProjection,
+  job,
+  json,
+  teamManagers,
+  timeEntriesIn,
+  type AddonJobContext,
+  type WithOutside,
+} from "../src/define";
+import { SCHEDULE_TICK_MS } from "../src/define/schedules";
+import { sql, type SqlDatabase } from "../src/stores/sql";
 import { openTwin } from "../src/testing";
 import { localD1 } from "./local-d1";
 
@@ -8,6 +20,7 @@ import { localD1 } from "./local-d1";
  * What the kit's work costs in a workspace of 300 people, when Clockify answers after 150 ms: time, requests to Clockify
  * and D1 queries.
  */
+const HOUR = 3_600_000;
 const PEOPLE = 300;
 const ANSWER_MS = 150;
 /** Clockify waits this long for an add-on's page. */
@@ -62,12 +75,27 @@ const addon = defineAddon({
   },
 });
 
-/** The add-on in a workspace where ten people manage thirty others each, and everybody has one entry in the week. */
-async function crowd() {
+/** A copy of the entries of the last 35 days, which the kit fills and corrects in a job each hour. */
+const worked = defineProjection({
+  name: "worked",
+  source: "timeEntries",
+  running: false,
+  since: { days: 35 },
+});
+const copied = defineAddon({
+  key: "copied",
+  name: "Copied",
+  baseUrl: "https://copied.example",
+  store: "d1",
+  projections: [worked],
+});
+
+/** The add-on in a workspace where ten people manage 29 others each, and everybody has `each` entries in the week. */
+async function crowd(compiled = addon, each = 1, people = PEOPLE) {
   const database = localD1();
   const requests: string[] = [];
   const twin = await openTwin({
-    addon,
+    addon: compiled,
     emulate: emulateAddon,
     emulator: { now: "2026-11-09T08:00:00.000Z", timeZone: "UTC" },
     env: { requestBudget: { shared: true } },
@@ -90,7 +118,7 @@ async function crowd() {
   const id = (kind: string, index: number) => kind + String(index).padStart(23, "0");
   const known = state.users.map((user) => user.id);
   const other = state.users.at(-1)!;
-  for (let index = known.length; index < PEOPLE; index++) {
+  for (let index = known.length; index < people; index++) {
     const userId = id("a", index);
     known.push(userId);
     state.users.push({
@@ -124,8 +152,8 @@ async function crowd() {
       },
     ];
   for (const [index, userId] of known.entries())
-    if (userId !== sample.userId)
-      state.entries.push({ ...structuredClone(sample), id: id("e", index), userId });
+    for (let entry = userId === sample.userId ? 1 : 0; entry < each; entry++)
+      state.entries.push({ ...sample, id: id("e", index * each + entry), userId });
   /** What `work` cost. */
   async function cost<T>(work: () => Promise<T>) {
     const before = { at: twin.now(), requests: requests.length, queries: database.queries() };
@@ -137,7 +165,9 @@ async function crowd() {
       queries: database.queries() - before.queries,
     };
   }
-  return { twin, known, cost };
+  /** What the job that is due now costs. */
+  const run = () => cost(() => twin.runSchedules({ at: twin.now() }));
+  return { twin, known, database, requests, cost, run };
 }
 
 describe("a workspace of 300 people", { timeout: 120_000 }, () => {
@@ -162,5 +192,179 @@ describe("a workspace of 300 people", { timeout: 120_000 }, () => {
     });
     expect(requests).toBeLessThan(PEOPLE + 10);
     expect(queries).toBeLessThan(D1_QUERIES);
+  });
+});
+
+describe("a copy of the time entries of 300 people", { timeout: 300_000 }, () => {
+  const rows = (twin: { readonly db: SqlDatabase | undefined }) =>
+    twin.db!.run(sql("SELECT id FROM worked WHERE gone = 0"));
+
+  it.each([
+    [1, 440],
+    [100, 480],
+  ])("with %i entries each takes one run and %i D1 queries at most", async (each, most) => {
+    const { twin, run } = await crowd(copied, each);
+    const entries = twin.clock.state.entries.length;
+    expect(entries).toBeGreaterThanOrEqual(PEOPLE * each);
+    const delivered = (await rows(twin)).length;
+    const first = await run();
+    expect(first.result).toEqual([
+      {
+        job: worked.job,
+        status: "succeeded",
+        result: { users: PEOPLE, entries, corrected: entries - delivered },
+      },
+    ]);
+    expect(await rows(twin)).toHaveLength(entries);
+    await twin.advance(HOUR);
+    const next = await run();
+    expect(next.result).toMatchObject([{ status: "succeeded", result: { entries, corrected: 0 } }]);
+    for (const { seconds, requests, queries } of [first, next]) {
+      expect(seconds).toBeLessThan(20);
+      expect(requests).toBeLessThan(PEOPLE + 10);
+      expect(queries).toBeLessThan(most);
+    }
+  });
+
+  it("is complete after a first run that was cut off twice, and reads nobody again", async () => {
+    const { twin, database, requests, run } = await crowd(copied);
+    const entries = twin.clock.state.entries.length;
+    const lists = () => requests.filter((request) => request.endsWith("/time-entries")).length;
+    const before = lists();
+    for (let cut = 1; cut <= 2; cut++) {
+      database.invocation(D1_QUERIES / 2);
+      await expect(run()).rejects.toThrow("Too many API requests");
+      database.invocation();
+      const stored = await rows(twin);
+      expect(stored.length).toBeGreaterThan(cut * 80);
+      expect(stored.length).toBeLessThan(cut * 150);
+      await twin.advance(HOUR);
+    }
+    expect((await run()).result).toMatchObject([
+      { status: "succeeded", result: { users: PEOPLE, entries } },
+    ]);
+    expect(await rows(twin)).toHaveLength(entries);
+    // Each cut loses what was under way: the lists of the step that was not stored yet, and those read ahead of it.
+    expect(lists() - before).toBeLessThan(PEOPLE + 2 * 24);
+    // The next run begins with the first person again.
+    await twin.advance(HOUR);
+    const all = lists();
+    await run();
+    expect(lists() - all).toBe(PEOPLE);
+  });
+
+  it("of 1,200 people goes on at the next cron run, and none of them reaches the limit of D1", async () => {
+    const people = 1_200;
+    const { twin, database, requests, run } = await crowd(copied, 1, people);
+    const entries = twin.clock.state.entries.length;
+    const ends: string[] = [];
+    while (ends.at(-1) !== "succeeded" && ends.length < 5) {
+      database.invocation(1_000);
+      const { result } = await run();
+      ends.push(...result.map(({ status }) => status));
+      await twin.advance(SCHEDULE_TICK_MS);
+    }
+    expect(ends).toEqual(["interrupted", "succeeded"]);
+    expect(await rows(twin)).toHaveLength(entries);
+    const lists = requests.filter((request) => request.endsWith("/time-entries")).length;
+    expect(lists).toBeLessThan(people + 24 + 1);
+    // It is complete, so it is due again after its hour and not at the next check.
+    database.invocation(1_000);
+    expect((await run()).result).toMatchObject([{ reason: "not-due" }]);
+  });
+});
+
+const outside = {
+  hook: { address: { typedBy: "ADMINS" }, sends: ["the hours of each person"] },
+} as const;
+
+describe("messages to many people", { timeout: 120_000 }, () => {
+  /** An add-on whose hourly job brings each person one message, at the address that `path` gives. */
+  async function mailing(people: number, path: (person: number) => string) {
+    const d1 = localD1();
+    const twin = await openTwin({
+      addon: defineAddon({
+        key: "mailing",
+        name: "Mailing",
+        baseUrl: "https://mailing.example",
+        store: "d1",
+        outside,
+        delivery: { lostAnswer: "leave" },
+        jobs: {
+          digest: job({
+            every: "hour",
+            concurrency: "one-per-job",
+            async run(ctx) {
+              const { deliver } = ctx as WithOutside<AddonJobContext, typeof outside>;
+              const results: Record<string, number> = {};
+              for (let person = 0; person < people; person++) {
+                const { status } = await deliver("hook", {
+                  id: `digest-${person}`,
+                  to: `https://hooks.example.com${path(person)}`,
+                  body: { person, hours: 7.5 },
+                });
+                results[status] = (results[status] ?? 0) + 1;
+              }
+              return results;
+            },
+          }),
+        },
+      }),
+      emulate: emulateAddon,
+      emulator: { now: "2026-11-09T08:00:00.000Z", timeZone: "UTC" },
+      database: async () => ({ db: d1.db }),
+    });
+    onTestFinished(() => twin.close());
+    /** One run of the cron trigger, and what it cost. */
+    async function check() {
+      const before = d1.queries();
+      d1.invocation(1_000);
+      const runs = await twin.runSchedules({ at: twin.now() });
+      const queries = d1.queries() - before;
+      await twin.advance(SCHEDULE_TICK_MS);
+      return { runs, queries };
+    }
+    return {
+      twin,
+      check,
+      /** Cron runs until the job has gone through all messages. How each of them ended. */
+      async finish() {
+        const ends: string[] = [];
+        while (ends.at(-1) !== "succeeded" && ends.length < 9)
+          ends.push(...(await check()).runs.map(({ status }) => status));
+        return ends;
+      },
+    };
+  }
+
+  it.each([
+    [300, 2],
+    [1_000, 4],
+  ])("brings each of %i people one message in %i runs of a Worker", async (people, checks) => {
+    const { twin, check, finish } = await mailing(people, () => "/all");
+    expect(await finish()).toEqual([...Array<string>(checks - 1).fill("interrupted"), "succeeded"]);
+    const sent = twin.outside.calls.map(({ headers }) => headers.get("idempotency-key"));
+    expect(sent).toEqual(Array.from({ length: people }, (_, person) => `digest-${person}`));
+    // An hour later it has nothing to send. The check costs 2 queries, the job 11, and all its messages 2.
+    await twin.advance(HOUR);
+    const { runs, queries } = await check();
+    expect(runs).toMatchObject([{ status: "succeeded", result: { delivered: people } }]);
+    expect(queries).toBe(15);
+    expect(twin.outside.calls).toHaveLength(people);
+  });
+
+  it("spends no query on each of the messages that wait for a person", async () => {
+    const people = 900;
+    const { twin, check, finish } = await mailing(people, (person) =>
+      person < people - 1 ? "/gone" : "/here",
+    );
+    twin.outside.answer = ({ path }) => (path === "/gone" ? 404 : 200);
+    await finish();
+    expect(twin.outside.calls).toHaveLength(people);
+    await twin.advance(HOUR);
+    const { runs, queries } = await check();
+    expect(runs).toMatchObject([{ result: { waiting: people - 1, delivered: 1 } }]);
+    expect(queries).toBe(15);
+    expect(twin.outside.calls).toHaveLength(people);
   });
 });

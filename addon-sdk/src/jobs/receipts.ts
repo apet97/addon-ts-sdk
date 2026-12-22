@@ -66,20 +66,43 @@ export async function readReceipt(db: SqlDatabase, id: string): Promise<JobRecei
   }
 }
 
-/**
- * From when the next period of a scheduled job counts, or `undefined` when it never ran: the time of the check that
- * started its last run, or the start of a run that something else than the schedule started. A run starts some time after
- * its check, and not always the same time.
- */
-export async function lastStart(db: SqlDatabase, subjectId: string): Promise<number | undefined> {
-  const row = await firstRow(
-    db,
+/** What the schedule knows of a job that has run. */
+export interface LastRun {
+  readonly revision: number;
+  /** A process runs the job, or it ended in the middle of the run. */
+  readonly open: boolean;
+  /**
+   * From when the next period counts: the time of the check that started the last run, or the start of a run that
+   * something else than the schedule started. A run starts some time after its check, and not always the same time.
+   */
+  readonly countedFrom: number | undefined;
+}
+
+/** The last run of each of these subjects that has one, up to 100 subjects in one query. */
+export async function lastRuns(
+  db: SqlDatabase,
+  subjectIds: readonly string[],
+): Promise<ReadonlyMap<string, LastRun>> {
+  const rows = await db.run(
     sql(
-      "SELECT COALESCE(scheduled_at, started_at) AS counted_from FROM clockify_job_receipts WHERE subject_id = ? ORDER BY started_at DESC LIMIT 1",
-      [subjectId],
+      `SELECT s.id, s.revision, s.running_owner,
+         (SELECT COALESCE(r.scheduled_at, r.started_at) FROM clockify_job_receipts r
+          WHERE r.subject_id = s.id ORDER BY r.started_at DESC LIMIT 1) AS counted_from
+       FROM clockify_job_subjects s WHERE s.id IN (${subjectIds.map(() => "?").join(", ")})`,
+      subjectIds,
     ),
   );
-  return row && sqlInt(row.counted_from, "counted_from");
+  return new Map(
+    rows.map((row) => [
+      sqlText(row.id, "id"),
+      {
+        revision: sqlInt(row.revision, "revision"),
+        open: row.running_owner !== null,
+        countedFrom:
+          row.counted_from === null ? undefined : sqlInt(row.counted_from, "counted_from"),
+      },
+    ]),
+  );
 }
 
 export interface JobRun<T extends JobStateTableSpec> {
@@ -156,7 +179,14 @@ export async function finishRun<T extends JobStateTableSpec>(
   outcome:
     | Exclude<Outcome<unknown>, { status: "succeeded" }>
     | { status: "succeeded"; resultJson: string },
-  holder = run.owner,
+  {
+    holder = run.owner,
+    countedFrom,
+  }: {
+    readonly holder?: string;
+    /** From when the next period of a scheduled job counts, when it is not the check that started this run. */
+    readonly countedFrom?: number;
+  } = {},
 ): Promise<boolean> {
   const { db, states, now } = store;
   const { kind, receiptId, owner } = run;
@@ -185,7 +215,8 @@ export async function finishRun<T extends JobStateTableSpec>(
   const [changes, receipts] = await db.atomic([
     changeSubject(states, subject, next, null, time, guard, { kind }),
     sql(
-      `UPDATE clockify_job_receipts SET status = ?, finished_at = ?, result_json = ?, error = ?
+      `UPDATE clockify_job_receipts SET status = ?, finished_at = ?, result_json = ?, error = ?,
+         scheduled_at = COALESCE(?, scheduled_at)
       WHERE id = ? AND subject_id = ? AND generation = ? AND owner = ? AND status = 'running'
         AND ${lease.sql}
         AND EXISTS (SELECT 1 FROM clockify_job_subjects WHERE id = ? AND generation = ? AND state = ?
@@ -195,6 +226,7 @@ export async function finishRun<T extends JobStateTableSpec>(
         time,
         result,
         error,
+        countedFrom ?? null,
         receiptId,
         subject.id,
         subject.generation,

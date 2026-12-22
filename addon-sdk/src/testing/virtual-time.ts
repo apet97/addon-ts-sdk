@@ -1,4 +1,4 @@
-import { once } from "../shared/once";
+import { loadAll } from "../shared/once";
 import type { SqlDatabase } from "../stores/sql";
 
 /**
@@ -567,29 +567,11 @@ class Clock implements VirtualTime {
   }
 }
 
-/**
- * Load what the kit imports on first use. An import runs outside the clock's sight, so a deadline could pass before
- * the module is there.
- */
-const preload = once(() =>
-  Promise.allSettled([
-    import("jose"),
-    import("@apet97/clockify115-sdk/addon-scopes"),
-    import("@apet97/clockify115-sdk/create-client"),
-    import("@apet97/clockify115-sdk/dates"),
-    import("@apet97/clockify115-sdk/errors"),
-    import("@apet97/clockify115-sdk/iter"),
-    import("@apet97/clockify115-sdk/lag"),
-    import("@apet97/clockify115-sdk/operations"),
-    import("@apet97/clockify115-sdk/updates"),
-    import("@apet97/clockify115-sdk/webhook-codecs"),
-    import("@apet97/clockify115-sdk/write-outcome"),
-  ]),
-);
-
 /** A clock that starts at the emulator's time and moves the emulator's clock with it. Close it after the run. */
 export async function virtualTime(emulator: DrivenClock): Promise<VirtualTime> {
-  await preload();
+  // The clock cannot see a load, and with a loader in another thread not even the question for a loaded module. So a
+  // deadline could end meanwhile.
+  await loadAll();
   const deliver = emulator.advance.bind(emulator);
   if (!users++) restore = install();
   const clock = new Clock(emulator, deliver);
@@ -604,6 +586,7 @@ export function databaseOn(time: VirtualTime, db: SqlDatabase): SqlDatabase {
     dialect: db.dialect,
     run: (statement) => time.outside(() => db.run(statement)),
     atomic: (statements) => time.outside(() => db.atomic(statements)),
+    ...(db.queries && { queries: db.queries }),
     ...(db.withMigrationLock && {
       withMigrationLock: (namespace, work) =>
         time.outside(() =>

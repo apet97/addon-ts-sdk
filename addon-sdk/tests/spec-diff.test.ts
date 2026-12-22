@@ -55,6 +55,10 @@ const approvedShortEntries = madeOnce(async (directory) => {
     });
   // The example's own approval may be older than its files. Then the proposal lists changes, and these tests need none.
   await rm(join(directory, "workflow/approval.json"));
+  // Each proposal tries the setup of the invariants once for each run. These tests are about the spec.
+  const rules = join(directory, "workflow/invariants.ts");
+  const text = await readFile(rules, "utf8");
+  await writeFile(rules, text.replace("defineInvariants({", "defineInvariants({\n  runs: 2,"));
   await proposeAddon({ directory });
   await approveAddon({ directory, by: "Reviewer", unattended: true });
 });

@@ -339,6 +339,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_STALE_RESEND`                                   | Give `writeOnce` a `read` that reads the record last, and build the body from what it returns. An update that waits after a 429, or after another call, would overwrite what a person changed meanwhile.                                                                                |
 | `E_PARTIAL_UPDATE`                                 | Build the body with the helper that the message names, such as `projectUpdate.body(current, …)`. Clockify resets what the body leaves out. A `// partial-update: <reason>` comment accepts a body that the check misjudges.                                                             |
 | `E_FIRST_PAGE`                                     | Read the whole list with `listAll`, or ask for the next pages of a report. Clockify's rows do not say that there are more. A `// first-page: <reason>` comment accepts a list of which one page is enough.                                                                              |
+| `E_BARE_WRITE`                                     | Send the write with `writeOnce`, and store that it was sent. A job runs again after an error, and Clockify applies this write each time. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.                                                                 |
 | `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.                                                                                          |
 | `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                                                                             |
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                                                                                       |
@@ -475,10 +476,14 @@ that a tool can read. The checks are:
   update with an old body, because it is sent again or because another Clockify
   call runs between the read and the save (`E_STALE_RESEND`), and a stop of
   whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
+  A `// stale-resend: <reason>` comment accepts only a write that the check cannot
+  follow to its function.
   An update whose body leaves out a field that Clockify then resets fails with
   `E_PARTIAL_UPDATE` (`// partial-update: <reason>`), and a call that reads the
   first page of a list and never the next one with `E_FIRST_PAGE`
-  (`// first-page: <reason>`).
+  (`// first-page: <reason>`). A job's write that Clockify applies again each time
+  that it comes, sent without `writeOnce`, fails with `E_BARE_WRITE`
+  (`// bare-write: <reason>`).
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or
   is no number of hours. A value with the name of an `INTEGER` column is whole,
@@ -638,6 +643,8 @@ that a tool can read. The checks are:
   add-on. When it answers 501, the offline result says nothing about that
   operation, so compare it with a real workspace. A request that depends on an
   example value of the checks does not count here: `routes.success` warns about it.
+  A warning names each write that a `transport` of the project's own tests
+  answered with a success in place of the emulator.
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
   production dependencies. A machine that does not reach the npm registry skips
   it, because that says nothing about the add-on. Run it elsewhere before you

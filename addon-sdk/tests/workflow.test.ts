@@ -211,9 +211,12 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
           },
         }),
       );
+      // Whether the rules reach PostgreSQL shows in the first run.
       await writeFile(
         at("workflow/invariants.ts"),
-        invariants.replace(', operation: "tags.create"', ""),
+        invariants
+          .replace(', operation: "tags.create"', "")
+          .replace("  invariants: [", "  runs: 3,\n  invariants: ["),
       );
       await proposeAddon({ directory });
       await approveAddon({ directory, by: "Reviewer", unattended: true });

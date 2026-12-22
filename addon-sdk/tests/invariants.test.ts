@@ -572,6 +572,47 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(people.addonStatuses).not.toContain(429);
   });
 
+  it("keeps a fault that no step has met away from what a rule opens, for the next step", async () => {
+    const answers: string[] = [];
+    let asking = "step";
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon,
+      invariants: [
+        {
+          name: "the tags open",
+          async check(world) {
+            asking = "rule";
+            const { status } = await world.action("/actions/tags");
+            asking = "step";
+            world.compared(1, "a list of tags");
+            return status === 200 || `The action answered ${status}.`;
+          },
+        },
+      ],
+      steps: [
+        {
+          name: "the first step queues a fault and the second one meets it",
+          async run(world) {
+            if (answers.length === 1) world.clock.inject({ kind: "server-error", remaining: 1 });
+            else await world.action("/actions/tags");
+          },
+        },
+      ],
+      async transport(request, next) {
+        const response = await next(request);
+        answers.push(`${asking} ${response.status}`);
+        return response;
+      },
+      runs: 1,
+      length: 2,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    // The rule runs after the installation and after each step.
+    expect(answers.slice(0, 3)).toEqual(["rule 200", "rule 200", "step 500"]);
+    expect(answers).not.toContain("rule 500");
+  });
+
   it('names the operation the twin has no recording for in the failure trace with decisions: "recorded"', async () => {
     const report = await checkInvariants({
       ...bareWorld,

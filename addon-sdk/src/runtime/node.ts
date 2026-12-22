@@ -169,22 +169,28 @@ export async function serve(
     // The check of the schedules also starts a set-up that has not finished.
     const checks = app.schedules.length > 0 || app.jobs.setup !== undefined;
     if ((options.schedule ?? "timer") === "timer" && checks) {
-      let pending: Promise<void> | undefined;
       const { now = Date.now } = options;
-      const tick = () => {
-        pending ??= app
-          .runSchedules({ now: now() })
-          .then(
-            () => undefined,
-            (error: unknown) => reportAddonError(onError, error, { source: "node-http-adapter" }),
-          )
-          .finally(() => {
-            pending = undefined;
-          });
+      const asked: number[] = [];
+      let checking = false;
+      // A check lasts until all due jobs have started. When the timer asks for another one meanwhile, that comes right
+      // after it and keeps its time, so the periods stay in step with the timer.
+      const tick = async () => {
+        asked.push(now());
+        if (checking) return;
+        checking = true;
+        for (let at = asked.pop(); at !== undefined && !closing; at = asked.pop()) {
+          asked.length = 0;
+          await app
+            .runSchedules({ now: at })
+            .catch((error: unknown) =>
+              reportAddonError(onError, error, { source: "node-http-adapter" }),
+            );
+        }
+        checking = false;
       };
-      ticker = setInterval(tick, SCHEDULE_TICK_MS);
+      ticker = setInterval(() => void tick(), SCHEDULE_TICK_MS);
       ticker.unref();
-      tick();
+      void tick();
     }
     return { server, port, url, addon: app, close };
   } catch (error) {
