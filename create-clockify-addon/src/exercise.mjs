@@ -1037,6 +1037,7 @@ export function createExercise(options) {
       return {
         steps: daily ? 7 : 168,
         unit: daily ? "day" : "hour",
+        now: () => clock.now(),
         async next(step) {
           let at = first + (step + 1) * 25 * hourMs;
           // A job that the kit stopped can have moved the clock past that hour. The same hour comes again.

@@ -108,6 +108,13 @@ export async function workDone(db, clock, start) {
     .replace(/\b\d{13}\b|\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, moment);
 }
 
+/** When a run of the week started, as "on Tuesday at 14:00 UTC". */
+const hourOf = (time) =>
+  `on ${new Date(time).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" })} at ${new Date(time).toISOString().slice(11, 16)} UTC`;
+
+/** The error of D1, and of SQLite in its place, for a query with too many parameters. */
+const tooManyParameters = /too many SQL variables/i;
+
 const inOneQuery =
   "Write the rows of many people with one ctx.db.atomic([…]), which counts as one query, and read them with one SELECT.";
 
@@ -115,7 +122,8 @@ const inOneQuery =
  * Let the jobs run in that workspace, and judge them. Each has its name and `worked`: whether it succeeded before, with
  * few people. `work` lets some of them run once and gives the runs of each. A job can have its work on one day of the week
  * only. So `week.next(step)` does the same for the schedules at another time of the week, `week.steps` times or until the
- * time is up, and the message says how far it came. It is missing when no job has a schedule.
+ * time is up, and the message says how far it came. `week.now()` is the time in the add-on, so that the message can say
+ * when a job failed. `week` is missing when no job has a schedule.
  *
  * The kit stops a job before the limit of D1. That is right when the next runs do the rest, so such a job runs on as long
  * as each round does something new, which `done` tells. A job that only did the same again would never end. One more run
@@ -135,11 +143,14 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
   let unfinished = [];
   /** Start the jobs, and those that the kit stops again until their work is done. */
   const toTheEnd = async (start) => {
+    let at;
     const from = new Map(all.map((one) => [one, one.runs.length]));
     const since = (one) => one.runs.length - from.get(one);
     const stopped = () =>
       all.filter((one) => since(one) && one.runs.at(-1).atLimit);
     await runOnce(all, start);
+    // A job that goes on moves the clock, and its work began before that.
+    if (start) at = hourOf(week.now());
     let open = stopped();
     let before = open.length ? await done() : undefined;
     let again = false;
@@ -158,7 +169,7 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
     if (again) repeated = open;
     else unfinished = open;
     for (const one of all.filter(since)) {
-      one.ends.push(one.runs.at(-1));
+      one.ends.push({ ...one.runs.at(-1), at });
       if (one.runs.slice(from.get(one)).some(({ atLimit }) => atLimit))
         one.parts = Math.max(one.parts, since(one));
     }
@@ -203,7 +214,8 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
         most: `${job} (${number(most.queries)} queries and ${number(most.calls.length)} requests)`,
         all: `${job} (${number(sum)} queries)`,
         parts: `${job} (${parts} runs)`,
-        reason: `${job} (${failed?.reason})`,
+        reason: `${job} (${failed?.reason})${failed?.at ? ` ${failed.at}` : ""}`,
+        tooWide: tooManyParameters.test(failed?.reason),
       };
     })
     .sort((a, b) => b.queries - a.queries);
@@ -221,7 +233,7 @@ export async function peopleCheck(jobs, work, { week, withoutStop, done }) {
     endless &&
       `In a workspace with ${people} people, these jobs did not end within ${maxRuns} runs, the most that this check waits for: ${endless}. The kit stops each run before the ${number(maxQueries)} queries that Cloudflare allows, and a Worker starts the next one after five minutes at the earliest. ${inOneQuery} A job that does a part in each run leaves out what an earlier run has done.`,
     broken &&
-      `These jobs work with a few people and fail with ${people}: ${broken}. D1 takes at most 100 parameters in one query.`,
+      `These jobs work with a few people and fail with ${people}: ${broken}.${found.some(({ broke, tooWide }) => broke && tooWide) ? " D1 takes at most 100 parameters in one query." : ""}`,
   ].filter(Boolean);
   if (wrong.length) return { id, status: "fail", message: wrong.join(" ") };
   const inParts = list("inParts", "parts");

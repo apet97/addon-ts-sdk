@@ -671,7 +671,9 @@ that a tool can read. The checks are:
   starts the job again as long as each run changes something in the database or
   in Clockify. A job that only does the same again fails, and so does one that
   has not ended after 20 runs. A job that worked with a few people and breaks
-  with 300 fails too: D1 takes at most 100 parameters in one query.
+  with 300 fails too, for example because D1 takes at most 100 parameters in one
+  query. The check gives the error of the job, and the weekday and hour when it
+  failed in that week.
 - `work.seen`: names each write to Clockify that the run saw, with its number and
   its money as Clockify shows it, such as `1 expense of 2,500.00 USD`. Compare the
   amount with the one that you meant. When the run saw none of

@@ -132,6 +132,7 @@ async function weekVerdict(ms: number, runAt: (step: number) => Run) {
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
   onTestFinished(() => clock.mockRestore());
   const steps: number[] = [];
+  const monday = Date.UTC(2026, 10, 9);
   const check = await peopleCheck(
     [{ job: "store", worked: true }],
     // The first round, and each round after a stop, in which the job does the same again.
@@ -140,6 +141,7 @@ async function weekVerdict(ms: number, runAt: (step: number) => Run) {
       week: {
         steps: 168,
         unit: "hour",
+        now: () => monday + steps.at(-1)! * 25 * 3_600_000,
         async next(step: number) {
           steps.push(step);
           now += ms;
@@ -168,7 +170,15 @@ it("follows the schedules through a week, and fails a job that has too much to d
   const broken = { ...run(40), status: "failed", reason: "too many SQL variables" };
   expect(await weekVerdict(1, (step) => (step === 5 ? broken : run(17)))).toMatchObject({
     status: "fail",
-    message: expect.stringContaining("fail with 300: store (too many SQL variables)"),
+    message: expect.stringMatching(
+      /fail with 300: store \(too many SQL variables\) on Saturday at 05:00 UTC\. D1 takes at most 100 parameters/,
+    ),
+  });
+  const own = { ...broken, reason: "No rate for Ann" };
+  expect(await weekVerdict(1, (step) => (step === 5 ? own : run(17)))).toMatchObject({
+    status: "fail",
+    message:
+      "These jobs work with a few people and fail with 300: store (No rate for Ann) on Saturday at 05:00 UTC.",
   });
 });
 
@@ -221,9 +231,14 @@ it("fails a job that breaks only with many people, also behind the place where t
   const broken = { ...run(40), status: "failed", reason };
   for (const rounds of [[broken], [stopped(), broken]]) {
     const { status, message } = await verdict(rounds);
-    expect(message).toContain(`fail with 300: store (${reason})`);
+    // These runs have no time of the week.
+    expect(message).toContain(`fail with 300: store (${reason}). D1 takes at most 100 parameters`);
     expect(status).toBe("fail");
   }
+  expect(await verdict([{ ...broken, reason: "No rate for Ann" }])).toMatchObject({
+    status: "fail",
+    message: "These jobs work with a few people and fail with 300: store (No rate for Ann).",
+  });
   // One that failed before, with few people, is a finding of jobs.work.
   expect(await verdict([broken], { worked: false })).toMatchObject({ status: "pass" });
 });

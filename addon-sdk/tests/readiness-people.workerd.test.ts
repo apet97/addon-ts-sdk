@@ -66,7 +66,9 @@ it(
     });
     expect(wide).toMatchObject({
       status: "fail",
-      message: expect.stringMatching(/work with a few people and fail with 300: store \(.*SQL/),
+      message: expect.stringMatching(
+        /work with a few people and fail with 300: store \(.*SQL.*\. D1 takes at most 100 parameters/,
+      ),
     });
   },
   readinessTimeoutMs,
@@ -147,7 +149,9 @@ it(
     });
     expect(wide).toMatchObject({
       status: "fail",
-      message: expect.stringMatching(/work with a few people and fail with 300: store \(.*SQL/),
+      message: expect.stringMatching(
+        /work with a few people and fail with 300: store \(.*SQL.* on \w+day at \d\d:00 UTC\. D1 takes at most 100 parameters/,
+      ),
     });
   },
   readinessTimeoutMs,
