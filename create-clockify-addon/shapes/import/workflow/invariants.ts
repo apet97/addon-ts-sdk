@@ -6,6 +6,9 @@ import { policy } from "@apet97/clockify115-sdk/behavior";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+/** How long each row lasts, as the file says it and in milliseconds. */
+const DURATION = "1:05:30";
+const LENGTH = 3_930_000;
 const EMAIL = "mock@example.com";
 const OTHER_MEMBER = "0000000000000000000000b2";
 /** The name of a project that is archived before the first file. */
@@ -46,6 +49,9 @@ function done(world: InvariantWorld): Done {
   return state;
 }
 
+/** An instant in one form, because Clockify writes it without milliseconds. */
+const utc = (instant: number | string) => new Date(instant).toISOString();
+
 /** An instant as the wall clock of the user shows it, worked out here and not by the add-on. */
 const local = (instant: number, timeZone: string) =>
   new Intl.DateTimeFormat("sv-SE", {
@@ -70,7 +76,7 @@ async function act(world: InvariantWorld, path: string, body: object) {
  */
 async function preview(world: InvariantWorld, rows: readonly Row[]) {
   const line = ({ start, description }: Row) =>
-    `${EMAIL},${local(start, world.setting.timeZone)},1:00,${description},`;
+    `${EMAIL},${local(start, world.setting.timeZone)},${DURATION},${description},`;
   const reply = await act(world, "/actions/preview", {
     csv: [
       HEADER,
@@ -116,20 +122,20 @@ async function saveEntry(
   end?: number,
 ) {
   const entry = {
-    start: new Date(start).toISOString(),
-    ...(end && { end: new Date(end).toISOString() }),
+    start: utc(start),
+    ...(end && { end: utc(end) }),
     description,
   };
   await inClockify(world, "POST", "/time-entries", entry, user);
 }
 
-/** Rows of a new file, at noon UTC of days on which no clock changes near that time. */
+/** Rows of a new file, 45 seconds after noon UTC of days on which no clock changes near that time. */
 function rowsOf(world: InvariantWorld): Row[] {
   const file = done(world).files++;
-  const noon = Date.UTC(2026, 0, 12, 12) + file * ROWS * DAY;
+  const first = Date.UTC(2026, 0, 12, 12, 0, 45) + file * ROWS * DAY;
   return Array.from({ length: ROWS }, (_, index) => ({
     description: `File ${file} row ${index}`,
-    start: noon + index * DAY,
+    start: first + index * DAY,
   }));
 }
 
@@ -171,7 +177,7 @@ export const invariants = defineInvariants({
   async setup(world) {
     const rows = rowsOf(world);
     const [first, , last] = rows as [Row, Row, Row];
-    await saveEntry(world, OTHER_MEMBER, first, first.start + HOUR);
+    await saveEntry(world, OTHER_MEMBER, first, first.start + LENGTH);
     await saveEntry(world, undefined, first);
     const start = last.start + policy.addon.csvWindow;
     await saveEntry(world, undefined, { ...last, start }, start + HOUR);
@@ -206,7 +212,7 @@ export const invariants = defineInvariants({
           world.clock.state.entries as {
             id: string;
             description?: string | null;
-            timeInterval: { start: string };
+            timeInterval: { start: string; end: string };
           }[]
         )
           .filter(
@@ -216,13 +222,16 @@ export const invariants = defineInvariants({
           )
           .map(
             ({ description, timeInterval }) =>
-              `${description} at ${Date.parse(timeInterval.start)}`,
+              `${description} from ${utc(timeInterval.start)} to ${utc(timeInterval.end)}`,
           )
           .sort()
           .join("; ");
         world.compared(done(world).wanted.size, "a row of a started import");
         const wanted = [...done(world).wanted]
-          .map(([description, start]) => `${description} at ${start}`)
+          .map(
+            ([description, start]) =>
+              `${description} from ${utc(start)} to ${utc(start + LENGTH)}`,
+          )
           .sort()
           .join("; ");
         if (saved !== wanted)
@@ -282,7 +291,7 @@ export const invariants = defineInvariants({
         const { waiting, wanted } = done(world);
         const row = waiting?.rows[1];
         if (!row || wanted.has(row.description)) return;
-        await saveEntry(world, undefined, row, row.start + HOUR);
+        await saveEntry(world, undefined, row, row.start + LENGTH);
         wanted.set(row.description, row.start);
       },
     },
