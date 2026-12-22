@@ -96,7 +96,7 @@
     "pin:sdk": "Pin .clockify-ts-sdk-ref to the clean paired clockify-ts-sdk HEAD and register its merge driver.",
     "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit.",
     "harness:receipt": "Validate the redacted development installation and revision observation.",
-    "bench:agents:dry-run": "Validate the 32 agent-benchmark tasks against the twin, grade the reference solutions, run each platform solution's own verify, check the raw-twin helper and probe the per-run sandbox, without running agents.",
+    "bench:agents:dry-run": "Validate the 33 agent-benchmark tasks against the twin, grade the reference solutions, run each platform solution's own verify, check the raw-twin helper and probe the per-run sandbox, without running agents.",
     "bench:agents:test": "Test the agent-benchmark statistics (pass-rate intervals, paired tests, run-to-run flips) and run scoring (grading timeouts, test counts, outages), and that a run that times out or is interrupted leaves no process.",
     "verify:full": "Run the pre-push suite (paired client, build, every test project, type-check, generated, docs and formal checks) as concurrent lanes."
   }
