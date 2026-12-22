@@ -46,13 +46,15 @@ async function folder() {
   };
 }
 
-/** A copy of the approved short-entries example, approved again so that the record is this version's own. */
+/** A copy of the short-entries example with an approval of its own. */
 async function shortEntries() {
   const project = await folder();
   for (const name of ["workflow", "addon.spec.json"])
     await cp(join(repository, "examples/short-entries", name), project.at(name), {
       recursive: true,
     });
+  // The example's own approval may be older than its files. Then the proposal lists changes, and these tests need none.
+  await rm(project.at("workflow/approval.json"));
   await proposeAddon({ directory: project.directory });
   await project.approve();
   return project;
