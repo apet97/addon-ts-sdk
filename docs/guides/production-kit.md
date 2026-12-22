@@ -139,18 +139,21 @@ documented limit, so the refusal rule above rests on the production measurement 
 A page, view, action, link or feed handler lets the error of a failed Clockify call through. The kit answers it, so
 write no `catch` for it. An error that a handler throws with the Clockify error as its `cause` counts too.
 
-| What happened                                                    | Status                                   | `Retry-After`                      |
-| ---------------------------------------------------------------- | ---------------------------------------- | ---------------------------------- |
-| Rate limit (429)                                                 | 503                                      | the wait Clockify names, else 30 s |
-| Server error (5xx) or no answer                                  | 503                                      | 30 s                               |
-| Either one, after a write that Clockify can have applied         | 500                                      | none                               |
-| No access, or not in the plan (403)                              | 403                                      | none                               |
-| Token refused (401)                                              | 401 for a viewer, 403 for a link or feed | none                               |
-| Input that Clockify is known to refuse, so it was not sent       | 400                                      | none                               |
-| No such record                                                   | 404                                      | none                               |
-| Another refusal (such as 400), or an answer that is not complete | 500                                      | none                               |
+| What happened                                                                       | Status                                   | `Retry-After`                      |
+| ----------------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------- |
+| Rate limit (429)                                                                    | 503                                      | the wait Clockify names, else 30 s |
+| Server error (5xx) or no answer                                                     | 503                                      | 30 s                               |
+| Either one, after a write that Clockify can have applied, or after `ctx.jobs.start` | 500                                      | none                               |
+| No access, or not in the plan (403)                                                 | 403                                      | none                               |
+| Token refused (401)                                                                 | 401 for a viewer, 403 for a link or feed | none                               |
+| Input that Clockify is known to refuse, so it was not sent                          | 400                                      | none                               |
+| No such record                                                                      | 404                                      | none                               |
+| Another refusal (such as 400), or an answer that is not complete                    | 500                                      | none                               |
 
-After a write that Clockify can have applied, every text also says that a part of the change can already be saved.
+After a write that Clockify can have applied, every text also says that a part of the change can already be saved. After
+`ctx.jobs.start` started a job, it says that the add-on already started its work. The kit does not see what a handler
+writes to `ctx.db` or `ctx.storage`. A handler that changes them and then calls Clockify can be asked for again with a 503,
+so make that change safe to repeat, or read from Clockify first.
 
 A machine caller tries a 503 again after the wait. No other answer asks for the same request again. A component page is
 a document that says what happened and what to do. Every other route answers `{ "error": "…" }`, and the page script of

@@ -23,6 +23,7 @@ import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Fence } from "./context";
+import type { SentWrites } from "./failures";
 import { boundGeneration, type JobProgress, type Kit } from "./kit";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
@@ -271,6 +272,8 @@ export async function startRunners(
     waitUntil?: (task: Promise<unknown>) => void,
     /** The route or job that these jobs belong to, for the events. */
     owner?: string,
+    /** Learns that the request started a job. */
+    writes?: SentWrites,
   ): AddonJobs {
     const scoped = (id: string) => JSON.stringify([workspaceId, addonId, id]);
     async function lookup(subjectId: string) {
@@ -469,8 +472,10 @@ export async function startRunners(
             }
           },
         });
-        if (started.status === "started") waitUntil?.(started.completion);
-        else if (
+        if (started.status === "started") {
+          if (writes) writes.startedJob = true;
+          waitUntil?.(started.completion);
+        } else if (
           leaseTimers &&
           started.reason === "already-running" &&
           existing?.subject.status === "running" &&

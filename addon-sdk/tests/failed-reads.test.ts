@@ -1,6 +1,8 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { defineAddon, HttpError, linkPage, type CompiledAddon } from "../src/define";
+import { defineAddon, HttpError, job, linkPage, type CompiledAddon } from "../src/define";
+import { createClockifyAesGcmTokenCodec } from "../src";
+import { createSqliteDatabase } from "../src/stores/sqlite";
 import { defineComponent } from "../src/ui/component";
 import { pageStyle } from "../src/ui/blocks";
 
@@ -29,6 +31,7 @@ function addonWith(wrap: (error: unknown) => unknown = (error) => error): Compil
     key: "entry-audit",
     name: "Entry audit",
     baseUrl,
+    store: "sqlite",
     assets: { "/assets/page.css": { type: "style", body: pageStyle } },
     components: (component) => ({
       summary: component.sidebar({
@@ -64,6 +67,28 @@ function addonWith(wrap: (error: unknown) => unknown = (error) => error): Compil
           await ctx.clockify.tags.create({ name: "Five" });
         },
       }),
+      startThenRead: action({
+        uses,
+        handler: async (ctx) => {
+          await ctx.jobs.start("bill");
+          await read(ctx);
+        },
+      }),
+      startThenTooLong: action({
+        uses,
+        handler: async (ctx) => {
+          await ctx.jobs.start("bill");
+          return tooLong(ctx);
+        },
+      }),
+      refusedStartThenRead: action({
+        uses,
+        handler: async (ctx) => {
+          const { status } = await ctx.jobs.start("bill", { kind: "unknown" });
+          expect(status).toBe("refused");
+          await read(ctx);
+        },
+      }),
       tooLong: action({ uses, handler: tooLong }),
       createThenTooLong: action({
         uses,
@@ -81,7 +106,16 @@ function addonWith(wrap: (error: unknown) => unknown = (error) => error): Compil
         },
       }),
     }),
+    jobs: { bill: job({ run: () => undefined }) },
     links: {
+      startThenRead: linkPage({
+        uses,
+        handler: () => "ok",
+        submit: async (ctx) => {
+          await ctx.jobs.start("bill");
+          await read(ctx);
+        },
+      }),
       feed: linkPage({ feed: true, uses, handler: async (ctx) => (await read(ctx)) as never }),
       page: linkPage({
         uses,
@@ -111,6 +145,13 @@ async function start(fault: Fault, addon = addonWith()) {
     handler: (request) => addon.fetchHandler(request),
   });
   const app = await addon.ready({
+    db: createSqliteDatabase(":memory:"),
+    codec: createClockifyAesGcmTokenCodec(
+      await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+        "encrypt",
+        "decrypt",
+      ]),
+    ),
     parentOrigin,
     publicKey: emulator.publicKeyPem,
     onError,
@@ -170,6 +211,8 @@ async function told(response: Response) {
 
 const LIMITED = "Clockify received too many requests.";
 const LOST = "Clockify did not answer this request.";
+const STARTED =
+  "The add-on already started its work for this request. Check the result before you try again.";
 const SAVED =
   "A part of the change can already be saved. Check it in Clockify before you try again.";
 
@@ -314,6 +357,30 @@ describe("a read of Clockify that fails in a route", () => {
       expect(only.status).toBe(answered);
       expect(await told(only)).not.toContain(SAVED);
     }
+  });
+
+  it("never asks to repeat a request that already started a job", async () => {
+    const { post, linkOf } = await start({
+      method: "GET",
+      answer: () => own429({ "retry-after": "0" }),
+    });
+    for (const [response, status, message] of [
+      [await post("/actions/startThenRead"), 500, `${LIMITED} ${STARTED}`],
+      [await (await linkOf("startThenRead"))("POST"), 500, `${LIMITED} ${STARTED}`],
+      [
+        await post("/actions/startThenTooLong"),
+        400,
+        `Tag name cannot be longer than 100. ${STARTED}`,
+      ],
+    ] as const)
+      expect([response.status, response.headers.get("retry-after"), await told(response)]).toEqual([
+        status,
+        null,
+        message,
+      ]);
+    // A start that the kit refused changed nothing.
+    const refused = await post("/actions/refusedStartThenRead");
+    expect([refused.status, refused.headers.get("retry-after")]).toEqual([503, "30"]);
   });
 
   it("answers 400 with Clockify's message for a write that Clockify is known to refuse", async () => {

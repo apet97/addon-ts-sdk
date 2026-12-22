@@ -20,6 +20,8 @@ const NOT_IMPLEMENTED = 501;
 export interface SentWrites {
   /** The writes that Clockify can have applied. */
   count: number;
+  /** Whether the handler started a job. */
+  startedJob?: boolean;
 }
 
 /** Whose token the handler calls Clockify with, and for a page the document that shows the failure. */
@@ -73,9 +75,12 @@ function passes({ kind, status }: Failure): boolean {
 
 const SAVED =
   "A part of the change can already be saved. Check it in Clockify before you try again.";
+const STARTED =
+  "The add-on already started its work for this request. Check the result before you try again.";
 
 /** What a person must check before the same request, empty when the request changed nothing. */
-const changed = ({ count }: SentWrites) => (count > 0 ? SAVED : "");
+const changed = ({ count, startedJob }: SentWrites) =>
+  [...(count > 0 ? [SAVED] : []), ...(startedJob ? [STARTED] : [])].join(" ");
 
 /** Clockify's messages end with or without a full stop. */
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
@@ -144,9 +149,9 @@ function answer(failure: Failure, repeatable: boolean, { token, page }: FailureR
  *
  * A failure that passes by itself answers 503 with `Retry-After`, so that a machine caller tries again. Every other
  * one answers a status without `Retry-After`: 400 with Clockify's message for a write that the client did not send,
- * because Clockify is known to refuse its input. After a write that Clockify can have applied, every reply says what to
- * check, and none asks for the same request again. A page gets a document that says what happened, every other caller
- * `{ "error": … }`.
+ * because Clockify is known to refuse its input. After a write that Clockify can have applied, or a started job, every
+ * reply says what to check, and none asks for the same request again. A page gets a document that says what happened,
+ * every other caller `{ "error": … }`.
  */
 export async function answerFailure(
   error: unknown,

@@ -283,7 +283,13 @@ export function services(
       publicOrigin,
       db: stores.db,
       ...(await bind(route.spec, undefined, undefined, generation)),
-      jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation], route.path),
+      jobs: jobs.forInstallation(
+        { workspaceId, addonId },
+        bind,
+        request[continuation],
+        route.path,
+        writes,
+      ),
     };
   }
 
@@ -311,7 +317,7 @@ export function services(
       route = bare(request.path),
     }: {
       viewer?: string;
-      /** Counts the writes that the handler sends to Clockify. */
+      /** Learns what the handler changed: the writes that it sent to Clockify, and a job that it started. */
       writes?: SentWrites;
       acceptedSettings?: Values;
       /** The installation generation the caller already checked; storage binds to it. */
@@ -337,7 +343,13 @@ export function services(
         acceptedSettings,
         generation,
       )),
-      jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation], route),
+      jobs: jobs.forInstallation(
+        { workspaceId, addonId },
+        bind,
+        request[continuation],
+        route,
+        writes,
+      ),
     };
   }
   return {

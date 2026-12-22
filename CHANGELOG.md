@@ -119,8 +119,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A page, view, action, link or feed whose Clockify call fails answers with a status and a text that
   fit the failure, where every one but a missing record answered HTTP 500. A rate limit, a 5xx or a
   lost answer gives 503 with `Retry-After` (Clockify's own wait, else 30 seconds). A refusal gives 403,
-  401 or 500 without it. After a write that Clockify can have applied, no answer asks for the same
-  request again, and each one says to check Clockify first. A component page shows the text as a document in the add-on's style; the other
+  401 or 500 without it. After a write that Clockify can have applied, or a job that the handler
+  started, no answer asks for the same request again, and each one says what to check first. A component page shows the text as a document in the add-on's style; the other
   routes answer `{ "error": … }`. A link handler can now throw `HttpError`, and a missing record gives
   404 there too. A caller that looked for 500 must look for 503. Webhooks still answer 500.
 - The page script of the UI blocks shows the `error` text of a failed action or link page, and
