@@ -44,8 +44,8 @@ it(
       declared: ["TIME_ENTRY_READ", "USER_READ"],
       required: ["TIME_ENTRY_READ", "USER_READ"],
     });
-    // The SDK calls what the projection needs; only the installation handler of the add-on calls Clockify.
-    expect(report.slots["lifecycle.installed"].calls).toEqual(["workspaces.get"]);
+    // The SDK makes the calls that the projection needs, and no code of the add-on calls Clockify.
+    expect(Object.values(report.slots).flatMap(({ calls }) => calls)).toEqual([]);
     const imported = await check(importer);
     expect(imported.findings).toEqual([]);
     // The page's start action calls the client only through src/lib/clockify.ts.
@@ -53,11 +53,11 @@ it(
       "projects.list",
       "users.list",
     ]);
-    const aliased = await variant(ledger, (at) =>
+    const aliased = await variant(importer, (at) =>
       edit(
-        at("src/lib/sync.ts"),
-        "  const ids: string[] = [];\n  for await (const { items } of iterPages(\n    (page: PaginatedRequest) =>\n      clockify.users.list(",
-        "  const ids: string[] = [];\n  const { users } = clockify;\n  for await (const { items } of iterPages(\n    (page: PaginatedRequest) =>\n      users.list(",
+        at("src/lib/clockify.ts"),
+        "  const users = await all(\n    (request) =>\n      clockify.users.list(",
+        "  const { users: people } = clockify;\n  const users = await all(\n    (request) =>\n      people.list(",
       ),
     );
     expect((await check(aliased)).ok).toBe(true);
