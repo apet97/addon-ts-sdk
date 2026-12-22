@@ -38,8 +38,6 @@ const handler: JobHandler<"jobs.remind"> = async (ctx) => {
   ).at(-1);
   // A run that fails before this line has not looked. The next one looks at the same mornings, also when they are over.
   await ctx.storage.put("job", "looked", { at: now });
-  const token = await ctx.secrets.get(TOKEN);
-  if (!token) return { sent: 0 };
   const queue = (rows ?? []).flatMap(
     (row) =>
       due.find(
@@ -48,17 +46,18 @@ const handler: JobHandler<"jobs.remind"> = async (ctx) => {
   );
   let sent = 0;
   for (const turn of queue.slice(0, REMINDERS)) {
+    // An admin can save another token during the run, or take it away. `saves` comes first: with the old token and the
+    // new number, a refused message would not go out again.
+    const saves = (await ctx.storage.get("slack", "saved"))?.revision ?? 1;
+    const token = await ctx.secrets.get(TOKEN);
+    if (!token) return { sent };
     const [taken] = await ctx.fencedAtomic([
       takeStatement(ctx, turn, ctx.now()),
     ]);
     if (!taken?.length) continue;
     const { day, userId, person, text } = turn;
     const message = { id: `${day}:${userId}`, email: person.email, text };
-    const result = await sendReminder(
-      ctx,
-      { token, saves: saved?.revision ?? 1 },
-      message,
-    );
+    const result = await sendReminder(ctx, { token, saves }, message);
     await ctx.fencedAtomic([resultStatement(ctx, turn, result)]);
     if (result.outcome === "sent") sent++;
   }

@@ -130,6 +130,26 @@ test("after an admin saves a new token, the next run sends each message that wai
   );
 });
 
+test("a token that an admin saves during a run counts for the other messages of this run", async (t) => {
+  const { runs, slack, call } = await startOffice(t, {
+    seed: { users: people(2) },
+  });
+  slack.answer = async () => {
+    if (slack.messages.length === 1) {
+      slack.token = "xoxb-2";
+      const body = { token: slack.token };
+      const saved = await call("/actions/connect", { method: "POST", body });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    }
+    return Response.json({ ok: true });
+  };
+  await runs(MORNING[0]!);
+  assert.deepEqual(
+    slack.messages.map(({ to }) => to),
+    [OWNER, ...ids(1, 2)],
+  );
+});
+
 test("people whose data fails hold up nobody", async (t) => {
   const nowhere = person(1, {
     settings: { timeZone: "Mars/Olympus", weekStart: "MONDAY" },
