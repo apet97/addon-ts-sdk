@@ -574,6 +574,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `approval-payroll`: the settings page lists every active person, and people with a duty who are no longer active. Before,
   it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
   such a person. Two people with the same name now show their email address.
+- `client-approval`: the audit trail names the manager who made a new link, or says that this person left the
+  workspace. Before, it showed the ID of their Clockify user.
 - `workspace-doctor`: the list of what the doctor read names each project. Before, it showed the ID.
 - `data-feeds`: the page names the admin who defined a feed, or says that this person left the workspace. Before, it
   showed the ID of their Clockify user.
