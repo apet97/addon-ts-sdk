@@ -626,13 +626,21 @@ that a tool can read. The checks are:
   the check runs the job once more and refuses its first message. A job that does
   not send the others fails, and the check names the job and the message. A job
   whose messages no run showed is a warning.
-- `jobs.people`, for a Worker only: the check fills the workspace up to 300 people
-  and runs the jobs once more. A run that sends more than 1,000 queries to D1
+- `pages.people`: the check fills the workspace up to 300 people and opens each
+  page and view once more. One that sends about one request to Clockify for each
+  person is a warning, with the number of its requests and the seconds that they
+  take at 50 requests a second, the limit of Clockify. One report holds the time
+  of everybody, and a job can store the numbers that a page shows. A page that
+  opens with a few people and breaks with 300 fails.
+- `jobs.people`, for a Worker only: the check runs the jobs once more in that
+  workspace with 300 people. A run that sends more than 1,000 queries to D1
   fails, because Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts
-  as one query. A job that worked with a few people and breaks with 300 fails too:
-  D1 takes at most 100 parameters in one query. The number of queries is only a
-  warning for the job with which the SDK keeps a projection, because most of them
-  are the SDK's own.
+  as one query. The kit stops a job after 850 queries. That is fine when its next
+  runs do the rest, as with `ctx.processRow`, `ctx.deliver` or a projection. So
+  the check starts the job again as long as each run changes something in the
+  database or in Clockify. A job that only does the same again fails, and so does
+  one that has not ended after 20 runs. A job that worked with a few people and
+  breaks with 300 fails too: D1 takes at most 100 parameters in one query.
 - `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
   job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page

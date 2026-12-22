@@ -14,7 +14,7 @@ const spec = {
     {
       version: 1,
       statements: [
-        "CREATE TABLE people (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id))",
+        "CREATE TABLE people (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, seen_at INTEGER, PRIMARY KEY (workspace_id, user_id))",
       ],
     },
   ],
@@ -66,6 +66,46 @@ it(
     expect(wide).toMatchObject({
       status: "fail",
       message: expect.stringMatching(/work with a few people and fail with 300: store \(.*SQL/),
+    });
+  },
+  readinessTimeoutMs,
+);
+
+it(
+  "passes a job that needs fourteen runs, and fails one that does the same rows again in each run",
+  async () => {
+    const [parts, again] = await Promise.all([
+      // The handler catches the error of the stop, so it ends as if it had done all.
+      peopleCheck(`for (const { sql, params } of statements) {
+    const rowKey = params[1];
+    await ctx.processRow({
+      rowKey,
+      marker: rowKey,
+      async send(marker) {
+        for (let turn = 0; turn < 37; turn++) await ctx.db.run({ sql, params });
+        return { status: "created", value: { id: marker } };
+      },
+    }).catch(() => undefined);
+  }`),
+      // Each run writes other times and revisions into the rows of the run before.
+      peopleCheck(`for (const { id, name } of people) {
+    await ctx.storage.put("seen", id, { at: ctx.now() });
+    for (let turn = 0; turn < 3; turn++)
+      await ctx.db.run({
+        sql: "INSERT INTO people (workspace_id, user_id, name, seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, user_id) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at",
+        params: [ctx.workspaceId, id, name ?? "", ctx.now()],
+      });
+  }`),
+    ]);
+    expect(parts).toMatchObject({
+      status: "pass",
+      message: expect.stringMatching(/ their next runs did the rest: store \(1[3-6] runs\)\.$/),
+    });
+    expect(again).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(
+        /to D1: store \(1,\d\d\d queries .*the next runs do not do the rest/,
+      ),
     });
   },
   readinessTimeoutMs,

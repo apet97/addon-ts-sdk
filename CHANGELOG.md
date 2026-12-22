@@ -406,9 +406,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `npm run regenerate` takes such a button away from a page that has one.
 - The error for a `body` that declares `<field>:clear` says how an action reads the box that clears a secret.
 - `--ready` says at its end that it did not run `npm run verify`.
+- `--ready` has the check `pages.people`: it opens each page and view in a workspace with 300 people. It warns about one
+  that asks Clockify about once for each person, with the number of requests and the seconds that they take, and fails
+  one that breaks only there.
+- The shape `team-report` reads one detailed report for everybody instead of the entries of each person, so its page
+  opens without a wait in a large workspace. It allows at most 31 days, because Clockify refuses a longer report on the
+  plan FREE. Its tables begin with the most hours.
 - `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
-  that sends more than 1,000 queries to D1 in one run or that breaks only there. It only warns about the queries of
-  the job with which the SDK keeps a projection.
+  that sends more than 1,000 queries to D1 in one run or that breaks only there. A job that the kit stops before that
+  limit runs again as long as each run does something new. It passes when it comes to its end, and fails when a run only
+  does the same again, or when it has not ended after 20 runs.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
@@ -428,6 +435,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   recordings say which lists have pages: the holidays come all at once.
 - `fillWorkspace` gives every second record values in the fields that Clockify resets when an update leaves them out, such
   as the note of a client. Without them a run could not show the loss.
+- `fillWorkspace` adds a time entry of the owner without a description. An add-on that looks for such entries now has
+  something to do in `--ready` and in the generated test.
 - The handler stubs of the four PATCHes that replace a list or a group of fields, such as `projects.updateMemberships`,
   build the body from the record, as those of a PUT do. `E_STALE_RESEND` covers these PATCHes too.
 - `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
@@ -776,6 +785,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   middle of the work, the run stayed open until its lease ended, and the installations behind it got nothing.
   `JobFenceReason` and `JobRefusal` have the new reason.
   [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) says how many installations one run serves.
+- A job with `ctx.processRow` for more than about 210 rows never ended in a Worker. Each row that had ended cost four D1
+  queries again, so after some checks a run used all its queries for them. A run now reads the ended rows of its subject
+  with one query, the latest 5,000.
 - `ctx.deliver` needs three D1 queries for a message that it sends, not four, and none for one that was delivered, was
   refused or waits for a person. So an hourly job whose 300 messages are all delivered costs 13 queries, not 311. A job
   with more messages than one run of a Worker can send goes on at the next check: 1,000 people get one message each in

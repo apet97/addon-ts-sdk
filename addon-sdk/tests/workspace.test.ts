@@ -140,6 +140,13 @@ it("holds people with no, one and two managers, and entries and a timer that a r
   expect(ends).toContain(null);
 });
 
+it("holds one entry of the owner that an add-on for missing descriptions finds", async () => {
+  const { clock, get } = workspace(["timeEntries.listForUser"]);
+  const { body } = await get(`/user/${clock.userId}/time-entries?page-size=200`);
+  const listed = body as unknown as { readonly description: string }[];
+  expect(listed.filter(({ description }) => !description)).toHaveLength(1);
+});
+
 it.each([
   ["on a Tuesday", "2026-12-22T01:11:00Z"],
   // The work of the night before is in the submitted week then.
