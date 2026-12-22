@@ -26,6 +26,8 @@ const spec = {
   description: "Shortens long entries.",
   runtime: "node",
   store: "sqlite",
+  // The job changes the time of other people.
+  minimalSubscriptionPlan: "BASIC",
   settings: {
     kind: "managed",
     tabs: [
