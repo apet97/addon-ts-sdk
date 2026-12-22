@@ -20,6 +20,7 @@ import {
   commonIds,
   effectOf,
   hiddenDifference,
+  quickFirst,
   visibleDifference,
   withoutRandomIds,
 } from "../../create-clockify-addon/src/planted/run.mjs";
@@ -798,19 +799,83 @@ test("each limit", () => {
     expect(plantedLines(report).join("\n")).toMatch(/^note No bug was tried here.*src\/a\.ts:21/m);
   });
 
-  it("ends at the time limit without a failure, and says how many bugs it tried", async () => {
+  it("goes on without a test file that is too slow for the time limit, and calls nothing missed that it could notice", async () => {
     const directory = await project({
-      ...quiet,
+      "src/a.ts": `export const over = (now: number, end: number) => now > end;
+export const early = (now: number, start: number) => now < start;
+export const due = (now: number, end: number) => now >= end;
+`,
+      // It notices the first bug, and it meets the third one without a word.
+      "tests/quick.test.ts": testFile(`import { due, over } from "../src/a.js";
+test("quick", () => assert.equal(over(due(5, 5) ? 5 : 4, 5), false));`),
+      "tests/slow.test.ts": testFile(`import { early } from "../src/a.js";
+test("slow", async () => {
+  await new Promise((done) => setTimeout(done, 60_000));
+  assert.equal(early(5, 5), false);
+});`),
+    });
+    const report = await checkPlantedBugs({ directory, within: 10 });
+    expect(report).toMatchObject({
+      ok: true,
+      planned: 3,
+      tried: 1,
+      noticed: 1,
+      missed: [],
+      undecided: [],
+      unseen: [],
+      untested: [],
+      unreached: [],
+      skipped: [],
+      slow: ["tests/slow.test.ts"],
+      onlySlow: ["src/a.ts:2", "src/a.ts:3"],
+    });
+    const lines = plantedLines(report);
+    expect(lines.join("\n")).not.toContain("warning");
+    expect(lines).toContain(
+      "note Not tried, because only a file that is too slow could notice a bug there: src/a.ts:2, src/a.ts:3.",
+    );
+    expect(lines.at(-1)).toMatch(/^Planted bugs: 1 of 3 tried, 1 noticed, 0 missed/);
+  });
+
+  it("starts the test files last that play many records or start a Worker, when there is a time limit", async () => {
+    const directory = await project({
+      "tests/builds.test.ts": 'import { build } from "esbuild";\n',
+      "tests/days.test.ts": 'import { day } from "./data.js";\n',
+      "tests/invariants.test.ts":
+        'import { checkInvariants } from "@apet97/clockify-addon-sdk/testing";\n',
+      "tests/stores.test.ts": 'import { startTwin } from "./twin.js";\n',
+      "tests/totals.test.ts": "",
+      "tests/data.ts": "export const day = 1;\n",
+      "tests/twin.ts": 'import { Miniflare } from "miniflare";\n',
+    });
+    const [builds, days, invariants, stores, totals] = [
+      "builds",
+      "days",
+      "invariants",
+      "stores",
+      "totals",
+    ].map((name) => `tests/${name}.test.ts`);
+    expect(
+      await quickFirst({ directory, tests: [builds, days, invariants, stores, totals] }),
+    ).toEqual([days, totals, builds, invariants, stores]);
+  });
+
+  it("ends at the time limit without a failure, and says so when it tried no bug", async () => {
+    const directory = await project({
+      "src/a.ts": quiet["src/a.ts"],
       "tests/slow.test.ts": testFile(
         'test("slow", () => new Promise((done) => setTimeout(done, 20_000)));',
       ),
     });
     const report = await checkPlantedBugs({ directory, within: 5 });
     expect(report).toMatchObject({ ok: true, planned: 1, tried: 0, missed: [], skipped: [] });
+    expect(report.slow).toEqual(["tests/slow.test.ts"]);
     expect(report.ms).toBeLessThan(15_000);
     const lines = plantedLines(report);
-    expect(lines.join("\n")).not.toContain("warning");
-    expect(lines.at(-1)).toMatch(/^Planted bugs: 0 of 1 tried, 0 noticed/);
+    expect(lines.at(-2)).toMatch(/^Planted bugs: 0 of 1 tried, 0 noticed/);
+    expect(lines.at(-1)).toMatch(
+      /^warning E_PLANTED_TIME 0 of 1 bugs tried in \d+ s: this run proves nothing about the tests\. Run npm run planted\.$/,
+    );
     // The workflow does not take such a run as an answer.
     expect(plantedVerdict(lines.join("\n"))).toBe(undefined);
     expect((await readdir(directory)).filter((name) => name.startsWith(".planted"))).toEqual([]);
@@ -819,16 +884,22 @@ test("each limit", () => {
   it("has no time limit in the workflow's verify, which would try every bug again after it", async () => {
     const directory = await project(quiet);
     const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
-    const summary = (inWorkflow?: string) =>
-      spawnSync(process.execPath, [creator, directory, "--planted", "--within", "0.001"], {
-        encoding: "utf8",
-        env: { ...process.env, CLOCKIFY_WORKFLOW_RUNS_INVARIANTS: inWorkflow },
-      })
-        .stdout.trim()
-        .split("\n")
-        .at(-1);
-    expect(summary()).toMatch(/^Planted bugs: 0 of 1 tried/);
-    expect(summary("1")).toMatch(/^Planted bugs: 1 tried/);
+    const run = (inWorkflow?: string) => {
+      const { status, stdout } = spawnSync(
+        process.execPath,
+        [creator, directory, "--planted", "--within", "0.001"],
+        {
+          encoding: "utf8",
+          env: { ...process.env, CLOCKIFY_WORKFLOW_RUNS_INVARIANTS: inWorkflow },
+        },
+      );
+      return { status, last: stdout.trim().split("\n").at(-1) };
+    };
+    expect(run()).toEqual({
+      status: 0,
+      last: expect.stringMatching(/^warning E_PLANTED_TIME 0 of 1 bugs tried in \d+ s: /),
+    });
+    expect(run("1").last).toMatch(/^Planted bugs: 1 tried/);
   });
 
   it("names each test that took no part when a bug was missed, because that test may notice it", async () => {
@@ -970,6 +1041,8 @@ test("answers", async () => {
       untested: [],
       unreached: [],
       untried: [],
+      slow: [],
+      onlySlow: [],
       skipped: [],
       worker: false,
       ms: 0,
@@ -982,24 +1055,75 @@ test("answers", async () => {
   });
 });
 
-describe("bugs that a project lists itself", () => {
-  async function example(list: unknown) {
-    const directory = await mkdtemp(join(tmpdir(), "planted-declared-"));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    await cp(join(repository, "examples/time-ledger"), directory, {
-      recursive: true,
-      filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
+describe("bugs that a project lists itself", { timeout: runTimeoutMs }, () => {
+  it("names every entry that does not fit the code, with the way out of each", async () => {
+    const entry = (bug: string, from: string, more = {}) => ({
+      bug,
+      file: "src/a.ts",
+      from,
+      to: "() => 4",
+      ...more,
     });
-    await symlink(modules, join(directory, "node_modules"), "dir");
-    await writeFile(join(directory, "tests/planted.json"), JSON.stringify(list));
-    return directory;
-  }
-
-  it("refuses an entry whose text is not in the file exactly once", async () => {
-    const bug = { bug: "a lost row", file: "src/lib/ledger.ts", from: "no such text", to: "" };
-    await expect(checkPlantedBugs({ directory: await example([bug]) })).rejects.toThrow(
-      /tests\/planted\.json.*a lost row.*exactly once/s,
+    const directory = await project({
+      "src/a.ts": "export const limits = [() => 3, () => 3];\nexport const one = () => 1;\n",
+      "tests/planted.json": JSON.stringify([
+        entry("no such text", "() => 2"),
+        entry("no such text at all", "() => 2", { all: true }),
+        entry("twice", "() => 3"),
+        entry("fits", "() => 1"),
+        entry("no such file", "() => 3", { file: "src/b.ts" }),
+        entry("no answer", "() => 3", { all: "yes" }),
+      ]),
+    });
+    const refused = await checkPlantedBugs({ directory }).catch((error: Error) => error.message);
+    expect(String(refused).split("\n")).toEqual(
+      [
+        'E_PLANTED tests/planted.json — Entry 0 (no such text): src/a.ts does not contain the text of "from". Write the',
+        'Entry 1 (no such text at all): src/a.ts does not contain the text of "from". Write the',
+        'Entry 2 (twice): src/a.ts contains the text of "from" 2 times. If the bug belongs at each of these places, add "all": true',
+        "Entry 4 (no such file): there is no src/b.ts. Write the",
+        'Entry 5 (no answer): "all" must be true or false.',
+      ].map((text) => expect.stringContaining(text)),
     );
+  });
+
+  it("plants the bug of an entry with all at each of its places, two or one", async () => {
+    const all = (bug: string, from: string, to: string) => ({
+      bug,
+      file: "src/a.ts",
+      from,
+      to,
+      all: true,
+    });
+    const directory = await project({
+      "src/a.ts": `export const limits = [
+  () => 3,
+  () => 3,
+];
+export const names = ["a", "a"];
+export const title = "one";
+export const labels = {
+  first: "b",
+  second: "b",
+};
+`,
+      // One test sees only the last of two places, another one only the first. No test sees a label.
+      "tests/a.test.ts": testFile(`import { limits, names, title } from "../src/a.js";
+test("the last limit", () => assert.equal(limits[1]!(), 3));
+test("the first name", () => assert.equal(names[0], "a"));
+test("the title", () => assert.equal(title, "one"));`),
+      "tests/planted.json": JSON.stringify([
+        all("a higher limit", "() => 3", "() => 4"),
+        all("another name", '"a"', '"c"'),
+        all("another title", '"one"', '"two"'),
+        all("other labels", '"b"', '"d"'),
+      ]),
+    });
+    const { tried, noticed, missed } = await checkPlantedBugs({ directory });
+    expect({ tried, noticed }).toEqual({ tried: 4, noticed: 3 });
+    expect(missed).toMatchObject([
+      { kind: "declared", bug: "other labels", places: ["src/a.ts:8", "src/a.ts:9"] },
+    ]);
   });
 
   it("refuses an entry that proves nothing, because it does not compile, changes nothing or does not load", async () => {

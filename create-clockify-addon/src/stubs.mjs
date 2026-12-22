@@ -9,7 +9,7 @@ import { routeSamples } from "./typescript.mjs";
 
 const routeTestFile = "routes.test.ts";
 /** Handler kinds whose generated stub does nothing useful, so no request can be met by it. */
-const logicSlots = new Set([
+export const logicSlots = new Set([
   "Webhook",
   "Job",
   "Action",

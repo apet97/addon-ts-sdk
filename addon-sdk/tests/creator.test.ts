@@ -898,9 +898,8 @@ describe("spec project ownership", () => {
       expect(await readFile(at("AGENTS.md"), "utf8")).toContain(
         "After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes.",
       );
-      expect(skill).toContain(
-        "6. Finish: run `npm run format`, then `npm run verify`. The add-on is done only when `npm run verify` passes.",
-      );
+      expect(skill).toContain("The add-on is done only when `npm run verify` passes");
+      expect(skill).toContain("6. Finish: run `npm run format`, then `npm run verify`.");
       await writeFile(at(copies[1]), "edited");
       const stale = await runCreator(["--check", "--spec", file]);
       expect(stale.stderr).toContain(`E_GENERATED_DRIFT ${copies[1]}`);

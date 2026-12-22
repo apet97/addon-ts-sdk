@@ -64,6 +64,9 @@ installations that already exist, so a deploy upgrades stored data for every wor
 migration is reported to `onError` and retried at the next startup or install.
 `AddonInstance.migrateInstallations()` runs the pending ones on demand.
 
+Saved settings need no migration: when an update does not take a saved value, handlers read the default of that setting,
+`onError` hears of it once for each workspace and setting, and the saved value stays for an update that takes it.
+
 ## Request budget and 429 recovery
 
 Clockify allows 50 requests per second for one add-on in one workspace when it calls with
@@ -93,13 +96,16 @@ instead of a retry loop. After Clockify's own refusal it sends the write again a
 `Retry-After` it names, or 1 s doubling up to 10 s, plus a random jitter of up to half that pause, at most 10 times, checking `beforeResend` and, in
 a job, the job's fence before each resend; refused every time, it returns `rate-limited`, which is
 safe to send later. It also sends again a request that provably never left the add-on (at most
-`attempts` times, default 3). After a 429 with any other body (something in front of Clockify may
-answer it after the write was applied), a 5xx, another error reply or a lost answer, it runs your
+`attempts` times, default 3). When Clockify says no (a 4xx with its message, such as 403 "Access Denied"), it returns
+`refused` at once, with that `message` and the `statusCode`. Nothing was applied, and the same write is refused again
+until something changes in Clockify. Somebody else can have made the same change, so `readBack` looks once before that.
+After a 429 with any other body (something in front of Clockify may
+answer it after the write was applied), a 5xx, a timeout or a lost answer, it runs your
 `readBack` after the model's settle wait (5 s, then 30 s more if the first look finds nothing) and
 returns `applied` or `unresolved`; leave an unresolved write to the next reconcile run or report it.
 `ctx.clockify` checks each write against Clockify's measured input limits
 (`@apet97/clockify115-sdk/input-limits`) and does not send one that Clockify is known to refuse, such as a
-description of 3,001 characters. `writeOnce` then returns `refused` with Clockify's `message`, and a page action
+description of 3,001 characters. `writeOnce` then returns `refused` without a `statusCode`, and a page action
 that lets the error through answers 400 with it. With the Clockify SDK's `runWrite`, the outcome is `refused`
 with the reason `not-sent`, and `inputRefusalOf(outcome.error)` gives the message. The same input is refused
 again, so do not send it later.

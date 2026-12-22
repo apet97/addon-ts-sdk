@@ -1,5 +1,9 @@
 import { dropdown, number, text } from "@apet97/clockify-addon-sdk/define";
-import type { FormValues } from "@apet97/clockify-addon-sdk/ui/blocks";
+import {
+  FormError,
+  type FormValues,
+} from "@apet97/clockify-addon-sdk/ui/blocks";
+import { matchByName } from "@apet97/clockify115-sdk/resolve";
 import { MAX_PERIOD_DAYS } from "./periods.js";
 
 /** The fields that choose one retainer. */
@@ -13,13 +17,38 @@ export const targetFields = [
   }),
   text({
     id: "id",
-    name: "Project or client ID",
+    name: "Project or client",
     value: "",
     required: true,
     description:
-      "The ID at the end of the project or client address in Clockify.",
+      "Its name. When two have the same name, the ID at the end of its address in Clockify.",
   }),
 ];
+
+/**
+ * The project or client that an admin entered, by its name or its ID. An archived one counts when no active one has the
+ * name.
+ */
+export function entered(
+  records: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly archived?: boolean;
+  }[],
+  value: string,
+): { readonly id: string; readonly name: string } | undefined {
+  const exact = records.find(({ id }) => id === value.trim());
+  if (exact) return exact;
+  for (const includeArchived of [false, true]) {
+    const match = matchByName([...records], value, { includeArchived });
+    if (match.kind === "one") return match.entity;
+    if (match.kind === "many")
+      throw new FormError({
+        id: `${match.matches.length} have this name. Enter the ID at the end of its address in Clockify.`,
+      });
+  }
+  return undefined;
+}
 
 /** The fields of the form that adds or changes a retainer. */
 export const retainerFields = [

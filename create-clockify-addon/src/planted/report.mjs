@@ -4,10 +4,12 @@ const missedCode = "E_PLANTED_BUG";
 const undecidedCode = "E_PLANTED_UNSTABLE";
 const nothingCode = "E_PLANTED_NONE";
 const leftOutCode = "E_PLANTED_TEST";
+const nothingTriedCode = "E_PLANTED_TIME";
 const summaryStart = "Planted bugs: ";
 
-/** Whether all bugs were tried. A run with a time limit can end before that. */
-const complete = ({ tried, planned }) => tried === planned;
+/** Whether all bugs were tried. A run with a time limit can end before that, or leave out what a slow test is for. */
+const complete = ({ tried, planned, onlySlow }) =>
+  tried === planned && !onlySlow.length;
 
 /** Whether the tests noticed no bug at all, although every one was tried. */
 export const nothingNoticed = (report) =>
@@ -81,7 +83,7 @@ function numbers(report) {
 const noTest = (worker) => (worker ? "No test in Node" : "No test");
 
 /** What the tests do not show, although it is no failure. */
-const notes = ({ untested, unreached, untried, worker }) => [
+const notes = ({ untested, unreached, untried, slow, onlySlow, worker }) => [
   ...(untested.length
     ? [
         `${noTest(worker)} has a value exactly on these limits, or a number that changes these results, so no bug was tried there: ${some(untested)}.`,
@@ -95,6 +97,14 @@ const notes = ({ untested, unreached, untried, worker }) => [
   ...(untried.length
     ? [
         `No bug was tried here, because a run takes at most 20 places of the add-on's own code: ${some(untried)}.`,
+      ]
+    : []),
+  ...(slow.length
+    ? [`Too slow for the time limit, so not used: ${slow.join(", ")}.`]
+    : []),
+  ...(onlySlow.length
+    ? [
+        `Not tried, because only a file that is too slow could notice a bug there: ${[...new Set(onlySlow)].join(", ")}.`,
       ]
     : []),
   ...(worker
@@ -119,8 +129,14 @@ export const plantedLines = (report) => [
   ...notes(report).map((text) => `note ${text}`),
   ...(complete(report)
     ? []
-    : ["note The time limit ended this run. npm run ready tries every bug."]),
+    : ["note The time limit left bugs out. npm run ready tries every bug."]),
   summaryStart + numbers(report),
+  // The last line of npm run verify, which passes also when this check proved nothing.
+  ...(report.planned && !report.tried
+    ? [
+        `warning ${nothingTriedCode} 0 of ${report.planned} bugs tried in ${Math.round(report.ms / 1000)} s: this run proves nothing about the tests. Run npm run planted.`,
+      ]
+    : []),
 ];
 
 /** The report as a check of --ready and of --workflow verify. */

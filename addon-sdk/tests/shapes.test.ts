@@ -7,7 +7,9 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import {
   approveAddon,
   checkAddonReadiness,
+  checkPlantedBugs,
   createFromShape,
+  generateFromSpec,
   proposeAddon,
   startAddonRequest,
   type ShapeName,
@@ -145,6 +147,50 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
       item: "$.questions.overnight.choice",
     });
   });
+
+  // The generator writes the access level of each page and view, and the other text once for the whole add-on.
+  const extensions: [
+    shape: ShapeName,
+    change: string,
+    part: (spec: { components: { report: object }; outside: object }) => object,
+    added: object,
+    text: string,
+    places: number,
+  ][] = [
+    [
+      "team-report",
+      "a second view for admins",
+      ({ components }) => components.report,
+      { views: { people: { accessLevel: "ADMINS", uses: ["users.list"] } } },
+      'accessLevel: "ADMINS"',
+      2,
+    ],
+    [
+      "threshold-alert",
+      "a second service",
+      ({ outside }) => outside,
+      { archive: { address: { typedBy: "ADMINS" }, sends: ["the name of a project"] } },
+      'lostAnswer: "leave"',
+      1,
+    ],
+  ];
+  it.each(extensions)(
+    "%s keeps its listed bugs with %s",
+    async (shape, _change, part, added, text, places) => {
+      const directory = await empty();
+      await createFromShape({ directory, shape });
+      const file = join(directory, "addon.spec.json");
+      const spec = JSON.parse(await readFile(file, "utf8"));
+      Object.assign(part(spec), added);
+      await writeFile(file, JSON.stringify(spec));
+      await generateFromSpec({ directory });
+      const generated = await readFile(join(directory, "src/generated/addon.ts"), "utf8");
+      expect(generated.split(text).length - 1).toBe(places);
+      // An entry that does not fit is refused before the time begins. CI plants the bugs of each shape in full.
+      const report = await checkPlantedBugs({ directory, within: 1 });
+      expect(report.skipped).toEqual([]);
+    },
+  );
 
   // Each of these adds up or lists whole entries of a day or a month.
   it.each(["team-report", "threshold-alert", "scheduled-export"])(

@@ -13,12 +13,18 @@ that fails makes the webhook answer 500, and Clockify sends the event again. Eve
 a job lists every user's entries, adds missed ones, corrects changed ones and removes those that Clockify does not find.
 [Projections](../../docs/maintainers/projections.md) has the rules.
 
-The job lists the entries of every user that Clockify lists, deactivated people included. If Clockify does not list a
+The job lists the entries of every user that Clockify lists, deactivated people included, up to 200,000 for each. When
+the list of one user fails or is longer, that user's entries stay as they are. The job still corrects those of the
+others, but it ends as failed, and the clients and amounts below wait for the next hour. If Clockify does not list a
 person who was removed from the workspace, a new installation does not count that person's entries. Entries that the
 add-on already has stay.
 
 The copy holds the entries of the last 184 days: two of the longest periods, so that a carry has its previous period.
 Running timers count until now.
+
+**Names.** An admin enters the name of a project or client. An archived one counts when no active one has the name. When
+two have the same name, the form asks for the ID, and the pages show the ID beside the names of both retainers. A
+retainer keeps the name of its last save, also after a change of the name in Clockify.
 
 **Clients.** A client retainer needs the client of each project. After each delivery for an entry, the add-on reads the
 project of the entry with `projects.get` and stores the client that Clockify returns, with the time the read started. An

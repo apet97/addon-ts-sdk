@@ -234,6 +234,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   from `world.people()`, because the workspace also has a person who left, and an entry that
   `world.everyday(id)` does not claim.
 
+- `checkInvariants` fails when a page shows the ID of a person, a project, a client, a task, a tag or a group that has a
+  name. The ID may stand beside a name that two of them have. Migration: show the name. When the reader needs the ID,
+  give the reason: `showsIds: { "/settings": "The form asks for the ID of a project" }`. The report and
+  `workflow/PROPOSAL.md` show it.
+
 ### Changed
 
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
@@ -591,9 +596,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the new generated scripts `posttypecheck` and `posttest`. `npm run verify` and `npm run verify:fast` call both commands
   with `--ignore-scripts`, so that the line does not appear in the middle of them. A `pretest` or `posttest` of your own
   does not run there any more: put such a check into `test`. Run `npm run regenerate` in an existing project.
+- `E_OPERATION_UNUSED` says how to end for a page or a lifecycle hook that is still the generated stub: "Implement it, or
+  remove the operation from uses." When a view or an action does the work of the page, the finding names it:
+  "components.hours.views.week calls it already. Remove it from the uses of components.hours." Before, it said only
+  "Implement it.", also when the list was the whole fault.
 
 ### Fixed
 
+- `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
+  Clockify's `message` and the `statusCode`. Before, it waited 35 s for a change that could not come, and then returned
+  `unresolved` without the message, as if Clockify could have applied the write. `stopTimer` does the same.
 - `workflow/PROPOSAL.md` lists each rule, step and fault of the loaded invariants. It read them from the text of the file,
   so the person who approves did not see one that code makes, such as `...kinds.map((kind) => ({ name: … }))`.
 - A request to the add-on that gets no answer in time names its path, the time and the Clockify request that it waited for.
@@ -622,6 +634,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   or because it names another workspace. `onError` gets the error, and without `onError` it is a line in the log:
   `A signed NEW_TIME_ENTRY webhook was refused, and no handler ran: Invalid payload for NEW_TIME_ENTRY.`
   Clockify still gets 400 or 401 and sends the same body again for up to 24 hours. Before, nobody heard of it.
+- An installation goes on when an update of the add-on does not take a setting that it saved: a choice is gone, the type
+  is another one, or `fractions` is gone. Handlers read the default of the new manifest there, and the other settings keep
+  their values. `onError` hears of it once for each workspace and setting, with the reason and without the value, which
+  can be a secret. The saved value stays, so it counts again when you take the change back. Before, every page, webhook
+  and job of that installation failed with "Stored settings do not match the declaration." The proposal names such a
+  setting under "Changes since the approval".
+- `onError` gets a `SETTINGS_UPDATED` event that the add-on answers with 400, with the setting and the reason and without
+  the value. An admin can save the other settings while an old value that the update does not take comes along. Before,
+  Clockify got 400 for all of them and nobody heard of it.
 - When Clockify refuses a call because the installation lacks a scope, the error that the kit reports names the scope.
 - In a SQL store, `ctx.storage.put` with an `expectedRevision` above 0 no longer writes a key that does not exist, so a
   value that another request deleted does not come back. It returns `{ ok: false }`, as the memory store did.
@@ -634,7 +655,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The hourly job of a projection goes on when Clockify refuses the entries of one person. Before, everybody
   after that person in the list kept old rows for as long as the refusal lasted.
 - `time-ledger` and `approval-payroll`: the hourly job compares everybody else when the requests of one person
-  fail. Before, it stopped at that person.
+  fail. Before, it stopped at that person. In `approval-payroll`, a week that was sent also gets the answer of the
+  payroll system then.
 - The type `AddonSpec` of the creator has the fields that its schema has: `links`, `icon`, and `query` and `body` of a
   view or an action. The `value` of a text or link setting is optional, as in the schema.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
@@ -794,6 +816,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists, and an older read or list does not replace a newer one. Overlapping or late deliveries no longer take
   hours out of a client's total or add them to a client that the project left. Migration 2 adds the time of the read to
   `project_clients`.
+- The form of the `data-feeds` example lists projects, clients and people by name. Before, an admin had to type their
+  IDs. The example needs the scopes `PROJECT_READ` and `CLIENT_READ` for these lists.
+- The forms of the `retainer-pace` example take the name of a project or client. Its pages show an ID only where two
+  retainers have the same name. The `workspace-doctor` example names an entry by its description and times, without its ID.
 - The CSV time import names a row whose duration is too long for a date, such as a time stamp in the duration column.
   Before, the preview failed with a server error.
 - The budget-alerts example counts an edit back to an earlier value and a second deletion of a restored entry. It reads
@@ -1434,12 +1460,16 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   bug in a kit helper that the add-on calls (a period one day or one week early, the end of a list
   lost, deletes lost, a running timer counted, another user's entries), at most 20 in the add-on's own
   comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
-  file that does not compile is refused with `E_PLANTED`.
+  file that does not fit the code or does not compile is refused with `E_PLANTED`, and the message names
+  each such entry. With `"all": true`, an entry plants its bug at every place where its text is, such as
+  the access level of each page in `src/generated/addon.ts`.
   It prints `warning E_PLANTED_BUG` for each bug that no test notices, with the place and what to
   check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
   run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.
   `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
-  many bugs it tried. `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
+  many bugs it tried. After 30 s it goes on with the test files that have passed and names the others.
+  When it tried no bug, its last line says so (`E_PLANTED_TIME`).
+  `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
   `checkAddonReadiness({ planted: false })` leaves it out. The verify script of a project changes: run
   `npm run regenerate` once.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
