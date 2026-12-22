@@ -10,10 +10,14 @@ it(
       "deployment",
       "listing",
       "tests.routes",
+      // Only admins can call its one action.
+      "actions.access",
       "invariants",
+      // No job sends a message.
+      "jobs.messages",
     ]);
     expect(worker.found("deployment")?.message).toBe(
-      "Before deployment, replace the D1 database ID in wrangler.toml.",
+      "npm run deploy creates the D1 database and writes its ID to wrangler.toml. Keep the placeholder there until then.",
     );
     // The scheduled job stores rows of the workspace in D1, and removal deletes them, as on Node.
     expect(worker.found("lifecycle.cleanup")?.status).toBe("pass");

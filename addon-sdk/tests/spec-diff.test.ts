@@ -206,8 +206,8 @@ describe("what changed since the approval", { timeout: 120_000 }, () => {
       body: string,
     ) => `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 ${body}`;
-    const suite = `const LIMITS = [1, 5];
-const TITLE = "a b";
+    const suite = `export const LIMITS = [1, 5];
+export const TITLE = "a b";
 /** Comment one. */
 const first = { name: "from a variable", check: () => undefined };
 export const invariants = defineInvariants({
@@ -267,7 +267,7 @@ export const invariants = defineInvariants({
       ],
       [
         "only the layout",
-        (text) => text.replace('const TITLE = "a b";', '\nconst TITLE = "a b";'),
+        (text) => text.replace("export const TITLE", "\nexport const TITLE"),
         ["- Changed only the order or the layout in `workflow/invariants.ts`. Read the file."],
       ],
     ])("%s", async (_name, change, expected) => {
@@ -376,7 +376,7 @@ export const invariants = defineInvariants({
       "`states` drops `succeeded`, `failed`, `interrupted`",
     );
     expect(about("Migration needed: job `sum`")).toContain("`succeeded`, `failed`, `interrupted`");
-    expect(about("Changed migration `1`")).toContain("Put the change in a new version");
+    expect(about("Changed migration `1`")).toContain("put the change in a new version");
     expect(about("New migration `2`")).toContain("CREATE INDEX by_seconds");
     expect(about('Changed invariant "the total is right"')).toContain("its code changed");
     about('New invariant "a total exists"');
@@ -421,7 +421,7 @@ export const invariants = defineInvariants({
     const migrate = (id: string, dropped: string) =>
       `Migration needed: job \`${id}\` drops ${dropped}. A stored run in a dropped state or kind makes each read of it throw, so a new migration must move these rows of \`clockify_job_subjects\` first.`;
     const newVersion =
-      "The SDK applies a version once, so an installed database keeps what the approved version made. Put the change in a new version.";
+      "The SDK applies a version once. If the approved version is deployed, its database keeps what it made, so put the change in a new version. If nothing is deployed yet, change this version.";
     const labels = [
       ["invariants", "invariant"],
       ["settled", "invariant when no work is pending"],

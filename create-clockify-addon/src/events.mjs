@@ -4,8 +4,7 @@ import { givesReason, refuse } from "./schema.mjs";
  * The events that tell the whole story of a record: it appears, changes, goes and comes back. They follow the
  * request-to-event table of the Clockify emulator and the recorded deliveries of the Clockify SDK. A record is
  * here only when they show that its events complete each other. NEW_TIMER_STARTED is not here: the finished
- * entry of a timer arrives with TIMER_STOPPED. An approval request is not here: APPROVAL_REQUEST_STATUS_UPDATED
- * brings each later state of a request, so an add-on that keeps the approved ones misses nothing without the other event.
+ * entry of a timer arrives with TIMER_STOPPED.
  */
 const stories = {
   "time entry": [
@@ -42,6 +41,7 @@ const stories = {
     "TIME_OFF_REQUEST_REJECTED",
     "TIME_OFF_REQUEST_WITHDRAWN",
   ],
+  "approval request": ["APPROVAL_REQUEST_STATUS_UPDATED"],
   "user's status": [
     "USER_ACTIVATED_ON_WORKSPACE",
     "USER_DEACTIVATED_ON_WORKSPACE",
@@ -49,11 +49,16 @@ const stories = {
 };
 
 /**
- * Events of a time entry that its story does not need. Recorded on Clockify's page: a split also sends
+ * Events that the story of their record does not need. Recorded on Clockify's page: a split also sends
  * TIME_ENTRY_UPDATED for the first part and NEW_TIME_ENTRY for the second, and an undone deletion also sends
- * NEW_TIME_ENTRY with the old ID.
+ * NEW_TIME_ENTRY with the old ID. A new approval request is always pending in the recordings, and the other event
+ * brings each later state, so an add-on that keeps the approved ones misses nothing without NEW_APPROVAL_REQUEST.
  */
-const repeated = ["TIME_ENTRY_SPLIT", "TIME_ENTRY_RESTORED"];
+const beside = {
+  TIME_ENTRY_SPLIT: "time entry",
+  TIME_ENTRY_RESTORED: "time entry",
+  NEW_APPROVAL_REQUEST: "approval request",
+};
 
 /** The event that completes each one, also for an add-on that keeps nothing. Without it the add-on misses the fact below. */
 const completedBy = {
@@ -76,6 +81,8 @@ const facts = {
     "A person can undo a deletion. TIME_ENTRY_RESTORED tells that the entry is back. NEW_TIME_ENTRY does too, but it also names each new entry.",
   EXPENSE_RESTORED:
     "A person can undo a deletion. Only EXPENSE_RESTORED tells that the expense is back.",
+  APPROVAL_REQUEST_STATUS_UPDATED:
+    "Only APPROVAL_REQUEST_STATUS_UPDATED tells that a person approved, rejected or withdrew a submitted timesheet.",
   TIME_OFF_REQUESTED:
     "A policy without approval approves a request at the moment that a person makes it, so read the status of each new request.",
   TIME_OFF_REQUEST_WITHDRAWN:
@@ -118,19 +125,20 @@ const happensOnce = new Set([
 const olderSchemas = ["1.2", "1.3", "1.4"];
 
 /**
- * A creation alone can be all that an add-on needs: it does something for each new project. A time entry and an
- * expense are amounts that an add-on with tables adds up, so there the creation alone is never enough.
+ * A creation alone can be all that an add-on needs: it does something for each new project. It is never enough for an
+ * add-on with tables when the record is an amount to add up (a time entry, an expense) or waits for a decision.
  */
 const reactsOnly = (event) =>
-  /^NEW_|_CREATED$|^TIME_OFF_REQUESTED$/.test(event) &&
-  !["NEW_TIME_ENTRY", "EXPENSE_CREATED"].includes(event);
+  /^NEW_|_CREATED$/.test(event) &&
+  !["NEW_TIME_ENTRY", "EXPENSE_CREATED", "NEW_APPROVAL_REQUEST"].includes(
+    event,
+  );
 
 const eventsOf = (hook) => [hook.events].flat();
 const list = (items) => new Intl.ListFormat("en-GB").format(items);
 const recordOf = (event) =>
-  repeated.includes(event)
-    ? "time entry"
-    : Object.keys(stories).find((record) => stories[record].includes(event));
+  beside[event] ??
+  Object.keys(stories).find((record) => stories[record].includes(event));
 
 /** The events of a hook that can come back with the same body, for which mode once is wrong. */
 export const returningEvents = (hook) =>
@@ -216,7 +224,7 @@ export function checkWebhookEvents(spec) {
         ...names.flatMap((name) => facts[name] ?? []),
         ...(keeps
           ? [
-              `The add-on has tables of its own, so what it keeps about a ${list(records)} goes stale without every event of it.`,
+              `The add-on has tables of its own, so what it keeps about each ${list(records)} goes stale without every event of it.`,
             ]
           : []),
         ...(olderSchemas.includes(spec.schemaVersion)

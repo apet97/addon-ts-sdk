@@ -28,6 +28,7 @@
   },
   "files": [
     "dist",
+    "!dist/source.sha256",
     "docs",
     "schemas/clockify-manifests",
     "helper-operations.json",
@@ -253,7 +254,7 @@
     "generate:helpers": "node scripts/generate-helper-operations.mjs",
     "verify:schema-live": "node scripts/verify-live-schemas.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "npm run clean && npm run generate && npm run generate:helpers && tsc -p tsconfig.esm.json && node scripts/fix-esm-extensions.cjs && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.js && node scripts/fix-cjs-declarations.cjs",
+    "build": "npm run clean && npm run generate && npm run generate:helpers && tsc -p tsconfig.esm.json && node scripts/fix-esm-extensions.cjs && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.js && node scripts/fix-cjs-declarations.cjs && node scripts/build-record.mjs",
     "verify:public-api": "node scripts/verify-public-api.cjs",
     "verify:dist": "node scripts/verify-dist.mjs",
     "verify:package-lint": "node scripts/verify-package-lint.mjs",

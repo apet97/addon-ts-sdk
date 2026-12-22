@@ -1,6 +1,6 @@
 # Calling Clockify
 
-Call Clockify only from the server, with the installation credential. Verify the incoming lifecycle request and store its credential and verified context first. Never turn the component `auth_token` into an installation credential.
+Call Clockify only from the server, with the installation credential. Verify the incoming lifecycle request and store its credential and verified context first. Answer `INSTALLED` before the first call: until then Clockify refuses the token with 401. Never turn the component `auth_token` into an installation credential.
 
 `ClockifyAddonClient` calls the Marketplace add-on endpoints and gives a generic authenticated transport. For projects, time entries and other entity operations, CLI behavior or MCP behavior, use `clockify-ts-sdk`.
 

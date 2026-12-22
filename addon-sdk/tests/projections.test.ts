@@ -171,6 +171,23 @@ describe("a time entry as a row", () => {
   });
 });
 
+it("starts after a change of its fields, once a migration of the add-on adds the column", async () => {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(() => db.close());
+  const [before, after] = (["projectId", "billable"] as const).map((_, index, all) =>
+    defineProjection({
+      name: "entries",
+      source: "timeEntries",
+      fields: all.slice(0, index + 1),
+      running: true,
+    }),
+  );
+  await migrateProjections(db, "projection-test", [before!]);
+  await migrateProjections(db, "projection-test", [after!]);
+  await db.run(sql("ALTER TABLE entries ADD COLUMN billable INTEGER NOT NULL DEFAULT 0"));
+  await expect(after!.rows({ db, workspaceId: "W" })).resolves.toEqual([]);
+});
+
 const entries = defineProjection({
   name: "entries",
   source: "timeEntries",

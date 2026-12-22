@@ -89,8 +89,6 @@ async function workspace(
   const twin = await startTwin(t, {
     now,
     rateLimit: false,
-    // No recording has a member's timer or the deletion of an entry on a public project.
-    decisions: "model",
     // Clockify's webhook tokens do not expire. The emulator's do, after 30 minutes by default.
     tokenTtlSeconds: 86_400,
     seed: {

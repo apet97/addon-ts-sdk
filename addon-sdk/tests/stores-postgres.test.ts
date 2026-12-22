@@ -1,9 +1,10 @@
+import { migrationDigestTests } from "./migration-digests";
 import { stalledReconciliationTests } from "./reconcile-stalls";
 import { createJobStore, migrateJobs } from "../src/jobs";
 import { leaseGuard } from "../src/jobs/leases";
 import { translatePostgresPlaceholders } from "../src/stores/sql";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createClockifyAesGcmTokenCodec,
   wrapClockifyInstallationStoreWithEncryption,
@@ -69,6 +70,32 @@ describe("PostgreSQL with independent sessions", () => {
   stalledReconciliationTests(async () => {
     await createClockifyStores(db).installations.save(record);
     return db;
+  });
+
+  migrationDigestTests(async () => {
+    const own = "test_" + crypto.randomUUID().replaceAll("-", "");
+    await pool.query(`CREATE SCHEMA ${own}`);
+    onTestFinished(async () => {
+      await pool.query(`DROP SCHEMA ${own} CASCADE`);
+    });
+    return createPostgresDatabase(pool, { schema: own });
+  });
+
+  it("gives two namespaces their first digests at once in a database of an earlier kit", async () => {
+    const start = (each: typeof db, namespace: string) =>
+      migrate(each, { namespace, migrations: [{ version: 1, statements: ["SELECT 1"] }] });
+    for (let round = 0; round < 10; round++) {
+      await Promise.all([start(db, "addon:first"), start(other, "addon:second")]);
+      await db.run(sql("DROP TABLE clockify_migration_digests"));
+    }
+    await Promise.all([start(db, "addon:first"), start(other, "addon:second")]);
+    expect(
+      await db.run(
+        sql(
+          "SELECT namespace FROM clockify_migration_digests WHERE namespace LIKE 'addon:%' ORDER BY namespace",
+        ),
+      ),
+    ).toEqual([{ namespace: "addon:first" }, { namespace: "addon:second" }]);
   });
 
   it("leaves a same-owner insert after an empty READ COMMITTED renewal read intact", async () => {

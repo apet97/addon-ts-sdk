@@ -13,7 +13,7 @@ type Fields = Record<string, unknown>;
 /** A workspace with two people and two public projects, each with a task. */
 async function office(t: TestContext, now = WEDNESDAY, timeZone = "UTC") {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
-  const twin = await startTwin(t, { now, timeZone, decisions: "model" });
+  const twin = await startTwin(t, { now, timeZone });
   const { clock, user } = twin;
   const ana = clock.userId;
   const ben = clock.state.users.find((member) => member.id !== ana)!

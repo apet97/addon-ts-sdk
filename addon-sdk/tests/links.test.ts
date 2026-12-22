@@ -487,7 +487,7 @@ it("calls Clockify with the token that the description of ctx.clockify names for
   const addon = defineAddon({
     ...base,
     store: "sqlite",
-    onInstalled: { uses, handler: call("lifecycle hook") },
+    onStatusChanged: { uses, handler: call("lifecycle hook") },
     webhooks: [webhook({ events: "NEW_TAG", uses, handler: call("webhook") })],
     jobs: {
       sweep: job({
@@ -543,6 +543,7 @@ it("calls Clockify with the token that the description of ctx.clockify names for
     await db.close();
   });
   await emulator.sendLifecycle("INSTALLED");
+  await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" });
   await emulator.sendComponent("/components/panel");
   const send = (path: string, method: string) =>
     app.fetchHandler(

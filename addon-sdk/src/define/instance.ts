@@ -70,6 +70,9 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
         now === undefined
           ? { at: (env.now ?? Date.now)(), marginMs: SCHEDULE_MARGIN_MS }
           : { at: now, marginMs: SCHEDULE_CLOCK_STEP_MS },
+        jobs.setup === undefined
+          ? undefined
+          : (identity) => runtime.resumeSetup(identity, waitUntil),
       );
     this.runtime = runtime;
     this.counters = counters;
@@ -235,6 +238,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
     kit,
     observe,
     { lostAnswer: definition.delivery?.lostAnswer, target: outside.target },
+    typeof definition.onInstalled === "object" ? definition.onInstalled.start : undefined,
   );
   await migrateApplication(definition, stores.db, options.now);
   // Finish the cleanup of uninstalls whose purge failed: delete rows of installations that no longer exist.

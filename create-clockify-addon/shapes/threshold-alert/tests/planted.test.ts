@@ -5,6 +5,7 @@ import { broke, planted } from "./planted.js";
 // Each planted bug must break an invariant. A rule that no bug can break checks nothing.
 const once = "each threshold that is reached sends one message in a month";
 const signed = "each message is signed and has its own ID";
+const settled = "no message waits when the receiver works";
 const shown = "the page shows each limit as the admin set it";
 for (const [bug, file, original, replacement, ...invariants] of [
   [
@@ -40,7 +41,7 @@ for (const [bug, file, original, replacement, ...invariants] of [
     "handlers/jobs.check.ts",
     "attempt: settings.length",
     "attempt: 1",
-    once,
+    settled,
   ],
   [
     "reads the month in UTC",

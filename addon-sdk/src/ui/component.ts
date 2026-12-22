@@ -32,8 +32,9 @@ export interface ComponentDocument extends Pick<
   readonly parentOrigin: string;
   readonly title: string;
   readonly heading?: string;
-  /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. */
-  readonly body?: string | Html | readonly (string | Html)[];
+  /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. False, null and undefined show nothing. */
+  readonly body?:
+    string | Html | false | null | readonly (string | Html | false | null | undefined)[];
   readonly theme?: string;
   readonly language?: string;
   /** Same-origin ES module which calls mountClockifyComponent. */
@@ -69,7 +70,10 @@ function documentMarkup(
     stylePath && `<link rel="stylesheet" href="${escape(path(stylePath))}">`,
     scriptPath && `<script type="module" src="${escape(path(scriptPath))}"></script>`,
     `</head><body><main id="app"><h1>${escape(heading)}</h1>`,
-    ...[body].flat().map((item) => (isHtml(item) ? item.value : `<p>${escape(item)}</p>`)),
+    ...[body]
+      .flat()
+      .filter((item) => item !== false && item !== null && item !== undefined)
+      .map((item) => (isHtml(item) ? item.value : `<p>${escape(item)}</p>`)),
     "</main></body></html>",
   ]
     .filter(Boolean)

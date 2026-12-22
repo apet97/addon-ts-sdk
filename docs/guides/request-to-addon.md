@@ -56,8 +56,9 @@ recorded answer.
 
 Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
 it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.
-`approve` refuses with `E_WORKFLOW_UNDECIDED` until each question has an entry. The project's code
-reads the choices from `src/generated/decisions.ts`.
+`approve` refuses with `E_WORKFLOW_UNDECIDED` until each question has an entry. An entry with
+`by: "open"` says what the code does while nobody has decided. It is no answer: `approve`, `--ready`
+and `--deploy` refuse it. The project's code reads the choices from `src/generated/decisions.ts`.
 
 ## What `propose` refuses
 
@@ -124,7 +125,7 @@ reaches, then runs `npm run verify`: type checks, the spec and scope declaration
 the project's tests. It then runs the approved invariants itself: it writes a runner from the
 generator's template into a temporary folder, checks that `workflow/invariants.ts` still has the
 hash the approval recorded, and checks the invariants with seeded random steps against the
-Clockify twin, with faults and removal. An edited `tests/invariants.test.ts` or verify script
+Clockify twin, with its faults and removal. An edited `tests/invariants.test.ts` or verify script
 therefore cannot hide a broken invariant, and neither can Node options in an `.npmrc`. The project's
 own invariants test skips itself during this step, so the runs take their time once. Last, it runs the [local host](local-host.md) with
 `--offline`: install, open and screenshot every page, uninstall, and check that no data remains.

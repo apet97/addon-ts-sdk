@@ -15,9 +15,10 @@ import { locate, sdk } from "./compile.mjs";
 import { compilerHost } from "./compiler-host.mjs";
 import { installAdvice } from "./install-advice.mjs";
 import { any, sourceReader } from "./invariants-source.mjs";
-import { project, tsconfig } from "./project.mjs";
+import { eslintConfig, lintRules, project, tsconfig } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 import { settingFields } from "./setting-advice.mjs";
+import { sameText } from "./text.mjs";
 
 /**
  * What the approved workflow/invariants.ts can show wrong before any code is generated: its types, the routes,
@@ -152,12 +153,117 @@ function typeErrors(ts, program, source) {
     const { line } = source.getLineAndCharacterOfPosition(diagnostic.start);
     return `${file}:${line + 1} TS${diagnostic.code} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")} ${
       diagnostic.code === moduleMissing
-        ? "The invariants can import packages, files in workflow/ and the files that generate writes to src/generated. Move other code to workflow/."
+        ? `The invariants can import packages and the files that generate writes to src/generated. Put other code into ${file}.`
         : "The invariants test compiles this file. Correct the type."
     }`;
   });
   const rest = found.length - lines.length;
   return rest > 0 ? [...lines, `and ${rest} more`] : lines;
+}
+
+/** The files that the approval covers through the spec: the spec, and what generate writes from it. */
+const fromSpec = (name) =>
+  name.startsWith("src/generated/") ||
+  ["addon.spec.json", "manifest.json"].includes(name);
+
+/** Whether an import or an export takes only types, which no run reads. */
+function typesOnly(ts, node) {
+  const { importClause: clause = node } = node;
+  if (clause.isTypeOnly) return true;
+  const { elements } = clause.namedBindings ?? clause.exportClause ?? {};
+  return (
+    !clause.name &&
+    elements?.length > 0 &&
+    elements.every(({ isTypeOnly }) => isTypeOnly)
+  );
+}
+
+/** Each import of code of the project that the approval does not cover: the rules could change with it unseen. */
+function uncoveredImports(ts, source) {
+  const found = [];
+  source.forEachChild(function visit(node) {
+    node.forEachChild(visit);
+    const from =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? !typesOnly(ts, node) && node.moduleSpecifier
+        : ts.isCallExpression(node) &&
+          node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+          node.arguments[0];
+    if (!from || !/^\.{0,2}\//.test(from.text)) return;
+    const name = join(dirname(file), from.text);
+    if (fromSpec(name)) return;
+    const { line } = source.getLineAndCharacterOfPosition(from.getStart());
+    found.push(
+      `${file}:${line + 1} imports ${name}, which the approval does not cover. A change there changes the rules, and nobody approves it. Put the code into ${file}. A test can import it from there.`,
+    );
+  });
+  return found;
+}
+
+const lintConfig = "eslint.config.mjs";
+
+/** Whether the project has a lint config that is not the text of this generator. */
+async function ownLintConfig(directory) {
+  const path = join(directory, lintConfig);
+  return (
+    existsSync(path) &&
+    !(await sameText(lintConfig, await readFile(path, "utf8"), eslintConfig))
+  );
+}
+
+/**
+ * What `npm run lint` of the project says about the invariants, each as one line. The generated config needs no
+ * install in the project. A config that the author changed can load anything, so only the project can load it.
+ */
+async function lintErrors(directory, program, source) {
+  const load = (name) => {
+    const found = locate(name, directory);
+    if (!found) refuse("E_SPEC_PEER", name, installAdvice(name, directory));
+    return found.load(found.file);
+  };
+  const { ESLint } = load("eslint");
+  const own = await ownLintConfig(directory);
+  const generated = own
+    ? []
+    : [
+        ...load("typescript-eslint").configs.recommended,
+        { files: ["**/*.ts"], rules: lintRules },
+      ];
+  const eslint = new ESLint({
+    cwd: directory,
+    overrideConfigFile: own ? null : true,
+    overrideConfig: [
+      ...generated,
+      // The program knows the files that generate writes for this spec. The files on disk can be older.
+      {
+        files: ["**/*.ts"],
+        languageOptions: {
+          parserOptions: { projectService: false, programs: [program] },
+        },
+      },
+    ],
+  });
+  let results;
+  try {
+    results = await eslint.lintText(source.text, {
+      filePath: source.fileName,
+      warnIgnored: false,
+    });
+  } catch (error) {
+    if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
+    refuse(
+      "E_SPEC_PEER",
+      lintConfig,
+      `${error.message.split("\n")[0]}. Run npm install in the project.`,
+    );
+  }
+  return results
+    .flatMap(({ messages }) => messages)
+    .slice(0, shownDiagnostics)
+    .map(
+      ({ line, ruleId, message }) =>
+        `${file}:${line} ${ruleId ? `${ruleId} ` : ""}${message} npm run lint refuses this.`,
+    );
 }
 
 /** The property names that a type has, and the texts that a property may hold when it takes only fixed ones. */
@@ -430,6 +536,14 @@ export async function invariantFindings(ts, directory, plan) {
   return [
     ...errors.map((message) => ({
       code: "E_INVARIANTS_TYPES",
+      message,
+    })),
+    // A type error makes the rules that read the types guess.
+    ...(errors.length ? [] : await lintErrors(directory, program, source)).map(
+      (message) => ({ code: "E_INVARIANTS_LINT", message }),
+    ),
+    ...uncoveredImports(ts, source).map((message) => ({
+      code: "E_INVARIANTS_IMPORT",
       message,
     })),
     ...unknownCalls(ts, program, source, plan).map((message) => ({

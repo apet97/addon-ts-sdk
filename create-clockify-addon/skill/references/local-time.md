@@ -100,7 +100,7 @@ export default handler;
 
 ## Which entries count
 
-Clockify has four types of time entry: `REGULAR`, `BREAK`, `HOLIDAY` and `TIME_OFF`. All are in the same list, so a total of all counts breaks and days off as work. `timeEntriesIn` asks for `types`: `["REGULAR"]` is working time, a list names several, and `"all"` is every entry. The decision `period.entryTypes` in the spec holds the answer of the requester, and `npm run spec:check` compares it with the code. In a webhook handler, look at the `type` of the entry that you read. The recorded rows of a detailed report have no type, so read the entries where the type matters.
+Clockify has four types of time entry: `REGULAR`, `BREAK`, `HOLIDAY` and `TIME_OFF`. All are in the same list, so a total of all counts breaks and days off as work. `timeEntriesIn` asks for `types`: `["REGULAR"]` is working time, a list names several, and `"all"` is every entry. The decision `period.entryTypes` in the spec holds the answer of the requester, and `npm run spec:check` compares it with the code. In a webhook handler, look at the `type` of the entry that you read, and in a detailed report at the `type` of each row: a break is a row too.
 
 ## A limit in hours
 

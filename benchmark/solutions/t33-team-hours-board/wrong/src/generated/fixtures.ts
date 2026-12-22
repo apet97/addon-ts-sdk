@@ -13,8 +13,8 @@ export const webhookExamples: readonly {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
       projectId: null,
-      taskId: null,
-      tagIds: [],
+      task: null,
+      tags: [],
       description: "Test",
       timeInterval: {
         start: "2026-01-01T00:00:00Z",
@@ -36,8 +36,8 @@ export const webhookExamples: readonly {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
       projectId: null,
-      taskId: null,
-      tagIds: [],
+      task: null,
+      tags: [],
       description: "Test",
       timeInterval: {
         start: "2026-01-01T00:00:00Z",
@@ -59,8 +59,8 @@ export const webhookExamples: readonly {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
       projectId: null,
-      taskId: null,
-      tagIds: [],
+      task: null,
+      tags: [],
       description: "Test",
       timeInterval: {
         start: "2026-01-01T00:00:00Z",
@@ -82,8 +82,8 @@ export const webhookExamples: readonly {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
       projectId: null,
-      taskId: null,
-      tagIds: [],
+      task: null,
+      tags: [],
       description: "Test",
       timeInterval: {
         start: "2026-01-01T00:00:00Z",
