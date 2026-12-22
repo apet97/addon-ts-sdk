@@ -21,7 +21,9 @@ const WEEKDAYS = [
   "SATURDAY",
 ];
 /** Everybody works from 9:00 to 17:00. */
-const HOURS_OF_WORK = 8;
+const WORK = 8 * 60;
+/** Every time zone is a number of quarters of an hour away from UTC. */
+const QUARTER = 15;
 const ANA = "0000000000000000000000c1";
 const IVAN = "0000000000000000000000c2";
 const LEA = "0000000000000000000000c3";
@@ -215,23 +217,32 @@ const inMorning = (day: string, time: string) =>
 
 /** Why a day is no day for a reminder, or undefined for a normal working day. */
 function freeDay(world: InvariantWorld, { id, settings }: User, day: string) {
-  const dayOf = (at: string) =>
-    wall(Date.parse(at), settings.timeZone).slice(0, 10);
+  const noon = instant(day, "12:00:00", settings.timeZone);
   const off = new Set<number>();
   for (const request of records(world).timeOffRequests) {
     const { period, halfDay, halfDayHours } = request.timeOffPeriod;
     if (request.userId !== id || request.status.statusType !== "APPROVED")
       continue;
-    if (day < dayOf(period.start) || dayOf(period.end) < day) continue;
-    if (!halfDay && request.timeUnit === "DAYS") return "time off";
-    // Over several days these are the same hours on each of them.
     const { start, end } = halfDay ? halfDayHours! : period;
-    const [from, until] = [start, end].map((at) =>
-      Number(wall(Date.parse(at), settings.timeZone).slice(11, 13)),
-    ) as [number, number];
-    for (let at = from; at < until; at++) off.add(at);
+    if (!halfDay && request.timeUnit === "DAYS") {
+      // Clockify keeps only the two instants. After a move to another time zone they are no midnights, and the first or
+      // the last day is one of which the booking takes only an evening or an early morning.
+      if (Date.parse(start) <= noon && noon <= Date.parse(end))
+        return "time off";
+      continue;
+    }
+    // Over several days these are the same hours on each of them.
+    const [first, last] = [start, end].map((at) =>
+      wall(Date.parse(at), settings.timeZone).split(" "),
+    ) as [[string, string], [string, string]];
+    if (day < first[0] || last[0] < day) continue;
+    const [from, until] = [first, last].map(([, time]) => {
+      const [hours, minutes] = time.split(":").map(Number) as [number, number];
+      return hours * 60 + minutes;
+    }) as [number, number];
+    for (let at = from; at < until; at += QUARTER) off.add(at);
   }
-  if (off.size >= HOURS_OF_WORK) return "time off";
+  if (off.size * QUARTER >= WORK) return "time off";
   const holiday = records(world).holidays.some(
     ({ datePeriod, everyoneIncludingNew, userIds }) =>
       (everyoneIncludingNew || userIds.includes(id)) &&

@@ -6,6 +6,12 @@
     "to": "clockHourIn(day, NOON, \"UTC\")"
   },
   {
+    "bug": "after a move to another zone, the evening before a day off is one too",
+    "file": "src/lib/absence.ts",
+    "from": "start <= noon && noon <= end",
+    "to": "dayIn(start, timeZone) <= day && day <= dayIn(end, timeZone)"
+  },
+  {
     "bug": "half a day off counts as a whole one",
     "file": "src/lib/absence.ts",
     "from": "if (halfDay || timeUnit === \"HOURS\")",
