@@ -352,9 +352,7 @@ describe("the calendar of the viewer", () => {
     }
     status = 200;
     expect(await act()).toMatchObject({ status: 200, body: { timeZone: "Asia/Tokyo" } });
-    expect(lunches().map(({ timeInterval }) => timeInterval.start)).toEqual([
-      "2026-11-02T03:00:00Z",
-    ]);
+    expect(lunches()).toMatchObject([{ timeInterval: { start: "2026-11-02T03:00:00Z" } }]);
   });
 });
 

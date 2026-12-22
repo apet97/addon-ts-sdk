@@ -9,6 +9,7 @@ import { approvalFinding } from "./approval.mjs";
 import { cronAdvice } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
+import { decisionsRule } from "./open-questions.mjs";
 import { outsideCheck, packageCheck } from "./outside.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
@@ -92,6 +93,7 @@ export const readinessGuidance = {
   deployment: publishing + "#data-protection",
   key: manifestDocs + "#top-level-properties",
   listing: publishing + "#how-to-create-add-on",
+  decisions: "local check: each question of the spec has an answer",
   outside: publishing + "#data-protection",
   packages: publishing + "#data-protection",
   runtime: checklist + "#configurations",
@@ -476,6 +478,7 @@ export async function checkAddonReadiness(options = {}) {
     ...deployment(target, { wrangler, ignore }, parsed),
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
+    decisionsRule(parsed),
     ...outsideCheck(parsed, directory, wrangler),
   );
   if (checks[0].status === "pass") {
