@@ -1,16 +1,19 @@
 # Find people: who works here, who left, who manages
 
-| Question                      | Read                                                                                                                                                                            |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Who works here now?           | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })`                                                                                                |
-| Whose time counts?            | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window, { types })` reads them without `userId`.                                               |
-| What is the person called?    | `userNames(ctx.clockify)`, people who left included.                                                                                                                            |
-| Who is the owner or an admin? | `isWorkspaceAdmin(user)` for a person of `users.list` with `"include-roles": true`. The list calls the owner `WORKSPACE_OWN`. For the person who uses the page, `isAdmin(ctx)`. |
-| Who manages this project?     | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`.                                                                                                                  |
-| Who manages this person?      | `teamManagers(ctx.clockify)`, then `await managersOf(userId)`.                                                                                                                  |
-| Is the viewer a team manager? | The roles of `ctx.userId` in `users.list` with `"include-roles": true`. The token does not say it.                                                                              |
+| Question                             | Read                                                                                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who works here now?                  | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })`                                                                                                |
+| Whose time counts?                   | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window, { types })` reads them without `userId`.                                               |
+| What is the person called?           | `userNames(ctx.clockify)`, people who left included.                                                                                                                            |
+| Who is the owner or an admin?        | `isWorkspaceAdmin(user)` for a person of `users.list` with `"include-roles": true`. The list calls the owner `WORKSPACE_OWN`. For the person who uses the page, `isAdmin(ctx)`. |
+| Who manages this project?            | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`.                                                                                                                  |
+| Who manages this person?             | `teamManagers(ctx.clockify)`, then `await managersOf(userId)`.                                                                                                                  |
+| On which days does this person work? | `workingDays` of `ctx.clockify.memberProfiles.get({ userId })`, such as `["MONDAY", "TUESDAY"]`.                                                                                |
+| Is the viewer a team manager?        | The roles of `ctx.userId` in `users.list` with `"include-roles": true`. The token does not say it.                                                                              |
 
 Do not use `userNames` as the list of employees: a reminder to people without entries then also goes to people who left. Do not use the list of active people for a total: it misses the hours of a person who left in the middle of the month. The answer to `people.inactiveUsers` in `decisions` tells which list the request means.
+
+A reminder on a working day needs `workingDays`: without it, a person who works part time gets a message on a free day. Each person takes one request, so read the profile only of those who would get the message.
 
 Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows.
 
