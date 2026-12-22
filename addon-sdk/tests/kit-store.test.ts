@@ -1,4 +1,6 @@
-import { KIT_COLLECTIONS } from "../src/define/kit-collections";
+import { globSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import ts from "typescript";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { InstallationRemoved } from "../src/define/context";
 import {
@@ -9,6 +11,7 @@ import {
   upgradeInstallation,
   type Kit,
 } from "../src/define/kit";
+import { KIT_COLLECTIONS } from "../src/define/kit-collections";
 import { initializeClockifyStores } from "../src/stores/schema";
 import { createPostgresDatabase } from "../src/stores/postgres";
 import { createSqliteDatabase } from "../src/stores/sqlite";
@@ -230,6 +233,42 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
     expect(await upgradeInstallation(kit, migrations.slice(0, 2), db, W, A)).toEqual([]);
     expect(await upgradeInstallation(kit as Kit, undefined, db, W, A)).toEqual([]);
   });
+});
+
+it("names its own values only in KIT_COLLECTIONS, whose names the storage of an add-on refuses", () => {
+  const source = join(import.meta.dirname, "../src");
+  const files = globSync("**/*.ts", { cwd: source }).map((path) =>
+    ts.createSourceFile(path, readFileSync(join(source, path), "utf8"), 99, true),
+  );
+  const each = (visit: (node: ts.Node) => void) => {
+    const go = (node: ts.Node) => {
+      visit(node);
+      ts.forEachChild(node, go);
+    };
+    files.forEach(go);
+  };
+  const constants = new Set<string>();
+  each((node) => {
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isStringLiteral(node.initializer))
+      constants.add(node.name.getText());
+  });
+  const named: string[] = [];
+  let own = 0;
+  each((node) => {
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+    const [collection] = node.arguments;
+    const { length } = node.arguments;
+    const method = node.expression.name.text;
+    // A storage takes a collection and a key. The same methods of a Map or of headers take one argument.
+    if (method === "list" ? !length : length < 2 || !["get", "put", "delete"].includes(method))
+      return;
+    const name = collection.getText();
+    if (name.startsWith("KIT_COLLECTIONS.")) own++;
+    else if (ts.isStringLiteral(collection) || constants.has(name))
+      named.push(`${node.getSourceFile().fileName}: ${node.expression.getText()}(${name}`);
+  });
+  expect(named).toEqual([]);
+  expect(own).toBeGreaterThan(10);
 });
 
 it("checks install migrations when the add-on is defined", () => {

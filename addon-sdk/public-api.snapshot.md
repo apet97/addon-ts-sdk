@@ -8376,7 +8376,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_REFUSED_MESSAGE, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_REFUSED_MESSAGE, INVARIANT_NAMES, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
@@ -8677,6 +8677,12 @@ export interface CheckInvariantsOptions {
     readonly removed?: readonly AddonInvariant[];
     readonly steps: readonly InvariantStep[];
     /**
+     * Each page that shows IDs on purpose, by its path, with the reason:
+     * `{ "/settings": "The form asks for the ID of a project" }`. No other page may show the ID of a person, a project, a
+     * client, a task, a tag or a group that has a name. The report and the proposal show the reason.
+     */
+    readonly showsIds?: Readonly<Record<string, string>>;
+    /**
      * The harness adds steps, records and faults of its own, which follow from the add-on's operations, events and jobs.
      * Each run has three default steps in its second half, every second one with a default fault. The rules are
      * checked when the fault is over and the add-on has had its redeliveries, its scheduled jobs and `settle`. The
@@ -8840,6 +8846,7 @@ export declare const INVARIANT_KEPT_FIELDS = "an update keeps the fields that it
 export declare const INVARIANT_REFUSED_MESSAGE = "a job goes on to its other messages when a service refuses one";
 export declare const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults.js";
+export { INVARIANT_NAMES } from "./shown-ids.js";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -8926,6 +8933,22 @@ export interface EverydayFault {
 }
 export declare const EVERYDAY_FAULTS: readonly EverydayFault[];
 export {};
+```
+
+### testing/shown-ids.d.ts
+
+```ts
+/**
+ * The records of the workspace whose ID a page shows although they have a name, such as `project Site`. When two records
+ * of one kind have the same name, the ID may tell them apart.
+ */
+export declare function shownIds(html: string, state: Readonly<Record<string, unknown>>): string[];
+/** The reader of a page knows a person and a project by the name. Built into `checkInvariants`. */
+export declare const INVARIANT_NAMES = "a page shows names, not IDs";
+/** The first page that shows an ID where the workspace has a name, in words for the report. `opened`: the HTML by path. */
+export declare function pageWithIds(opened: ReadonlyMap<string, string>, state: Readonly<Record<string, unknown>>): string | undefined;
+/** A reason for a path that is no page excuses nothing, and one without words tells the reader of the report nothing. */
+export declare function checkShowsIds(reasons: Readonly<Record<string, string>>, pages: readonly string[]): void;
 ```
 
 ### testing/projections.d.ts
@@ -9467,7 +9490,7 @@ export interface FillableWorkspace {
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
  * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
- * clock. The newest approval request covers a week with time for a client.
+ * clock. One entry of the owner has no description. The newest approval request covers a week with time for a client.
  */
 export declare function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void;
 /** One example delivery of a webhook event, and what it is about. */
@@ -13951,8 +13974,6 @@ export declare function settingsManifest(spec: ManagedSettings): ClockifySetting
  */
 export declare function fractionProblem(spec: ManagedSettings, values: Readonly<Record<string, unknown>>): string | undefined;
 export type Values = Readonly<Record<string, SettingValue>>;
-/** The settings whose unfit saved value the owner of the add-on has heard of. */
-export declare const UNFIT_SETTINGS_COLLECTION = "clockify:unfit-settings";
 /** A setting that does not take a value, and why. It never holds the value, which can be a secret or an address. */
 export interface UnfitSetting {
     readonly id: string;

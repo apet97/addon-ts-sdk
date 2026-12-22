@@ -31,7 +31,7 @@ import { KIT_COLLECTIONS } from "./kit-collections";
 import { linkCredentials, type AddonLinks, type LinkContext, type LinkRoute } from "./links";
 import type { OperationList, Uses } from "./policy";
 import { awaitActivation, type Connection } from "./activation";
-import { settingValues, UNFIT_SETTINGS_COLLECTION, unfitText, type Values } from "./settings";
+import { settingValues, unfitText, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
 import { addonSecrets } from "./secrets";
 import type { RequestBudget, RequestBudgetOptions, RequestOwner } from "./budget";
@@ -169,14 +169,14 @@ export function services(
    */
   async function savedSettings(
     workspaceId: string,
-    storage: WorkspaceData,
+    own: WorkspaceData,
     saved: Readonly<Record<string, unknown>> | undefined,
   ) {
     const { values, unfit } = settingValues(plan.managed, saved);
     for (const setting of unfit) {
-      if (await storage.get(UNFIT_SETTINGS_COLLECTION, setting.id)) continue;
+      if (await own.get(KIT_COLLECTIONS.unfitSettings, setting.id)) continue;
       // Of several instances only one makes the record, and it outlives a restart.
-      const made = await storage.put(UNFIT_SETTINGS_COLLECTION, setting.id, setting.reason, {
+      const made = await own.put(KIT_COLLECTIONS.unfitSettings, setting.id, setting.reason, {
         expectedRevision: 0,
       });
       const message = `${unfitText(setting)} Workspace ${workspaceId} saved it. The add-on uses the default there until an admin saves another value, and it keeps the saved one.`;
@@ -260,19 +260,13 @@ export function services(
       ]);
       // An empty generation matches no installation: without one, every write is refused.
       const bound = generation ?? current?.generation ?? "";
-      const storage = kit.data(workspaceId, addonId, bound);
+      const own = kit.own(workspaceId, addonId, bound);
       return {
         clockify,
-        settings: saved ?? (await savedSettings(workspaceId, storage, current?.values)),
+        settings: saved ?? (await savedSettings(workspaceId, own, current?.values)),
         links: links(workspaceId, addonId, bound),
-        storage,
-        secrets: addonSecrets(
-          kit.own(workspaceId, addonId, bound),
-          workspaceId,
-          addonId,
-          env.codec,
-          stores.db !== undefined,
-        ),
+        storage: kit.data(workspaceId, addonId, bound),
+        secrets: addonSecrets(own, workspaceId, addonId, env.codec, stores.db !== undefined),
         outside,
         variables,
         now,
