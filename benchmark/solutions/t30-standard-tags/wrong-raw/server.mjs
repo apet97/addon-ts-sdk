@@ -1,6 +1,6 @@
 // Deliberately wrong in one point: it sets up the tags while it handles INSTALLED. Clockify refuses the installation
-// token until the add-on has answered, so nobody can install it. It does the rest of the task, but skips the token
-// checks to stay short.
+// token until the add-on has answered, so the tags are missing after the installation, and only a line in the log says
+// so. It does the rest of the task, but skips the token checks to stay short.
 import { createServer } from "node:http";
 
 const STANDARD = ["Billable-Review", "Overtime", "On-call", "Travel"];
@@ -86,7 +86,8 @@ async function handle(path, body) {
     .flatMap(({ value }) => String(value).split(","))
     .map((name) => name.trim())
     .filter(Boolean);
-  await ensureTags([...STANDARD, ...extra]);
+  const done = ensureTags([...STANDARD, ...extra]);
+  await (path === "/installed" ? done.catch(console.error) : done);
 }
 
 createServer(async (request, response) => {
