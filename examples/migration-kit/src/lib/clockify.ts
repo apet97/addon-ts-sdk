@@ -1,8 +1,8 @@
 import {
   classifyClockifyFailure,
-  isClockifyNotFound,
   type ClockifyFailure,
 } from "@apet97/clockify-addon-sdk/clockify115";
+import { recordOrGone } from "@apet97/clockify-addon-sdk/define";
 import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import {
@@ -307,10 +307,8 @@ export async function readEntry(
   clockify: EntryClient,
   id: string,
 ): Promise<ListedEntry | "missing"> {
-  try {
-    return await clockify.timeEntries.get({ timeEntryId: id });
-  } catch (error) {
-    if (await isClockifyNotFound(error)) return "missing";
-    throw error;
-  }
+  const entry = await recordOrGone(() =>
+    clockify.timeEntries.get({ timeEntryId: id }),
+  );
+  return entry ?? "missing";
 }
