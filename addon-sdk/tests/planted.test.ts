@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as kit from "@apet97/clockify-addon-sdk/define";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { approvalPeriod, coveredApprovalPeriod } from "@apet97/clockify115-sdk/dates";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { checkPlantedBugs, plantedLines, type PlantedReport } from "create-clockify-addon";
@@ -403,6 +404,24 @@ describe("the list of helpers that get a bug", () => {
     expect(await ask(planted.helper(name, real) as never)).toEqual(wrong);
     expect(await ask(planted.helper("dayWindow", real) as never)).toEqual(right);
   });
+
+  it.each([
+    ["WEEKLY", "2026-12-07", "2026-11-30"],
+    ["SEMI_MONTHLY", "2026-12-01", "2026-11-16"],
+    ["MONTHLY", "2026-12-01", "2026-11-01"],
+  ] as const)(
+    "asks for the %s approval period before the right one",
+    async (kind, right, wrong) => {
+      const person = { timeZone: NEW_YORK, weekStart: "MONDAY" } as const;
+      for (const [name, real] of Object.entries({ approvalPeriod, coveredApprovalPeriod })) {
+        expect(real("2026-12-08", person, kind).periodStart, name).toBe(`${right}T00:00:00Z`);
+        const { helper } = await runtimeWith({ helper: name, bug: "week" });
+        const planted = helper(name, real as never) as unknown as typeof real;
+        const { periodStart, from } = planted("2026-12-08", person, kind);
+        expect([periodStart, from], name).toEqual([`${wrong}T00:00:00Z`, wrong]);
+      }
+    },
+  );
 
   it("takes the user of a request's token for another one, also without the Buffer that a Worker lacks", async () => {
     const { helper, watchedAddon } = await runtimeWith({ helper: "timeEntriesIn", bug: "user" });

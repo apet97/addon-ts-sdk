@@ -211,6 +211,25 @@ test("budgets come from active manual estimates of unarchived projects", () => {
         timeEstimate: { active: true, estimate: "PT0S", type: "MANUAL" },
         budgetEstimate: { active: true, estimate: 10.5, type: "MANUAL" },
       },
+      {
+        id: "unset",
+        name: "Active without an amount, as Clockify sends it",
+        archived: false,
+        timeEstimate: {
+          active: false,
+          estimate: "PT0S",
+          includeNonBillable: true,
+          resetOption: null,
+          type: "AUTO",
+        },
+        budgetEstimate: {
+          active: true,
+          estimate: null,
+          includeExpenses: false,
+          resetOption: null,
+          type: "MANUAL",
+        },
+      },
     ],
     "SUNDAY",
   );

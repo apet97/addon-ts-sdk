@@ -209,7 +209,7 @@ describe("updateBody", () => {
     expect(named.get("projects.updateEstimate")).toBe(
       "projectEstimateBody(current, { ...changes })",
     );
-    // timeEntriesBulkUpdate carries only the description, and Clockify also clears the tags.
+    // timeEntriesBulkUpdate does not add the end of an entry, which Clockify needs.
     expect(named.get("timeEntries.startTimer")).toBe(
       "current.map((entry) => ({ id: entry.id, ...timeEntryUpdate.body(entry, { ...changes }) }))",
     );

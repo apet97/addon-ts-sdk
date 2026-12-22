@@ -662,6 +662,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   Request with a Request object that has already been used", and `--ready` could end with "Body has already been
   consumed". There, a request or an answer loses its body when a copy of it is freed from memory. The kit and the
   creator now keep the copy as long as the original.
+- `bridge.run` and `classifyClockifyFailure` return `forbidden` with the reason `plan` also when Clockify refuses with 400
+  because of the workspace's plan, such as a report over 31 days on FREE. They returned `unavailable`, so a page told its
+  user to write to the developer of the add-on.
 - `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
   a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, and each approval
   event submits a week of its own with an hour on a project, so all of them arrive in one run, in any order, and a
@@ -696,6 +699,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   value that another request deleted does not come back. It returns `{ ok: false }`, as the memory store did.
 - A page, view, action, link or feed that reads a whole list with `listAll` or `timeEntriesIn` says that Clockify's
   answer was not complete, when that is what stopped it. Before, it answered 500 without a reason.
+- `ctx.clockify.scheduling.list` asks for assignments in the order of their ID when the request names no `sort-column`.
+  Without a sort, Clockify gives equal assignments in another order on each page. So a read of more than one page, such as
+  `listAll(ctx.clockify.scheduling.list, …)`, could give one assignment twice and leave another one out. To show them in
+  another order, sort them after the read. A request that names a column keeps it.
 - `time-ledger` installs without a call to Clockify. It needs the scope `WORKSPACE_READ` no more.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
   waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
@@ -1545,8 +1552,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   fail. A test that only checks "answers 200 and returns a list" passed with hours that are always 0.
   The check plants one bug at a time in a copy of the project and runs the project's tests on it: a
   bug in a kit helper that the add-on calls (a period one day or one week early, the end of a list
-  lost, deletes lost, a running timer counted, another user's entries), at most 20 in the add-on's own
-  comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
+  lost, deletes lost, a running timer counted, another user's entries, the approval period before the
+  right one), at most 20 in the add-on's own comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
   file that does not fit the code or does not compile is refused with `E_PLANTED`, and the message names
   each such entry. With `"all": true`, an entry plants its bug at every place where its text is, such as
   the access level of each page in `src/generated/addon.ts`.

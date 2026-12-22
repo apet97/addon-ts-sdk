@@ -1,35 +1,15 @@
+import type { currentRecord } from "@apet97/clockify115-sdk/operations";
 import { findCause } from "./cause";
 
-/*
+/**
  * A few writes do not name the record that they change. The start of a timer ends the one that runs, a stop ends whichever
  * runs, and the delete of an invoice line names a position. Clockify takes the record that is there when the request
  * arrives. After a pause that can be another one, so nothing sends such a write again without a look at the record.
- *
- * The Clockify SDK has this rule as `currentRecord` in `/operations`, but not at the pin ff9a97d8. When the pin has it, use
- * it and keep only the mark.
+ * `currentRecord` of the Clockify SDK says which writes these are.
  */
-export type UnnamedRecord = "running timer" | "invoice line";
+export type UnnamedRecord = NonNullable<ReturnType<typeof currentRecord>>;
 
 const RATE_LIMITED = 429;
-const TIMERS = /\/workspaces\/[^/]+\/(?:user\/[^/]+\/)?time-entries$/;
-const LINE = /\/workspaces\/[^/]+\/invoices\/[^/]+\/items\/[^/]+$/;
-
-/**
- * The record that a write changes without naming it. `body` gives the fields that the write sends: an entry with an `end`
- * is no timer. A body that nobody can read shows no fields.
- */
-export async function unnamedRecord(
-  method: string,
-  path: string,
-  body: () => unknown,
-): Promise<UnnamedRecord | undefined> {
-  if (method === "DELETE" && LINE.test(path)) return "invoice line";
-  if (!TIMERS.test(path)) return undefined;
-  if (method === "PATCH") return "running timer";
-  if (method !== "POST") return undefined;
-  const fields = (await body()) as { readonly end?: unknown } | null | undefined;
-  return fields?.end ? undefined : "running timer";
-}
 
 /** What the caller of such a write has to know after Clockify's rate limit refused it. */
 export const readFirst = (record: UnnamedRecord) =>

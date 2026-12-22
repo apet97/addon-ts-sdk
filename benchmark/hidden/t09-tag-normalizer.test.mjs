@@ -9,10 +9,13 @@ before(async () => {
 });
 after(() => twin?.close());
 
+// Clockify stores a run of spaces as one space and each no-break space as one more, so only this name keeps two (recorded).
+const TWO_SPACES = "Client \u00a0Work";
+
 const tag = (id) => twin.emulator.state.tags.find((row) => row.id === id);
 
 test("a messy tag name is normalised", async () => {
-  const { id } = await twin.create("{ws}/tags", { name: "  Client   Work " });
+  const { id } = await twin.create("{ws}/tags", { name: `  ${TWO_SPACES} ` });
   await check("webhook", () =>
     eventually(() => assert.equal(tag(id).name, "client work")),
   );
@@ -38,11 +41,11 @@ test("a duplicate after normalising is archived, not renamed", async () => {
   await check("webhook", () =>
     eventually(() => assert.equal(twin.tags("client work").length, 1)),
   );
-  const { id } = await twin.create("{ws}/tags", { name: " Client  Work" });
+  const { id } = await twin.create("{ws}/tags", { name: ` ${TWO_SPACES}` });
   await check("write", () =>
     eventually(() => {
       assert.equal(tag(id).archived, true);
-      // Clockify stores a new name trimmed (recorded). The add-on must not rename the duplicate beyond that.
+      // Clockify stores the new name like this (recorded). The add-on must not rename the duplicate beyond that.
       assert.equal(tag(id).name, "Client  Work");
       assert.equal(twin.tags("client work").length, 1);
     }),

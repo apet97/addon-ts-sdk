@@ -1,7 +1,7 @@
 import { brandClass } from "../shared/brand";
 import { isCanonicalLoopbackHostname } from "../shared/loopback";
 import { addon, errors } from "../generated/behavior-policy";
-import { unnamedRecord, markUnnamed, readFirst } from "../shared/unnamed-record";
+import { markUnnamed, readFirst } from "../shared/unnamed-record";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { ClockifyInstallationRecord } from "../clockify/clockify-installation-store";
 import type { ClockifySettings } from "../clockify/clockify-models";
@@ -13,6 +13,9 @@ const loadWriteOutcome = /* @__PURE__ */ once(() =>
 );
 const loadErrors = /* @__PURE__ */ once(() =>
   import("@apet97/clockify115-sdk/errors").catch(() => undefined),
+);
+const loadOperations = /* @__PURE__ */ once(() =>
+  import("@apet97/clockify115-sdk/operations").catch(() => undefined),
 );
 
 export type ClockifyStructuredSettingsResponse = ClockifySettings;
@@ -270,14 +273,23 @@ export class ClockifyAddonClient {
       body instanceof URLSearchParams ||
       body instanceof ArrayBuffer ||
       ArrayBuffer.isView(body);
-    if (repeatsAfterFailure((options.method ?? "GET").toUpperCase()) || !resendable)
-      return this.sendOnce(segments, options, consume);
-    const [resend, sdkErrors] = await Promise.all([loadWriteOutcome(), loadErrors()]);
-    if (!resend || !sdkErrors) return this.sendOnce(segments, options, consume);
-    const signals = [this.signal, options.signal].filter(
-      (signal): signal is AbortSignal => signal !== undefined && signal !== null,
-    );
-    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals.at(0);
+    const method = (options.method ?? "GET").toUpperCase();
+    const sendOnce = () => this.sendOnce(segments, options, consume);
+    if (repeatsAfterFailure(method) || !resendable) return sendOnce();
+    let refused: ClockifyAddonHttpError;
+    try {
+      return await sendOnce();
+    } catch (error) {
+      if (!(error instanceof ClockifyAddonHttpError) || error.status !== 429) throw error;
+      refused = error;
+    }
+    // Only a refused write loads the SDK, because its list of operations takes a Worker some milliseconds.
+    const [resend, sdkErrors, catalog] = await Promise.all([
+      loadWriteOutcome(),
+      loadErrors(),
+      loadOperations(),
+    ]);
+    if (!resend || !sdkErrors || !catalog) throw refused;
     const refusal = (error: unknown) =>
       error instanceof ClockifyAddonHttpError &&
       error.status === 429 &&
@@ -286,22 +298,34 @@ export class ClockifyAddonClient {
           ? {}
           : { retryAfterMs: error.retryAfterMs }
         : undefined;
-    const sendOnce = () => this.sendOnce(segments, options, consume);
-    const record = await unnamedRecord(
-      (options.method ?? "GET").toUpperCase(),
-      "/" + segments.join("/"),
-      () => (typeof body === "string" ? parsedBody(body) : undefined),
-    );
-    if (!record) return resend.resendRefusedWrite(sendOnce, { ...(signal && { signal }), refusal });
-    try {
-      return await sendOnce();
-    } catch (error) {
-      if (error instanceof Error && refusal(error)) {
-        error.message += " " + readFirst(record);
-        markUnnamed(error, record);
-      }
-      throw error;
+    if (!refusal(refused)) throw refused;
+    // The SDK's paths begin after the version, which some base URLs hold and others leave to the caller.
+    const path = segments[0] === "v1" ? segments.slice(1) : segments;
+    const called = catalog.matchOperation(method, "/" + path.map(encodeURIComponent).join("/"));
+    const record =
+      called &&
+      catalog.currentRecord(called.operation, {
+        body: typeof body === "string" ? parsedBody(body) : undefined,
+      });
+    if (record) {
+      refused.message += " " + readFirst(record);
+      markUnnamed(refused, record);
+      throw refused;
     }
+    const signals = [this.signal, options.signal].filter(
+      (signal): signal is AbortSignal => signal !== undefined && signal !== null,
+    );
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals.at(0);
+    // The loop of the SDK begins with the answer that is here already.
+    let next = (): Promise<T> => Promise.reject(refused);
+    return resend.resendRefusedWrite(
+      () => {
+        const send = next;
+        next = sendOnce;
+        return send();
+      },
+      { ...(signal && { signal }), refusal },
+    );
   }
 
   private async sendOnce<T>(

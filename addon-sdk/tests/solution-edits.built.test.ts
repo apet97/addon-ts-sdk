@@ -220,7 +220,8 @@ it(
     const twin = await startNormalizer(ended, { transport: at.transport, seed: { tags } });
     let id: unknown;
     at.meanwhile = async () => {
-      ({ id } = twin.clock.state.tags.find(({ name }) => name === "A   Tag")!);
+      // Clockify stores a run of white space as one space.
+      ({ id } = twin.clock.state.tags.find(({ name }) => name === "A Tag")!);
       await save(twin, "PUT", `/tags/${id}`, { name: "travel", archived: false });
     };
     await save(twin, "POST", "/tags", { name: "A   Tag" });

@@ -181,7 +181,10 @@ function boundWorkspace<Name extends AddonScopeOperationName>(
               return undefined;
             if (!policy.allows(key + "." + method))
               throw new BridgeGuardError("The handler cannot use this Clockify operation.");
-            return (request?: { workspaceId?: string }, options?: object) => {
+            return (
+              request?: { workspaceId?: string; "sort-column"?: string },
+              options?: object,
+            ) => {
               // The client is bound to the verified workspace. Naming that same workspace is harmless
               // (the Clockify SDK's own scoped client accepts it too); naming another one is refused.
               if (request?.workspaceId !== undefined) {
@@ -192,6 +195,11 @@ function boundWorkspace<Name extends AddonScopeOperationName>(
                 const { workspaceId: _bound, ...rest } = request;
                 request = rest;
               }
+              // Without a sort, Clockify gives equal assignments in another order on each page, so a walk can repeat one and
+              // leave out another. By ID each one comes once. The Clockify SDK holds the recording:
+              // spec/evidence/recordings/live-assignments-order.json, rows 39 to 42 and 66 to 73.
+              if (key + "." + method === "scheduling.list")
+                request = { ...request, "sort-column": request?.["sort-column"] ?? "ID" };
               // The client's maxRetries of 0 applies; a job's guard may raise this call's one budget.
               return resource[method](request, { ...options, maxRetries: undefined });
             };

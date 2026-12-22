@@ -44,9 +44,12 @@ export function replacingOperations(directory) {
       if (field) (resets ? lost : kept).add(field);
       else whole ||= resets;
     }
+    // A field that can be null has its other marks in one of the two alternatives.
+    const deprecated = ({ deprecated, anyOf = [] }) =>
+      deprecated || anyOf.some((alternative) => alternative.deprecated);
     const fields = Object.keys(schema).filter(
       (field) =>
-        !schema[field].deprecated &&
+        !deprecated(schema[field]) &&
         (lost.has(field) || (whole && !kept.has(field))),
     );
     replacing.set(name, {

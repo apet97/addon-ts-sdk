@@ -420,6 +420,9 @@ const backs = {
       end: on(through).end,
     };
   },
+  // The period before: a week before the first day of a month or of half a month is in that one.
+  approvalPeriod: (real, args, days) =>
+    real(movedDay(real(...args).from, days), ...args.slice(1)),
   dayIn: (real, args, days) => movedDay(real(...args), days),
   dayWindow: (real, [from, to = from, zone], days) =>
     real(movedDay(from, days), movedDay(to, days), zone),
@@ -464,6 +467,8 @@ const makers = {
       { real, utc: ([day, options]) => [day, { ...options, timeZone: "UTC" }] },
       backs.localPeriod,
     ),
+  approvalPeriod: (real) => period({ real }, backs.approvalPeriod),
+  coveredApprovalPeriod: (real) => period({ real }, backs.approvalPeriod),
   dayWindow: (real) =>
     period({ real, utc: ([from, to]) => [from, to, "UTC"] }, backs.dayWindow),
   clockHourIn: (real) => period(zoned(real, 2), backs.clockHourIn),

@@ -36,7 +36,6 @@ import expected from "../manifest.json" with { type: "json" };
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const WORKSPACE = "000000000000000000000001";
-const TOKEN_TTL_S = 60 * 86_400;
 /** The owner of the emulated workspace, who installs the add-on. */
 export const OWNER = "000000000000000000000002";
 /** The other member of the emulated workspace. */
@@ -294,7 +293,6 @@ export async function lab(options: LabOptions): Promise<Lab> {
     manifest,
     role: "owner",
     now: MONDAY,
-    tokenTtlSeconds: TOKEN_TTL_S,
     seed: {
       entries: [...(options.entries ?? weekEntries())],
       projects: [...(options.projects ?? [])],

@@ -29,15 +29,15 @@ For a view or an action, call it as the script of the page does: `clock.sendFrom
 
 `emulateAddon({ manifest, role, handler, now })` returns the emulator.
 
-It has `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `scope`, `close`, `fetch`, `state`, `workspace`, `userId`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
+It has `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `scope`, `close`, `fetch`, `state`, `server`, `workspace`, `userId`, `events`, `role`, `requests`, `fixtures`, `rateLimit`.
 
-- `unrecorded`: What this twin could not base on a recording, each thing once: the requests that it refused, the deliveries that it sent although no recording holds a body of their event, and what a task rate changes. A test that reads such a delivery proves nothing about Clockify.
+- `unrecorded`: What this twin could not base on a recording, each thing once: the requests that it refused, the deliveries that no recording shows and, for an add-on with a webhook, the changes whose events no recording shows. A test that reads such a delivery, or that finds none after such a change, proves nothing about Clockify.
 - `addonId`: Changes when INSTALLED follows DELETED, as a reinstall does on Clockify; the add-on user stays.
 - `addonUserId`: The add-on's own user: the installation token's `user` claim and the INSTALLED payload's `addonUserId`. A request with that token still acts as the workspace owner, as Clockify does.
 - `jwksUrl`: Use with the emulator fetch, or with HTTP after listen().
 - `listen`: Bind 127.0.0.1 and issue credentials with local service URLs.
 - `sendFromComponent`: Send a view GET or action POST as the component's script does: same-origin metadata, a fresh x-addon-token, and Origin on POST only.
-- `act`: Make a change as the workspace user does in Clockify's app, change twin state and deliver the signed webhooks it causes to subscribed manifest paths. Plan and role are not checked: ask canPerform first.
+- `act`: Make a change as the workspace user does in Clockify's app, change twin state and deliver the signed webhooks it causes to subscribed manifest paths. Plan and role are not checked: ask canPerform first. `approvals.submit` takes the `userId` of the person who submits the own week and a `start` in that week. Both are optional.
 - `asUser`: Bind a local roster member using the settings visible to that caller.
 - `now`: Epoch milliseconds on the local deterministic clock.
 - `expenses`: Role mode: the expenses recorded in the workspace.

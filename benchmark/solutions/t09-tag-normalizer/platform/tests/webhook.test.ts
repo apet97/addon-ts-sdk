@@ -12,7 +12,8 @@ test("a new tag gets its normal name, and a duplicate is archived", async (t) =>
       archived: boolean;
     };
 
-  const messy = await create("  Client   Work ");
+  // Clockify stores a run of spaces as one space and each no-break space as one more, so this name keeps two spaces.
+  const messy = await create("  Client \u00a0Work ");
   assert.deepEqual(await tag(messy), {
     ...(await tag(messy)),
     name: "client work",
@@ -26,13 +27,12 @@ test("a new tag gets its normal name, and a duplicate is archived", async (t) =>
   assert.equal((await tag(normal)).name, "design");
   assert.equal((await tag(normal)).archived, false);
 
-  // Clockify stores a name trimmed, so the duplicate keeps the two spaces inside it.
-  const duplicate = await create(" Client  Work");
+  const duplicate = await create(" Client \u00a0Work");
   assert.equal((await tag(duplicate)).name, "Client  Work");
   assert.equal((await tag(duplicate)).archived, true);
   assert.equal((await tag(messy)).archived, false);
 
   // Clockify lists the tags by name, so the add-on finds this one only at the end of the list.
-  const last = await create("Zero  Rated");
+  const last = await create("Zero \u00a0Rated");
   assert.equal((await tag(last)).name, "zero rated");
 });

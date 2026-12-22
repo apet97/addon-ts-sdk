@@ -127,8 +127,6 @@ async function office(
   const seed = { projects, entries: entries.map(record) };
   const twin = await startTwin(t, {
     now: NOW,
-    // The emulator's webhook tokens last 30 minutes by default. Clockify keeps one for the whole installation.
-    tokenTtlSeconds: 30 * 86_400,
     settings: emulatorSettings(),
     seed: seed as never,
   });
