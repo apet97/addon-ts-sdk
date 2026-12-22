@@ -107,6 +107,19 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   for a `timeEntriesIn` without `running: true`, in a handler that reads no timers another way. It also reports an add-on
   that knows time only from reports, which list no running timer, or from a projection with `running: false`. Migration:
   read the timers, or change the decision.
+- With the choice `skipped` of `period.runningTimers`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for
+  code that puts the clock in place of the end that a timer lacks, and for `timeEntriesIn` with `running: true` where no
+  code looks for an entry without an end. Migration: leave `running: true` out, or skip the entries without an end.
+- `create-clockify-addon --check` compares the first day of a week with `period.weekStart` and reports
+  `E_DECISION_CONTRADICTED`: a day written in the code, `localPeriod` without `weekStart`, which is Monday, and the day of
+  `viewerCalendar`, each where the spec records another answer. Migration: pass the day that the decision names.
+- `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for a report request whose `timeZone`, `rounding`,
+  `archived` or `weekStart` is written in the code and says something else than `period.timeZone`, `period.rounding`,
+  `records.archivedProjects` or `period.weekStart`. `timeZone: "UTC"` passes when the bounds are exact instants. Migration:
+  give the request the recorded answer.
+- With the choice `work` of `period.entryTypes`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for code
+  that reads the rows of a detailed report and never looks at their `type`. A break is a row like any other. Migration:
+  skip each row whose `type` is not `REGULAR`.
 
 - `form()` of `/ui/blocks` does not type-check without `values` when it has fields to fill in, and
   needs the present value of each field when it also has a `hidden` field. A form that changes a saved
