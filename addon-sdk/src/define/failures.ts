@@ -16,8 +16,9 @@ const REQUEST_TIMEOUT = 408;
 const SERVER_ERROR = 500;
 const NOT_IMPLEMENTED = 501;
 
-/** The writes of one request that Clockify can have applied. */
+/** What one request has changed already, so that the same request would do it again. */
 export interface SentWrites {
+  /** The writes that Clockify can have applied. */
   count: number;
 }
 
@@ -73,6 +74,9 @@ function passes({ kind, status }: Failure): boolean {
 const SAVED =
   "A part of the change can already be saved. Check it in Clockify before you try again.";
 
+/** What a person must check before the same request, empty when the request changed nothing. */
+const changed = ({ count }: SentWrites) => (count > 0 ? SAVED : "");
+
 /** Clockify's messages end with or without a full stop. */
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
@@ -117,19 +121,13 @@ function refusal(failure: Failure, token: FailureReader["token"]): Answer {
   }
 }
 
-function answer(failure: Failure, writes: number, { token, page }: FailureReader): Answer {
-  if (!passes(failure)) {
-    const refused = refusal(failure, token);
-    // One write that Clockify refused changed nothing. With more, an earlier one can have been applied.
-    return writes > (failure.kind === "incomplete" ? 0 : 1)
-      ? { ...refused, message: `${refused.message} ${SAVED}` }
-      : refused;
-  }
+function answer(failure: Failure, repeatable: boolean, { token, page }: FailureReader): Answer {
+  if (!passes(failure)) return refusal(failure, token);
   const limited = failure.kind === "rate-limited";
   const cause = limited
     ? "Clockify received too many requests."
     : "Clockify did not answer this request.";
-  if (writes) return { status: 500, message: `${cause} ${SAVED}` };
+  if (!repeatable) return { status: 500, message: cause };
   const asked = limited && failure.retryAfterMs;
   const retryAfter = asked ? Math.ceil(asked / 1000) : RETRY_AFTER_SECONDS;
   const unit = retryAfter === 1 ? "second" : "seconds";
@@ -146,8 +144,9 @@ function answer(failure: Failure, writes: number, { token, page }: FailureReader
  *
  * A failure that passes by itself answers 503 with `Retry-After`, so that a machine caller tries again. Every other
  * one answers a status without `Retry-After`: 400 with Clockify's message for a write that the client did not send,
- * because Clockify is known to refuse its input. After a write that Clockify can have applied, no reply asks for the
- * same request again. A page gets a document that says what happened, every other caller `{ "error": … }`.
+ * because Clockify is known to refuse its input. After a write that Clockify can have applied, every reply says what to
+ * check, and none asks for the same request again. A page gets a document that says what happened, every other caller
+ * `{ "error": … }`.
  */
 export async function answerFailure(
   error: unknown,
@@ -158,19 +157,20 @@ export async function answerFailure(
 ): Promise<AddonResponse> {
   if (findCause(error, (value) => value instanceof InstallationRemoved)) throw error;
   let reply: Answer;
+  const check = changed(writes);
   const refused = inputRefusalOf(error);
   if (refused !== undefined) {
-    // The client did not send this write, so each counted one is an earlier write.
-    reply = { status: 400, message: writes.count ? `${sentence(refused)} ${SAVED}` : refused };
+    reply = { status: 400, message: refused };
   } else if (await isClockifyNotFound(error)) {
     reply = { status: 404, message: "Clockify has no record with that ID." };
   } else {
     const failure = await clockifyFailure(error);
     if (!failure) throw error;
     reportAddonError(onError, error, { source: "router", request });
-    reply = answer(failure, writes.count, reader);
+    reply = answer(failure, !check, reader);
   }
-  const { status, message, retryAfter } = reply;
+  const { status, retryAfter } = reply;
+  const message = check ? `${sentence(reply.message)} ${check}` : reply.message;
   const base = reader.page
     ? renderComponentDocument({ ...reader.page, body: message })
     : await response(json({ error: message }));

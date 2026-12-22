@@ -7,8 +7,8 @@ import { pageStyle } from "../src/ui/blocks";
 const baseUrl = "https://audit.example";
 const parentOrigin = "https://app.clockify.me";
 
-/** What Clockify answers a request that matches: a response, or an error for a lost answer. */
-type Fault = { method: string; answer: () => Response };
+/** What Clockify answers a request that matches: a response, an error for a lost answer, or undefined for its own answer. */
+type Fault = { method: string; answer: () => Response | undefined };
 
 const own429 = (headers: HeadersInit = {}) =>
   Response.json({ code: 429, message: "Too many requests" }, { status: 429, headers });
@@ -55,6 +55,13 @@ function addonWith(wrap: (error: unknown) => unknown = (error) => error): Compil
         handler: async (ctx) => {
           await ctx.clockify.tags.create({ name: "Two" });
           await read(ctx);
+        },
+      }),
+      createTwo: action({
+        uses,
+        handler: async (ctx) => {
+          await ctx.clockify.tags.create({ name: "Four" });
+          await ctx.clockify.tags.create({ name: "Five" });
         },
       }),
       tooLong: action({ uses, handler: tooLong }),
@@ -109,8 +116,8 @@ async function start(fault: Fault, addon = addonWith()) {
     onError,
     fetch: async (input, init) => {
       const request = new Request(input, init);
-      if (armed && request.method === fault.method) return fault.answer();
-      return emulator.fetch(request);
+      const answer = armed && request.method === fault.method ? fault.answer() : undefined;
+      return answer ?? emulator.fetch(request);
     },
   });
   onTestFinished(async () => {
@@ -171,6 +178,7 @@ describe("a read of Clockify that fails in a route", () => {
     ["429 with Retry-After", () => own429({ "retry-after": "1" }), "1", `${LIMITED} in 1 second.`],
     ["429 without Retry-After", () => own429(), "30", `${LIMITED} in 30 seconds.`],
     ["503", () => new Response("busy", { status: 503 }), "30", `${LOST} in 30 seconds.`],
+    ["408", () => new Response("", { status: 408 }), "30", `${LOST} in 30 seconds.`],
     [
       "lost answer",
       () => {
@@ -268,9 +276,44 @@ describe("a read of Clockify that fails in a route", () => {
     const limited = await start({ method: "POST", answer: () => own429({ "retry-after": "7" }) });
     const safe = await limited.post("/actions/create");
     expect([safe.status, safe.headers.get("retry-after")]).toEqual([503, "7"]);
-    // Something in front of Clockify answered this one, so the write may be there.
-    const proxy = await start({ method: "POST", answer: () => new Response("", { status: 429 }) });
-    expect((await proxy.post("/actions/create")).status).toBe(500);
+    // Something in front of Clockify answered these, so the write may be there.
+    for (const status of [429, 408]) {
+      const proxy = await start({ method: "POST", answer: () => new Response("", { status }) });
+      expect((await proxy.post("/actions/create")).status, String(status)).toBe(500);
+    }
+  });
+
+  it("says that a part can be saved when an earlier write was applied, whatever refused the rest", async () => {
+    const refused = (status: number) => () =>
+      Response.json({ message: "Refused", code: 1 }, { status });
+    for (const [status, answered] of [
+      [400, 500],
+      [401, 401],
+      [403, 403],
+      [404, 404],
+    ] as const) {
+      const read = await start({ method: "GET", answer: refused(status) });
+      const later = await read.post("/actions/createThenRead");
+      expect([later.status, later.headers.get("retry-after")], String(status)).toEqual([
+        answered,
+        null,
+      ]);
+      expect(await told(later)).toContain(SAVED);
+
+      let sent = 0;
+      const second = () => (++sent === 2 ? refused(status)() : undefined);
+      const two = await (
+        await start({ method: "POST", answer: second })
+      ).post("/actions/createTwo");
+      expect(two.status).toBe(answered);
+      expect(await told(two)).toContain(SAVED);
+
+      // The write itself was refused, so nothing is saved.
+      const write = await start({ method: "POST", answer: refused(status) });
+      const only = await write.post("/actions/create");
+      expect(only.status).toBe(answered);
+      expect(await told(only)).not.toContain(SAVED);
+    }
   });
 
   it("answers 400 with Clockify's message for a write that Clockify is known to refuse", async () => {

@@ -150,11 +150,14 @@ write no `catch` for it. An error that a handler throws with the Clockify error 
 | No such record                                                   | 404                                      | none                               |
 | Another refusal (such as 400), or an answer that is not complete | 500                                      | none                               |
 
+After a write that Clockify can have applied, every text also says that a part of the change can already be saved.
+
 A machine caller tries a 503 again after the wait. No other answer asks for the same request again. A component page is
 a document that says what happened and what to do. Every other route answers `{ "error": "…" }`, and the page script of
 the UI blocks shows that text beside the button. `onError` gets each failure except a missing record and refused input.
 
-Clockify answers its own rate limit before it applies a write, so an action whose one write got that refusal answers 503.
+A write that Clockify refused (its own rate limit or another 4xx answer, but not a 408) changed nothing, so it does not count: an
+action whose one write got the rate limit answers 503.
 An error of the add-on itself still answers 500 with no detail. To answer with your own status and text, throw
 `new HttpError(status, message)`. Webhooks are different: any failure answers 500 and Clockify delivers again.
 
