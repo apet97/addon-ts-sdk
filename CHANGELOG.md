@@ -603,6 +603,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
+  Clockify's `message` and the `statusCode`. Before, it waited 35 s for a change that could not come, and then returned
+  `unresolved` without the message, as if Clockify could have applied the write. `stopTimer` does the same.
 - `workflow/PROPOSAL.md` lists each rule, step and fault of the loaded invariants. It read them from the text of the file,
   so the person who approves did not see one that code makes, such as `...kinds.map((kind) => ({ name: … }))`.
 - A request to the add-on that gets no answer in time names its path, the time and the Clockify request that it waited for.

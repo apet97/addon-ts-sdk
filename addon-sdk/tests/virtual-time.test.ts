@@ -45,7 +45,10 @@ function clockAt(start = START) {
 }
 
 describe("virtual time", { timeout: 20_000 }, () => {
-  /** Work with every kind of wait that the kit and an add-on use. It notes what happens, in order. */
+  /**
+   * Work with every kind of wait that the kit and an add-on use. It notes what happens, in order. A busy machine
+   * delays a wait that follows another one twice, so 130 ms or more lie between such a wait and the next one.
+   */
   async function world(now: () => number): Promise<{ order: string[]; took: number }> {
     const order: string[] = [];
     const began = now();
@@ -69,7 +72,7 @@ describe("virtual time", { timeout: 20_000 }, () => {
         await crypto.subtle.digest("SHA-256", new Uint8Array(1_000_000));
         await database.run(sql("SELECT 1"));
         order.push("b worked");
-        await delay(80);
+        await delay(20);
         order.push("b ended");
       })(),
       (async () => {
@@ -77,7 +80,7 @@ describe("virtual time", { timeout: 20_000 }, () => {
         await new Promise((resolve) => signal.addEventListener("abort", resolve));
         order.push(`c: ${(signal.reason as Error).name}`);
       })(),
-      delay(3_000, undefined, { signal: AbortSignal.timeout(1_010) }).catch((error: Error) =>
+      delay(3_000, undefined, { signal: AbortSignal.timeout(1_060) }).catch((error: Error) =>
         order.push(`d: ${error.name}`),
       ),
     ]);

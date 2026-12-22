@@ -1,14 +1,10 @@
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
-import { policy } from "@apet97/clockify115-sdk/behavior";
 import type { LinkSubmitHandler } from "../generated/handlers.js";
 import { decisionFields, gone, MAX_NOTE_LENGTH, opened } from "../lib/link.js";
 import { apply } from "../lib/requests.js";
 import { assertNever, decide, settle, waiting } from "../lib/reviews.js";
 
 const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
-  // A resend after Clockify's own 429 must not outlive the add-on's attempt limit (addon.deadline).
-  // raw-clock: the Clockify SDK compares this deadline with the real clock
-  const deadline = Date.now() + policy.addon.deadline;
   const values = parseForm(decisionFields, ctx.body);
   const note = values.note.trim();
   const decision = values.decision === "Approve" ? "approved" : "rejected";
@@ -41,7 +37,7 @@ const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
       const state = decision === "approved" ? "APPROVED" : "REJECTED";
       const result = found.partial
         ? "partial"
-        : await apply(ctx.clockify, review.requestId, state, note, deadline);
+        : await apply(ctx.clockify, review.requestId, state, note);
       await settle(
         db,
         ctx.workspaceId,
