@@ -1,8 +1,8 @@
 # Send a message from a job
 
-`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final. Note each result and go on with the next message: one receiver that refuses must not keep the others from theirs. Go through all messages in each run: one that was delivered costs nothing. With D1, one run sends about 280 messages, and the next check of the schedules goes on with the others.
+`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits. So call it in a scheduled job for each message that is not final, note each result and go on: one receiver that refuses must not stop the others. Go through all messages in each run: a delivered one costs nothing. With D1, one run sends about 280 messages, and the next schedule check goes on with the rest.
 
-One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `npm run ready` also while it is `open`. The check reports `E_DELIVERY_UNSCHEDULED` when neither a job with `every` nor `reconciled` of a projection sends or starts the job that does.
+**Ask the requester one question.** When the answer of the receiver is lost, it may or may not have the message. `send-again` can bring a message twice, and `leave` can lose one. Record the answer as the decision `delivery.lostAnswer`. Without it, `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED`, and `npm run ready` too while it is `open`. `E_DELIVERY_UNSCHEDULED` means that no job with `every` and no `reconciled` of a projection sends or starts the job that does.
 
 ```ts
 import { listAll } from "@apet97/clockify-addon-sdk/define";
@@ -72,7 +72,7 @@ The fields of a message:
 
 ## A service that answers 200 for a failure
 
-The kit judges an answer by its status. Some services answer 200 for a failure too and name it in the body: the Slack Web API with `"ok": false`, and a GraphQL API with `errors`. Without `readAnswer` such an answer counts as `delivered`: nobody gets the message, and nothing says so. `npm run verify` rejects a message to the Slack Web API without it (`E_ANSWER_UNREAD`). For another service, read in its documentation how it answers a failure.
+The kit judges an answer by its status. Some services answer 200 for a failure too and name it in the body: the Slack Web API with `"ok": false`, a GraphQL API with `errors`. Without `readAnswer`, such an answer counts as `delivered`: nobody gets the message, and nothing says so. `npm run verify` rejects a message to the Slack Web API without it (`E_ANSWER_UNREAD`). For another service, read in its documentation how it answers a failure.
 
 A direct message in Slack goes only through this API. Declare `"slack": { "address": { "url": "https://slack.com/api" }, "sends": ["…"] }`, and keep the token of the Slack app in `ctx.secrets`. This function says what an answer means:
 
