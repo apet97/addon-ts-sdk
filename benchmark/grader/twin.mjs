@@ -121,6 +121,19 @@ function environment({ port, origin, publicKey, dataDir }) {
 }
 
 /**
+ * Give every entry what Clockify returns with it: the time zone of its person, and both rates, which are 0 when none is
+ * set. The twin's own entries have no rates, and a report with amounts over their day then answers 501.
+ */
+function completeEntries({ entries, users }, currency = "USD") {
+  for (const row of entries) {
+    row.hourlyRate ??= { amount: 0, currency };
+    row.costRate ??= { amount: 0, currency };
+    const person = users.find(({ id }) => id === row.userId);
+    row.timeInterval.timeZone ??= person.settings.timeZone;
+  }
+}
+
+/**
  * Open a twin for the add-on in BENCH_ADDON_DIR. Options pass to the testkit emulator:
  * role, plan, currency, timeZone, seed, scenarios, faults, webhookRetryMs.
  *
@@ -190,6 +203,7 @@ export async function openTwin(options = {}) {
   } catch (error) {
     throw defect("manifest", "The twin refused the manifest: " + error.message);
   }
+  completeEntries(emulator.state, options.currency);
   await emulator.listen(emulatorPort);
   const clock = realTimeClock(emulator, options.clock ?? "real");
   child = startProcess(

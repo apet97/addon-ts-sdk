@@ -70,7 +70,7 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 
 1. **`npm run proofs:check`**: the proof list in `package.json` has at least one entry, and each entry names an npm script and explains its purpose. It also tests this check. `npm run proofs` lists the commands.
 2. **`npm run ship:test`**: runs `scripts/ship.sh` (the push to `main` that then follows CI) against a disposable remote and a stand-in for the GitHub CLI.
-3. **`npm run bench:agents:test`**: the statistics and scoring of the agent benchmark, and that a timed-out or interrupted run leaves no process.
+3. **`npm run bench:agents:test`**: the statistics and scoring of the agent benchmark, that a timed-out or interrupted run leaves no process, and that the entries of the hidden tests have what Clockify returns.
 4. **`npm run verify:deps`**: `npm ls --workspaces --depth=0` resolves the workspace dependency tree.
 5. **`npm run type-check`**: `tsc -p tsconfig.typecheck.json` compiles `src`, the generator and `snippets`. `tsc -p tsconfig.tests.json` compiles every file under `tests` as ESM, as Vitest runs it, with the probes `tests/types/*.probe.ts`. `tests/typecheck-gate.test.ts` checks the compiler's file list. A weakened handler, job, UI or bridge type must fail its negative probes.
 6. **`npm run verify:generated`**: verifies schema provenance, generates into a temporary directory, compares with the committed `src/clockify/generated/**` and removes the files.

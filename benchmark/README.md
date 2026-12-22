@@ -31,7 +31,7 @@ npm run bench:agents -- --tasks all --jobs 4
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3 --resume
 npm run bench:agents -- --dry-run        # no agents: validate all 33 tasks and grade the reference solutions
-npm run bench:agents:test                # unit tests for the statistics
+npm run bench:agents:test                # tests of the benchmark's own code
 ```
 
 `npm run bench:agents` is `node benchmark/run.mjs`. Options:
@@ -245,10 +245,12 @@ node benchmark/run.mjs --sandbox off --tasks t01,t10,t11 --agent "node $PWD/benc
 ## Twin limits that shaped the tasks
 
 The twin answers only what it has recorded and answers other requests with 501. The tasks avoid
-those gaps, and `CONTRACT.md` tells agents to try another endpoint on a 501. Two gaps matter for a
-new task. A report that shows amounts needs a whole number as `hourlyRate` and as `costRate` in each
-entry of its period, in the currency of the workspace; the twin's own two entries have none. And
-`openTwin` uses recorded answers only, so the twin refuses an entry without a description.
+those gaps, and `CONTRACT.md` tells agents to try another endpoint on a 501. One gap matters for a
+new task: `openTwin` uses recorded answers only, so the twin refuses an entry without a description.
+
+Seed entries with `entry()` from `grader/fixtures.mjs`. It sets every key that Clockify returns, also
+both rates: the twin refuses a report with amounts when one entry of its period has no rate.
+`openTwin` gives the twin's own two entries their rates, and every entry the time zone of its person.
 
 ## The twin's clock while grading
 
