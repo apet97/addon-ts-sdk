@@ -239,7 +239,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   - Steps: a person logs, stops, splits, deletes and restores, duplicates, clears and moves an entry; a
     rate goes to 0; a project loses its client, its task and its members; a new member joins; an admin saves the
     settings without a change; the installing user changes the time zone and the week start; a week, a month and a
-    year end; the add-on is down for three weeks. An entry can be exactly as long as a number in the settings.
+    year end; the add-on is down for three weeks, and one with a scheduled job for ten weeks. An entry can be exactly as long as a number in the settings.
   - Faults: one operation or one record fails for good, Clockify refuses a write, limits the rate of writes or hangs on
     a read, a delivery comes late, twice or never, two deliveries come in the wrong order or together, a new entry is
     not found at first, a person edits the entry that the add-on writes, also when the answer to the write got lost, a

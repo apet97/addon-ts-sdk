@@ -448,6 +448,47 @@ const summed = (right: Sums) => ({
   settle,
 });
 
+/** An add-on that judges each finished month once. It begins with the last one before its first run. */
+const monthly = (judges: "the newest month" | "each month") =>
+  defineAddon({
+    ...base,
+    key: "monthly",
+    jobs: {
+      judge: job({
+        every: "hour",
+        concurrency: "one-per-workspace",
+        async run(ctx) {
+          const newest = month(ctx.now(), -1);
+          const next = (await ctx.storage.get<number>("next", "month"))?.value;
+          let at = judges === "each month" ? (next ?? newest) : newest;
+          for (; at <= newest; at = month(at, 1)) {
+            await ctx.storage.put("months", new Date(at).toISOString().slice(0, 7), "judged");
+            await ctx.storage.put("next", "month", month(at, 1));
+          }
+        },
+      }),
+    },
+  });
+const judged = {
+  invariants: [],
+  settled: [
+    {
+      name: "each finished month is judged",
+      async check(world: InvariantWorld) {
+        const months = [...(await stored<string>(world, "months")).keys()].sort();
+        world.compared(months.length, "a month");
+        for (let at = Date.parse(`${months[0]}-01`); at < month(world.now()); at = month(at, 1)) {
+          const name = new Date(at).toISOString().slice(0, 7);
+          if (!months.includes(name)) return `Nobody judged ${name}.`;
+        }
+        return undefined;
+      },
+    },
+  ],
+  steps: [anHour],
+  settle,
+};
+
 const dayOf = (now: number) => new Date(now).toISOString().slice(0, 10);
 /** An add-on whose job counts all entries once a day. */
 const daily = (marks: "before the reading" | "after the reading") =>
@@ -1081,6 +1122,13 @@ const CASES: readonly Case[] = [
     wrong: recorder({ again: 7 }),
     right: recorder({ again: 60 }),
     suite: byTheJob,
+  },
+  {
+    bug: "judges only the newest finished month after ten weeks without it",
+    world: ["the add-on is down for ten weeks"],
+    wrong: monthly("the newest month"),
+    right: monthly("each month"),
+    suite: judged,
   },
   {
     bug: "counts a running timer as work",

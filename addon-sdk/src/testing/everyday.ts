@@ -830,4 +830,12 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
   passes("a year passes", (now) =>
     Math.ceil((Date.UTC(now.getUTCFullYear() + 1, 0, 1) - now.getTime()) / DAY),
   ),
+  {
+    // Two months end in any 70 days, so a job that looks only at the newest finished month loses one. Nobody changes an
+    // entry meanwhile: how far back a job reads again is a decision of the add-on.
+    name: "the add-on is down for ten weeks",
+    applies: ({ scheduled }) => scheduled,
+    time: true,
+    run: ({ down, world }) => down(() => world.advance(70 * DAY)),
+  },
 ];
