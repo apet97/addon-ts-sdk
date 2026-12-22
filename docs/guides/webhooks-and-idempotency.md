@@ -132,9 +132,11 @@ events. An expense that comes back sends only `EXPENSE_RESTORED`.
 
 `create-clockify-addon` refuses a spec that receives one of these events and misses another that
 completes it (`E_WEBHOOK_EVENTS`). An add-on with tables of its own needs every event that changes,
-removes or restores a record that it follows. A time-off request is such a record: only
-`TIME_OFF_REQUEST_WITHDRAWN` tells that a person took it back. To leave an event out on purpose, write
-the reason in the webhook's `without` field. The proposal shows it.
+removes or restores a record that it follows. A request that waits for a decision is such a record,
+also for an add-on that asks only for the new ones: only `TIME_OFF_REQUEST_WITHDRAWN` tells that a
+person took a time-off request back, and only `APPROVAL_REQUEST_STATUS_UPDATED` tells that a submitted
+timesheet was approved, rejected or withdrawn. To leave an event out on purpose, write the reason in
+the webhook's `without` field. The proposal shows it.
 
 ## What your application must do
 

@@ -152,7 +152,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   needs all three. An add-on with `migrations` that follows a record needs every event that adds, changes, removes or
   restores it. To leave an event out on purpose, give the reason in the new webhook field `without`; the proposal shows
   it. The events of a time-off request are one record too: a policy without approval approves a request at the moment that
-  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. Every command that
+  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. An add-on with
+  `migrations` that receives `NEW_APPROVAL_REQUEST` needs `APPROVAL_REQUEST_STATUS_UPDATED`, which brings the decision. Every command that
   reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
   `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
@@ -1068,7 +1069,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   profile, so that an action never writes for the wrong days. A page that shows something rather than nothing passes
   `{ assumeUtc: true }`: UTC and Monday then stand in, and `assumed` says so.
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
-  with the code. The proposal and the handler stub say that the stop of a timer names no entry.
+  with the code. The proposal and the handler stub say that the stop of a timer names no entry. The stub ends a
+  forgotten timer at its limit, and no longer at `ctx.now()`.
 - The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
   timer, with code that the repository type-checks.
 - `deliveredEntry(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entry of a delivery
