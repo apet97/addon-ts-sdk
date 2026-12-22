@@ -11745,8 +11745,7 @@ export declare function forEachRecord<T>(records: Iterable<T> | AsyncIterable<T>
 ### define/import-plan.d.ts
 
 ```ts
-/** One piece of time that the source has now. An event of several days has one piece for each day. */
-export interface ImportPiece<T> {
+interface Place {
     /**
      * The event that the piece belongs to, the same in every read of the source, also after the event moves: the source's
      * ID of the event and, for an event that repeats, the original start of the occurrence. Never a row number or a time
@@ -11755,13 +11754,14 @@ export interface ImportPiece<T> {
     readonly occurrence: string;
     /** The day of the piece, as YYYY-MM-DD. */
     readonly day: string;
+}
+/** One piece of time that the source has now. An event of several days has one piece for each day. */
+export interface ImportPiece<T> extends Place {
     /** The entry that Clockify should have for this piece. */
     readonly entry: T;
 }
 /** What the add-on stored for a piece when it last wrote it to Clockify. */
-export interface ImportedPiece {
-    readonly occurrence: string;
-    readonly day: string;
+export interface ImportedPiece extends Place {
     readonly entryId: string;
     /** `fingerprint` of the entry that the add-on wrote. */
     readonly written: string;
@@ -11786,22 +11786,36 @@ export interface ImportPlanInput<T> {
     readonly current: ReadonlyMap<string, T>;
     /** A text that is equal for two entries exactly when the fields that the add-on writes are equal. */
     fingerprint(entry: T): string;
+    /**
+     * The series of an occurrence, such as the source's ID of the event without the original start, or `null` for an event
+     * that does not repeat. When a person moves a whole series, or one event and all that follow it, the original starts
+     * change, so the source has other occurrences. Only the series shows that they are the events that the add-on knows.
+     */
+    seriesOf(occurrence: string): string | null;
 }
 export interface ImportPlan<T> {
     readonly create: readonly ImportPiece<T>[];
-    /** The source changed and the person did not: write `entry` to `entryId`. */
+    /**
+     * The source changed and the person did not: write `entry` to `entryId`, then store this piece in place of `was`. When
+     * the event moved, `was` has another day or occurrence.
+     */
     readonly update: readonly (ImportPiece<T> & {
         readonly entryId: string;
+        readonly was: ImportedPiece;
     })[];
     /** The source no longer has the piece and the person did not change its entry: delete the entry. */
     readonly remove: readonly ImportedPiece[];
-    /** The person changed or deleted the entry in Clockify. Their change wins: write nothing, and say so on the page. */
+    /**
+     * The person changed or deleted the entry in Clockify. Their change wins: write nothing, and say so on the page. When
+     * the event moved too, `moved` is its new place: store this row there, so that no later run books the event again.
+     */
     readonly left: readonly (ImportedPiece & {
         readonly by: "changed" | "deleted";
+        readonly moved?: ImportPiece<T>;
     })[];
     /**
-     * The event moved here from a day whose entry stays: a person changed or deleted it, or the day is outside the window.
-     * To create this piece would book the event twice, so write nothing, and say so on the page.
+     * The event moved here from a day outside the window, where its entry stays. To create this piece would book the event
+     * twice, so write nothing, and say so on the page.
      */
     readonly held: readonly ImportPiece<T>[];
 }
@@ -11809,11 +11823,14 @@ export interface ImportPlan<T> {
  * What to write so that Clockify follows a source outside it, such as a calendar. It only decides; the add-on writes.
  *
  * It matches by `occurrence` and `day`, so a piece that becomes longer or shorter is an update, a day that an event lost
- * is a removal and a day that it gained is a create. An entry that a person changed or deleted in Clockify is left
- * alone, also when the source changes later or loses the piece, and an event that moves away from it is `held`. Keep the
- * stored row of such a piece: without it, the next run creates the entry again. Entries outside `window` are not touched.
+ * is a removal and a day that it gained is a create. An event that lost one day and gained another has moved, and its
+ * entry moves with it. So has an event of a series that the source no longer has, when a new one of the same series is
+ * less than one step of the series away. An entry that a person changed or deleted in Clockify is left alone, also when
+ * the source changes, moves or loses the piece. Keep the stored row of such a piece: without it, the next run creates
+ * the entry again. Entries outside `window` are not touched.
  */
 export declare function planImport<T>(input: ImportPlanInput<T>): ImportPlan<T>;
+export {};
 ```
 
 ### define/secrets.d.ts

@@ -387,6 +387,7 @@ describe("the plan of an import", () => {
       stored,
       current: new Map(Object.entries(current).map(([key, text]) => [`entry-${key}`, text])),
       fingerprint: (text) => text,
+      seriesOf: (occurrence) => (occurrence.includes("#") ? occurrence.split("#")[0]! : null),
     });
   const nothing = { create: [], update: [], remove: [], left: [], held: [] };
 
@@ -399,17 +400,17 @@ describe("the plan of an import", () => {
     ).toEqual({
       ...nothing,
       create: [piece("new")],
-      update: [{ ...piece("a", "a2"), entryId: "entry-a" }],
+      update: [{ ...piece("a", "a2"), entryId: "entry-a", was: row("a") }],
       remove: [row("lost")],
     });
   });
-  it("moves an entry that nobody changed to another day", () => {
-    const moved = piece("a", "a", OTHER_DAY);
-    expect(plan([moved], [row("a")], { a: "a" })).toEqual({
-      ...nothing,
-      create: [moved],
-      remove: [row("a")],
-    });
+  it("moves the entry itself when its event moves to another day", () => {
+    const moved = piece("a", "a2", OTHER_DAY);
+    for (const now of ["a", "a2"])
+      expect(plan([moved], [row("a")], { a: now })).toEqual({
+        ...nothing,
+        update: [{ ...moved, entryId: "entry-a", was: row("a") }],
+      });
   });
   it("leaves an entry that a person changed or deleted, also when the source changed or lost it", () => {
     for (const source of [[piece("a"), piece("b")], [piece("a", "a2"), piece("b", "b2")], []])
@@ -421,17 +422,23 @@ describe("the plan of an import", () => {
         ],
       });
   });
-  it("holds a move away from an entry that a person changed or deleted, or from a day before the window", () => {
-    const moved = piece("a", "a", OTHER_DAY);
+  it("says where the event of an entry moved that a person changed or deleted, and never books it again", () => {
+    const moved = piece("a", "a2", OTHER_DAY);
     for (const [current, by] of [
       [{ a: "mine" }, "changed"],
       [{}, "deleted"],
-    ] as const)
+    ] as const) {
       expect(plan([moved], [row("a")], current)).toEqual({
         ...nothing,
-        left: [{ ...row("a"), by }],
-        held: [moved],
+        left: [{ ...row("a"), by, moved }],
       });
+      // The add-on stored the row at the new place.
+      const there = row("a", "a", OTHER_DAY);
+      expect(plan([moved], [there], current)).toEqual({ ...nothing, left: [{ ...there, by }] });
+    }
+  });
+  it("holds an event that moved here from a day before the window, where its entry stays", () => {
+    const moved = piece("a", "a", OTHER_DAY);
     expect(plan([moved], [row("a", "a", "2026-11-01")], {})).toEqual({ ...nothing, held: [moved] });
   });
   it("creates the next day of an event that still covers its earlier days", () => {
@@ -447,7 +454,7 @@ describe("the plan of an import", () => {
   it("records an update that Clockify applied although its answer was lost", () => {
     expect(plan([piece("a", "a2")], [row("a")], { a: "a2" })).toEqual({
       ...nothing,
-      update: [{ ...piece("a", "a2"), entryId: "entry-a" }],
+      update: [{ ...piece("a", "a2"), entryId: "entry-a", was: row("a") }],
     });
   });
   it("does not touch a piece outside the window", () => {
@@ -457,5 +464,70 @@ describe("the plan of an import", () => {
   });
   it("refuses two pieces of one event on one day", () => {
     expect(() => plan([piece("a"), piece("a")], [], {})).toThrow("original start");
+  });
+
+  // The occurrence holds the original start, so a series that moves has other occurrences.
+  const day = (date: number) => `2026-11-0${date}`;
+  const standup = (date: number, hour = "09") =>
+    piece(`standup#${day(date)}T${hour}`, "standup", day(date));
+  const booked = (date: number) => row(`standup#${day(date)}T09`, "standup", day(date));
+  const stays = (...dates: number[]) =>
+    Object.fromEntries(dates.map((date) => [`standup#${day(date)}T09`, "standup"]));
+  const moves = (from: number, to: ReturnType<typeof piece>) => ({
+    ...to,
+    entryId: booked(from).entryId,
+    was: booked(from),
+  });
+
+  it.each([
+    ["to another hour", [2, 4, 6], [standup(2, "10"), standup(4, "10"), standup(6, "10")]],
+    ["to the next day", [2, 4, 6], [standup(3), standup(5), standup(7)]],
+    ["to the day before", [4, 6, 8], [standup(3), standup(5), standup(7)]],
+  ])("moves each entry of a series that a person moves %s", (_, dates, source) => {
+    expect(plan(source, dates.map(booked), stays(...dates))).toEqual({
+      ...nothing,
+      update: dates.map((date, index) => moves(date, source[index]!)),
+    });
+  });
+  it("books no event of a moved series again whose entry a person changed or deleted", () => {
+    // One event and all that follow it moved. The first one stays.
+    const source = [standup(2), standup(5), standup(7)];
+    const stored = [2, 4, 6].map(booked);
+    const current = { ...stays(2), "standup#2026-11-04T09": "mine" };
+    const left = [
+      { ...booked(4), by: "changed", moved: source[1] },
+      { ...booked(6), by: "deleted", moved: source[2] },
+    ];
+    expect(plan(source, stored, current)).toEqual({ ...nothing, left });
+    const there = left.map(({ entryId, written, moved }) => ({
+      occurrence: moved!.occurrence,
+      day: moved!.day,
+      entryId,
+      written,
+    }));
+    expect(plan(source, [stored[0]!, ...there], current)).toEqual({
+      ...nothing,
+      left: there.map((row, index) => ({ ...row, by: left[index]!.by })),
+    });
+  });
+  it("does not take the next event of a series for the new place of one that the source lost", () => {
+    const stored = [2, 4, 6].map(booked);
+    for (const [current, rest] of [
+      [stays(2, 4, 6), { remove: [booked(6)] }],
+      [stays(2, 4), { left: [{ ...booked(6), by: "deleted" }] }],
+    ] as const)
+      expect(plan([standup(2), standup(4), standup(8)], stored, current)).toEqual({
+        ...nothing,
+        ...rest,
+        create: [standup(8)],
+      });
+  });
+  it("does not take an event of another series, or one that does not repeat, for a moved one", () => {
+    const other = piece("review#2026-11-03T09", "review", day(3));
+    expect(plan([other, piece("call", "call", day(3))], [booked(2)], {})).toEqual({
+      ...nothing,
+      create: [other, piece("call", "call", day(3))],
+      left: [{ ...booked(2), by: "deleted" }],
+    });
   });
 });

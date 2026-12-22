@@ -1335,9 +1335,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
   shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
-  follows a source outside it, such as a calendar. An event that moves away from an entry that a person
-  changed or deleted, or from a past day, is `held` and not booked twice. The recipe
-  `import-in-step.md` has a complete job.
+  follows a source outside it, such as a calendar. An event that moves is one update of its entry, also when its whole
+  series moves, which changes every original start: `seriesOf` says which events belong together. When a person changed
+  or deleted the entry, the plan leaves it and names the new place of the event, so that no run books the event twice. An
+  event that moved from a past day is `held`. The recipe `import-in-step.md` has a complete job.
 - The recipe `link-page.md` says when to use a page link and when a feed link, and shows an action that
   renews a page link.
 - The error for a dropdown of people without a start value says that Clockify starts it with the person
