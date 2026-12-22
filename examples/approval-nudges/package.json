@@ -1,0 +1,135 @@
+{
+  "name": "approval-nudges",
+  "private": true,
+  "type": "module",
+  "clockifyAddon": {
+    "runtime": "worker",
+    "store": "d1",
+    "name": "approval-nudges",
+    "generated": {
+      "files": {
+        "tsconfig.json": "31aa5e73b4aa4551",
+        "eslint.config.mjs": "996ee390d2f08ab1",
+        "AGENTS.md": "1be41d84d97feec8",
+        "CLAUDE.md": "336cc4fbf19beaad",
+        "llms.txt": "ff84c92cdcfb4c49",
+        "wrangler.toml": "24a2e2264b06eca5",
+        "src/index.ts": "97d6c7936127dcc1",
+        "tests/addon.e2e.test.ts": "6adacc0fa67a9da2",
+        "tests/twin.ts": "808ffe66e0c08a49",
+        "tests/routes.test.ts": "45d8afc86e2c384d",
+        "src/handlers/components.reminders.ts": "186cedda5fb3c3b2",
+        "src/handlers/webhooks.timeOff.ts": "7b84e619a439e4f7",
+        "src/handlers/jobs.remind.ts": "f5efc045a81197c0"
+      },
+      "scripts": {
+        "dev": "0a889581c2454e2c",
+        "start": "b0f1fdd81fa8f724",
+        "typecheck": "2f5ce33b3ae8ed88",
+        "spec:check": "911b9affd7c70aa4",
+        "doctor": "2b933b1a462d5dfe",
+        "ready": "715a39834beadba2",
+        "studio": "f8f616e33b77ce81",
+        "regenerate": "409214ca8d5c4fa1",
+        "lint": "b18c256e745fa757",
+        "format": "f68b51ec231eb214",
+        "format:check": "8544894d5c040153",
+        "test": "e399159c2bdba62d",
+        "verify:fast": "a3e38728968c5d80",
+        "verify": "366503aa3989e2d2",
+        "deploy": "b1df105afc2dc24d"
+      },
+      "dependencies": {
+        "@apet97/clockify-addon-sdk": "243ca61ab5bda080",
+        "@apet97/clockify115-sdk": "19f2f1d815a74cc1"
+      },
+      "devDependencies": {
+        "create-clockify-addon": "243ca61ab5bda080",
+        "@apet97/clockify115-testkit": "6bbf659979d60245",
+        "@types/node": "8dc122d0fa7c5405",
+        "eslint": "97cc8ec7a2ae99b8",
+        "prettier": "50fb85cd4bbfa6a5",
+        "tsx": "ce51319b7b5bf328",
+        "typescript": "664b9cece02e9dc9",
+        "typescript-eslint": "321cdd9c54bc1649",
+        "wrangler": "037273b6ec9c58e7",
+        "miniflare": "6fe74131ea292559",
+        "esbuild": "23ecdf8c11f3b664",
+        "@cloudflare/workers-types": "0e68edba8f0f86a0"
+      },
+      "engines": {
+        "node": "a88ae6152b2121a2"
+      },
+      "ignored": {
+        ".gitignore": [
+          "node_modules/",
+          ".env*",
+          ".dev.vars*",
+          ".wrangler*/",
+          "*.sqlite*",
+          "coverage/",
+          "dist/",
+          "workflow/verified.json",
+          ".workflow-invariants-*/",
+          ".planted-*/"
+        ],
+        ".prettierignore": [
+          "package-lock.json",
+          ".workflow-invariants-*/",
+          ".planted-*/"
+        ]
+      }
+    }
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "dev": "node --import tsx --watch --test tests/addon.e2e.test.ts",
+    "start": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "spec:check": "create-clockify-addon --check",
+    "doctor": "create-clockify-addon --doctor",
+    "ready": "create-clockify-addon --ready",
+    "studio": "create-clockify-addon --studio",
+    "regenerate": "create-clockify-addon --regenerate",
+    "lint": "eslint src tests --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "verify:fast": "npm run typecheck && npm run spec:check",
+    "verify": "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check",
+    "deploy": "create-clockify-addon --deploy"
+  },
+  "dependencies": {
+    "@apet97/clockify-addon-sdk": "^1.4.0"
+  },
+  "devDependencies": {
+    "create-clockify-addon": "^1.4.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.8.1",
+    "prettier": "3.10.1",
+    "tsx": "^4.23.12",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.67.0",
+    "miniflare": "^5.20261210.0",
+    "esbuild": "^0.28.2",
+    "@cloudflare/workers-types": "^5.20261210.1"
+  },
+  "peerDependencies": {
+    "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0",
+    "@apet97/clockify115-testkit": ">=0.5.0 <1.0.0",
+    "wrangler": "^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@apet97/clockify115-sdk": {
+      "optional": true
+    },
+    "@apet97/clockify115-testkit": {
+      "optional": true
+    },
+    "wrangler": {
+      "optional": true
+    }
+  }
+}

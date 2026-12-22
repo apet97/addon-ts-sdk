@@ -1347,6 +1347,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   rewrite or hold each Clockify request, `emulator` may be a function of the run's seed, and
   `removed` rules are checked after removal. The four M4 reference apps declare their invariants
   with it.
+- `examples/approval-nudges` is a Cloudflare Worker with a D1 database that the request workflow made. It reminds people in
+  Slack of a timesheet that is not submitted, and managers of those to approve, in each person's own morning and never on a
+  day off. A tab on the time-off page says who gets no reminder, and why. Its tests run the built Worker with 300 people
+  and count the D1 queries of a run. Its README says how to deploy it.
 - `examples/time-ledger` uses every spec feature: a component with a job action, managed settings,
   two migrations, an hourly and a resumable job, webhooks and all four lifecycle handlers. Its tests
   declare its invariants, pass them, and show that each of three planted bugs breaks one.

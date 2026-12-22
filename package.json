@@ -31,7 +31,7 @@
     "verify:scaffolds": "node create-clockify-addon/scripts/verify-scaffolds.mjs",
     "verify:examples": "npm run verify:examples:1 && npm run verify:examples:2",
     "verify:examples:1": "npm run verify -w migration-kit -w approval-payroll -w workspace-doctor -w time-ledger -w client-approval -w long-entry-flag -w required-fields-audit -w required-fields-audit-pg",
-    "verify:examples:2": "npm run verify -w weekly-report -w csv-time-import -w data-feeds -w examples-e2e -w budget-alerts -w retainer-pace -w short-entries",
+    "verify:examples:2": "npm run verify -w weekly-report -w csv-time-import -w data-feeds -w examples-e2e -w budget-alerts -w retainer-pace -w short-entries -w approval-nudges",
     "bench": "npm run bench -w addon-sdk-bench",
     "bench:agents": "node benchmark/run.mjs",
     "bench:agents:dry-run": "node benchmark/run.mjs --dry-run --jobs 4",

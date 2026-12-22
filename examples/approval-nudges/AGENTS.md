@@ -1,0 +1,25 @@
+# Clockify add-on
+
+Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.md (copy in .agents/skills). Its recipes are in node_modules/create-clockify-addon/skill/references.
+
+## Change the add-on
+
+1. Edit addon.spec.json.
+2. Run npm run regenerate.
+3. Write the new files in src/handlers. Keep shared code in src/lib.
+
+After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
+
+Do not edit src/generated, manifest.json or the skill copies: the generator owns them. It also updates its other files, such as tests/twin.ts, until you edit them.
+
+## Run the add-on
+
+This project runs on worker with the d1 store. For npm start, set these in .dev.vars or in the host environment:
+
+- PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN: exact HTTPS origins.
+- DEVELOPER_MODE=true: with the parent origin https://developer.clockify.me, and only with it.
+- ADDON_KEY: 32 random bytes in base64. Keep it stable, in the host secret store.
+
+Replace the D1 database ID in wrangler.toml and bind the database as DB.
+
+Keep credentials and tokens out of logs and browser responses.

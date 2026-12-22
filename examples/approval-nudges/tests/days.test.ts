@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { dayOff, type Absences, type Schedule } from "../src/lib/absence.js";
+import {
+  isUnderWay,
+  lastWeek,
+  morningOf,
+  reminderDays,
+  type Weekday,
+} from "../src/lib/days.js";
+
+/** Each row is a week for which Clockify made an approval request, and a Monday on which this week was the last one. */
+for (const [day, timeZone, weekStart, start, end] of [
+  [
+    "2016-08-15",
+    "Europe/Belgrade",
+    "WEDNESDAY",
+    "2016-08-02T22:00:00Z",
+    "2016-08-09T21:59:59Z",
+  ],
+  [
+    "2016-11-07",
+    "Europe/Belgrade",
+    "WEDNESDAY",
+    "2016-10-25T22:00:00Z",
+    "2016-11-01T22:59:59Z",
+  ],
+  [
+    "2016-11-28",
+    "Europe/Belgrade",
+    "WEDNESDAY",
+    "2016-11-15T23:00:00Z",
+    "2016-11-22T22:59:59Z",
+  ],
+  [
+    "2016-11-21",
+    "Etc/UTC",
+    "MONDAY",
+    "2016-11-14T00:00:00Z",
+    "2016-11-20T23:59:59Z",
+  ],
+] as const)
+  test(`on ${day} the last week from ${weekStart} in ${timeZone} is the recorded one`, () => {
+    const week = lastWeek(day, { timeZone, weekStart });
+    assert.equal(Date.parse(week.start), Date.parse(start));
+    // Clockify names the last second of the week.
+    assert.ok(
+      Math.abs(Date.parse(week.end) - Date.parse(end)) <= 1000,
+      week.end,
+    );
+  });
+
+test("a morning is 9:00 to 12:00 on the person's clock, and the week begins with the first Monday on earth", () => {
+  const iso = ({ start, end }: ReturnType<typeof morningOf>) =>
+    [start, end].map((at) => new Date(at).toISOString());
+  assert.deepEqual(iso(morningOf("2026-03-30", "Europe/Belgrade")), [
+    "2026-03-30T07:00:00.000Z",
+    "2026-03-30T10:00:00.000Z",
+  ]);
+  const last = Date.parse("2026-12-20T09:59:59Z");
+  assert.equal(reminderDays(last).monday, "2026-12-14");
+  assert.equal(reminderDays(last + 1000).monday, "2026-12-21");
+  assert.equal(isUnderWay("2026-12-21", last), false);
+  assert.equal(isUnderWay("2026-12-21", last + 1000), true);
+  assert.equal(
+    isUnderWay("2026-12-21", Date.parse("2026-12-21T23:59:59Z")),
+    true,
+  );
+  assert.equal(
+    isUnderWay("2026-12-21", Date.parse("2026-12-22T00:00:00Z")),
+    false,
+  );
+});
+
+const ANA: Schedule = {
+  id: "ana",
+  timeZone: "Europe/Belgrade",
+  weekStart: "MONDAY",
+  workingDays: [
+    "MONDAY",
+    "TUESDAY",
+    "WEDNESDAY",
+    "THURSDAY",
+    "FRIDAY",
+  ] satisfies Weekday[],
+  capacity: 8 * 3_600_000,
+};
+const request = (start: string, end: string, fields: object = {}) =>
+  ({
+    timeUnit: "DAYS",
+    timeOffPeriod: { period: { start, end }, ...fields },
+    ...fields,
+  }) as never;
+const holiday = (startDate: string, endDate: string, fields: object = {}) =>
+  ({
+    name: "Rest",
+    datePeriod: { startDate, endDate },
+    everyoneIncludingNew: true,
+    ...fields,
+  }) as never;
+const why = (
+  day: string,
+  absences: { timeOff?: never[]; holidays?: never[] },
+  groups: Absences["groups"] = new Map(),
+) =>
+  dayOff(day, ANA, {
+    timeOff: new Map([["ana", absences.timeOff ?? []]]),
+    holidays: absences.holidays ?? [],
+    groups,
+  });
+
+test("a day off is a whole working day of approved time off", () => {
+  const MONDAY = "2026-12-21";
+  const [start, end] = ["2026-12-20T23:00:00Z", "2026-12-21T22:59:59Z"];
+  const half = request(start, end, { halfDay: true });
+  // 9:00 to 13:00 on two days: Clockify keeps the first and the last hour of the whole booking.
+  const hours = request("2026-12-21T08:00:00Z", "2026-12-22T12:00:00Z", {
+    timeUnit: "HOURS",
+  });
+  for (const [expected, ...timeOff] of [
+    [undefined],
+    ["Time off", request(start, end)],
+    [undefined, half],
+    ["Time off", half, half],
+    [undefined, hours],
+    ["Time off", hours, half],
+    [
+      "Time off",
+      hours,
+      request("2026-12-21T12:00:00Z", "2026-12-21T16:00:00Z", {
+        timeUnit: "HOURS",
+      }),
+    ],
+    [undefined, request("2026-12-21T23:00:00Z", "2026-12-22T22:59:59Z")],
+    // A record that cannot be read is no day off, and it does not stop the plan of the others.
+    [undefined, request(start, "")],
+    [undefined, request("", end, { timeUnit: "HOURS" })],
+  ] as const)
+    assert.equal(why(MONDAY, { timeOff: [...timeOff] as never[] }), expected);
+  assert.equal(why("2026-12-20", {}), "Day without work");
+});
+
+test("a holiday counts on its own dates, each year when it is yearly, and for the people it names", () => {
+  const yearly = { occursAnnually: true };
+  for (const [day, expected, item] of [
+    ["2026-12-21", true, holiday("2026-12-21", "2026-12-22")],
+    ["2026-12-23", false, holiday("2026-12-21", "2026-12-22")],
+    ["2026-12-21", true, holiday("2020-12-21", "2020-12-21", yearly)],
+    ["2026-12-21", false, holiday("2020-12-21", "2020-12-21")],
+    ["2027-01-01", true, holiday("2020-12-31", "2021-01-02", yearly)],
+    ["2026-12-31", true, holiday("2020-12-31", "2021-01-02", yearly)],
+    ["2028-02-29", true, holiday("2024-02-29", "2024-02-29", yearly)],
+    ["2028-02-28", false, holiday("2024-02-29", "2024-02-29", yearly)],
+    ["2029-02-28", true, holiday("2024-02-29", "2024-02-29", yearly)],
+    [
+      "2026-12-21",
+      true,
+      holiday("2026-12-21", "2026-12-21", {
+        everyoneIncludingNew: false,
+        userGroupIds: ["team"],
+      }),
+    ],
+    [
+      "2026-12-21",
+      false,
+      holiday("2026-12-21", "2026-12-21", {
+        everyoneIncludingNew: false,
+        userGroupIds: ["other"],
+      }),
+    ],
+  ] as const)
+    assert.equal(
+      why(day, { holidays: [item] }, new Map([["team", ["ana"]]])),
+      expected ? "Holiday: Rest" : undefined,
+      day,
+    );
+});

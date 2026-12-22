@@ -1,0 +1,35 @@
+import { dropdown } from "@apet97/clockify-addon-sdk/define";
+import { secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+
+/** The form that switches the reminders of one person off or on. `people` has a name for each ID. */
+export const switchFields = (people: ReadonlyMap<string, string>) =>
+  [
+    {
+      ...dropdown({
+        id: "person",
+        name: "Person",
+        value: "",
+        required: true,
+        allowedValues: [...people.keys()],
+      }),
+      labels: Object.fromEntries(people),
+    },
+    dropdown({
+      id: "reminders",
+      name: "Reminders",
+      value: "off",
+      required: true,
+      allowedValues: ["off", "on"],
+    }),
+  ] as const;
+
+export const slackFields = (set: boolean) =>
+  [
+    secret({
+      id: "token",
+      name: "Bot token of your Slack app",
+      description:
+        "It begins with xoxb-. The app needs the bot scopes chat:write, users:read and users:read.email.",
+      set,
+    }),
+  ] as const;
