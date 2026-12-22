@@ -356,6 +356,48 @@ test("a running timer counts until now, and its stop fixes the hours", async (t)
   assert.equal((await row("Site (project)")).Used, "4.0 h of 10.0 h");
 });
 
+test("a split entry counts as its two parts, so a part that moves to another project leaves the first", async (t) => {
+  const { clock, save, track, change, pass, row, sent } = await workspace(
+    t,
+    WEDNESDAY,
+  );
+  await save({});
+  await save({ id: APP });
+  const start = "2026-11-16T09:00:00Z";
+  const timeEntryId = await track(ANA, SITE, start, "2026-11-16T13:00:00Z");
+  const created = JSON.parse(sent("NEW_TIME_ENTRY").requestBody) as object;
+  const at = "2026-11-16T10:00:00Z";
+  const { record } = await clock.act("timeEntries.split", { timeEntryId, at });
+  // Clockify reports the first part as updated and the second as new (measured 2026-12-22). The emulator sends only
+  // TIME_ENTRY_SPLIT, which the add-on does not follow.
+  const [first, second] = record as Entry[];
+  for (const [event, { id, timeInterval }] of [
+    ["TIME_ENTRY_UPDATED", first!],
+    ["NEW_TIME_ENTRY", second!],
+  ] as const) {
+    const body = { ...created, id, timeInterval };
+    assert.equal((await clock.sendWebhook(event, body)).status, 204, event);
+    await pass(SECOND);
+  }
+  assert.equal((await row("Site (project)")).Used, "4.0 h of 10.0 h");
+  await change(ANA, "PUT", "/" + second!.id, {
+    start: at,
+    end: "2026-11-16T13:00:00Z",
+    projectId: APP,
+    billable: false,
+  });
+  // One hour before the cut stays on Site, three hours after it are on App.
+  assert.equal((await row("Site (project)")).Used, "1.0 h of 10.0 h");
+  assert.equal((await row("App (project)")).Used, "3.0 h of 10.0 h");
+});
+
+test("a retainer can have half an hour in its hours", async (t) => {
+  const { save, track, row } = await workspace(t, WEDNESDAY);
+  await save({ hours: 7.5 });
+  await track(ANA, SITE, "2026-11-17T09:00:00Z", "2026-11-17T10:00:00Z");
+  assert.equal((await row("Site (project)")).Used, "1.0 h of 7.5 h");
+});
+
 test("each edit, move, deletion and restore changes the totals at once, also back to an earlier version", async (t) => {
   const { clock, save, track, change, pass, row } = await workspace(
     t,

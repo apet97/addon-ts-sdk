@@ -12,6 +12,7 @@ import {
 import { IncompletePagesError } from "@apet97/clockify115-sdk/iter";
 import { parseReceiptFileId, parsePaymentId } from "@apet97/clockify115-sdk/domain";
 import { findOperation } from "@apet97/clockify115-sdk/operations";
+import { runWrite } from "@apet97/clockify115-sdk/write-outcome";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { ClockifySignatureParser } from "../src/clockify/clockify-signature-parser";
 import {
@@ -24,6 +25,7 @@ import {
   type ClockifyBridgeOptions,
   type TokenSource,
 } from "../src/clockify115";
+import { inputRefusalOf, writeOnce } from "../src/define";
 import { JobFenceError, jobFenceErrorOf } from "../src/jobs";
 import { generateTestKeys, signTestToken } from "../src/testing";
 
@@ -811,6 +813,60 @@ describe("signed bridge client", () => {
     writeFence.mockRejectedValueOnce(new Error("lease lost"));
     await expect(bridge.workspace.tags.create({ name: "no" })).rejects.toThrow(/lease lost/);
     expect(writeFence).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("does not send a write that Clockify is known to refuse, and gives Clockify's own error as not sent", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ id: entityId }));
+    const bridge = await createClockifyBridgeClient({
+      ...options(),
+      fetch,
+      allowedOperations: ["tags.create"],
+    });
+    const message = "Tag name cannot be longer than 100.";
+    const name = "x".repeat(101);
+    for (const send of [
+      () => bridge.workspace.tags.create({ name }),
+      () => bridge.client.tags.create({ workspaceId, name }),
+    ]) {
+      // An import can say that nothing was applied, instead of "unknown".
+      const outcome = await runWrite(send);
+      expect(outcome).toMatchObject({
+        status: "refused",
+        reason: { kind: "not-sent" },
+        error: { statusCode: 400, body: { code: 501, message } },
+      });
+      expect(inputRefusalOf((outcome as { error: unknown }).error)).toBe(message);
+      expect(await writeOnce(send)).toMatchObject({ status: "refused", message });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    // The longest accepted name is sent.
+    await bridge.workspace.tags.create({ name: "x".repeat(100) });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("checks the fields of a multipart write", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ id: entityId }));
+    const guard = createBridgeGuard({
+      workspaceId,
+      origins,
+      scopeGuard: compileManifestScopeGuard({
+        scopes: ["EXPENSE_WRITE"],
+        allowedOperations: ["expenses.create"],
+        operations,
+      }),
+      fetch,
+    });
+    const send = (notes: string) => {
+      const body = new FormData();
+      body.set("notes", notes);
+      return guard(`${workspaceApi}/expenses`, { method: "POST", body });
+    };
+    await expect(send("x".repeat(3001))).rejects.toMatchObject({
+      body: { message: "Expense note cannot be longer than 3000 characters" },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    await send("x".repeat(3000));
     expect(fetch).toHaveBeenCalledOnce();
   });
 

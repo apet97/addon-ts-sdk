@@ -161,7 +161,7 @@ export function parseWorkerManifest(body, variant, wranglerOutput) {
   }
 
   const expectedLifecycle = variant.features === "all" ? 2 : 0;
-  const expectedWebhooks = variant.features === "all" ? 1 : 0;
+  const expectedWebhooks = variant.features === "all" ? 2 : 0;
   if (
     !manifest ||
     typeof manifest !== "object" ||
@@ -262,12 +262,14 @@ export async function verifySignedScaffold(
     includeExpiration: false,
   });
   const path = "/webhooks/time-entry";
+  const stoppedPath = "/webhooks/timer-stopped";
   const installationStore = new sdk.InMemoryClockifyInstallationStore();
   const entered = Promise.withResolvers();
   const finish = Promise.withResolvers();
   const work = [];
   let attempts = 0;
   const deletions = [];
+  const stops = [];
   const addon = createAddon(environment, {
     signatureParser: sdk.createClockifySignatureParser(key, { publicKey }),
     installationStore,
@@ -278,21 +280,22 @@ export async function verifySignedScaffold(
     async onWebhook(payload, verified) {
       if (payload.id === "retry")
         return { status: ++attempts === 1 ? 503 : 204 };
+      if (payload.id === "timer") {
+        stops.push(payload.timeInterval.end);
+        return;
+      }
       work.push([payload.id, verified.workspaceId]);
-      assert.equal(work.length, 1);
       entered.resolve();
       await finish.promise;
     },
   });
   const payload = testing.buildInstalledPayload({
     ...claims,
-    webhooks: [
-      {
-        path: environment.PUBLIC_BASE_URL + path,
-        webhookType: "ADDON",
-        authToken: token,
-      },
-    ],
+    webhooks: [path, stoppedPath].map((route) => ({
+      path: environment.PUBLIC_BASE_URL + route,
+      webhookType: "ADDON",
+      authToken: token,
+    })),
   });
   const sendLifecycle = (route, body) =>
     addon.handle(
@@ -336,15 +339,34 @@ export async function verifySignedScaffold(
       }),
     ]);
     assert.equal((await sendWebhook()).status, 503);
+    assert.equal(work.length, 1);
   } finally {
     finish.resolve();
   }
   assert.equal((await running).status, 204);
+  // An undone deletion sends NEW_TIME_ENTRY with the old ID and body, so a repeated one reaches the handler too.
   assert.equal((await sendWebhook()).status, 204);
-  assert.deepEqual(work, [["entry", claims.workspaceId]]);
+  assert.deepEqual(work, [
+    ["entry", claims.workspaceId],
+    ["entry", claims.workspaceId],
+  ]);
   assert.equal((await sendWebhook("retry")).status, 503);
   assert.equal((await sendWebhook("retry")).status, 204);
   assert.equal(attempts, 2);
+  // A stopped timer can run again and stop at an earlier end, or with the same body. The handler sees each stop.
+  const ends = ["10:00", "11:00", "10:00", "10:00"].map(
+    (time) => `2026-11-02T${time}:00Z`,
+  );
+  for (const end of ends) {
+    const stopped = testing.createTestWebhookRequest(
+      token,
+      "TIMER_STOPPED",
+      { id: "timer", timeInterval: { start: "2026-11-02T09:00:00Z", end } },
+      { path: stoppedPath },
+    );
+    assert.equal((await addon.handle(stopped)).status, 204);
+  }
+  assert.deepEqual(stops, ends);
   const deleted = { ...claims, asUser: payload.asUser };
   assert.equal((await sendLifecycle("deleted", deleted)).status, 204);
   assert.deepEqual(deletions, [deleted]);

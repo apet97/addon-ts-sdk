@@ -12,6 +12,7 @@ export const settings = managedSettings({
           name: "Flag entries at least this many hours long",
           type: "NUMBER",
           value: 8,
+          fractions: true,
         },
       ],
     },

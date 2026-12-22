@@ -18,7 +18,14 @@
     }
   },
   "webhooks": {
-    "entries": { "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_DELETED"] }
+    "entries": {
+      "events": ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIME_ENTRY_DELETED"],
+      "without": {
+        "TIMER_STOPPED": "The entry of a timer counts from its start, with NEW_TIMER_STARTED.",
+        "TIME_ENTRY_UPDATED": "An edit changes neither the number of entries nor their person."
+      },
+      "uses": ["timeEntries.get"]
+    }
   },
   "migrations": [
     {

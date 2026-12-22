@@ -11,6 +11,7 @@ import type { HandlerContext, HandlerResponse, Result } from "./handlers";
 import type { OperationList, Uses } from "./policy";
 import type { Services } from "./context";
 import type { Router } from "./lifecycle";
+import { answerFailure, type SentWrites } from "./failures";
 import { response } from "./responses";
 import type { Values } from "./settings";
 
@@ -260,8 +261,7 @@ const PRIVATE: Readonly<Record<string, string>> = {
   vary: LINK_HEADER,
 };
 
-async function reply(result: Result, format: "default" | "json"): Promise<AddonResponse> {
-  const answer = await response(result, format);
+function confidential(answer: AddonResponse): AddonResponse {
   return { ...answer, headers: { ...answer.headers, ...PRIVATE } };
 }
 
@@ -278,22 +278,33 @@ function feedCredential(request: AddonRequest) {
 
 /** Serve each link page: a static document without a credential, the content with one. Serve each feed to its current credential. */
 export function registerLinks(router: Router, services: Services) {
-  const { plan, publicOrigin, definition, linkContext } = services;
+  const { plan, publicOrigin, definition, linkContext, onError } = services;
+  /** Run a handler and answer the Clockify failure that it lets through. */
+  const answered = (
+    request: AddonRequest,
+    writes: SentWrites,
+    run: () => Result,
+    format: "default" | "json" = "default",
+  ) =>
+    response(checked(run), format).catch((error: unknown) =>
+      answerFailure(error, request, { token: "installation" }, writes, onError),
+    );
   for (const route of plan.links) {
     const { path, spec } = route;
     if (spec.feed) {
       router.registerHandler(path, "GET", async (request) => {
         const credential = feedCredential(request);
-        const ctx = credential && (await linkContext(request, route, credential));
+        const writes = { count: 0 };
+        const ctx = credential && (await linkContext(request, route, credential, writes));
         if (!ctx) return { status: 401, headers: FEED };
-        const answer = await response(spec.handler(ctx), "default");
+        const answer = await answered(request, writes, () => spec.handler(ctx));
         return { ...answer, headers: { ...answer.headers, ...FEED } };
       });
       continue;
     }
-    const authorized = (request: AddonRequest) => {
+    const authorized = (request: AddonRequest, writes: SentWrites) => {
       const credential = header(request, LINK_HEADER);
-      return credential ? linkContext(request, route, credential) : undefined;
+      return credential ? linkContext(request, route, credential, writes) : undefined;
     };
     router.registerHandler(path, "GET", async (request) => {
       if (header(request, LINK_HEADER) === undefined)
@@ -302,27 +313,28 @@ export function registerLinks(router: Router, services: Services) {
           scriptPath: spec.scriptPath,
           stylePath: spec.stylePath,
         });
-      const ctx = await authorized(request);
-      return ctx ? reply(spec.handler(ctx), "default") : { status: 401, headers: PRIVATE };
+      const writes = { count: 0 };
+      const ctx = await authorized(request, writes);
+      return ctx
+        ? confidential(await answered(request, writes, () => spec.handler(ctx)))
+        : { status: 401, headers: PRIVATE };
     });
     const submit = spec.submit;
     if (!submit) continue;
     router.registerHandler(path, "POST", async (request) => {
       if (!sameOrigin(request, publicOrigin)) return { status: 403, headers: PRIVATE };
-      const ctx = await authorized(request);
+      const writes = { count: 0 };
+      const ctx = await authorized(request, writes);
       if (!ctx) return { status: 401, headers: PRIVATE };
       let body: unknown = request.body;
       if (spec.parseBody) {
         try {
           body = spec.parseBody(body);
         } catch (error) {
-          return reply(rejected(error), "json");
+          return confidential(await response(rejected(error), "json"));
         }
       }
-      return reply(
-        checked(() => submit({ ...ctx, body })),
-        "json",
-      );
+      return confidential(await answered(request, writes, () => submit({ ...ctx, body }), "json"));
     });
   }
 }

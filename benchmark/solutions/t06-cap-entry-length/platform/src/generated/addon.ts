@@ -10,7 +10,7 @@ export const addon = defineAddon({
   assets,
   webhooks: {
     entries: handlers.webhook({
-      events: ["NEW_TIME_ENTRY"],
+      events: ["NEW_TIME_ENTRY", "TIMER_STOPPED"],
       uses: operations["webhooks.entries"],
       handler: webhooks$entries,
     }),

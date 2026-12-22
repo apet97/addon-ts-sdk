@@ -418,6 +418,33 @@ test("An entry that is deleted while the add-on reads it for a restore is not li
   assert.deepEqual(await twin.listed(), []);
 });
 
+test("Both parts of a split entry and a stopped timer each count as a change", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const timer = seeded(2, ME, "Running", Date.now() - HOUR, null);
+  const twin = await open(t, [entry, timer]);
+  const { record } = await twin.clock.act("timeEntries.split", {
+    timeEntryId: entry.id,
+    at: iso(Date.parse(entry.timeInterval.start) + HOUR / 2),
+  });
+  // Clockify reports the first part as updated and the second as new (measured 2026-12-22). The emulator sends only
+  // TIME_ENTRY_SPLIT, which the add-on does not follow.
+  const [first, second] = record as Seed[];
+  for (const [event, part] of [
+    ["TIME_ENTRY_UPDATED", first!],
+    ["NEW_TIME_ENTRY", second!],
+  ] as const) {
+    const { id, description, projectId, timeInterval } = part;
+    const body = recorded({ id, description, projectId, timeInterval });
+    assert.equal((await twin.clock.sendWebhook(event, body)).status, 204);
+  }
+  assert.equal((await twin.page())[1], "Entry changes received for you: 2.");
+  const stopped = await twin.user("PATCH", `/user/${ME}/time-entries`, {
+    end: iso(Date.now()),
+  });
+  assert.equal(stopped.status, 200, JSON.stringify(stopped.body));
+  assert.equal((await twin.page())[1], "Entry changes received for you: 3.");
+});
+
 test("A webhook that Clockify sends twice counts as one change", async (t) => {
   const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
   const twin = await open(t, [entry]);

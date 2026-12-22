@@ -56,6 +56,23 @@ test("GET /api/entry-counts", async (t) => {
     counts: { [twin.clock.userId]: 1, [other]: 1 },
   });
 
+  // Clockify sends NEW_TIME_ENTRY with the old ID when a person undoes the deletion. The emulator does not send it yet.
+  const removed = twin.clock.events.find(
+    (event) => event.eventType === "TIME_ENTRY_DELETED",
+  )!;
+  await twin.clock.act("timeEntries.restore", { timeEntryId: first.id });
+  // The deletion arrives once more, after the undo.
+  for (const event of ["NEW_TIME_ENTRY", "TIME_ENTRY_DELETED"]) {
+    const answer = await twin.clock.sendWebhook(
+      event,
+      JSON.parse(removed.requestBody),
+    );
+    assert.ok(answer.ok, `${event} answered ${answer.status}`);
+    assert.deepEqual(await counts(), {
+      counts: { [twin.clock.userId]: 2, [other]: 1 },
+    });
+  }
+
   assert.equal(
     (await twin.call("/api/entry-counts", { role: "member" })).status,
     403,

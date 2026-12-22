@@ -25,7 +25,10 @@
   },
   "webhooks": {
     "entries": {
-      "events": ["NEW_TIME_ENTRY"],
+      "events": ["NEW_TIME_ENTRY", "TIMER_STOPPED"],
+      "without": {
+        "TIME_ENTRY_UPDATED": "The request asks for entries that are created, not for entries that are edited."
+      },
       "uses": ["timeEntries.get", "timeEntries.update"]
     }
   },

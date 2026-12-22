@@ -106,7 +106,7 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 
 ## Settings
 
-- `thresholdHours` "Flag entries longer than this many hours" (NUMBER, default 10, ADMINS can change it)
+- `thresholdHours` "Flag entries longer than this many hours" (NUMBER, fractions allowed, default 10, ADMINS can change it)
 
 ## Outside services
 

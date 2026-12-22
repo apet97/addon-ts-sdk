@@ -15,6 +15,10 @@ export function refuse(code, item, reason) {
   throw new AddonSpecError(code, item, reason);
 }
 
+/** Whether a text gives a reason: it has a letter or a digit, and is not the `<…>` placeholder of an advice, copied as it is. */
+export const givesReason = (text) =>
+  /[\p{L}\p{N}]/u.test(text) && !/^\s*<[^<>]*>\s*$/.test(text);
+
 const types = {
   string: (value) => typeof value === "string",
   boolean: (value) => typeof value === "boolean",

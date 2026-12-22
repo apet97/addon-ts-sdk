@@ -17,7 +17,8 @@
             "id": "minimumHours",
             "name": "Minimum hours a week",
             "type": "NUMBER",
-            "value": 30
+            "value": 30,
+            "fractions": true
           }
         ]
       }

@@ -278,5 +278,9 @@ describe("component client", () => {
     await expect(callAction("/save", {}, "token", dispatch)).rejects.toThrow(
       "Action failed (HTTP 403).",
     );
+    dispatch.mockResolvedValueOnce(Response.json({ error: "Try again." }, { status: 503 }));
+    await expect(callAction("/save", {}, "token", dispatch)).rejects.toThrow(
+      "Action failed (HTTP 503). Try again.",
+    );
   });
 });

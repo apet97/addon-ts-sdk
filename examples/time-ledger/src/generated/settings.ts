@@ -12,6 +12,7 @@ export const settings = managedSettings({
           name: "Shortest entry to keep, in minutes",
           type: "NUMBER",
           value: 0,
+          fractions: true,
         },
       ],
     },

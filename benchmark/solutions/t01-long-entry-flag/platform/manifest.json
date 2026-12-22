@@ -13,7 +13,9 @@
   ],
   "components": [],
   "webhooks": [
-    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" }
+    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIMER_STOPPED", "path": "/webhooks/timer-stopped" },
+    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" }
   ],
   "settings": {
     "tabs": [

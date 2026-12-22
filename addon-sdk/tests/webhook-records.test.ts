@@ -39,28 +39,6 @@ async function directoryWithModules() {
   return directory;
 }
 
-describe("an add-on that follows splits", () => {
-  it("is refused without the event that names the second part, whatever the webhook uses", () => {
-    for (const uses of [[], ["timeEntries.get"], ["timeEntries.get", "timeEntries.listForUser"]])
-      expect(
-        refusal({ ...hook(["TIMER_STOPPED", "TIME_ENTRY_SPLIT"], uses), ...job("hour") }),
-      ).toMatchObject({
-        code: "E_SPLIT_WITHOUT_NEW_ENTRY",
-        item: "webhooks.entries.events",
-        reason: expect.stringContaining("Add NEW_TIME_ENTRY to events"),
-      });
-  });
-
-  it("is accepted with NEW_TIME_ENTRY in any webhook, and needs no entry list", () => {
-    compile(hook(["NEW_TIME_ENTRY", "TIME_ENTRY_SPLIT"], ["timeEntries.get"]));
-    const { entries } = hook(["TIME_ENTRY_SPLIT"], ["timeEntries.get"]).webhooks;
-    compile({
-      webhooks: { entries, created: { events: ["NEW_TIME_ENTRY"], uses: ["timeEntries.get"] } },
-    });
-    compile(hook(["TIMER_STOPPED"], ["timeEntries.get"]));
-  });
-});
-
 describe("the generated webhook stub", () => {
   it(
     "reads the record again, handles one that is gone, passes the type check and lint, and is not finished",
@@ -72,7 +50,7 @@ describe("the generated webhook stub", () => {
           ...base,
           webhooks: {
             entries: {
-              events: ["NEW_TIME_ENTRY", "TIME_ENTRY_SPLIT", "TIME_ENTRY_UPDATED"],
+              events: ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED"],
               uses: ["timeEntries.get"],
             },
             removed: {
@@ -177,7 +155,7 @@ export const invariants = defineInvariants({
       const point =
         "`webhooks.entries` follows time entries, and no scheduled job reads them again";
       expect(await propose({})).toContain(point);
-      expect(await propose(hook(["TIME_ENTRY_UPDATED"], []))).toContain(point);
+      expect(await propose(hook(["TIMER_STOPPED", "TIME_ENTRY_UPDATED"], []))).toContain(point);
       expect(await propose(job())).toContain(point);
       expect(await propose(job("hour"))).not.toContain(point);
     },

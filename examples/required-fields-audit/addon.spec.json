@@ -9,7 +9,7 @@
   "components": { "audit": { "type": "sidebar", "uses": ["workspaces.get"] } },
   "webhooks": {
     "count": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+      "events": ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED"],
       "mode": "reconcile",
       "uses": ["workspaces.get", "timeEntries.get"]
     },

@@ -17,7 +17,8 @@
             "id": "dailyTargetHours",
             "name": "Daily target, in hours",
             "type": "NUMBER",
-            "value": 8
+            "value": 8,
+            "fractions": true
           }
         ]
       }

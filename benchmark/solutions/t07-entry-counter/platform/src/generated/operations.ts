@@ -8,10 +8,10 @@ export const metadata = {
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
-  scopes: [],
+  scopes: ["TIME_ENTRY_READ"],
 } as const;
 export const operations = {
   "components.counts.views.entryCounts": [],
   "components.counts": [],
-  "webhooks.entries": [],
+  "webhooks.entries": ["timeEntries.get"],
 } as const;

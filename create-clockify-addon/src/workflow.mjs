@@ -23,6 +23,7 @@ import {
   summarizeDecisions,
   unaskedDecisions,
 } from "./decisions.mjs";
+import { returningEvents } from "./events.mjs";
 import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
   isWorkerSecret,
@@ -498,10 +499,19 @@ function risks(parts) {
         `${code(row.operation)} has no evidence that an add-on token may call it. It needs acceptUnverifiedOperations and a live check in the developer workspace.`,
       );
   }
+  // A webhook without operations can start a job that reads. The spec does not say which webhook starts which job.
+  const jobReads = effects.some(
+    ({ write, callers }) =>
+      !write && callers.some((caller) => caller.startsWith("jobs.")),
+  );
   for (const [id, hook] of Object.entries(spec.webhooks ?? {}))
-    if ((hook.mode ?? "reconcile") === "reconcile" && !hook.uses?.length)
+    if (
+      (hook.mode ?? "reconcile") === "reconcile" &&
+      !hook.uses?.length &&
+      !jobReads
+    )
       found.push(
-        `${code("webhooks." + id)} uses reconcile mode but calls no operation to read the current state. Use mode once if the payload is enough.`,
+        `${code("webhooks." + id)} calls no operation to read the current state, so it can only use the payload, which can be late or out of order. ${returningEvents(hook).length ? "Add an operation that reads the record to its uses." : "Use mode once if the payload is enough."}`,
       );
   found.push(...lateDeletionRisks(spec.webhooks));
   const listing = listingRule(plan.manifest);
@@ -1213,12 +1223,10 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
       verify.code === 0
         ? [
             "npm run verify passed: types, spec, scope declarations, lint, format and the project's tests.",
-            // The spec check prints each direct time-window call and clock read that a comment accepts. A reviewer must see them.
+            // The spec check prints each finding that a comment in the code accepts. A reviewer must see them.
             ...verify.output
               .split("\n")
-              .filter((line) =>
-                /^accepted E_RAW_(?:TIME_WINDOW|CLOCK) /.test(line),
-              ),
+              .filter((line) => /^accepted E_\w+ /.test(line)),
           ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });

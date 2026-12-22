@@ -60,7 +60,7 @@ Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan
 
 Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "deleted".
 
-**Answer: `follow`, given by the requester.** The request says to take a deleted entry off the list. No restore event is received, so a restored entry returns only at its next update.
+**Answer: `follow`, given by the requester.** The request says to take a deleted entry off the list. A restored entry comes back with its own event.
 
 Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. The next day an admin restores it.
 
@@ -85,7 +85,7 @@ Only a word in the request is missing for these questions. If the add-on does on
 
 ## Settings
 
-- `minimumMinutes` "Shortest real entry, in minutes" (NUMBER, default 5, ADMINS can change it)
+- `minimumMinutes` "Shortest real entry, in minutes" (NUMBER, fractions allowed, default 5, ADMINS can change it)
 
 ## Outside services
 

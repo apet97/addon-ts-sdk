@@ -33,10 +33,11 @@ it("names each deletion that the event table can undo", () => {
 it("shows a webhook that believes such a deletion as a risk in the proposal", async () => {
   const directory = await folder();
   await startAddonRequest({ directory, request: "List the entries." });
+  const events = ["TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"];
   const risks = async (webhook: object) => {
     await writeFile(
       join(directory, "addon.spec.json"),
-      JSON.stringify(spec({ entries: { events: ["TIME_ENTRY_DELETED"], ...webhook } })),
+      JSON.stringify(spec({ entries: { events, ...webhook } })),
     );
     await proposeAddon({ directory });
     return readFile(join(directory, "workflow/PROPOSAL.md"), "utf8");
@@ -52,7 +53,7 @@ export const invariants = defineInvariants({
   );
   const risk =
     "`webhooks.entries` gets `TIME_ENTRY_DELETED` but calls no operation that reads the record.";
-  expect(await risks({ mode: "once" })).toContain(risk);
+  expect(await risks({})).toContain(risk);
   expect(await risks({ uses: ["timeEntries.get"] })).not.toContain(risk);
   // Another operation does not show the entry. A list of the entries does.
   expect(await risks({ uses: ["users.getCurrentUser", "tags.list"] })).toContain(risk);

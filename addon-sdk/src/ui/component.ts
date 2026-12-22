@@ -230,7 +230,14 @@ async function call<T>(
     ...(post && { body: JSON.stringify(body) }),
   });
   const name = post ? "Action" : "View";
-  if (!response.ok) throw new Error(`${name} failed (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const reply: unknown = await response.json().catch(() => undefined);
+    const reason = (reply as { error?: unknown } | undefined)?.error;
+    throw new Error(
+      `${name} failed (HTTP ${response.status}).` +
+        (typeof reason === "string" ? ` ${reason}` : ""),
+    );
+  }
   if (response.status === 204 || response.status === 205) return;
   const content = await response.text();
   if (!content) return;

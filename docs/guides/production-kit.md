@@ -94,7 +94,13 @@ safe to send later. It also sends again a request that provably never left the a
 `attempts` times, default 3). After a 429 with any other body (something in front of Clockify may
 answer it after the write was applied), a 5xx, another error reply or a lost answer, it runs your
 `readBack` after the model's settle wait (5 s, then 30 s more if the first look finds nothing) and
-returns `applied` or `unresolved`; leave an unresolved write to the next reconcile run or report it. In a page or view, pass
+returns `applied` or `unresolved`; leave an unresolved write to the next reconcile run or report it.
+`ctx.clockify` checks each write against Clockify's measured input limits
+(`@apet97/clockify115-sdk/input-limits`) and does not send one that Clockify is known to refuse, such as a
+description of 3,001 characters. `writeOnce` then returns `refused` with Clockify's `message`, and a page action
+that lets the error through answers 400 with it. With the Clockify SDK's `runWrite`, the outcome is `refused`
+with the reason `not-sent`, and `inputRefusalOf(outcome.error)` gives the message. The same input is refused
+again, so do not send it later. In a page or view, pass
 `lag: createClockifyLag({ scale: 0 })` (`@apet97/clockify115-sdk/lag`) to look once at once.
 
 ```ts
@@ -145,6 +151,36 @@ update that sets fields is safe to send again when it is still missing; for a cr
 marker first. On 2026-12-20 the developer workspace gave no 429 at all under bursts above the
 documented limit, so the refusal rule above rests on the production measurement only.
 
+## When Clockify fails in a route
+
+A page, view, action, link or feed handler lets the error of a failed Clockify call through. The kit answers it, so
+write no `catch` for it. An error that a handler throws with the Clockify error as its `cause` counts too.
+
+| What happened                                                                       | Status                                   | `Retry-After`                      |
+| ----------------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------- |
+| Rate limit (429)                                                                    | 503                                      | the wait Clockify names, else 30 s |
+| Server error (5xx) or no answer                                                     | 503                                      | 30 s                               |
+| Either one, after a write that Clockify can have applied, or after `ctx.jobs.start` | 500                                      | none                               |
+| No access, or not in the plan (403)                                                 | 403                                      | none                               |
+| Token refused (401)                                                                 | 401 for a viewer, 403 for a link or feed | none                               |
+| Input that Clockify is known to refuse, so it was not sent                          | 400                                      | none                               |
+| No such record                                                                      | 404                                      | none                               |
+| Another refusal (such as 400), or an answer that is not complete                    | 500                                      | none                               |
+
+After a write that Clockify can have applied, every text also says that a part of the change can already be saved. After
+`ctx.jobs.start` started a job, it says that the add-on already started its work. The kit does not see what a handler
+writes to `ctx.db` or `ctx.storage`. A handler that changes them and then calls Clockify can be asked for again with a 503,
+so make that change safe to repeat, or read from Clockify first.
+
+A machine caller tries a 503 again after the wait. No other answer asks for the same request again. A component page is
+a document that says what happened and what to do. Every other route answers `{ "error": "…" }`, and the page script of
+the UI blocks shows that text beside the button. `onError` gets each failure except a missing record and refused input.
+
+A write that Clockify refused (its own rate limit or another 4xx answer, but not a 408) changed nothing, so it does not count: an
+action whose one write got the rate limit answers 503.
+An error of the add-on itself still answers 500 with no detail. To answer with your own status and text, throw
+`new HttpError(status, message)`. Webhooks are different: any failure answers 500 and Clockify delivers again.
+
 ## Durable jobs with progress
 
 Declare jobs with `jobs`; they need SQL storage. Inside a run, report progress:
@@ -157,13 +193,18 @@ await ctx.progress({
 });
 ```
 
-Read it with `ctx.jobs.progress(subjectId)` from a page or action.
+Read it with `ctx.jobs.progress(subjectId)` from a page or action. Give the `subjectId` of the `jobs.start` call. An ID
+that no job has answers `undefined`, as a job that has not started does, so a wrong ID shows nothing. `checkInvariants`
+finds it: at the end of each run in which a job reported progress, it opens each page, and it fails when a handler
+asked only for IDs that no job has (`INVARIANT_JOB_PROGRESS`). A job that had nothing to report counts, once a step
+starts it. When a page shows progress only for a while, let a step open it in that time.
 
 ## Webhooks: verification, deduplication and replay
 
 The SDK verifies each delivery's signature, event, installation and stored webhook token before
-the handler runs, and deduplicates with `mode: "once"` or coalesces with the default
-`"reconcile"`. Deliveries about one record run one after another
+the handler runs. The default mode, `"reconcile"`, coalesces overlapping deliveries of one record, and
+the handler reads the record again. `mode: "once"` drops a repeated body, so it fits only an event that
+cannot return to an earlier state. Deliveries about one record run one after another
 ([order](webhooks-and-idempotency.md#what-the-sdk-does)). A delivery whose handler throws or answers
 5xx is kept with its verified payload, until an attempt succeeds: Clockify sends it again for up to
 24 hours. `AddonInstance.failedWebhooks(identity)` lists each one with the number of its attempts.
@@ -176,7 +217,7 @@ import { jsonLogger } from "@apet97/clockify-addon-sdk/define";
 addon.instantiate({ ...env, observe: jsonLogger() });
 ```
 
-`observe` receives request, Clockify call, rate-limit, lifecycle, webhook, migration and
-uninstall events. They hold IDs, paths without query strings, statuses and timings, never tokens,
+`observe` receives request, Clockify call, rate-limit, lifecycle, webhook, migration,
+uninstall and job-progress events. They hold IDs, paths without query strings, statuses and timings, never tokens,
 signatures, headers or bodies. `AddonInstance.metrics()` returns counters, including Clockify
 requests per workspace. Errors go to `onError` already redacted.

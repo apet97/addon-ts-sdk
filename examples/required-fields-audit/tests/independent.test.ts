@@ -328,6 +328,47 @@ const describe = (description: string, tagIds: string[] = []) => ({
   tagIds,
 });
 
+test("the stop of a timer counts as a change", async (t) => {
+  // No recording covers a timer on a project, or its stop in a workspace that requires one.
+  const app = await start(t, {}, { decisions: "model" });
+  await app.save("POST", "", {
+    start: "2026-12-16T11:00:00Z",
+    projectId: PUBLIC,
+  });
+  const received = await app.received();
+  const stopped = await app.user("PATCH", `/user/${OWNER}/time-entries`, {
+    end: "2026-12-16T11:30:00Z",
+  });
+  assert.equal(stopped.status, 200, JSON.stringify(stopped.body));
+  // The add-on does not follow the start of a timer, so the stop is the first change it receives.
+  assert.equal(received, "Entry changes received for you: 0.");
+  assert.equal(await app.received(), "Entry changes received for you: 1.");
+});
+
+test("both parts of a split entry count as a change and are listed", async (t) => {
+  const app = await start(t);
+  const { record } = await app.clock.act("timeEntries.split", {
+    timeEntryId: SEEDED_ENTRY.slice(1),
+    at: "2026-12-15T09:30:00Z",
+  });
+  // Clockify reports the first part as updated and the second as new (measured 2026-12-22). The emulator sends only
+  // TIME_ENTRY_SPLIT, which the add-on does not follow.
+  const [first, second] = record as Record<string, unknown>[];
+  for (const [event, part] of [
+    ["TIME_ENTRY_UPDATED", first!],
+    ["NEW_TIME_ENTRY", second!],
+  ] as const) {
+    const { id, description, projectId, timeInterval } = part;
+    const body = recorded({ id, description, projectId, timeInterval });
+    assert.equal((await app.clock.sendWebhook(event, body)).status, 204);
+  }
+  assert.equal(await app.received(), "Entry changes received for you: 2.");
+  assert.deepEqual(await app.missing(), [
+    "2026-12-15T09:30:00Z · Own finished entry · missing project",
+    OWNER_SEEDED,
+  ]);
+});
+
 test("an entry that is edited and then edited back is listed as it is now", async (t) => {
   const app = await start(t, { forceTags: true });
   for (const round of [1, 2]) {

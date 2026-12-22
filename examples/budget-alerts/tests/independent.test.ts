@@ -664,7 +664,7 @@ test("An edited, moved or deleted entry changes the budgets of the project it is
   assert.equal(await used("Docs"), "0.0 h (0 %)");
 });
 
-test("A repeated delivery counts once, and a late delivery of an older version raises no alert", async (t) => {
+test("A repeated delivery counts once and raises no second alert, and a late delivery of an older version raises no alert", async (t) => {
   const { clock, track, edit, remove, used, settled } = await office(t);
   const work = { project: SITE, start: at(4, "08:00"), end: at(4, "14:00") };
   // Clockify fails while the add-on reads the 6 h entry, so its event comes again after the entry was cut to 1 h.
@@ -839,4 +839,26 @@ test("The settings never show the secret, keep it when the field is empty and ta
   await configure({ "secret:clear": "true" });
   assert.match(await page("/settings"), /Status: not set/);
   assert.deepEqual(await refused({ destination: inbox.url }), ["secret"]);
+});
+
+test("An entry that comes back to an earlier length, or is deleted, restored and deleted, counts as Clockify has it", async (t) => {
+  const { clock, track, edit, remove, used } = await office(t);
+  const length = (hours: number) => ({
+    project: SITE,
+    start: at(4, "08:00"),
+    end: at(4, `${String(8 + hours).padStart(2, "0")}:00`),
+  });
+  const id = await track(length(3));
+  for (const hours of [1, 2, 1, 2, 1]) {
+    await edit(id, length(hours));
+    assert.equal(await used("Site"), `${hours}.0 h (${hours}0 %)`);
+  }
+  for (let round = 0; round < 2; round++) {
+    await remove(id);
+    assert.equal(await used("Site"), "0.0 h (0 %)");
+    await clock.act("timeEntries.restore", { timeEntryId: id });
+    assert.equal(await used("Site"), "1.0 h (10 %)");
+  }
+  await remove(id);
+  assert.equal(await used("Site"), "0.0 h (0 %)");
 });

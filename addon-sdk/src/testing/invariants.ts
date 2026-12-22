@@ -5,6 +5,7 @@ import type { SqlDatabase, SqlMigration } from "../stores/sql";
 import { aimFaults, emulatorRefusals, letPeopleWait } from "./emulator";
 import { finishedJob } from "./finished-job";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
+import { progressReads } from "./job-progress";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { formatRefusal, refusalLog, type TwinRefusal } from "./refusals";
@@ -416,6 +417,7 @@ export interface InvariantReport {
 export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+export const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
 /** The name a report gives to a run that ended with an error instead of a broken rule. */
 const RUN_COMPLETES = "the run completes";
 /** Its message: the error, and what was going on. The same error at another step is the same failure. */
@@ -630,6 +632,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
   let checks = 0;
   const log = refusalLog();
+  const progress = progressReads<Omit<InvariantFailure, "message">>();
+  const pages = [
+    ...(manifest.components ?? []).map(({ path }) => path),
+    ...(typeof manifest.settings === "string" ? [manifest.settings] : []),
+  ];
 
   /** One run of a seed in one world. Returns the first violation. */
   const attempt = async (
@@ -704,12 +711,16 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     );
     const db = databaseOn(time, storage.db);
     let later = 0;
+    // Set while the harness itself opens the pages: neither a fault nor the suite's transport stands in between.
+    let direct = false;
     const now = options.env?.now ?? (() => time.addonNow() + later);
     const transport = options.transport;
     // The log sees what the add-on gets: a refusal that the suite answers in its transport is none.
     const outbound = watch(async (input, init) => {
       const request = new Request(input, init);
-      const response = await (transport ? transport(request, reach, world) : reach(request));
+      const response = await (transport && !direct
+        ? transport(request, reach, world)
+        : reach(request));
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
       return response;
@@ -972,6 +983,22 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             projectionDifference(world, projection),
           );
       }
+      // Open each page once more when a job reported its progress, so that a page that shows it asks for it.
+      if (events.some((event) => event.type === "job-progress" && event.askedBy === undefined)) {
+        doing = { phase: "settled", what: "a last look at each page" };
+        clock.clearFaults?.(() => true);
+        direct = true;
+        for (const path of pages) await clock.sendComponent(path).catch(() => undefined);
+        direct = false;
+      }
+      progress.add(events, {
+        invariant: INVARIANT_JOB_PROGRESS,
+        phase: "settled",
+        seed,
+        setting: held,
+        needs: [],
+        trace: failureTrace(),
+      });
       doing = { phase: "uninstall", what: "the uninstall" };
       trace.push("uninstall");
       await expect(clock.sendLifecycle("DELETED"), "DELETED");
@@ -1079,6 +1106,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const found = await attempt(seed, drawn, upgrade, log.watch);
       if (found) return report([await simplest(found, drawn, upgrade)]);
     }
+  }
+  for (const { run, message } of progress.results()) {
+    checks++;
+    if (message) return report([{ ...run, message }]);
   }
   return report([]);
 }

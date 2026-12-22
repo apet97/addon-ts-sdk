@@ -25,7 +25,8 @@
             "id": "minimumMinutes",
             "name": "Shortest real entry, in minutes",
             "type": "NUMBER",
-            "value": 5
+            "value": 5,
+            "fractions": true
           }
         ]
       }
@@ -78,7 +79,7 @@
     "records.deletedEntries": {
       "choice": "follow",
       "by": "answered",
-      "reason": "The request says to take a deleted entry off the list. No restore event is received, so a restored entry returns only at its next update."
+      "reason": "The request says to take a deleted entry off the list. A restored entry comes back with its own event."
     }
   }
 }

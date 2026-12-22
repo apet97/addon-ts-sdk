@@ -74,7 +74,8 @@ returns 503. If a pass throws or returns 429 or 5xx, the SDK reports that failur
 when it runs another pass or loses the lease.
 
 For reconciliation, choose either `coalesceKey` or `key`, or omit both to use the record that the event names.
-Use `once` with a stable `key` to retain successful completion for the configured interval.
+Use `once` with a stable `key` to retain successful completion for the configured interval. Use it
+only for an event that cannot return to an earlier state: a repeated key is dropped.
 A `once` webhook rejects `coalesceKey`.
 Throws, 429 and 5xx responses release that lease. See the [delivery guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).
 
@@ -461,7 +462,8 @@ read fails. The SDK's retry loop spends the same budget, and a failed fence chec
 never repeats a write. Webhook and link handlers send each request once, so a webhook that meets
 a 429 answers 500 and Clockify delivers it again. Component page, action and view handlers, which
 call with the viewer's token, send a read (GET or HEAD) answered 429 again after the workspace
-pause, at most twice, and never a write.
+pause, at most twice, and never a write. A failure that such a handler or a link handler lets through
+gets the answer in [When Clockify fails in a route](../../docs/guides/production-kit.md#when-clockify-fails-in-a-route).
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting

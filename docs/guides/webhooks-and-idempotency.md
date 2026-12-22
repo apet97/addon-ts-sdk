@@ -50,8 +50,12 @@ work when the key is busy or complete, and calls `release` after a throw, HTTP 4
 of 500 or greater. Other results complete the key. If both `work` and cleanup fail, the helper
 preserves the `work` error. A failed release after a retryable response propagates once.
 
-With `defineAddon`, use `once` for a stable business event and `reconcile` for changes to the
-same entity.
+With `defineAddon`, use `reconcile`, the default, for changes to an entity. `once` drops a delivery
+whose key was handled before. It fits only work that must not run twice, for an event that happens
+once for each record, such as `NEW_PROJECT`. It is wrong for an event that can return to an earlier
+state. An entry that goes from 1 h to 2 h and back to 1 h sends the first body again, and so does an
+entry that is deleted, restored and deleted: `once` drops that last change. `create-clockify-addon`
+refuses such a spec with `E_WEBHOOK_MODE`.
 
 Deliveries about one record of one installation run one after another, in both modes, across every
 event, webhook and process of the add-on. The record is the one that the event names: every event of
@@ -103,6 +107,35 @@ delivery, and `currentRecord(ctx, read)` any other record. Both give `undefined`
 
 A reading is as old as its request, so to compare which state is newer, take `ctx.now()` before the read.
 
+## Which events to receive
+
+One kind of change can arrive with more than one event. The recorded deliveries show which change sends
+which events:
+
+| Change of a time entry                      | Events                                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| A finished entry is added                   | `NEW_TIME_ENTRY`                                                                                             |
+| A timer starts                              | `NEW_TIMER_STARTED`                                                                                          |
+| A timer stops                               | `TIMER_STOPPED`, and neither `NEW_TIME_ENTRY` nor `TIME_ENTRY_UPDATED`                                       |
+| An entry is edited, or set running again    | `TIME_ENTRY_UPDATED`                                                                                         |
+| A finished entry is split                   | `TIME_ENTRY_UPDATED` and `TIME_ENTRY_SPLIT` for the first part, `NEW_TIME_ENTRY` for the second              |
+| A running timer is split                    | The same three events. `TIMER_STOPPED` does not come, and the second part still runs                         |
+| An entry is deleted, and a person undoes it | `TIME_ENTRY_DELETED`, then `TIME_ENTRY_RESTORED` and `NEW_TIME_ENTRY`, both with the ID of the deleted entry |
+
+So an add-on that follows `NEW_TIME_ENTRY`, `TIMER_STOPPED`, `TIME_ENTRY_UPDATED` and
+`TIME_ENTRY_DELETED` gets each change in the table, except the start of a timer. `NEW_TIME_ENTRY` can
+name an entry that the add-on already knows, or one that still runs: read the entry and do not count
+events. An expense that comes back sends only `EXPENSE_RESTORED`.
+
+The emulator of `clockify-ts-sdk` does not send all of these events yet: for a split it sends only
+`TIME_ENTRY_SPLIT`, and for an undone deletion only `TIME_ENTRY_RESTORED`. In a test, send the others with
+`clock.sendWebhook`.
+
+`create-clockify-addon` refuses a spec that receives one of these events and misses another that
+completes it (`E_WEBHOOK_EVENTS`). An add-on with tables of its own needs every event that changes,
+removes or restores a record that it follows. To leave an event out on purpose, write the reason in
+the webhook's `without` field. The proposal shows it.
+
 ## What your application must do
 
 Persist each webhook token server-side by installation, event type, and declared path. Bind the
@@ -110,7 +143,7 @@ path in the lookup closure because `getExpectedWebhookAuthToken` receives verifi
 event context, not a path.
 
 Choose a stable event key from verified installation context, event type, and a provider/business
-event identifier. Do not use a random value or processing timestamp as the key, and do not include a
+event identifier. The ID of a record identifies the record, not one change of it. Do not use a random value or processing timestamp as the key, and do not include a
 credential. Give every processing attempt a distinct nonblank owner and a bounded lease duration.
 
 Use a durable lease store in production. Distributed `claim`, `complete`, and `release` operations

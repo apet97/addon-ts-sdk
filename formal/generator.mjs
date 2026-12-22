@@ -392,31 +392,21 @@ function surface(r) {
     "E_SPEC_SCHEMA",
     "sidebar",
   );
-  for (const event of events) {
-    // A split names the first part of the entry. The second part comes with its own event.
-    const second = event === "TIME_ENTRY_SPLIT" ? ["NEW_TIME_ENTRY"] : [];
-    if (second.length)
-      reject(
-        r,
-        "a split needs the event of its second part",
-        event,
-        { webhooks: { listen: { events: event } } },
-        "E_SPLIT_WITHOUT_NEW_ENTRY",
-        "NEW_TIME_ENTRY",
-      );
-    r.equal(
-      "each event has a canonical default path",
-      [event],
+  // Thirds of the catalog keep the events of one record together, because the creator asks for the ones that miss.
+  const third = events.length / 3;
+  const paths = [0, 1, 2].flatMap(
+    (part) =>
       compile({
-        webhooks: { listen: { events: [event, ...second] } },
-      }).webhooks.slice(0, 1),
-      [
-        {
-          event,
-          path: "/webhooks/" + event.toLowerCase().replaceAll("_", "-"),
+        webhooks: {
+          listen: { events: events.slice(part * third, (part + 1) * third) },
         },
-      ],
-    );
+      }).webhooks,
+  );
+  for (const [index, event] of events.entries()) {
+    r.equal("each event has a canonical default path", [event], paths[index], {
+      event,
+      path: "/webhooks/" + event.toLowerCase().replaceAll("_", "-"),
+    });
     r.equal(
       "each generated example passes the installed decoder",
       [event],
@@ -426,7 +416,7 @@ function surface(r) {
       true,
     );
   }
-  const first = { events: events.slice(0, 20), mode: "once" };
+  const first = { events: events.slice(0, 20) };
   r.equal(
     "twenty subscriptions fit",
     ["one handler"],

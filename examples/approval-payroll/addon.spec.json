@@ -29,7 +29,6 @@
         "TIME_ENTRY_UPDATED",
         "TIME_ENTRY_DELETED"
       ],
-      "mode": "reconcile",
       "uses": ["timeEntries.get", "timeEntries.listForUser"]
     }
   },

@@ -111,6 +111,33 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   reports `E_ROWS_CUT` for a `table` or `list` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the
   first page of `ctx.storage.list` and that does not give `total`. It follows variables, helpers and
   spreads. A query in a loop reads all rows and passes.
+- The creator refuses a spec that receives one event of a record and misses another that completes it
+  (`E_WEBHOOK_EVENTS`). A stopped timer sends only `TIMER_STOPPED`, only `NEW_TIME_ENTRY` names the second part of a
+  split, and only `TIME_ENTRY_UPDATED` reports the end of the first part when a person splits a running timer. So a
+  spec with one of the three needs all of them, and a spec with `TIME_ENTRY_SPLIT` too. An add-on with `migrations`
+  that follows a record needs every event that adds, changes, removes or restores it. To leave an event out on
+  purpose, give the reason in the new webhook field `without`; the proposal shows it. Every command that reads the
+  spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
+  `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
+- The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
+  (`E_WEBHOOK_MODE`), such as `TIME_ENTRY_UPDATED` or `TIME_ENTRY_DELETED`: 1 h, 2 h, 1 h ended at 2 h.
+  `NEW_TIME_ENTRY` is one of them, because Clockify sends it again, with the old ID, when a person undoes a deletion.
+  Migration: remove `mode`, and read the record again in the handler.
+- A `NUMBER` setting takes whole numbers only, unless it has `fractions: true` in the spec or in `number()`. Clockify's
+  form accepts any number, and a fraction failed later, in the job that stored it in an integer column. The add-on now
+  answers `SETTINGS_UPDATED` with 400 and a message that names the field, and keeps the earlier settings. The `number`
+  field of a form follows the same rule. A default that is not whole does not compile without `fractions`. The proposal
+  shows "whole numbers only" or "fractions allowed". The generated form of an action allows fractions for a `body`
+  field of the type `number`.
+- `create-clockify-addon --check` reports `E_ROUNDED_AMOUNT` for a read of `amount` of a detailed report row, which
+  Clockify rounds, and names `detailedAmount`. It reports `E_RAW_DAY_HOUR` for time added to or taken off the start of
+  a local day, `setUTCDate` and the like included, which is wrong around a clock change, and names `clockHourIn`. A `// rounded-amount: <reason>` or
+  `// raw-day-hour: <reason>` comment above the code accepts it, and the check prints it.
+- `ctx.clockify` does not send a write that breaks one of Clockify's measured input limits. The call throws the error of
+  Clockify's own answer (status 400, code and message), marked as not sent, so a job can report the row as refused
+  instead of unknown. `writeOnce` returns the new status `refused` with the message. A view or action that lets the
+  error through answers 400 with the message instead of 500, and so does a page or a link. `inputRefusalOf(error)` gives
+  the message elsewhere.
 
 ### Changed
 
@@ -150,12 +177,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The page script sends `false` for a clear checkbox, and shows the answer of each action when several
   run at the same time. After an action that ends its link page, the page shows only the result.
 - The generated page of a spec project draws a form for each action that gets no button, a top-level
-  action with `start` included.
+  action with `start` included. It draws none for an action with a required `query` field, because a
+  form sends no query.
 - The description of `ctx.clockify` names the token of each kind of handler: the viewer's for a
   component, a view and an action, and the installation's for a webhook, a lifecycle hook, a job and
   a link page.
-  action with `start` included. It draws none for an action with a required `query` field, because a
-  form sends no query.
 - `checkInvariants` runs the add-on on the emulator's clock alone. A pause of the add-on (`ctx.sleep`,
   the wait after a 429 or a 5xx, `writeOnce`, the job runner, `setTimeout`) lets all other work run
   first and then moves that clock, with no wait in real time. Two waits end in the order of their
@@ -177,6 +203,20 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   runner. The generated `tests/invariants.test.ts` skips itself during that step. Node options in an
   `.npmrc` or in `NODE_OPTIONS`, such as `--test-name-pattern`, do not reach the runner. A project
   that keeps an older invariants test runs them twice.
+- A project made without a spec also receives `TIMER_STOPPED`, at `/webhooks/timer-stopped`. Every delivery
+  reaches `onWebhook`, also a repeated one: a timer can run again and stop at the same end, and an undone
+  deletion sends `NEW_TIME_ENTRY` with the old ID.
+- The proposal no longer advises `mode: "once"` for a webhook without operations when a job of the
+  add-on reads from Clockify: such a webhook starts the job, and `once` would drop a real change.
+- A page, view, action, link or feed whose Clockify call fails answers with a status and a text that
+  fit the failure, where every one but a missing record answered HTTP 500. A rate limit, a 5xx or a
+  lost answer gives 503 with `Retry-After` (Clockify's own wait, else 30 seconds). A refusal gives 403,
+  401 or 500 without it. After a write that Clockify can have applied, or a job that the handler
+  started, no answer asks for the same request again, and each one says what to check first. A component page shows the text as a document in the add-on's style; the other
+  routes answer `{ "error": … }`. A link handler can now throw `HttpError`, and a missing record gives
+  404 there too. A caller that looked for 500 must look for 503. Webhooks still answer 500.
+- The page script of the UI blocks shows the `error` text of a failed action or link page, and
+  `callAction` and `callView` add it to the message of the error that they throw.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
@@ -470,6 +510,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A pass that follows an overlap runs with the last payload of each event to arrive. Before, it ran the handler
   again with the first payload. The `retainer-pace` example reads a project's client from Clockify and not
   from the payload.
+- The examples approval-payroll, budget-alerts and client-approval handle a change that returns to an
+  earlier state, and they and required-fields-audit, retainer-pace, short-entries and time-ledger
+  receive the entry events that they missed.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
@@ -779,9 +822,7 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   finds nothing, they throw, so that Clockify sends the delivery again. When a later attempt, 15 seconds
   after the first or more, finds nothing either, they give `undefined`: somebody deleted the new record.
   The webhook stub of a new add-on starts with the one that fits its events and `uses`.
-- `create-clockify-addon` refuses a webhook with `TIME_ENTRY_SPLIT` in an add-on without
-  `NEW_TIME_ENTRY` (`E_SPLIT_WITHOUT_NEW_ENTRY`), because only `NEW_TIME_ENTRY` names the second part.
-  The proposal names a webhook that follows time entries without a scheduled job that reads them again,
+- The proposal names a webhook that follows time entries without a scheduled job that reads them again,
   because a bulk edit can send no event.
 - `isClockifyNotFound(error)` from `/clockify115` says whether a call failed because Clockify has no such
   record. It also knows the malformed ID that the SDK refuses to send.
@@ -803,6 +844,15 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   person without a name. Before, both people had the same label and a person without a name had "".
 - The generated end-to-end test and `tests/twin.ts` run the emulator with `decisions: "model"`, as
   `checkInvariants` does, so that it also answers operations such as `users.findUserTeamManagers`.
+- `clockHourIn(day, hour, timeZone)` in `/define` gives the instant when a clock in a time zone shows an hour of a day,
+  also on the day of a clock change: 09:00 in New York on 1 November 2026 is 14:00 UTC.
+- `checkInvariants` fails when a handler asks `jobs.progress` only for IDs that no job has, and names the
+  IDs under which the jobs reported (`INVARIANT_JOB_PROGRESS`). At the end of a run in which a job
+  reported progress, it opens each page of the manifest once, without faults.
+- `observe` receives `job-progress` events: a report of a run, and each `jobs.progress` read with the
+  route or job that asked and whether a job has the ID (`found`). A `switch` over the event type without a default needs the new case.
+- `createBridgeGuard` and `createClockifyBridgeClient` take `writes`, a counter of the writes that
+  Clockify can have applied.
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,
   amount, currency, archived projects and deleted entries. Each question has an example and what each

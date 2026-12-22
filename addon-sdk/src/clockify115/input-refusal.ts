@@ -1,0 +1,46 @@
+import { findCause } from "../shared/cause";
+
+const INPUT_REFUSAL = Symbol.for("@apet97/clockify-addon-sdk/inputRefusal");
+/** The Clockify SDK's mark on a call that was never sent, which its `runWrite` and `classifyWriteOutcome` read. */
+const NOT_SENT = Symbol.for("@apet97/clockify115-sdk.notSent");
+
+async function sentBody(request: Request): Promise<unknown> {
+  const type = request.headers.get("content-type") ?? "";
+  try {
+    return type.startsWith("multipart/form-data")
+      ? Object.fromEntries(await request.clone().formData())
+      : await request.clone().json();
+  } catch {
+    // Without a readable body no limit applies, so Clockify decides.
+    return undefined;
+  }
+}
+
+/**
+ * Refuse a request that Clockify is known to refuse, before it is sent. The error is the one that Clockify's own
+ * answer gives, a `BadRequestError` with Clockify's message, marked as not sent. After a send, an
+ * error reply does not prove that a write was not applied, so a job would have to report the row as unknown.
+ */
+export async function refuseKnownInput(operation: string, request: Request): Promise<void> {
+  const { INPUT_LIMIT_OPERATIONS, inputLimitRefusal } =
+    await import("@apet97/clockify115-sdk/input-limits");
+  if (!INPUT_LIMIT_OPERATIONS.includes(operation)) return;
+  const refusal = inputLimitRefusal(operation, await sentBody(request));
+  if (!refusal) return;
+  const { code, message } = refusal;
+  const { BadRequestError } = await import("@apet97/clockify115-sdk/errors");
+  throw Object.defineProperties(new BadRequestError({ code, message }), {
+    [INPUT_REFUSAL]: { value: message },
+    [NOT_SENT]: { value: true },
+  });
+}
+
+/** Clockify's message about an input that the client refused to send, or undefined for another error. */
+export function inputRefusalOf(error: unknown): string | undefined {
+  const refused = findCause(
+    error,
+    (value): value is { readonly [INPUT_REFUSAL]: string } =>
+      typeof value === "object" && value !== null && INPUT_REFUSAL in value,
+  );
+  return refused?.[INPUT_REFUSAL];
+}

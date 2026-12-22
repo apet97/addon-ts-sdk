@@ -16,7 +16,7 @@ import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { project } from "./project.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
-import { refuse } from "./schema.mjs";
+import { givesReason, refuse } from "./schema.mjs";
 import { formatted, sameText } from "./text.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
@@ -27,7 +27,48 @@ const handlers = "src/handlers/";
 const kitEntryReader = "timeEntriesIn";
 
 /** The argument that holds the time zone in each day helper of the kit and of the client. */
-const zoneArgument = { days: 2, dayWindow: 2, startOfDayIn: 1, localPeriod: 1 };
+const zoneArgument = {
+  days: 2,
+  dayWindow: 2,
+  startOfDayIn: 1,
+  localPeriod: 1,
+  clockHourIn: 2,
+};
+/** The day helpers that give an object whose start and end are each the start of a local day. */
+const dayWindows = ["days", "dayWindow", "localPeriod"];
+/** The Date methods that move a time by the days or hours of UTC or of the process. */
+const daySetter =
+  /^set(?:UTC)?(?:FullYear|Month|Date|Hours|Minutes|Seconds|Milliseconds)$/;
+/** The findings about one expression that a `// <escape>: <reason>` comment above it accepts. */
+const rawReads = {
+  E_RAW_CLOCK: {
+    escape: "raw-clock",
+    does: (what) => `reads the process's clock with ${what}`,
+    advice:
+      "The tests run the add-on at the dates they choose, such as a week start or a daylight-saving change, only through the handler's clock. Use ctx.now() instead, and give library code the time as an argument.",
+  },
+  E_ROUNDED_AMOUNT: {
+    escape: "rounded-amount",
+    does: (what) => `reads ${what} of a detailed report row`,
+    advice: `Clockify rounds it to a whole minor unit, but it does not round the rows before it adds the total, so a sum of these amounts differs from the total. Use detailedAmount(row, "EARNED", "EARNED") from ${client}/reports instead (COST or PROFIT for the other amounts), and round only what you show.`,
+  },
+  E_RAW_DAY_HOUR: {
+    escape: "raw-day-hour",
+    does: (what) => `moves the start of a local day with ${what}`,
+    advice: `A day with a clock change has 23 or 25 hours, so the result is another clock hour or another day. Use clockHourIn(day, hour, timeZone) from ${sdk}/define for a clock hour, and the start of the later day for a number of days.`,
+  },
+};
+/** The finding for an expression that does one of these. `what` is the part of the code that shows it. */
+function rawRead(code, what) {
+  if (!what) return;
+  const { does, ...about } = rawReads[code];
+  return {
+    code,
+    what,
+    ...about,
+    says: (id, at) => `${id} ${does(what)} at ${at}.`,
+  };
+}
 /** What a handler does when its code shows one reading of a decision, for the finding. */
 const readings = {
   "period.timeZone": {
@@ -423,7 +464,7 @@ function analyse(ts, directory, catalog, library = false) {
           : [undefined],
     );
   }
-  /** The reason in a `// <tag>: <reason>` comment on the line above a node or above its statement. */
+  /** The reason in a `// <tag>: <reason>` comment on the line above a node or above its statement, empty when it gives none. */
   function escapeReason(node, tag) {
     const file = node.getSourceFile();
     const starts = file.getLineStarts();
@@ -434,7 +475,8 @@ function analyse(ts, directory, catalog, library = false) {
       const { line } = file.getLineAndCharacterOfPosition(start);
       const above = file.text.slice(starts[line - 1] ?? 0, starts[line]);
       const found = /^\s*\/\/\s*([\w-]+):(.*)$/.exec(above.trimEnd());
-      if (found?.[1] === tag) return found[2].trim();
+      if (found?.[1] === tag)
+        return givesReason(found[2]) ? found[2].trim() : "";
     }
   }
   /** Whether a name is the built-in one, not a declaration of the project. */
@@ -442,6 +484,213 @@ function analyse(ts, directory, catalog, library = false) {
     ts.isIdentifier(node) &&
     node.text === name &&
     !(checker.getSymbolAtLocation(node)?.declarations ?? []).some(own);
+  /** Whether a node is of the type that the client gives a time entry of the detailed report. */
+  const isReportRow = (node) => {
+    const type = checker.getTypeAtLocation(bare(ts, node));
+    return (type.isUnion() ? type.types : [type]).some(
+      ({ symbol }) =>
+        symbol?.name === "TimeEntryDto" &&
+        symbol.declarations?.some((item) =>
+          resolve(item.getSourceFile().fileName).startsWith(sdkRoot),
+        ),
+    );
+  };
+  /** How a node reads the rounded amount of a detailed report row, if it does: `row.amount` or `const { amount } = row`. */
+  function roundedAmount(node) {
+    const [name, row] = ts.isBindingElement(node)
+      ? [elementName(ts, node), node.parent]
+      : [memberName(ts, node), node.expression];
+    return name === "amount" && isReportRow(row) ? name : undefined;
+  }
+
+  /** The values that the code assigns to a variable after its declaration. */
+  const assigned = new Map();
+  function assignedTo(declaration) {
+    if (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) return [];
+    const file = declaration.getSourceFile();
+    if (!assigned.has(file)) {
+      const values = [];
+      const collect = (node) => {
+        if (
+          ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isIdentifier(node.left)
+        )
+          values.push([
+            checker.getSymbolAtLocation(node.left)?.valueDeclaration,
+            node.right,
+          ]);
+        ts.forEachChild(node, collect);
+      };
+      collect(file);
+      assigned.set(file, values);
+    }
+    return assigned
+      .get(file)
+      .flatMap(([target, value]) => (target === declaration ? [value] : []));
+  }
+  /** The expressions that a name or a call of the project can stand for: what a variable gets, or what a function returns. */
+  function sourcesOf(input) {
+    const node = bare(ts, input);
+    const call = ts.isCallExpression(node);
+    const target = call ? bare(ts, node.expression) : node;
+    if (!ts.isIdentifier(target)) return [];
+    let symbol = checker.getSymbolAtLocation(target);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias)
+      symbol = checker.getAliasedSymbol(symbol);
+    const declaration = symbol?.valueDeclaration;
+    if (!declaration || !own(declaration)) return [];
+    const value = ts.isVariableDeclaration(declaration)
+      ? declaration.initializer
+      : declaration;
+    if (!call)
+      return ts.isVariableDeclaration(declaration)
+        ? [...(value ? [value] : []), ...assignedTo(declaration)]
+        : [];
+    if (!value || !ts.isFunctionLike(value) || !value.body) return [];
+    if (!ts.isBlock(value.body)) return [value.body];
+    const returned = [];
+    const collect = (item) => {
+      if (ts.isReturnStatement(item)) {
+        if (item.expression) returned.push(item.expression);
+      } else if (!ts.isFunctionLike(item)) ts.forEachChild(item, collect);
+    };
+    collect(value.body);
+    return returned;
+  }
+  /** The day helper of the kit or the client that an expression calls, or undefined. */
+  function dayHelper(node) {
+    if (!ts.isCallExpression(node)) return;
+    const declaration = checker.getResolvedSignature(node)?.declaration;
+    const name = declaration?.name?.getText();
+    if (!name || !Object.hasOwn(zoneArgument, name)) return;
+    const from = packageOf(declaration.getSourceFile().fileName);
+    return from === sdk || from === client ? name : undefined;
+  }
+  /** Whether an expression holds the member `name` of a window that a day helper gives. */
+  function isDayBound(input, name, seen) {
+    const node = bare(ts, input);
+    if (seen.has(node)) return false;
+    seen.add(node);
+    if (dayWindows.includes(dayHelper(node)))
+      return name === "start" || name === "end";
+    if (ts.isObjectLiteralExpression(node))
+      return node.properties.some(
+        (item) =>
+          ts.isPropertyAssignment(item) &&
+          item.name.getText() === name &&
+          isDayStart(item.initializer, seen),
+      );
+    return sourcesOf(node).some((item) => isDayBound(item, name, seen));
+  }
+  /** Whether an expression is the start of a local day: what a day helper gives, as text, a Date or milliseconds. */
+  function isDayStart(input, seen = new Set()) {
+    const node = bare(ts, input);
+    if (seen.has(node)) return false;
+    seen.add(node);
+    if (dayHelper(node) === "startOfDayIn") return true;
+    if (ts.isConditionalExpression(node))
+      return (
+        isDayStart(node.whenTrue, seen) || isDayStart(node.whenFalse, seen)
+      );
+    if (ts.isNewExpression(node))
+      return (
+        builtIn(node.expression, "Date") &&
+        node.arguments?.length === 1 &&
+        isDayStart(node.arguments[0], seen)
+      );
+    if (
+      ts.isPrefixUnaryExpression(node) &&
+      node.operator === ts.SyntaxKind.PlusToken
+    )
+      return isDayStart(node.operand, seen);
+    const key = memberName(ts, node);
+    if (key !== undefined) return isDayBound(node.expression, key, seen);
+    if (ts.isCallExpression(node)) {
+      const callee = bare(ts, node.expression);
+      if (ts.isPropertyAccessExpression(callee)) {
+        const { expression, name } = callee;
+        if (builtIn(expression, "Date") && name.text === "parse")
+          return node.arguments.some((item) => isDayStart(item, seen));
+        if (name.text === "getTime" || name.text === "valueOf")
+          return isDayStart(expression, seen);
+      }
+      if (builtIn(callee, "Number"))
+        return node.arguments.some((item) => isDayStart(item, seen));
+    }
+    if (ts.isIdentifier(node)) {
+      const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      if (
+        declaration &&
+        ts.isBindingElement(declaration) &&
+        ts.isVariableDeclaration(declaration.parent.parent) &&
+        declaration.parent.parent.initializer
+      )
+        return isDayBound(
+          declaration.parent.parent.initializer,
+          (declaration.propertyName ?? declaration.name).getText(),
+          seen,
+        );
+    }
+    return sourcesOf(node).some((item) => isDayStart(item, seen));
+  }
+  /**
+   * Whether an expression is surely a length of time and not an instant: a number written in the code, or a product.
+   * The difference of two instants is a length too, so a subtraction is a mistake only when this holds.
+   */
+  function isLength(input, seen = new Set()) {
+    const node = bare(ts, input);
+    if (seen.has(node)) return false;
+    seen.add(node);
+    if (checker.getTypeAtLocation(node).isNumberLiteral()) return true;
+    if (ts.isPrefixUnaryExpression(node)) return isLength(node.operand, seen);
+    if (ts.isBinaryExpression(node)) {
+      const { AsteriskToken, SlashToken, PlusToken, MinusToken } =
+        ts.SyntaxKind;
+      const { operatorToken, left, right } = node;
+      return (
+        [AsteriskToken, SlashToken].includes(operatorToken.kind) ||
+        ([PlusToken, MinusToken].includes(operatorToken.kind) &&
+          isLength(left, seen) &&
+          isLength(right, seen))
+      );
+    }
+    const sources = sourcesOf(node);
+    return sources.length > 0 && sources.every((item) => isLength(item, seen));
+  }
+  /** Whether the code writes out less than a second: the end of a day minus 1 ms is its last moment, also at a clock change. */
+  function underSecond(input) {
+    const type = checker.getTypeAtLocation(bare(ts, input));
+    return type.isNumberLiteral() && Math.abs(type.value) < 1_000;
+  }
+  /** How a node moves the start of a local day by a length of time, if it does: a sum, a difference, or a call such as setUTCHours. */
+  function dayHour(node) {
+    const isNumber = (item) =>
+      Boolean(checker.getTypeAtLocation(item).flags & ts.TypeFlags.NumberLike);
+    if (ts.isBinaryExpression(node)) {
+      const { operatorToken, left, right } = node;
+      const { PlusToken, PlusEqualsToken, MinusToken, MinusEqualsToken } =
+        ts.SyntaxKind;
+      const adds = [PlusToken, PlusEqualsToken].includes(operatorToken.kind);
+      if (!adds && ![MinusToken, MinusEqualsToken].includes(operatorToken.kind))
+        return;
+      return isNumber(left) &&
+        isNumber(right) &&
+        (adds
+          ? isDayStart(left) || isDayStart(right)
+          : isDayStart(left) && isLength(right) && !underSecond(right))
+        ? operatorToken.getText()
+        : undefined;
+    }
+    if (!ts.isCallExpression(node)) return;
+    const callee = bare(ts, node.expression);
+    return ts.isPropertyAccessExpression(callee) &&
+      daySetter.test(callee.name.text) &&
+      isDayStart(callee.expression)
+      ? callee.name.text
+      : undefined;
+  }
+
   /** How a node reads the process's own clock, if it does: `Date.now`, `new Date()` or `performance.timeOrigin`. */
   function clockRead(node) {
     if (ts.isNewExpression(node))
@@ -629,7 +878,6 @@ function analyse(ts, directory, catalog, library = false) {
     const dynamic = [];
     const raw = [];
     const shown = [];
-    const clocks = [];
     /** What the code does with each resource that the walk cannot name, by its node. */
     const unfollowed = new Map();
     /** The names of the resources that go where the walk does not follow them, by the node. */
@@ -749,13 +997,11 @@ function analyse(ts, directory, catalog, library = false) {
       if (time) note(time.hoursProduct(node), node);
       const zone = zones.contextZone(node);
       if (zone) shown.push({ ...zone, at: where(node) });
-      const read = clockRead(node);
-      if (read)
-        clocks.push({
-          read,
-          at: where(node),
-          reason: escapeReason(node, "raw-clock"),
-        });
+      if (!library) {
+        note(rawRead("E_RAW_CLOCK", clockRead(node)), node);
+        note(rawRead("E_ROUNDED_AMOUNT", roundedAmount(node)), node);
+        note(rawRead("E_RAW_DAY_HOUR", dayHour(node)), node);
+      }
       const key = memberName(ts, node);
       if (key !== undefined) {
         const held = resourcesOf(node.expression);
@@ -834,7 +1080,6 @@ function analyse(ts, directory, catalog, library = false) {
       calls,
       dynamic,
       raw,
-      clocks,
       shown,
       outside,
       timing,
@@ -909,8 +1154,10 @@ export async function analyseAddon(directory) {
  * A direct call of an operation whose time window Clockify reads on the caller's clock is a finding too,
  * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
- * `// raw-clock: <reason>` comment above it accepts it, and a number of hours times the length of an hour, unless a
- * `// hours-fraction: <reason>` comment does. The result lists the accepted ones as escapes.
+ * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
+ * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
+ * (`// rounded-amount: <reason>`), and a sum or difference with the start of a local day (`// raw-day-hour: <reason>`).
+ * The result lists the accepted ones as escapes.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
 export async function checkAddonScopes(options = {}) {
@@ -928,7 +1175,7 @@ export async function checkAddonScopes(options = {}) {
   const escapes = [];
   const slots = {};
   const used = new Map();
-  /** The places of the direct time-window calls and clock reads already reported, since handlers share code. */
+  /** The places of the direct time-window calls and raw reads already reported, since handlers share code. */
   const reported = new Set();
   const groups = new Map();
   /** Operations that only unimplemented generated stubs declare. */
@@ -969,7 +1216,6 @@ export async function checkAddonScopes(options = {}) {
     const left = new Map();
     const raw = [];
     const shown = [];
-    const clocks = [];
     const timing = [];
     for (const file of group.files) {
       const found = analysis.reach(file);
@@ -1007,14 +1253,10 @@ export async function checkAddonScopes(options = {}) {
         findings.push(finding);
       }
       for (const item of found?.timing ?? []) {
-        if (reported.has(item.at + item.code)) continue;
-        reported.add(item.at + item.code);
+        const place = `${item.code} ${item.at} ${item.what ?? ""}`;
+        if (reported.has(place)) continue;
+        reported.add(place);
         timing.push(item);
-      }
-      for (const clock of found?.clocks ?? []) {
-        if (reported.has(clock.at + clock.read)) continue;
-        reported.add(clock.at + clock.read);
-        clocks.push(clock);
       }
     }
     // Such an operation counts as called when the spec lists it, and is not asked for when it does not.
@@ -1128,44 +1370,24 @@ export async function checkAddonScopes(options = {}) {
         message: `${id} ${readings[decision][reading]} at ${at} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${option.label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
       });
     }
-    for (const { code, operation, at, says, escape, reason } of timing) {
+    for (const item of timing) {
+      const { code, operation, at, says, advice, escape, reason } = item;
       const about = { code, item: id, ...(operation && { operation }), at };
       const message = says(id, at);
       if (reason)
         escapes.push({
           ...about,
           reason,
-          message: `${id} has a ${escape} comment at ${at}. Reason given: ${reason}`,
+          message: `${message} Reason given: ${reason}`,
         });
       else
         findings.push({
           ...about,
           message:
             message +
+            (advice ? ` ${advice}` : "") +
             (reason === ""
               ? ` The ${escape} comment above gives no reason. Write one after the colon.`
-              : ""),
-        });
-    }
-    for (const { read, at, reason } of clocks) {
-      const message = `${id} reads the process's clock with ${read} at ${at}.`;
-      if (reason)
-        escapes.push({
-          code: "E_RAW_CLOCK",
-          item: id,
-          at,
-          reason,
-          message: `${message} Reason given: ${reason}`,
-        });
-      else
-        findings.push({
-          code: "E_RAW_CLOCK",
-          item: id,
-          at,
-          message:
-            `${message} The tests run the add-on at the dates they choose, such as a week start or a daylight-saving change, only through the handler's clock. Use ctx.now() instead, and give library code the time as an argument.` +
-            (reason === ""
-              ? " The raw-clock comment above the read gives no reason. Write one after the colon."
               : ""),
         });
     }

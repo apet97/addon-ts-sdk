@@ -584,17 +584,26 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
   });
 
   it("lists a word that no question covers, and an answer that no webhook can keep, as risks", async () => {
-    const { proposal } = await proposed("Tag entries of archived projects.", {
-      ...base,
-      webhooks: { entries: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_DELETED"] } },
-      decisions: { "records.deletedEntries": { choice: "follow", by: "answered" } },
-    });
-    const risks = proposal.split("## Risks")[1];
-    expect(risks).toContain(
+    const risks = async (entries: object) => {
+      const { proposal } = await proposed("Tag entries of archived projects.", {
+        ...base,
+        webhooks: { entries },
+        decisions: { "records.deletedEntries": { choice: "follow", by: "answered" } },
+      });
+      return proposal.split("## Risks")[1];
+    };
+    const unheard = "`records.deletedEntries` is `follow`, but no webhook receives";
+    const changes = ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED"];
+    const noDeletion = await risks({ events: changes });
+    expect(noDeletion).toContain(
       'The request says "archived projects", but no part of the spec raises `records.archivedProjects`',
     );
-    expect(risks).toContain(
-      "`records.deletedEntries` is `follow`, but no webhook receives TIME_ENTRY_RESTORED.",
+    expect(noDeletion).toContain(`${unheard} TIME_ENTRY_DELETED.`);
+    // Clockify sends NEW_TIME_ENTRY too when a person undoes a deletion.
+    expect(await risks({ events: [...changes, "TIME_ENTRY_DELETED"] })).not.toContain(unheard);
+    const without = { TIME_ENTRY_RESTORED: "The add-on only counts deletions." };
+    expect(await risks({ events: "TIME_ENTRY_DELETED", without })).toContain(
+      `${unheard} TIME_ENTRY_RESTORED.`,
     );
   });
 

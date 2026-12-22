@@ -495,15 +495,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           ),
         }),
       );
-      await writeFile(
-        join(directory, "workflow/invariants.ts"),
-        `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
-export const invariants = defineInvariants({
-  invariants: [{ name: "the view answers", description: "The view never fails.", check: () => undefined }],
-  steps: [{ name: "a user opens the page", run: () => undefined }],
-});
-`,
-      );
+      await writeFile(join(directory, "workflow/invariants.ts"), oneInvariant);
       await proposeAddon({ directory });
       await approveAddon({ directory, by: "creator-helpers test", unattended: true });
       await generateApprovedAddon({ directory });
@@ -562,6 +554,14 @@ export const invariants = defineInvariants({
     timeoutMs,
   );
 });
+
+/** The smallest invariants file that a proposal accepts. */
+const oneInvariant = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+export const invariants = defineInvariants({
+  invariants: [{ name: "the view answers", description: "The view never fails.", check: () => undefined }],
+  steps: [{ name: "a user opens the page", run: () => undefined }],
+});
+`;
 
 describe("a handler that is still the generated stub", () => {
   it(
@@ -711,12 +711,246 @@ export default handler;
         `accepted E_RAW_CLOCK ${view} reads the process's clock with Date.now() at ${at(source, "Date.now()")}. Reason given: ${reason}`,
       );
 
-      const empty = await checkAddonScopes({
-        directory: await addon([], clocked("  // raw-clock:\n  const at = Date.now();")),
-      });
-      expect(empty.findings.map(({ code }) => code)).toEqual(["E_RAW_CLOCK"]);
-      expect(empty.findings[0]?.message).toContain("gives no reason");
-      expect(empty.escapes).toEqual([]);
+      for (const nothing of ["", " <reason>"]) {
+        const empty = await checkAddonScopes({
+          directory: await addon(
+            [],
+            clocked(`  // raw-clock:${nothing}\n  const at = Date.now();`),
+          ),
+        });
+        expect(empty.findings.map(({ code }) => code)).toEqual(["E_RAW_CLOCK"]);
+        expect(empty.findings[0]?.message).toContain("gives no reason");
+        expect(empty.escapes).toEqual([]);
+      }
+    },
+    timeoutMs,
+  );
+});
+
+describe("the amount of a detailed report row", () => {
+  const reads = (body: string) => `import { json } from "@apet97/clockify-addon-sdk/define";
+import {
+  detailedAmount,
+  detailedEntries,
+  detailedFilter,
+} from "@apet97/clockify115-sdk/reports";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"${view}"> = async (ctx) => {
+  const report = await ctx.clockify.reports.detailed({
+    dateRangeStart: "2026-11-02T00:00:00.000Z",
+    dateRangeEnd: "2026-11-08T23:59:59.999Z",
+    detailedFilter: detailedFilter({ page: 1 }),
+  });
+  let total = 0;
+  for (const row of detailedEntries(report)) {
+${body}
+  }
+  return json({ total, exact: detailedAmount({}, "EARNED") });
+};
+export default handler;
+`;
+  const report = async (body: string) =>
+    checkAddonScopes({ directory: await addon(["reports.detailed"], reads(body)) });
+
+  it(
+    "rejects a read of the rounded amount, in each form, and names detailedAmount",
+    async () => {
+      for (const body of [
+        "    total += Number(row.amount);",
+        '    total += Number(row["amount"]);',
+        "    const { amount } = row;\n    total += Number(amount);",
+        "    total += (row as unknown as { amount: number }).amount;",
+        "    total += (row as any).amount;",
+      ])
+        expect(
+          (await report(body)).findings.map(({ code }) => code),
+          body,
+        ).toEqual(["E_ROUNDED_AMOUNT"]);
+      const result = verify(
+        await addon(["reports.detailed"], reads("    total += Number(row.amount);")),
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(
+        /E_ROUNDED_AMOUNT .*reads amount of a detailed report row at src\/handlers\/.*detailedAmount\(row, "EARNED", "EARNED"\)/,
+      );
+    },
+    timeoutMs,
+  );
+
+  it(
+    "accepts detailedAmount, an amount of another record and a read with a reason",
+    async () => {
+      const right = await report(`    const earned = detailedAmount(row, "EARNED", "EARNED");
+    const line = { amount: earned?.value ?? 0 };
+    total += line.amount;`);
+      expect(right.findings).toEqual([]);
+      const reason = "the page shows one row as Clockify shows it";
+      const accepted = await report(
+        `    // rounded-amount: ${reason}\n    total = Number(row.amount);`,
+      );
+      expect(accepted.findings).toEqual([]);
+      expect(accepted.escapes).toMatchObject([{ code: "E_ROUNDED_AMOUNT", reason }]);
+    },
+    timeoutMs,
+  );
+});
+
+describe("time added to the start of a local day", () => {
+  const sums = (
+    body: string,
+  ) => `import { clockHourIn, dayWindow, json } from "@apet97/clockify-addon-sdk/define";
+import { localPeriod, startOfDayIn } from "@apet97/clockify115-sdk/dates";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const HOUR = 3_600_000;
+const MOMENT = 1;
+const day = "2026-11-01";
+const zone = "America/New_York";
+const midnight = () => Date.parse(startOfDayIn(day, zone));
+const span = () => ({ start: midnight(), end: 0 });
+
+const handler: ViewHandler<"${view}"> = async (ctx) => {
+${body}
+  return json({ at, all: [ctx.now(), span().end, clockHourIn, dayWindow, localPeriod, HOUR, MOMENT] });
+};
+export default handler;
+`;
+  const report = async (body: string) =>
+    checkAddonScopes({ directory: await addon([], sums(body)) });
+
+  it(
+    "rejects each way to add it, and names clockHourIn",
+    async () => {
+      const missed: string[] = [];
+      for (const body of [
+        "  const at = Date.parse(startOfDayIn(day, zone)) + 9 * HOUR;",
+        "  const at = 9 * HOUR + midnight();",
+        "  const { start } = ctx.days(day);\n  const at = new Date(start).getTime() + 9 * HOUR;",
+        "  const at = Date.parse(dayWindow(day, day, zone).start) + 9 * HOUR;",
+        "  const week = localPeriod(day, { timeZone: zone });\n  const at = Date.parse(week.end) + 9 * HOUR;",
+        "  const at = span().start + 9 * HOUR;",
+        "  let at = midnight();\n  at += 9 * HOUR;",
+        "  const at = new Date(startOfDayIn(day, zone));\n  at.setUTCHours(13);",
+        "  const at = new Date(startOfDayIn(day, zone));\n  at.setUTCDate(at.getUTCDate() + 1);",
+        "  const at = new Date(midnight()).setDate(2);",
+        "  const at = Date.parse(dayWindow(day, day, zone).end) - 9 * HOUR;",
+        "  const at = midnight() - HOUR;",
+        "  const at = midnight() - 1_000;",
+        "  const days = zone.length;\n  const at = midnight() - days * 24 * HOUR;",
+        "  let at = midnight();\n  at -= 7 * 24 * HOUR;",
+        '  const at = Date.parse(dayWindow(day, day, zone)["start"]) + 9 * HOUR;',
+        "  let from = 0;\n  from = midnight();\n  const at = from + 9 * HOUR;",
+        "  const at = (zone ? midnight() : 0) + 9 * HOUR;",
+        "  const at = +new Date(startOfDayIn(day, zone)) + 9 * HOUR;",
+        "  const at = Number(new Date(startOfDayIn(day, zone))) + 9 * HOUR;",
+      ]) {
+        const codes = (await report(body)).findings.map(({ code }) => code);
+        if (codes.join() !== "E_RAW_DAY_HOUR") missed.push(body);
+      }
+      expect(missed).toEqual([]);
+      const result = verify(
+        await addon([], sums("  const at = Date.parse(startOfDayIn(day, zone)) + 9 * HOUR;")),
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(
+        /E_RAW_DAY_HOUR .*start of a local day with \+ at src\/handlers\/.*clockHourIn\(day, hour, timeZone\)/,
+      );
+    },
+    timeoutMs,
+  );
+
+  it(
+    "accepts the helper, a difference, the last moment of a day, another sum, text and a sum with a reason",
+    async () => {
+      const { findings, escapes } = await report(`  let started = 0;
+  started = ctx.now();
+  const at = [
+    midnight() - started,
+    clockHourIn(day, 9, zone),
+    ctx.now() - midnight(),
+    midnight() - ctx.now(),
+    Date.parse(dayWindow(day, day, zone).end) - midnight(),
+    midnight() - Date.parse(day),
+    Date.parse(dayWindow(day, day, zone).end) - 1,
+    midnight() - MOMENT,
+    ctx.now() + 9 * HOUR,
+    startOfDayIn(day, zone) + " is the start",
+    // raw-day-hour: the chart shows elapsed hours
+    midnight() + 9 * HOUR,
+  ];`);
+      expect(findings).toEqual([]);
+      expect(escapes).toMatchObject([
+        { code: "E_RAW_DAY_HOUR", reason: "the chart shows elapsed hours" },
+      ]);
+    },
+    timeoutMs,
+  );
+});
+
+describe("a number setting in the spec", () => {
+  const limits = {
+    specVersion: 2,
+    key: "limits",
+    name: "Limits",
+    description: "Keeps a limit.",
+    runtime: "node",
+    store: "sqlite",
+  };
+  const spec = (setting: object, grouped = false) => {
+    const settings = [{ id: "limit", name: "Limit", type: "NUMBER", ...setting }];
+    return {
+      settings: {
+        kind: "managed",
+        tabs: [
+          {
+            id: "general",
+            name: "General",
+            ...(grouped ? { groups: [{ id: "more", title: "More", settings }] } : { settings }),
+          },
+        ],
+      },
+    };
+  };
+
+  it(
+    "takes whole numbers unless the spec allows fractions, and refuses a default that does not fit",
+    async () => {
+      await expect(project(spec({ value: 7.5 }))).rejects.toThrow(
+        /takes whole numbers only\. Set fractions to true/,
+      );
+      await expect(project(spec({ type: "TXT", fractions: true }))).rejects.toThrow(/fractions/);
+      const directory = await project(spec({ value: 7.5, fractions: true }));
+      expect(await readFile(join(directory, "manifest.json"), "utf8")).not.toContain("fractions");
+    },
+    timeoutMs,
+  );
+
+  it(
+    "shows the approver which numbers the add-on takes",
+    async () => {
+      const line = async (setting: object, grouped?: boolean) => {
+        const directory = await mkdtemp(join(tmpdir(), "creator-helpers-"));
+        onTestFinished(() => rm(directory, { recursive: true, force: true }));
+        await startAddonRequest({ directory, request: "Keep a limit." });
+        await writeFile(
+          join(directory, "addon.spec.json"),
+          JSON.stringify({ ...limits, ...spec(setting, grouped) }),
+        );
+        await writeFile(join(directory, "workflow/invariants.ts"), oneInvariant);
+        const { proposal } = await proposeAddon({ directory });
+        return /- `limit`.*/.exec(await readFile(proposal, "utf8"))?.[0];
+      };
+      expect(await line({ value: 7 })).toBe(
+        '- `limit` "Limit" (NUMBER, whole numbers only, default 7, ADMINS can change it)',
+      );
+      expect(await line({ value: 7, fractions: true })).toBe(
+        '- `limit` "Limit" (NUMBER, fractions allowed, default 7, ADMINS can change it)',
+      );
+      // A setting in a group is a setting that the approver accepts too.
+      expect(await line({ value: 7 }, true)).toBe(
+        '- `limit` "Limit" (NUMBER, whole numbers only, default 7, ADMINS can change it)',
+      );
     },
     timeoutMs,
   );
@@ -840,7 +1074,7 @@ test("the add-on marks a new entry", async (t) => {
         {
           webhooks: {
             entries: {
-              events: ["NEW_TIME_ENTRY"],
+              events: ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED"],
               uses: ["timeEntries.get", "timeEntries.update"],
             },
           },

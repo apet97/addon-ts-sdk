@@ -37,9 +37,11 @@ says which summary report (`amountShown`) and which field of its totals and grou
 - **An entry belongs to the period in which it starts**, with its whole duration, also when it ends after the period.
 - **What Clockify's summary report leaves out.** It gives no number of entries and no billable time per group, so
   `entries` and `billableDuration` have a number in the total lines and are `not-reported` in every row. A period
-  without entries has no totals at all, so its total lines are `unknown` too, not `0`.
-- **All or nothing.** When Clockify fails or limits one of a feed's reports, the pull answers 500 without any data, not
-  a part of it. After a rate limit, the next pull first waits for the pause that Clockify asked for.
+  without entries has no totals at all, so its total lines are `unknown` too, not `0`. A money value that Clockify
+  reports as an empty list has status `none`.
+- **All or nothing.** When Clockify fails or limits one of a feed's reports, the pull answers 503 without any data, not
+  a part of it. `Retry-After` names the pause that Clockify asked for, or 30 seconds. A pull that comes earlier first
+  waits for that pause.
 - **The admin's access, checked at every pull.** A pull first reads the workspace roster. If the admin who defined
   the feed is no longer an active admin or owner, the feed answers 403 and serves nothing. A revoked or replaced URL
   answers 401. Uninstall deletes every definition and credential.

@@ -8,6 +8,7 @@ import {
   agentContractErrors,
   collectDocumentationErrors,
   discoverActiveMarkdown,
+  exampleReadmeErrors,
 } from "../../scripts/verify-docs.mjs";
 
 const temporaryRoots: string[] = [];
@@ -61,6 +62,24 @@ describe("documentation verification", () => {
     expect(await agentContractErrors(root)).not.toEqual([]);
     await rm(join(root, "AGENTS.md"));
     expect(await agentContractErrors(root)).toContain("Missing or unreadable AGENTS.md");
+  });
+
+  it("requires a README of each example add-on", async () => {
+    const root = await fixture({
+      "examples/with/addon.spec.json": "{}",
+      "examples/with/README.md": "# With",
+      "examples/without/addon.spec.json": "{}",
+      "examples/empty/addon.spec.json": "{}",
+      "examples/empty/README.md": "\n",
+      "examples/harness/package.json": "{}",
+    });
+    const missing = (name: string) =>
+      `examples/${name}: missing README.md. Write what the add-on does, what it does not do and how it decides.`;
+    expect(await exampleReadmeErrors(root)).toEqual([missing("empty"), missing("without")]);
+    expect(await collectDocumentationErrors(root, { requiredFromIndex: [] })).toContain(
+      missing("without"),
+    );
+    expect(await exampleReadmeErrors(join(import.meta.dirname, "../.."))).toEqual([]);
   });
 
   it("matches decoded fragments exactly and ignores escaped opening brackets", async () => {

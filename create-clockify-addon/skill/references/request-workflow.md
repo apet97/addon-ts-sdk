@@ -17,14 +17,14 @@ Use this workflow when someone describes an add-on in plain language. It turns t
 
 Read `spec.md`. Map each sentence of the request to the spec:
 
-| Question                                                        | Spec field                                                                                                             |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Who sees the result?                                            | A component and its `accessLevel`                                                                                      |
-| Which Clockify changes feed it?                                 | Webhook `events`. Use `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state. |
-| What does it store?                                             | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows.                             |
-| What does an admin set?                                         | `settings`                                                                                                             |
-| What runs in the background?                                    | `jobs`                                                                                                                 |
-| Does it name another service, such as mail, chat or a calendar? | `outside`, with what the add-on sends or reads there                                                                   |
+| Question                                                        | Spec field                                                                                                                                                     |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who sees the result?                                            | A component and its `accessLevel`                                                                                                                              |
+| Which Clockify changes feed it?                                 | Webhook `events`: every event that reports the change. `propose` names the ones that are missing. Leave `mode` out, and let the handler read the record again. |
+| What does it store?                                             | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows.                                                                     |
+| What does an admin set?                                         | `settings`                                                                                                                                                     |
+| What runs in the background?                                    | `jobs`                                                                                                                                                         |
+| Does it name another service, such as mail, chat or a calendar? | `outside`, with what the add-on sends or reads there                                                                                                           |
 
 In the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.
 

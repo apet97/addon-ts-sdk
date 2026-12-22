@@ -1,32 +1,28 @@
-import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import {
+  deliveredEntry,
+  hoursToMilliseconds,
+} from "@apet97/clockify-addon-sdk/define";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { WebhookHandler } from "../generated/handlers.js";
 
 const PREFIX = "[LONG] ";
 
+/**
+ * Read the entry as it is now and put the prefix in front of the description of a long one. A repeated or late
+ * delivery finds the prefix and writes nothing. A failed write fails the delivery, which Clockify sends again.
+ */
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
-  const { id, timeInterval } = ctx.payload;
-  if (!timeInterval.end) return;
-  const hours =
-    (Date.parse(timeInterval.end) - Date.parse(timeInterval.start)) / 3_600_000;
-  if (hours < Number(ctx.settings.thresholdHours)) return;
-  // Each send reads the entry again: the delivery can be older than the entry, a person can edit it while the write
-  // waits after a 429, and the update must send every field that Clockify would otherwise reset.
-  await writeOnce(
-    (current) =>
-      ctx.clockify.timeEntries.update({
-        timeEntryId: id,
-        body: timeEntryUpdate.body(current, {
-          description: PREFIX + (current.description ?? ""),
-        }),
-      }),
-    {
-      read: async () => {
-        const current = await ctx.clockify.timeEntries.get({ timeEntryId: id });
-        const flagged = (current.description ?? "").startsWith(PREFIX);
-        return flagged || !current.timeInterval.end ? undefined : current;
-      },
-    },
-  );
+  const timeEntryId = ctx.payload.id;
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  if (!entry) return;
+  const { start, end } = entry.timeInterval;
+  const threshold = hoursToMilliseconds(ctx.settings.thresholdHours);
+  if (!end || Date.parse(end) - Date.parse(start) < threshold) return;
+  const description = entry.description ?? "";
+  if (description.startsWith(PREFIX)) return;
+  await ctx.clockify.timeEntries.update({
+    timeEntryId,
+    body: timeEntryUpdate.body(entry, { description: PREFIX + description }),
+  });
 };
 export default handler;

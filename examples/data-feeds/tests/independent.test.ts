@@ -466,7 +466,7 @@ test("when Clockify fails or limits a report the pull is an error without number
       sent += 1;
       return Promise.resolve(failure());
     });
-    await refused(l, url, 500);
+    await refused(l, url, 503);
     assert.ok(sent > 0, "The feed asked for no cost report.");
   }
   l.rewrite(undefined);

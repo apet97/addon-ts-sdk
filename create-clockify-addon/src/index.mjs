@@ -130,8 +130,11 @@ function lifecycleSource(builder) {
       return { status: 204 };
     }),
   );
-  const webhook = ClockifyWebhook.${builder}().onNewTimeEntry().path("/webhooks/time-entry").build();
-  addon.registerVerifiedWebhook(
+  // Clockify reports a finished entry with NEW_TIME_ENTRY, and the entry of a stopped timer only with TIMER_STOPPED.
+  for (const webhook of [
+    ClockifyWebhook.${builder}().onNewTimeEntry().path("/webhooks/time-entry").build(),
+    ClockifyWebhook.${builder}().onTimerStopped().path("/webhooks/timer-stopped").build(),
+  ]) addon.registerVerifiedWebhook(
     webhook,
     {
       parser,
@@ -139,19 +142,22 @@ function lifecycleSource(builder) {
         ? createClockifyInstallationWebhookTokenLookup(installationStore, webhook.path, { baseUrl: origin })
         : () => undefined,
     },
-    async (request, claims, { eventType }) => {
+    async (request, claims) => {
       if (!idempotencyStore?.claimState || (!dependencies.onWebhook && !ephemeral)) return { status: 503 };
       const body = request.body;
-      const id = body && typeof body === "object" && "id" in body ? body.id : undefined;
+      const id = (body as { readonly id?: unknown } | null)?.id;
       if (typeof id !== "string" || !id.trim()) return { status: 400 };
-      const key = JSON.stringify([claims.workspaceId, claims.addonId, eventType, id]);
-      const result = await runClockifyIdempotentWebhook(
-        idempotencyStore,
-        { key, leaseMs: 30_000, distinguishInProgress: true },
-        async () => (await dependencies.onWebhook?.(body, claims)) ?? { status: 204 },
-      );
-      if (result.status === "completed") return result.value;
-      return { status: result.duplicateReason === "completed" ? 204 : 503 };
+      // Both events can repeat an earlier body for a new change: a timer can run again and stop at the same end, and an
+      // undone deletion sends NEW_TIME_ENTRY with the old ID. So every delivery reaches onWebhook. The lease only keeps
+      // two deliveries for one entry from running at the same time.
+      const key = JSON.stringify([claims.workspaceId, claims.addonId, id]);
+      const owner = crypto.randomUUID();
+      if ((await idempotencyStore.claimState(key, owner, 30_000)) !== "acquired") return { status: 503 };
+      try {
+        return (await dependencies.onWebhook?.(body, claims)) ?? { status: 204 };
+      } finally {
+        await idempotencyStore.release(key, owner);
+      }
     },
   );`;
 }
@@ -166,7 +172,6 @@ function commonSource({ features, schemaVersion, key, name, plan }) {
   InMemoryClockifyInstallationStore,
   InMemoryClockifyIdempotencyLeaseStore,
   createClockifyInstallationWebhookTokenLookup,
-  runClockifyIdempotentWebhook,
   withClockifyInstalledLifecycleRequest,
   withClockifyDeletedLifecycleRequest,
   type AddonResponse,
@@ -374,7 +379,7 @@ Choose a unique add-on key when generating this project (\`--key\`). If you kept
 ${
   all
     ? `- \`INSTALLED\` persists the installation credentials and signed Marketplace URL together.
-- \`NEW_TIME_ENTRY\` verifies the stored webhook token and claims a lease for the installation and time entry. A completed duplicate receives 204. A concurrent delivery receives 503.
+- \`NEW_TIME_ENTRY\` and \`TIMER_STOPPED\` report a finished time entry: Clockify sends only \`TIMER_STOPPED\` when a timer stops. Each route verifies the stored webhook token and claims a lease for the installation and time entry, and a concurrent delivery receives 503. Every other delivery reaches \`onWebhook\`, also a repeated one, because both events can repeat an earlier body for a new change: a timer can run again and stop at the same end, and an undone deletion sends \`NEW_TIME_ENTRY\` with the old ID. Store what the entry is now, and do not add up deliveries.
 - \`DELETED\` removes the installation and invokes the optional cleanup hook.`
     : "Lifecycle and webhook routes were not generated for this minimal project."
 }

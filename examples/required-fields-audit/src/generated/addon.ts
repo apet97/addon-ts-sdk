@@ -38,7 +38,7 @@ export const addon = defineAddon({
   },
   webhooks: {
     count: handlers.webhook({
-      events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+      events: ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED"],
       mode: "reconcile",
       uses: operations["webhooks.count"],
       handler: webhooks$count,

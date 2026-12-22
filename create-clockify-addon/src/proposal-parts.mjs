@@ -86,9 +86,13 @@ export function settingLines(settings, bound) {
   if (!settings) return ["- None."];
   if (settings.kind !== "managed")
     return ["- A settings page that the add-on serves (hosted)."];
+  const numbers = ({ type, fractions }) =>
+    type === "NUMBER"
+      ? `, ${fractions ? "fractions allowed" : "whole numbers only"}`
+      : "";
   return settingFields(bound).map(
     ({ field }) =>
-      `- ${code(field.id)} "${field.name}" (${field.type}, default ${JSON.stringify(field.value ?? null)}, ${field.accessLevel} can change it)${field.description ? `: ${field.description}` : ""}`,
+      `- ${code(field.id)} "${field.name}" (${field.type}${numbers(field)}, default ${JSON.stringify(field.value ?? null)}, ${field.accessLevel} can change it)${field.description ? `: ${field.description}` : ""}`,
   );
 }
 
@@ -134,6 +138,12 @@ export function addonLines(spec, { manifest, slots }, stored) {
     ...Object.entries(spec.webhooks ?? {}).map(
       ([id, hook]) =>
         `- Webhook ${code("webhooks." + id)} on ${[hook.events].flat().join(", ")}, mode ${hook.mode ?? "reconcile"}${calls(hook.uses)}.`,
+    ),
+    ...Object.entries(spec.webhooks ?? {}).flatMap(([id, hook]) =>
+      Object.entries(hook.without ?? {}).map(
+        ([event, reason]) =>
+          `- Webhook ${code("webhooks." + id)} leaves out ${event} on purpose: ${reason}`,
+      ),
     ),
     ...Object.entries(spec.jobs ?? {}).map(
       ([id, job]) =>

@@ -1,4 +1,4 @@
-import { refuse } from "./schema.mjs";
+import { givesReason, refuse } from "./schema.mjs";
 
 /**
  * The decision points of a request: questions with more than one valid reading, which no test of the
@@ -616,12 +616,7 @@ export function checkDecisions(decisions) {
         item + ".choice",
         `Expected one of ${point.options.map((option) => option.id).join(", ")}.`,
       );
-    // A reason has a letter or a digit, and is not the "<...>" text of the printed edit.
-    if (
-      entry.reason !== undefined &&
-      (!/[\p{L}\p{N}]/u.test(entry.reason) ||
-        /^\s*<[^<>]*>\s*$/.test(entry.reason))
-    )
+    if (entry.reason !== undefined && !givesReason(entry.reason))
       refuse(
         "E_SPEC_SCHEMA",
         item + ".reason",
@@ -916,8 +911,12 @@ export function decisionRisks(states, spec) {
         [hook.events].flat(),
       ),
     );
-    const missing = ["TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"].filter(
-      (event) => !events.has(event),
+    // An undone deletion sends both of the last two, with the old ID.
+    const missing = [
+      ["TIME_ENTRY_DELETED"],
+      ["TIME_ENTRY_RESTORED", "NEW_TIME_ENTRY"],
+    ].flatMap((either) =>
+      either.some((event) => events.has(event)) ? [] : either[0],
     );
     if (missing.length)
       found.push(

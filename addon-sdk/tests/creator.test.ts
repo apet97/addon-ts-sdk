@@ -626,7 +626,7 @@ describe("add-on spec v2", () => {
       settings: { kind: "hosted", views: { recent: { uses: ["users.list"] } } },
       lifecycle: { installed: { uses: ["timeEntries.listForUser"] }, deleted: {} },
       jobs: { run: { ...custom, uses: ["users.list"] } },
-      webhooks: { change: { events: "NEW_TIME_ENTRY" } },
+      webhooks: { change: { events: "NEW_TAG" } },
     };
     const { manifest } = compileSpec(spec);
     expect(manifest).toMatchObject({
@@ -634,7 +634,7 @@ describe("add-on spec v2", () => {
       minimalSubscriptionPlan: "FREE",
       scopes: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
       components: [{ path: "/components/entries", label: spec.name }],
-      webhooks: [{ path: "/webhooks/new-time-entry" }],
+      webhooks: [{ path: "/webhooks/new-tag" }],
       settings: "/settings",
     });
     expect(manifest.lifecycle).toHaveLength(4);
@@ -795,7 +795,11 @@ describe("spec project ownership", () => {
   const project = {
     ...baseSpec,
     components: { audit: { type: "sidebar", uses: ["workspaces.get"] } },
-    webhooks: { count: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] } },
+    webhooks: {
+      count: {
+        events: ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_SPLIT"],
+      },
+    },
     lifecycle: { installed: {}, deleted: {}, settingsUpdated: {}, statusChanged: {} },
     jobs: { backfill: { concurrency: "one-per-workspace" } },
     settings: { kind: "hosted", actions: { start: { start: "backfill" } } },

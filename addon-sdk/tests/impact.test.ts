@@ -236,10 +236,7 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
     expect(source).toContain(read);
     await writeFile(
       handler,
-      source.replace(
-        read,
-        "(ctx.clockify as any).timeEntries[String('get')]({ timeEntryId: id })",
-      ),
+      source.replace(read, "(ctx.clockify as any).timeEntries[String('get')]({ timeEntryId: id })"),
     );
     const { addons } = await findAddonImpact({ directory, operations: ["timeEntries.get"] });
     expect(addons).toMatchObject([
@@ -338,7 +335,7 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
         },
         actions: { tidy: { accessLevel: "ADMINS", uses } },
         settings: { kind: "hosted", uses },
-        webhooks: { entries: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"], uses } },
+        webhooks: { entries: { events: ["TIMER_STOPPED", "TIME_ENTRY_UPDATED"], uses } },
         jobs: {
           sweep: { every: "hour", uses: ["timeEntries.listForUser", "users.list"] },
           fill: { uses },
@@ -386,7 +383,7 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
         `  lifecycle.installed (lifecycle event)\n${read("lifecycle.installed")}`,
         `  components.review (page, sidebar)\n${read("components.review")}`,
         `  components.review.actions.save (action of the page components.review)\n    write  tags.create at ${at("components.review.actions.save")}`,
-        `  webhooks.entries (webhook on NEW_TIME_ENTRY, TIME_ENTRY_UPDATED)\n${read("webhooks.entries")}`,
+        `  webhooks.entries (webhook on TIMER_STOPPED, TIME_ENTRY_UPDATED)\n${read("webhooks.entries")}`,
         `  jobs.sweep (job, every hour)\n    read  users.list at ${at("jobs.sweep")}, through timeEntriesIn, for some inputs only`,
         `  jobs.fill (job, started by components.review.actions.fill)\n${read("jobs.fill")}`,
         `  jobs.lone (job, started on demand)\n${read("jobs.lone")}`,

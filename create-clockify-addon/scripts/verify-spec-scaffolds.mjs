@@ -24,6 +24,14 @@ const pairs = [
   ["worker", "memory"],
   ["worker", "d1"],
 ];
+const entryEvents = [
+  "NEW_TIME_ENTRY",
+  "TIMER_STOPPED",
+  "TIME_ENTRY_UPDATED",
+  "TIME_ENTRY_SPLIT",
+  "TIME_ENTRY_DELETED",
+  "TIME_ENTRY_RESTORED",
+];
 const read = (path) => readFileSync(path, "utf8");
 const install = [
   "install",
@@ -123,10 +131,10 @@ function fixture(runtime, store, events) {
     }),
     webhooks: {
       count: {
-        events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+        events: entryEvents,
         uses: ["timeEntries.get"],
       },
-      notice: { events: "NEW_TAG", mode: "once" },
+      notice: { events: "NEW_INVOICE", mode: "once" },
       other: { events, path: "/webhooks/other" },
     },
     lifecycle: {
@@ -341,12 +349,24 @@ export async function verifySpecScaffolds({
     "@apet97/clockify115-sdk/webhook-events",
   );
   const events = CLOCKIFY_WEBHOOK_EVENT_NAMES.filter(
-    (name) =>
-      !["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "NEW_TAG"].includes(name),
+    (name) => ![...entryEvents, "NEW_INVOICE"].includes(name),
   );
-  assert.equal(events.length, 48);
-  for (const [runtime, store] of pairs) {
-    const spec = fixture(runtime, store, events.splice(0, 10));
+  assert.equal(events.length, 44);
+  // The events of one record stay together: a project with tables needs all of them.
+  const records = Object.values(
+    Object.groupBy(
+      events,
+      (name) =>
+        /PROJECT|TASK|CLIENT|TAG|EXPENSE|ASSIGNMENT|USER_GROUP|ACTIVATED/.exec(
+          name,
+        )?.[0] ?? name,
+    ),
+  );
+  const shares = pairs.map(() => []);
+  for (const names of records)
+    shares.sort((a, b) => a.length - b.length)[0].push(...names);
+  for (const [index, [runtime, store]] of pairs.entries()) {
+    const spec = fixture(runtime, store, shares[index]);
     const directory = join(temp, spec.key);
     const at = (file) => join(directory, file);
     const run = (cmd, args) =>
@@ -448,7 +468,7 @@ export async function verifySpecScaffolds({
       await bundledWorker(verifyWrangler(directory, { name: spec.key }), spec);
     console.log(`PASS ${runtime}+${store} from four packed packages.`);
   }
-  assert.equal(events.length, 0);
+  assert.equal(shares.flat().length, events.length);
   console.log(
     "Signed requests exercised all 11 component types and 51 webhook events.",
   );

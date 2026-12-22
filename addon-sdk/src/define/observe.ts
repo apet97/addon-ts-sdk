@@ -40,7 +40,16 @@ export type AddonEvent =
       readonly version: number;
       readonly outcome: "applied" | "failed";
     }
-  | { readonly type: "uninstall"; readonly workspaceId: string; readonly removedRows: number };
+  | { readonly type: "uninstall"; readonly workspaceId: string; readonly removedRows: number }
+  | {
+      readonly type: "job-progress";
+      readonly workspaceId: string;
+      readonly subjectId: string;
+      /** The route or job whose handler asked `jobs.progress`. Without it, a run of this subject reported its progress. */
+      readonly askedBy?: string;
+      /** With `askedBy`: whether a job has this subject ID, also when it has reported no progress. */
+      readonly found?: boolean;
+    };
 
 export type AddonObserver = (event: AddonEvent) => void;
 
@@ -99,6 +108,8 @@ export function createMetrics() {
         break;
       case "uninstall":
         uninstalledRows += event.removedRows;
+        break;
+      case "job-progress":
         break;
     }
   }

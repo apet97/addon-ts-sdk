@@ -12,6 +12,7 @@ export const settings = managedSettings({
           name: "Longest entry, in hours",
           type: "NUMBER",
           value: 12,
+          fractions: true,
         },
       ],
     },

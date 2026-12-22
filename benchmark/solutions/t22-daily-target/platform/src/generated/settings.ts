@@ -12,6 +12,7 @@ export const settings = managedSettings({
           name: "Daily target, in hours",
           type: "NUMBER",
           value: 8,
+          fractions: true,
         },
       ],
     },

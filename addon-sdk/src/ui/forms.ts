@@ -124,7 +124,10 @@ export type FormField =
       readonly multiline?: boolean;
     })
   | ClockifyTypedSetting<"LINK", string>
-  | ClockifyTypedSetting<"NUMBER", number>
+  | (ClockifyTypedSetting<"NUMBER", number> & {
+      /** Take fractions such as 7.5. Without it the field takes whole numbers only. */
+      readonly fractions?: boolean;
+    })
   | ClockifyTypedSetting<"CHECKBOX", boolean>
   | DateField
   | FileField
@@ -191,7 +194,8 @@ function check(field: FormField, raw: unknown, clear: unknown): readonly [unknow
         : `The form did not send ${field.id}. Open the page again.`;
     case "NUMBER": {
       const value = typeof single === "string" && single.trim() ? Number(single) : single;
-      return typeof value === "number" && Number.isFinite(value) ? [value] : "Enter a number.";
+      if (typeof value !== "number" || !Number.isFinite(value)) return "Enter a number.";
+      return field.fractions || Number.isInteger(value) ? [value] : "Enter a whole number.";
     }
     case "CHECKBOX": {
       if (single !== undefined && single !== "" && typeof single !== "boolean" && single !== "true")

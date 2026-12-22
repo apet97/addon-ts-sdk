@@ -122,7 +122,7 @@ const handler: ComponentHandler<"components.rules"> = async (ctx) => {
         action: "/actions/save",
         fields: [
           text({ id: "name", name: "Name", value: "", required: true }),
-          number({ id: "hours", name: "Hours", value: 8 }),
+          number({ id: "hours", name: "Hours", value: 8, fractions: true }),
         ],
         submit: "Add rule",
         values: {},

@@ -46,8 +46,9 @@
 
 ## Webhook
 
-- `events` (event name or list of event name): One event, or a list of up to 20 events, from the event catalog of the installed client. Required.
-- `mode` (`reconcile`, `once`): reconcile handles changes to one entity and reads its current state. once handles identical payloads once. Default: `reconcile`.
+- `events` (event name or list of event name): One event, or a list of up to 20 events, from the event catalog of the installed client. Some changes arrive only with another event: a stopped timer sends TIMER_STOPPED, not NEW_TIME_ENTRY. The check names each event that the spec misses. Required.
+- `mode` (`reconcile`, `once`): reconcile runs the handler for each change; the handler reads the current state of the record. once drops a delivery whose body was handled before, so the spec may use it only for events that cannot return to an earlier state, such as NEW_TAG or NEW_PROJECT. Default: `reconcile`.
+- `without` (map of ID to text): The events that the check asks for and this add-on leaves out on purpose, each with the reason. The proposal shows them to the reviewer.
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `path` (URL path): The URL path that receives the deliveries.
 
@@ -112,6 +113,7 @@
 - `readOnly` (boolean): Show the value without an editor.
 - `value` (JSON value): The default value. A TXT or LINK setting may leave it out or give "" for an empty default.
 - `allowedValues` (JSON value): The choices of a dropdown.
+- `fractions` (boolean): A NUMBER setting takes fractions such as 7.5. Without it the add-on refuses a value that is not whole and tells the person why. Set it only when every column and calculation that gets the value can hold a fraction: an INTEGER column cannot.
 
 ## Job
 

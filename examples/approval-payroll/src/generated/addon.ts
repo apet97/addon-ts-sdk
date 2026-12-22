@@ -53,7 +53,6 @@ export const addon = defineAddon({
         "TIME_ENTRY_UPDATED",
         "TIME_ENTRY_DELETED",
       ],
-      mode: "reconcile",
       uses: operations["webhooks.entries"],
       handler: webhooks$entries,
     }),

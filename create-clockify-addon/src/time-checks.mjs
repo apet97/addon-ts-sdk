@@ -226,7 +226,8 @@ export function timeChecks({
       code: "E_HOURS_FRACTION",
       escape: "hours-fraction",
       says: (id, at) =>
-        `${id} multiplies hours by the length of an hour at ${at}. The hours can have a fraction, and 8.2 * 3600000 is 29519999.999999996, so an entry of exactly 8 h 12 min compares wrong. ${advice} If the number is always whole or is no number of hours, write a // hours-fraction: <reason> comment above the line.`,
+        `${id} multiplies hours by the length of an hour at ${at}.`,
+      advice: `The hours can have a fraction, and 8.2 * 3600000 is 29519999.999999996, so an entry of exactly 8 h 12 min compares wrong. ${advice} If the number is always whole or is no number of hours, write a // hours-fraction: <reason> comment above the line.`,
     };
   }
 

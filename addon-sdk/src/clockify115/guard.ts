@@ -10,6 +10,7 @@ import { addon, errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { assertNever } from "../shared/assert-never";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
+import { refuseKnownInput } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
 
 /** The repeat budget that the Clockify SDK latches on each attempt, shared by its retry loop and this guard. */
@@ -278,6 +279,8 @@ export interface BridgeGuardOptions {
   readonly scopeGuard: ManifestScopeGuard;
   readonly fetch?: typeof fetch;
   readonly writeFence?: () => Promise<void> | void;
+  /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. */
+  readonly writes?: { count: number };
   /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`. Every repeat, by this guard or the SDK, spends the call's one budget: its maxRetries, or `policy.addon.waits` when it sets none (generated from the paired SDK model). The fence runs before each repeat, and a failed fence ends the call. A write is never sent again. Without a fence, the guard sends each request once. */
   readonly repeatFence?: () => Promise<void>;
 }
@@ -285,6 +288,31 @@ export interface BridgeGuardOptions {
 async function isRead(operation: string): Promise<boolean> {
   const { operations } = await import("@apet97/clockify115-sdk/operations");
   return operations().get(operation)?.effect === "read";
+}
+
+const OWN_LIMIT = errors.match.filter(({ id }) => /^http\.\w+\.limit$/.test(id));
+
+const REQUEST_TIMEOUT = 408;
+
+/** Whether Clockify answered a write with a refusal, so that nothing was applied. */
+async function isRefusal(response: Response): Promise<boolean> {
+  const { status } = response;
+  if ((errors.rateStatus as readonly number[]).includes(status))
+    return isRateLimitRefusal(response);
+  return status >= 400 && status < 500 && status !== REQUEST_TIMEOUT;
+}
+
+/** Whether the answer is Clockify's own rate-limit refusal, by the behaviour model's exact messages. */
+async function isRateLimitRefusal(response: Response): Promise<boolean> {
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => undefined);
+  const message = (body as { message?: unknown } | null | undefined)?.message;
+  return (
+    typeof message === "string" &&
+    OWN_LIMIT.some(({ pattern, flags }) => new RegExp(pattern, flags).test(message))
+  );
 }
 
 function redirectMode(): "error" | "manual" {
@@ -310,6 +338,7 @@ export function createBridgeGuard({
   scopeGuard,
   fetch: dispatch = globalThis.fetch,
   writeFence,
+  writes,
   repeatFence,
 }: BridgeGuardOptions): typeof fetch {
   if (typeof workspaceId !== "string" || !/^[A-Za-z0-9_-]+$/.test(workspaceId))
@@ -337,6 +366,7 @@ export function createBridgeGuard({
       workspaceId,
     );
     const send = async () => {
+      if (route.write) await refuseKnownInput(route.operation, request);
       const fence = repeatFence && (await isRead(route.operation)) ? repeatFence : undefined;
       const budget = repeatBudget(input) ?? { fixed: false, limit: 0, spent: 0 };
       if (fence && !budget.fixed) budget.limit = Math.max(budget.limit, addon.waits);
@@ -355,6 +385,7 @@ export function createBridgeGuard({
       for (;;) {
         if (request.signal.aborted) throw request.signal.reason;
         let res: Response;
+        if (route.write && writes) writes.count++;
         try {
           res = await dispatch(fence ? request.clone() : request, TRANSPORT);
         } catch (error) {
@@ -362,6 +393,7 @@ export function createBridgeGuard({
           if (jobFenceErrorOf(error)) budget.limit = budget.spent;
           throw error;
         }
+        if (route.write && writes && (await isRefusal(res))) writes.count--;
         if (res.status === 206) {
           res.body?.cancel().catch(() => {});
           throw new IncompleteResponseError("Clockify returned a partial response.");

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   checkInvariants,
   formatInvariantReport,
+  INVARIANT_JOB_PROGRESS,
 } from "@apet97/clockify-addon-sdk/testing";
 import { plantedAddon, type Addon } from "./lab.js";
 import { INVARIANTS, migrationInvariants } from "./invariants.js";
@@ -82,4 +83,13 @@ test("planted bug: Harvest days that start at 09:00 UTC in any zone break the so
     'wallClock(row.spent_date, DAY_START_MINUTES, "UTC");',
   );
   await broke(planted.addon, INVARIANTS.source);
+});
+
+test("planted bug: a page that asks for the progress under the migration's ID breaks the kit's progress rule", async () => {
+  await using planted = await plantedAddon(
+    "handlers/components.migrate.ts",
+    "ctx.jobs.progress(importSubject(migration))",
+    "ctx.jobs.progress(migration.id)",
+  );
+  await broke(planted.addon, INVARIANT_JOB_PROGRESS);
 });

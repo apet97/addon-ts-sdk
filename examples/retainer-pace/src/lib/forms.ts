@@ -29,6 +29,7 @@ export const retainerFields = [
     name: "Hours in each period",
     value: 40,
     required: true,
+    fractions: true,
   }),
   dropdown({
     id: "period",

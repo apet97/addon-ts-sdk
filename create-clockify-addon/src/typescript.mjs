@@ -184,7 +184,9 @@ function formsPage(id, forms) {
       used.add(make);
       const list = declared.startsWith("string[]");
       const label = words(name) + (list ? ", separated by commas" : "");
-      return `${make}({id:${quote(name)}, name:${quote(label)}, value:${quote(emptyValues[make] ?? "")}${declared.endsWith("?") || make === "checkbox" ? "" : ", required:true"}})`;
+      // The action takes any number for `number`. A form field takes only whole ones, unless it says otherwise.
+      const fractions = declared === "number" ? ", fractions:true" : "";
+      return `${make}({id:${quote(name)}, name:${quote(label)}, value:${quote(emptyValues[make] ?? "")}${declared.endsWith("?") || make === "checkbox" ? "" : ", required:true"}${fractions}})`;
     });
     return `form({id:${quote(item.id)}, action:${quote(item.path)}, fields:[${fields.join(",")}], submit:${quote(words(item.label))}${fields.length ? ", values:{}" : ""}})`;
   });

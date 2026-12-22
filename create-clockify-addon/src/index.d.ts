@@ -30,7 +30,8 @@ export type AddonSpecErrorCode =
   | "E_SCOPE_MISSING"
   | "E_SCOPE_UNUSED"
   | "E_WEBHOOK_EVENT_UNKNOWN"
-  | "E_SPLIT_WITHOUT_NEW_ENTRY"
+  | "E_WEBHOOK_EVENTS"
+  | "E_WEBHOOK_MODE"
   | "E_JOB_STATES"
   | "E_HANDLER_DELETE_CLOCKIFY"
   | "E_MISSING_HANDLER"
@@ -210,7 +211,7 @@ type Setting = Readonly<
     copyable?: boolean;
     readOnly?: boolean;
   } & (
-    | { type: "NUMBER"; value: number }
+    | { type: "NUMBER"; value: number; fractions?: boolean }
     | { type: "CHECKBOX"; value: boolean }
     | { type: "TXT" | "LINK" | "USER_DROPDOWN_SINGLE"; value: string }
     | { type: "USER_DROPDOWN_MULTIPLE"; value: List<string> }
@@ -260,6 +261,8 @@ interface Spec extends Pages {
       readonly events: WebhookEvent | List<WebhookEvent>;
       readonly path?: string;
       readonly mode?: "reconcile" | "once";
+      /** The events that the check asks for and the add-on leaves out on purpose, each with the reason. */
+      readonly without?: Readonly<Partial<Record<WebhookEvent, string>>>;
     }
   >;
   readonly settings?:
@@ -505,6 +508,8 @@ export interface ScopeFinding {
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
     | "E_WORKER_GLOBAL"
+    | "E_ROUNDED_AMOUNT"
+    | "E_RAW_DAY_HOUR"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /** The handler slot, the scope for a scope finding, or the file for E_WORKER_GLOBAL. */
@@ -543,11 +548,17 @@ export interface ScopeReport {
   readonly packages: readonly string[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
-   * process's clock that a `// raw-clock: <reason>` comment accepts, and each product of hours that a
-   * `// hours-fraction: <reason>` comment accepts.
+   * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
+   * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, and each
+   * sum or difference with the start of a day under `// raw-day-hour: <reason>`.
    */
   readonly escapes: readonly {
-    readonly code: "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK" | "E_HOURS_FRACTION";
+    readonly code:
+      | "E_RAW_TIME_WINDOW"
+      | "E_RAW_CLOCK"
+      | "E_HOURS_FRACTION"
+      | "E_ROUNDED_AMOUNT"
+      | "E_RAW_DAY_HOUR";
     readonly item: string;
     /** The operation of a time-window call. */
     readonly operation?: string;
@@ -565,7 +576,9 @@ export interface ScopeReport {
  * cannot name, or cannot follow to the call of a declared operation, is the finding E_CALL_UNFOLLOWED. A direct call
  * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
- * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.
+ * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`. A read of `amount` of a detailed report row,
+ * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to or taken off the start of a local day,
+ * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
  * and the entry types that `timeEntriesIn` reads against `period.entryTypes`.

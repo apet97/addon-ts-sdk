@@ -88,6 +88,8 @@ behavior" section adds detail specific to that guide's topic rather than repeati
   before dispatch. Express body limits remain the host application's responsibility.
 - `500 Internal Server Error`: the router contains handler or middleware failures, and the Node and
   Fetch adapters contain unexpected adapter failures.
+- `503 Service Unavailable` with `Retry-After`: Clockify limited or did not answer a call of a `/define` page, action,
+  link or feed. See [When Clockify fails in a route](guides/production-kit.md#when-clockify-fails-in-a-route).
 - `503 Service Unavailable`: the generated component and lifecycle handlers fail closed when required
   iframe parent-origin or installation storage is absent.
 

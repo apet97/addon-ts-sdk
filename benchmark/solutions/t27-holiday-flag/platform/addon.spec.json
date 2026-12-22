@@ -9,7 +9,7 @@
   "store": "sqlite",
   "webhooks": {
     "entries": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+      "events": ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED"],
       "path": "/webhooks/entry",
       "uses": [
         "timeEntries.get",

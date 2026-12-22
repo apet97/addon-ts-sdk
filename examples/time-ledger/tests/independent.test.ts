@@ -206,7 +206,7 @@ test("A deleted entry leaves the ledger, and the other entries stay", async (t) 
 });
 
 test("A running timer does not count until it is stopped", async (t) => {
-  const { clock, save, sidebar, runDueJobs } = await start(t);
+  const { clock, save, sidebar, runDueJobs, nextHour } = await start(t);
   await save("POST", "/time-entries", entry("2026-11-02T11:30:00Z"));
   assert.equal(await sidebar(), "0 entries, 0.00 hours");
   await runDueJobs();
@@ -218,6 +218,8 @@ test("A running timer does not count until it is stopped", async (t) => {
   assert.equal(await sidebar(), "3 entries, 2.25 hours");
   // The hour is not over, so no job has run since.
   assert.deepEqual(await runDueJobs(), ["not-due"]);
+  assert.deepEqual(await nextHour(), ["succeeded"]);
+  assert.equal(await sidebar(), "3 entries, 2.25 hours");
 });
 
 test("A restored entry counts again, also when its deletion arrives once more", async (t) => {
@@ -227,11 +229,14 @@ test("A restored entry counts again, also when its deletion arrives once more", 
     "/time-entries",
     entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
   );
-  await save("DELETE", "/time-entries/" + id);
-  assert.equal(await sidebar(), "0 entries, 0.00 hours");
-  await clock.act("timeEntries.restore", { timeEntryId: id });
-  await clock.advance(0);
-  assert.equal(await sidebar(), "1 entries, 2.00 hours");
+  // The second round sends the same bodies as the first.
+  for (let round = 0; round < 2; round++) {
+    await save("DELETE", "/time-entries/" + id);
+    assert.equal(await sidebar(), "0 entries, 0.00 hours");
+    await clock.act("timeEntries.restore", { timeEntryId: id });
+    await clock.advance(0);
+    assert.equal(await sidebar(), "1 entries, 2.00 hours");
+  }
   const deleted = delivered("TIME_ENTRY_DELETED");
   assert.ok((await clock.sendWebhook("TIME_ENTRY_DELETED", deleted)).ok);
   assert.equal(await sidebar(), "1 entries, 2.00 hours");

@@ -31,6 +31,7 @@ const spec = {
           },
         },
         flags: { body: { on: "boolean" } },
+        log: { body: { hours: "number" } },
         report: { query: { day: "date" } },
         save: { path: "/actions/open-save", body: { n: "string" } },
       },
@@ -68,6 +69,7 @@ it(
     for (const id of [
       "components.open.actions.add",
       "components.open.actions.flags",
+      "components.open.actions.log",
       "components.open.actions.save",
       "actions.save",
     ])
@@ -102,6 +104,8 @@ export default handler;
         await browser.fill("#add-name", "x");
         const added = await send("add");
         const flagged = await send("flags");
+        await browser.fill("#log-hours", "7.5");
+        const logged = await send("log");
         await browser.fill("#save-n", "one");
         const saved = await send("save");
         await browser.fill("#save_2-n", "two");
@@ -109,12 +113,13 @@ export default handler;
         const doubled = await browser.evaluate(
           "[...document.querySelectorAll('[id]')].map(({ id }) => id).filter((id, i, all) => all.indexOf(id) !== i)",
         );
-        return { added, flagged, saved, again, doubled };
+        return { added, flagged, logged, saved, again, doubled };
       },
     });
     expect(acted).toEqual({
       added: 'components.open.actions.add {"name":"x"}',
       flagged: 'components.open.actions.flags {"on":false}',
+      logged: 'components.open.actions.log {"hours":7.5}',
       saved: 'actions.save {"n":"one"}',
       again: 'components.open.actions.save {"n":"two"}',
       doubled: [],

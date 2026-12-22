@@ -8361,7 +8361,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_JOB_PROGRESS, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { outsideReceiver, type OutsideCall, type OutsideReceiver } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
@@ -8742,6 +8742,7 @@ export interface InvariantReport {
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -9024,7 +9025,7 @@ export type BridgeWorkspace<Name extends AddonScopeOperationName = AddonScopeOpe
         readonly [Method in keyof Workspace[Resource] & string as `${Resource}.${Method}` extends Name ? Method : never]: Workspace[Resource][Method];
     };
 };
-export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName> = ServiceOriginOptions & Pick<BridgeGuardOptions, "fetch" | "writeFence" | "repeatFence"> & {
+export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName> = ServiceOriginOptions & Pick<BridgeGuardOptions, "fetch" | "writeFence" | "writes" | "repeatFence"> & {
     readonly parser: ClockifySignatureParser;
     readonly tokenSource: TokenSource;
     readonly parentOrigin: string;
@@ -9142,11 +9143,15 @@ export interface BridgeGuardOptions {
     readonly scopeGuard: ManifestScopeGuard;
     readonly fetch?: typeof fetch;
     readonly writeFence?: () => Promise<void> | void;
+    /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. */
+    readonly writes?: {
+        count: number;
+    };
     /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`. Every repeat, by this guard or the SDK, spends the call's one budget: its maxRetries, or `policy.addon.waits` when it sets none (generated from the paired SDK model). The fence runs before each repeat, and a failed fence ends the call. A write is never sent again. Without a fence, the guard sends each request once. */
     readonly repeatFence?: () => Promise<void>;
 }
 /** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
-export declare function createBridgeGuard({ workspaceId, origins: { api, reports }, scopeGuard, fetch: dispatch, writeFence, repeatFence, }: BridgeGuardOptions): typeof fetch;
+export declare function createBridgeGuard({ workspaceId, origins: { api, reports }, scopeGuard, fetch: dispatch, writeFence, writes, repeatFence, }: BridgeGuardOptions): typeof fetch;
 export {};
 ```
 
@@ -10430,6 +10435,8 @@ export { AddonDefinitionError, type JsonValue } from "./common.js";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses.js";
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
+export { clockHourIn } from "./days.js";
+export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
 export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
@@ -10724,6 +10731,44 @@ export declare function csv(header: readonly string[], rows: Iterable<readonly C
     readonly filename?: string;
 }): HttpResult;
 export {};
+```
+
+### define/days.d.ts
+
+```ts
+/** The first instant of a YYYY-MM-DD day in a time zone, as an ISO string. Throws for an unknown zone. */
+export declare function startOfDayIn(day: string, timeZone: string): string;
+/** The local calendar day (YYYY-MM-DD) of an instant in milliseconds. Throws for an unknown zone. */
+export declare function dayOf(instant: number, timeZone: string): string;
+/**
+ * The instant when a clock in a time zone shows a date and time, given in milliseconds as if it were UTC. A clock change
+ * repeats an hour or skips one. A repeated time is the first of the two. No clock shows a skipped time, so it takes the
+ * offset before the change: 02:30 becomes 03:30. Throws for an unknown zone.
+ */
+export declare function instantOf(wallClock: number, timeZone: string): {
+    readonly time: number;
+    readonly skipped: boolean;
+};
+/**
+ * The instant when a clock in a time zone shows `hour` on a YYYY-MM-DD day, as an ISO string. 9 is 09:00 and 9.5 is
+ * 09:30. Use it instead of adding hours to the start of a day: on the day of a clock change the start of the day plus
+ * nine hours is 08:00 or 10:00. An hour that the clock shows twice is the first one. An hour that the clock skips is
+ * read with the offset before the change, so 02:30 becomes 03:30. Throws a RangeError for a bad day, hour or zone.
+ */
+export declare function clockHourIn(day: string, hour: number, timeZone: string): string;
+```
+
+### clockify115/input-refusal.d.ts
+
+```ts
+/**
+ * Refuse a request that Clockify is known to refuse, before it is sent. The error is the one that Clockify's own
+ * answer gives, a `BadRequestError` with Clockify's message, marked as not sent. After a send, an
+ * error reply does not prove that a write was not applied, so a job would have to report the row as unknown.
+ */
+export declare function refuseKnownInput(operation: string, request: Request): Promise<void>;
+/** Clockify's message about an input that the client refused to send, or undefined for another error. */
+export declare function inputRefusalOf(error: unknown): string | undefined;
 ```
 
 ### define/helpers.d.ts
@@ -11125,6 +11170,15 @@ export type WriteOnceResult<T> =
     readonly value: T;
     readonly readBack: boolean;
 }
+/**
+ * Clockify is known to refuse this input, so it was not sent. `message` is Clockify's own text, such as "Tag name
+ * cannot be longer than 100." Show it to the person. The same input is refused again.
+ */
+ | {
+    readonly status: "refused";
+    readonly message: string;
+    readonly error: unknown;
+}
 /** The request never left the add-on, in any attempt. Sending it later is safe. */
  | {
     readonly status: "not-sent";
@@ -11256,7 +11310,8 @@ import { type Values } from "./settings.js";
 import type { AddonStores, StorageOptions } from "./storage.js";
 import type { RequestBudget, RequestBudgetOptions } from "./budget.js";
 import type { Kit } from "./kit.js";
-import type { AddonEvent, AddonObserver } from "./observe.js";
+import type { SentWrites } from "./failures.js";
+import { type AddonEvent, type AddonObserver } from "./observe.js";
 import { type OutsideEnv } from "./outside.js";
 export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions, OutsideEnv {
     /** Exact Clockify iframe parent. Required to verify the signed service origins. */
@@ -11308,19 +11363,23 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         readonly parentOrigin: string;
     };
     stores: AddonStores;
-    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, acceptedSettings, generation, writeFence: handlerFence, }?: {
+    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, writes, acceptedSettings, generation, writeFence: handlerFence, route, }?: {
         viewer?: string;
+        /** Learns what the handler changed: the writes that it sent to Clockify, and a job that it started. */
+        writes?: SentWrites;
         acceptedSettings?: Values;
         /** The installation generation the caller already checked; storage binds to it. */
         generation?: string;
         writeFence?: () => Promise<void>;
+        /** The declared path, with its `:name` segments. */
+        route?: string;
     }) => Promise<HandlerContext<Uses>>;
     installationJobs: (identity: {
         readonly workspaceId: string;
         readonly addonId: string;
     }, waitUntil?: WaitUntil) => import("./jobs.js").AddonJobs;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
-    linkContext: (request: ContextRequest, route: LinkRoute, credential: string) => Promise<LinkContext<Uses> | undefined>;
+    linkContext: (request: ContextRequest, route: LinkRoute, credential: string, writes: SentWrites) => Promise<LinkContext<Uses> | undefined>;
     verification: {
         parser: ClockifySignatureParser;
         expectedAddonId: string | undefined;
@@ -11328,6 +11387,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     };
     verifyOrigins: (claims: ClockifyAddonClaims, request: AddonRequest) => import("../clockify115/index.js").ServiceOrigins | undefined;
     publicOrigin: string;
+    parentOrigin: string;
     onError: AddonErrorReporter;
     kit: Kit;
     now: () => number;
@@ -12318,9 +12378,11 @@ import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Fence } from "./context.js";
+import type { SentWrites } from "./failures.js";
 import { type JobProgress, type Kit } from "./kit.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
+import type { AddonEvent } from "./observe.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
@@ -12384,7 +12446,11 @@ export interface AddonJobs {
     }>;
     /** The subject of this installation with this ID, or `undefined`. */
     status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
-    /** The latest progress that the subject's current generation reported, or `undefined`. */
+    /**
+     * The latest progress that the subject's current generation reported, or `undefined`. Give the `subjectId` of the
+     * `start` call. An ID that no job has answers `undefined` too, as a job that has not started does; `checkInvariants`
+     * fails when a handler asks only for such IDs.
+     */
     progress(subjectId: string): Promise<JobProgress | undefined>;
     /**
      * Up to `limit` row outcomes (default 500, at most 1,000) of the subject's current generation, in row key order after
@@ -12408,8 +12474,8 @@ export declare const scopedSubjectId: (workspaceId: string, addonId: string, id:
 export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
-export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit): Promise<{
-    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, observe?: (event: AddonEvent) => void): Promise<{
+    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void, owner?: string, writes?: SentWrites) => AddonJobs;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;
@@ -12455,6 +12521,8 @@ type Field = Omit<ClockifySetting, "id" | "value"> & {
     readonly id?: string;
     /** The default value. A TXT or LINK field may leave it out for an empty default. */
     readonly value?: SettingValue;
+    /** A NUMBER setting takes fractions such as 7.5. Without it the add-on refuses every value that is not whole. */
+    readonly fractions?: boolean;
 };
 type Banner = ClockifySettingsHeader | string;
 type Group = Pick<ClockifySettingsGroup, "title" | "description"> & {
@@ -12512,7 +12580,7 @@ export declare const text: <const Id extends string = string>(input: Omit<Omit<C
 } & {
     readonly id: Id;
 };
-export declare const number: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyNumberSettingOptions, "accessLevel" | "id"> & {
+declare const wholeNumber: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyNumberSettingOptions, "accessLevel" | "id"> & {
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
 }) => {
@@ -12530,6 +12598,23 @@ export declare const number: <const Id extends string = string>(input: Omit<impo
     readonly value: number;
 } & {
     readonly id: Id;
+};
+/** A number setting. It takes whole numbers only, unless `fractions` is true. */
+export declare const number: <const Id extends string = string>({ fractions, ...input }: Parameters<typeof wholeNumber<Id>>[0] & {
+    readonly fractions?: boolean;
+}) => {
+    fractions?: boolean | undefined;
+    accessLevel: "ADMINS" | "EVERYONE";
+    id: Id;
+    name: string;
+    required?: boolean;
+    key?: string;
+    description?: string;
+    placeholder?: string;
+    copyable?: boolean;
+    readOnly?: boolean;
+    type: "NUMBER";
+    value: number;
 };
 export declare const checkbox: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyCheckboxSettingOptions, "accessLevel" | "id"> & {
     readonly id?: Id | undefined;
@@ -12668,6 +12753,11 @@ export declare function managedSettings<const T extends Collection<Tab>>(input: 
  */
 export declare const EMPTY_TEXT_SETTING_VALUE = " ";
 export declare function settingsManifest(spec: ManagedSettings): ClockifySettings;
+/**
+ * Why a number setting cannot hold one of `values`, for the person who saves the settings, or undefined. A NUMBER
+ * setting without `fractions` takes whole numbers only, because Clockify's form accepts any number.
+ */
+export declare function fractionProblem(spec: ManagedSettings, values: Readonly<Record<string, unknown>>): string | undefined;
 export type Values = Readonly<Record<string, SettingValue>>;
 export declare function settingValues(spec: ClockifySettings | undefined, ...sources: readonly Readonly<Record<string, unknown>>[]): Values | undefined;
 export {};
@@ -12941,6 +13031,14 @@ export type AddonEvent = {
     readonly type: "uninstall";
     readonly workspaceId: string;
     readonly removedRows: number;
+} | {
+    readonly type: "job-progress";
+    readonly workspaceId: string;
+    readonly subjectId: string;
+    /** The route or job whose handler asked `jobs.progress`. Without it, a run of this subject reported its progress. */
+    readonly askedBy?: string;
+    /** With `askedBy`: whether a job has this subject ID, also when it has reported no progress. */
+    readonly found?: boolean;
 };
 export type AddonObserver = (event: AddonEvent) => void;
 /** Counters since the instance started. */
@@ -13409,7 +13507,10 @@ interface Labels {
 export type FormField = SecretField | (ClockifyTypedSetting<"TXT", string> & {
     /** Show a text area that keeps line breaks. Only forms use this option. Clockify settings do not. */
     readonly multiline?: boolean;
-}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | DateField | FileField | HiddenField | (ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> & Labels) | (ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> & Labels);
+}) | ClockifyTypedSetting<"LINK", string> | (ClockifyTypedSetting<"NUMBER", number> & {
+    /** Take fractions such as 7.5. Without it the field takes whole numbers only. */
+    readonly fractions?: boolean;
+}) | ClockifyTypedSetting<"CHECKBOX", boolean> | DateField | FileField | HiddenField | (ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> & Labels) | (ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> & Labels);
 /** The checked values of a form submission, keyed by field ID. A secret field gives a SecretChange. */
 export type FormValues<F extends FormField> = {
     -readonly [P in F as P["id"]]: P extends {

@@ -16,7 +16,7 @@ import {
   createClockifyUserDropdownSingleSetting,
   type ClockifyBaseSettingOptions,
 } from "../clockify/clockify-settings";
-import { entries, type Collection } from "./common";
+import { AddonDefinitionError, entries, type Collection } from "./common";
 
 export type ValueFor<T extends ClockifySetting["type"]> = T extends "CHECKBOX"
   ? boolean
@@ -30,6 +30,8 @@ type Field = Omit<ClockifySetting, "id" | "value"> & {
   readonly id?: string;
   /** The default value. A TXT or LINK field may leave it out for an empty default. */
   readonly value?: SettingValue;
+  /** A NUMBER setting takes fractions such as 7.5. Without it the add-on refuses every value that is not whole. */
+  readonly fractions?: boolean;
 };
 type Banner = ClockifySettingsHeader | string;
 type Group = Pick<ClockifySettingsGroup, "title" | "description"> & {
@@ -91,7 +93,15 @@ function emptyByDefault<O extends ClockifySetting>(
 
 /** A text setting. Leave out `value`, or give "", for an empty default. */
 export const text = emptyByDefault(createClockifyTextSetting);
-export const number = setting(createClockifyNumberSetting);
+const wholeNumber = setting(createClockifyNumberSetting);
+/** A number setting. It takes whole numbers only, unless `fractions` is true. */
+export const number = <const Id extends string = string>({
+  fractions,
+  ...input
+}: Parameters<typeof wholeNumber<Id>>[0] & { readonly fractions?: boolean }) => ({
+  ...wholeNumber<Id>(input as Parameters<typeof wholeNumber<Id>>[0]),
+  ...(fractions !== undefined && { fractions }),
+});
 export const checkbox = setting(createClockifyCheckboxSetting);
 /** A link setting. Leave out `value`, or give "", for an empty default. */
 export const link = emptyByDefault(createClockifyLinkSetting);
@@ -129,7 +139,7 @@ export const EMPTY_TEXT_SETTING_VALUE = " ";
 const textual = (type: ClockifySetting["type"]) => type === "TXT" || type === "LINK";
 
 function settings(items: Collection<Field>): ClockifySetting[] {
-  return entries(items).map(([id, field]) => ({
+  return entries(items).map(([id, { fractions: _fractions, ...field }]) => ({
     ...field,
     id,
     // A missing value of another type fails the manifest check with its field path.
@@ -141,6 +151,7 @@ function settings(items: Collection<Field>): ClockifySetting[] {
 }
 
 export function settingsManifest(spec: ManagedSettings): ClockifySettings {
+  checkFractions(spec);
   return {
     tabs: entries(spec.tabs).map(([id, item]) => ({
       id,
@@ -158,6 +169,46 @@ export function settingsManifest(spec: ManagedSettings): ClockifySettings {
       }),
     })),
   };
+}
+
+function fieldsOf(spec: ManagedSettings): (readonly [string, Field])[] {
+  return entries(spec.tabs).flatMap(([, item]) => [
+    ...(item.settings ? entries(item.settings) : []),
+    ...(item.groups ? entries(item.groups).flatMap(([, group]) => entries(group.settings)) : []),
+  ]);
+}
+
+/**
+ * Why a number setting cannot hold one of `values`, for the person who saves the settings, or undefined. A NUMBER
+ * setting without `fractions` takes whole numbers only, because Clockify's form accepts any number.
+ */
+export function fractionProblem(
+  spec: ManagedSettings,
+  values: Readonly<Record<string, unknown>>,
+): string | undefined {
+  const problems = fieldsOf(spec).flatMap(([id, { name, type, fractions }]) => {
+    const value = Object.hasOwn(values, id) ? values[id] : undefined;
+    return type === "NUMBER" &&
+      !fractions &&
+      typeof value === "number" &&
+      Number.isFinite(value) &&
+      !Number.isInteger(value)
+      ? [`Enter a whole number for "${name}". ${value} is not a whole number.`]
+      : [];
+  });
+  return problems.length ? problems.join(" ") : undefined;
+}
+
+/** `fractions` belongs to NUMBER settings, and a default must be a value that the setting takes. */
+function checkFractions(spec: ManagedSettings) {
+  for (const [id, { type, fractions, value }] of fieldsOf(spec)) {
+    if (fractions !== undefined && type !== "NUMBER")
+      throw new AddonDefinitionError(`Setting ${id}: only a NUMBER setting can have fractions.`);
+    if (fractionProblem(spec, { [id]: value }))
+      throw new AddonDefinitionError(
+        `Setting ${id} has the default ${String(value)} but takes whole numbers only. Set fractions to true if the code can store and use a fraction, or use a whole default.`,
+      );
+  }
 }
 
 export type Values = Readonly<Record<string, SettingValue>>;

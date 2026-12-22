@@ -1,8 +1,7 @@
 import { undoableDeletions } from "./late-deletions.mjs";
-import { refuse } from "./schema.mjs";
 
 // What a webhook handler must know about the record of an event: it can be gone, or not readable yet, when the handler
-// reads it, a split makes a second entry that only NEW_TIME_ENTRY names, and a bulk edit can send no event at all.
+// reads it, and a bulk edit can send no event at all.
 
 const define = "@apet97/clockify-addon-sdk/define";
 const entryEvent =
@@ -21,20 +20,6 @@ const records = [
 ];
 
 const eventsOf = (hook) => [hook.events].flat();
-
-/** Refuse an add-on that follows splits and never learns of the second part. */
-export function checkSplits(spec) {
-  const hooks = Object.entries(spec.webhooks ?? {});
-  if (hooks.some(([, hook]) => eventsOf(hook).includes("NEW_TIME_ENTRY")))
-    return;
-  for (const [id, hook] of hooks)
-    if (eventsOf(hook).includes("TIME_ENTRY_SPLIT"))
-      refuse(
-        "E_SPLIT_WITHOUT_NEW_ENTRY",
-        `webhooks.${id}.events`,
-        "TIME_ENTRY_SPLIT names only the first part of a split entry. NEW_TIME_ENTRY names the second part, which is a new entry. Add NEW_TIME_ENTRY to events.",
-      );
-}
 
 /** The points of the webhooks that a person accepts in the proposal. */
 export function recordRisks(spec) {

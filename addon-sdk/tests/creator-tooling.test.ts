@@ -60,7 +60,7 @@ describe("indexed access in a generated project", () => {
         store,
         // One slot of each kind, so that every generated file is there to check.
         components: { panel: { type: "sidebar", actions: { save: {} }, views: { list: {} } } },
-        webhooks: { entries: { events: ["NEW_TIME_ENTRY"], uses: ["timeEntries.get"] } },
+        webhooks: { projects: { events: ["NEW_PROJECT"], uses: ["projects.get"] } },
         lifecycle: { installed: {} },
         links: { decide: { title: "Decide", submit: true } },
         settings: { kind: "hosted" },

@@ -216,6 +216,9 @@ async function finish(
   assert.equal(started.status, "started", JSON.stringify(started));
   const check = await settled(world, started.subjectId);
   runOf(world).last = { names, migration, check };
+  // The page shows the import's progress until the migration is closed. The kit's progress rule checks the ID it asks for.
+  const page = await world.clock.sendComponent("/components/migrate");
+  assert.equal(page.status, 200);
   assert.equal((await post(world, "/actions/close")).status, "closed");
 }
 

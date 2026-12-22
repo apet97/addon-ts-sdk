@@ -298,7 +298,7 @@ function control(form: string, field: FormField, value: unknown, error: string |
             ? undefined
             : { TXT: "text", LINK: "url", DATE: "date", NUMBER: "number" }[field.type],
           rows: area && "8",
-          step: field.type === "NUMBER" && "any",
+          step: field.type === "NUMBER" && field.fractions && "any",
           value: area ? undefined : String(value),
           placeholder: field.type === "DATE" ? undefined : field.placeholder,
           required: field.required,
@@ -552,7 +552,9 @@ function request(path, body) {
     body,
   });
 }
-function failure(status) {
+function failure(status, answer) {
+  const message = answer?.message ?? answer?.error;
+  if (status !== 401 && typeof message === "string") return message;
   return failures[status] ?? "The request failed with HTTP " + status + ". Try again later.";
 }
 async function refusal(reply) {
@@ -560,8 +562,7 @@ async function refusal(reply) {
   const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
   const answer = json ? JSON.parse(text) : undefined;
   const errors = reply.status === 400 ? answer?.errors : undefined;
-  const message = reply.status !== 401 && typeof answer?.message === "string" ? answer.message : undefined;
-  return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : (message ?? failure(reply.status)) };
+  return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : failure(reply.status, answer) };
 }
 async function post(path, body) {
   try {

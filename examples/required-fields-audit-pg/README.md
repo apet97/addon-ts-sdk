@@ -17,8 +17,7 @@ Lists finished time entries that miss a project, task, tag or description when t
   backfill again. A field that the workspace no longer requires leaves the list at once.
 - For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the
   backfill a minute after the last edit.
-- It does not list a running timer, and it gets no event when a timer stops. Clockify itself refuses to stop a timer that
-  misses a required project.
+- It does not list a running timer. Clockify itself refuses to stop a timer that misses a required project.
 - It does not check required custom fields.
 - When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it
   does not know, and keeps what it has for an entry that it knows. So a restored entry can stay off the list. The next

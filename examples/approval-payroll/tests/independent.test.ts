@@ -1118,3 +1118,38 @@ test("a Clockify that fails while a week is prepared never leaves a week with pa
   await office.hours(1);
   assert.equal((await office.week())?.hours, "18.75");
 });
+
+test("an approved week reopens each time its time changes, also when the same change comes again", async (t) => {
+  const office = await open(t);
+  await office.settings();
+  const approved = async (work: () => Promise<unknown>, hours: string) => {
+    await office.prepare();
+    await office.approve();
+    assert.match((await office.week())!.status, /^Approved by /);
+    await work();
+    assert.doesNotMatch((await office.week())!.status, /^Approved/, hours);
+    await office.prepare();
+    assert.equal((await office.week())?.hours, hours);
+  };
+  // Clockify also sends NEW_TIME_ENTRY for an undo, with the old ID. The emulator sends only TIME_ENTRY_RESTORED.
+  const restore = async () => {
+    const deleted = office.clock.events.findLast(
+      ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
+    )!;
+    await office.clock.act("timeEntries.restore", { timeEntryId: TUESDAY });
+    await office.deliver({
+      event: "NEW_TIME_ENTRY",
+      payload: JSON.parse(deleted.requestBody) as Record<string, unknown>,
+    });
+  };
+  // Wes's Wednesday entry goes from 3.25 h to 4.25 h and back, twice.
+  for (let round = 0; round < 2; round++) {
+    await approved(() => wednesday(office, "13:15"), "19.75");
+    await approved(() => wednesday(office, "12:15"), "18.75");
+  }
+  // Wren's 7.5 h of Tuesday are deleted and restored, twice.
+  for (let round = 0; round < 2; round++) {
+    await approved(() => office.change(WREN, "DELETE", TUESDAY), "11.25");
+    await approved(restore, "18.75");
+  }
+});
