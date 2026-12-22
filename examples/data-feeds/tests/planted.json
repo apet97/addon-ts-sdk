@@ -1,0 +1,170 @@
+[
+  {
+    "bug": "a feed that skips the owner's access check",
+    "file": "src/handlers/links.feed.ts",
+    "from": "!(await ownerHasAccess(",
+    "to": "false && !(await ownerHasAccess("
+  },
+  {
+    "bug": "hidden amounts served as zero",
+    "file": "src/lib/measure.ts",
+    "from": "if (hidden) return [unknown(metric, \"hidden\")];",
+    "to": "if (hidden) return [{ ...unknown(metric), value: 0, status: \"known\" }];"
+  },
+  {
+    "bug": "labelling every amount with one currency",
+    "file": "src/lib/measure.ts",
+    "from": "            currency,\n",
+    "to": "            currency: byCurrency[0]!.currency,\n"
+  },
+  {
+    "bug": "a report range that drops the last day",
+    "file": "src/lib/measure.ts",
+    "from": "`${period.through}T23:59:59.999Z`",
+    "to": "`${period.through}T00:00:00.000Z`"
+  },
+  {
+    "bug": "a report always read in UTC",
+    "file": "src/lib/measure.ts",
+    "from": "timeZone: period.timeZone,",
+    "to": "timeZone: \"UTC\","
+  },
+  {
+    "bug": "rows that read money from the time report's group",
+    "file": "src/lib/measure.ts",
+    "from": "source: grouped.get(run.measure)?.get(id)?.group,",
+    "to": "source: leaf.group,"
+  },
+  {
+    "bug": "rows that serve only their first currency",
+    "file": "src/lib/measure.ts",
+    "from": "      return money(metric, summary.amountShown, run.source, run.hidden);",
+    "to": "      return money(metric, summary.amountShown, run.source, run.hidden).slice(0, level === \"row\" ? 1 : undefined);"
+  },
+  {
+    "bug": "a feed that ignores its client and user filters",
+    "file": "src/lib/measure.ts",
+    "from": "const ID_FILTERS = [\"projects\", \"clients\", \"users\"] as const;",
+    "to": "const ID_FILTERS = [\"projects\"] as const;"
+  },
+  {
+    "bug": "a feed that ignores its client filter",
+    "file": "src/lib/measure.ts",
+    "from": "const ID_FILTERS = [\"projects\", \"clients\", \"users\"] as const;",
+    "to": "const ID_FILTERS = [\"projects\", \"users\"] as const;"
+  },
+  {
+    "bug": "a feed that ignores its user filter",
+    "file": "src/lib/measure.ts",
+    "from": "const ID_FILTERS = [\"projects\", \"clients\", \"users\"] as const;",
+    "to": "const ID_FILTERS = [\"projects\", \"clients\"] as const;"
+  },
+  {
+    "bug": "a feed that ignores its project filter",
+    "file": "src/lib/measure.ts",
+    "from": "const ID_FILTERS = [\"projects\", \"clients\", \"users\"] as const;",
+    "to": "const ID_FILTERS = [\"clients\", \"users\"] as const;"
+  },
+  {
+    "bug": "a feed that serves an old layout version",
+    "file": "src/lib/serialize.ts",
+    "from": "layout: LAYOUT_VERSION,",
+    "to": "layout: 1,"
+  },
+  {
+    "bug": "a feed that serves value before currency in the columns",
+    "file": "src/lib/serialize.ts",
+    "from": "    \"currency\",\n    \"value\",",
+    "to": "    \"value\",\n    \"currency\","
+  },
+  {
+    "bug": "a feed that serves the feed's ID as its name",
+    "file": "src/handlers/links.feed.ts",
+    "from": "    name: feed.name,",
+    "to": "    name: feed.id,"
+  },
+  {
+    "bug": "a feed that serves duration in hours",
+    "file": "src/lib/serialize.ts",
+    "from": "    unit: cell.unit,",
+    "to": "    unit: cell.metric === \"duration\" ? \"hours\" : cell.unit,"
+  },
+  {
+    "bug": "a feed that serves unknown values without their reasons",
+    "file": "src/lib/serialize.ts",
+    "from": "    reasons: cell.reasons.join(\" \"),",
+    "to": "    reasons: \"\","
+  },
+  {
+    "bug": "a feed that serves a query without its grouping",
+    "file": "src/lib/serialize.ts",
+    "from": "      query: table.query,",
+    "to": "      query: { ...table.query, by: [] },"
+  },
+  {
+    "bug": "a feed that serves a metric described by its name only",
+    "file": "src/lib/serialize.ts",
+    "from": "map((name) => [name, METRICS[name]])",
+    "to": "map((name) => [name, { ...METRICS[name], label: name }])"
+  },
+  {
+    "bug": "a feed that serves one format whatever its default",
+    "file": "src/handlers/links.feed.ts",
+    "from": "?? feed.format;",
+    "to": "?? \"json\";"
+  },
+  {
+    "bug": "a page or action that shows the period's start twice",
+    "file": "src/handlers/components.feeds.ts",
+    "from": "`${range.from} to ${range.through}`",
+    "to": "`${range.from} to ${range.from}`"
+  },
+  {
+    "bug": "a page or action that names the viewer as the definer",
+    "file": "src/handlers/components.feeds.ts",
+    "from": "names.get(owner)",
+    "to": "names.get(ctx.userId)"
+  },
+  {
+    "bug": "a page or action that shows the user ID of a definer who left",
+    "file": "src/handlers/components.feeds.ts",
+    "from": "\"Someone who left the workspace\"",
+    "to": "owner"
+  },
+  {
+    "bug": "a page or action that drops the grouping's inner level",
+    "file": "src/handlers/components.feeds.ts",
+    "from": "feed.by.join(\", \")",
+    "to": "feed.by.slice(0, 1).join(\", \")"
+  },
+  {
+    "bug": "a page or action that does not say which metrics have no number per group",
+    "file": "src/lib/forms.ts",
+    "from": "${totalOnly.join(\" and \")} have",
+    "to": "Some have"
+  },
+  {
+    "bug": "a page or action that suggests UTC to every viewer",
+    "file": "src/handlers/components.feeds.ts",
+    "from": "const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);",
+    "to": "const timeZone = \"UTC\";"
+  },
+  {
+    "bug": "a page or action that answers a create with another URL",
+    "file": "src/handlers/actions.create.ts",
+    "from": "    url,\n  };",
+    "to": "    url: url + \"x\",\n  };"
+  },
+  {
+    "bug": "a page or action that reports a rotation as not done",
+    "file": "src/handlers/actions.rotate.ts",
+    "from": "    rotated: true,",
+    "to": "    rotated: false,"
+  },
+  {
+    "bug": "a page or action that reports a revoke that did nothing as done",
+    "file": "src/handlers/actions.revoke.ts",
+    "from": "revoked: revoked || removed,",
+    "to": "revoked: true,"
+  }
+]

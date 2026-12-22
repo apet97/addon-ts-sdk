@@ -101,6 +101,13 @@ async function ask(
   return { snapshot, diagnosis };
 }
 
+test("a question without dates is about the seven days up to today, or up to its last day", () => {
+  const now = Date.parse("2026-12-19T12:00:00Z");
+  const { from, to } = parseQuestion({}, now);
+  assert.deepEqual([from, to], ["2026-12-13", "2026-12-19"]);
+  assert.equal(parseQuestion({ to: "2026-12-03" }, now).from, "2026-11-27");
+});
+
 test("a project rate of 0 is no rate: new time falls back to the member's workspace rate", async () => {
   const { snapshot, diagnosis } = await ask(1200);
   assert.equal(snapshot.projects[0]?.hourlyRate, null);
@@ -124,8 +131,11 @@ test("time recorded at 0 is explained with the workspace rate that the member ha
   const { diagnosis } = await ask(1200, 0);
   const causes = diagnosis.findings.map(({ cause }) => cause);
   assert.deepEqual(causes, ["no-rate"], diagnosis.answer);
-  // 2 h at 12.00.
-  assert.match(diagnosis.answer, /now 12\.00 USD\/h.*24\.00 USD/s);
+  // 2 h at 12.00. It is the only entry, so the answer needs no example.
+  assert.match(
+    diagnosis.answer,
+    /now 12\.00 USD\/h\. Clockify does not reprice.*24\.00 USD/s,
+  );
   assert.doesNotMatch((await ask(0, 0)).diagnosis.answer, /USD/);
 });
 
@@ -134,6 +144,10 @@ test("the amount of many short entries is rounded once, not entry by entry", asy
   const short = Array.from({ length: 30 }, () => ({ seconds: 20 }));
   const unpriced = await ask(3333, 0, short);
   assert.match(unpriced.diagnosis.answer, /would come to 5\.56 USD\./);
+  assert.match(
+    unpriced.diagnosis.answer,
+    /33\.33 USD\/h, for example on "Design review"\./,
+  );
   // Recorded at 12.00 these 10 minutes are 2.00. Each entry alone is 0.0667, so 0.07, and 2.10.
   const changed = await ask(3333, 1200, short);
   assert.match(

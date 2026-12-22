@@ -770,11 +770,15 @@ for (const store of stores) {
       `Alert ${number}: Site, 50 % of the time budget`;
     const offered = async () => {
       const page = await it.clock.sendComponent("/components/alerts");
-      return new Set(
-        [...(await page.text()).matchAll(/value="(Alert \d+: [^"]+)"/g)].map(
+      const html = await page.text();
+      const alerts = new Set(
+        [...html.matchAll(/value="(Alert \d+: [^"]+)"/g)].map(
           ([, value]) => value,
         ),
       );
+      // Only a full list says that more alerts can follow.
+      assert.equal(html.includes("The newest 100."), alerts.size === 100);
+      return alerts;
     };
     const newest = await offered();
     assert.equal(newest.size, 100);

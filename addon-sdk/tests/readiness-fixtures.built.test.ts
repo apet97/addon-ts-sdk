@@ -197,6 +197,7 @@ it(
     const report = await checkAddonReadiness({
       directory: resolve(import.meta.dirname, "../../examples/time-ledger"),
       audit: false,
+      planted: false,
     });
     expect(report.checks.filter(({ status }) => status === "fail")).toEqual([]);
     expect(report.ready).toBe(true);

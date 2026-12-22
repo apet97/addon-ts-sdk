@@ -86,3 +86,51 @@ test("a member rate Clockify refused for its own rate limit is sent again and la
   });
   assert.deepEqual(sent, ["hourly", "hourly", "cost", "cost"]);
 });
+
+test("the read-back of an uncertain create finds only the finished entry of its own row", async () => {
+  const near = (id: string, start: string, end: string | null) => ({
+    id,
+    userId: "u1",
+    description: "marker",
+    timeInterval: { start, end },
+  });
+  const search = (...entries: ReturnType<typeof near>[]) =>
+    clockifyDestination({
+      timeEntries: {
+        listForUser: async ({ page = 1 }: { page?: number }) =>
+          page === 1 ? entries : [],
+      },
+      projects: {},
+    } as unknown as Parameters<typeof clockifyDestination>[0]).findEntry(body);
+  const running = near("running", body.start, null);
+  // It starts as the one-second window of the search ends.
+  const later = near("later", "2026-11-02T09:00:01Z", body.end);
+  assert.equal(await search(running, later), undefined);
+  assert.deepEqual(
+    await search(running, later, near("e1", body.start, body.end)),
+    { id: "e1" },
+  );
+});
+
+test("the read-back of one person's create does not take the same entry of another person", async () => {
+  const destination = clockifyDestination({
+    timeEntries: {
+      listForUser: async ({ userId }: { userId: string }) =>
+        userId === "u2"
+          ? [
+              {
+                id: "other",
+                userId,
+                description: "marker",
+                timeInterval: { start: body.start, end: body.end },
+              },
+            ]
+          : [],
+    },
+    projects: {},
+  } as unknown as Parameters<typeof clockifyDestination>[0]);
+  assert.deepEqual(await destination.findEntry({ ...body, userId: "u2" }), {
+    id: "other",
+  });
+  assert.equal(await destination.findEntry(body), undefined);
+});

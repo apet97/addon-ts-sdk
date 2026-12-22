@@ -1784,7 +1784,7 @@ describe("spec project ownership", () => {
         const { directory, at } = await fixture();
         await generateFromSpec({ directory, spec });
         await change?.(at);
-        const report = await checkAddonReadiness({ directory, audit: false });
+        const report = await checkAddonReadiness({ directory, audit: false, planted: false });
         const found = (id: string) => report.checks.find((check) => check.id === id);
         return {
           report,
@@ -1879,7 +1879,7 @@ describe("spec project ownership", () => {
       const key = async (spec: object) => {
         const { directory } = await fixture();
         await generateFromSpec({ directory, spec });
-        const report = await checkAddonReadiness({ directory, audit: false });
+        const report = await checkAddonReadiness({ directory, audit: false, planted: false });
         return report.checks.find((check) => check.id === "key");
       };
       expect(await key({ ...project, key: "replace-with-your-unique-addon-key" })).toMatchObject({

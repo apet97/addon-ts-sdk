@@ -34,6 +34,22 @@ interface Project extends Named {
 const dayOf = (instant: number, timeZone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone }).format(instant);
 
+const addDays = (day: string, days: number) =>
+  new Date(Date.parse(day) + days * DAY).toISOString().slice(0, 10);
+
+/** The name of a day's weekday, as Clockify writes the start of a week. */
+const weekdayOf = (day: string) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" })
+    .format(Date.parse(day))
+    .toUpperCase();
+
+/** The first instant of a day in a time zone, searched here in steps of 15 minutes. */
+function startOf(day: string, timeZone: string) {
+  let at = Date.parse(day) - 14 * HOUR;
+  while (dayOf(at, timeZone) < day) at += HOUR / 4;
+  return at;
+}
+
 /** Clockify keeps the start and the end of an entry in whole seconds. */
 const iso = (at: number) =>
   new Date(Math.floor(at / 1000) * 1000).toISOString();
@@ -117,6 +133,23 @@ export const invariants = defineInvariants({
       })),
     },
   }),
+  // Entries on both edges of a range: one starts at its first instant, and one at the instant at which it is over.
+  async setup(world) {
+    const { timeZone } = world.setting;
+    const today = dayOf(world.now(), timeZone);
+    for (const [days, minutes] of [
+      [-1, 7],
+      [0, 11],
+      [1, 13],
+    ] as const) {
+      const start = startOf(addDays(today, days), timeZone);
+      await save(world, MEMBER, {
+        start: iso(start),
+        end: iso(start + minutes * 60_000),
+        description: "At midnight",
+      });
+    }
+  },
   invariants: [
     {
       name: "each line and the total are the hours that Clockify has",
@@ -124,10 +157,8 @@ export const invariants = defineInvariants({
         "For any range of days, in the time zone of the person who looks, the lines of the people and the projects and the total are the finished working time that starts in the range.",
       async check(world) {
         const today = dayOf(world.now(), world.setting.timeZone);
-        const shift = (days: number) =>
-          new Date(Date.parse(today) + days * DAY).toISOString().slice(0, 10);
-        const from = shift(world.random.pick([-6, -1, 0])!);
-        const to = shift(world.random.pick([0, 1])!);
+        const from = addDays(today, world.random.pick([-6, -1, 0])!);
+        const to = addDays(today, world.random.pick([0, 1])!);
         const page = await read(world, from, to);
         const wanted = expected(world, from, to);
         world.compared(wanted.rows.length, "working time of the last days");
@@ -135,6 +166,26 @@ export const invariants = defineInvariants({
           return `From ${from} to ${to} the page shows ${page.total} hours. Clockify has ${wanted.total}.`;
         if (sorted(page.rows) !== sorted(wanted.rows))
           return `From ${from} to ${to} the page shows [${sorted(page.rows)}]. Clockify has [${sorted(wanted.rows)}].`;
+      },
+    },
+    {
+      name: "the page opens with this week",
+      description:
+        "Without a choice, the range is the seven days of the week that holds today, from the first day of the week of the person who looks.",
+      async check(world) {
+        world.compared(1, "a page that opens");
+        const page = await world.clock.sendComponent("/components/report");
+        const [from = "", to = ""] = [
+          ...(await page.text()).matchAll(/type="date" value="([\d-]*)"/g),
+        ].map(([, day]) => day!);
+        const today = dayOf(world.now(), world.setting.timeZone);
+        if (
+          weekdayOf(from) !== world.setting.weekStart ||
+          to !== addDays(from, 6) ||
+          today < from ||
+          today > to
+        )
+          return `On ${today}, with weeks from ${world.setting.weekStart}, the page opens with ${from} to ${to}.`;
       },
     },
     {
@@ -184,6 +235,17 @@ export const invariants = defineInvariants({
           start: iso(world.now() - HOUR),
           description: "Running",
         }),
+    },
+    {
+      name: "a new week starts in the user's time zone or in UTC",
+      async run(world) {
+        const { timeZone, weekStart } = world.setting;
+        let day = addDays(dayOf(world.now(), timeZone), 1);
+        while (weekdayOf(day) !== weekStart) day = addDays(day, 1);
+        // Halfway between the two midnights, the new week has begun in only one of the two zones.
+        const between = (startOf(day, timeZone) + Date.parse(day)) / 2;
+        await world.advance(Math.max(0, between - world.now()));
+      },
     },
   ],
 });

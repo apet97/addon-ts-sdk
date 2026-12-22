@@ -12,6 +12,8 @@ import { older } from "./node-version.mjs";
 import { testedRule } from "./decision-proofs.mjs";
 import { decisionsRule } from "./open-questions.mjs";
 import { outsideCheck, packageCheck } from "./outside.mjs";
+import { plantedCheck } from "./planted/report.mjs";
+import { checkPlantedBugs } from "./planted/run.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -140,6 +142,7 @@ export const readinessGuidance = {
     "local check: the add-on's own rules hold in seeded random workspaces",
   "twin.refusals":
     "local check: the Clockify emulator has a measured answer for each request the add-on sends",
+  planted: "local check: the tests and invariants notice a broken add-on",
   dependencies: publishing + "#application-security",
 };
 
@@ -516,6 +519,19 @@ async function scopes(directory) {
   };
 }
 
+/** The planted bugs as a readiness check. A check that cannot run fails, because it proves nothing. */
+async function planted(directory, signal) {
+  let report;
+  try {
+    report = await checkPlantedBugs({ directory, signal });
+  } catch (error) {
+    if (!(error instanceof AddonSpecError)) throw error;
+    return { id: "planted", status: "fail", message: error.reason };
+  }
+  const { ok, message } = plantedCheck(report);
+  return { id: "planted", status: ok ? "pass" : "fail", message };
+}
+
 /** Check a spec project against the Marketplace review rules that local code can show. */
 export async function checkAddonReadiness(options = {}) {
   const directory = resolve(options.directory ?? ".");
@@ -613,6 +629,9 @@ export async function checkAddonReadiness(options = {}) {
           ? refusalMessage(refusals)
           : "The Clockify emulator had a measured answer for each request of the add-on.",
       });
+      // An add-on that does not start has no tests to try a bug on.
+      if (options.planted !== false)
+        checks.push(await planted(directory, options.signal));
     }
   }
   if (options.audit !== false)

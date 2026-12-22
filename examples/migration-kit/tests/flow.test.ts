@@ -226,6 +226,7 @@ test("five refusals in a row stop the import, and those rows are sent again afte
   assert.equal(stopped.status, "stopped");
   assert.equal(stopped.stop?.code, "ROW_REJECTED");
   assert.equal(absent(run, names).length, 7, "Only the first row is written.");
+  assert.equal(stopped.starts, 1);
   refused.clear();
   const preview = await run.post("/actions/preview");
   const done = await run.settled(
@@ -234,6 +235,7 @@ test("five refusals in a row stop the import, and those rows are sent again afte
     ),
   );
   assert.equal(done.status, "imported");
+  assert.equal(done.starts, 2);
   assertEachOnce(run.clock, names);
 });
 

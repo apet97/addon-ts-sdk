@@ -109,8 +109,8 @@ read through `timeEntriesIn` loses one of the two:
 - an approved value never changes silently (after the work settles)
 - every confirmed week whose time did not change is exported, once (after the work settles)
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants bugs in a copy of `src` and shows that each breaks one rule
-or a fixed check: eleven break an invariant (among them a swapped approver and confirmer, a Monday-to-Monday week,
+[`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and warns
+when no test notices it. Eleven break an invariant (among them a swapped approver and confirmer, a Monday-to-Monday week,
 a week that drops Sunday, a line that pays only billable time, one that counts a running timer and one that sends
 the week to Clockify's entry list as two UTC instants), one breaks the
 re-approval check, one the settings check and six the page check. The rules are declared in [`tests/invariants.ts`](tests/invariants.ts) with `defineInvariants` and checked
@@ -158,7 +158,7 @@ fail.
 | Entry `id`                             | one per entry, in the digest                                                                                               | approved-value invariant                                            | changed time ignored                   |
 | Entry `userId`, user `id`, `name`      | three people with time, six named people                                                                                   | export invariant (each line, Clockify's name)                       | first line dropped                     |
 | Setting: managers, payroll officers    | two managers, two officers (one also a manager), others without a duty; the last of 250 people; a person deactivated since | authorised-person invariant, `workflow.test.ts`, `settings.test.ts` | approver confirms                      |
-| Setting: export address                | the test payroll system; `http://` and private addresses refused                                                           | once invariant; settings check in `planted.test.ts`                 | batch ID per run; any address accepted |
+| Setting: export address                | the test payroll system; `http://` and private addresses refused                                                           | once invariant; settings check in `settings.test.ts`                | batch ID per run; any address accepted |
 | Action `period`                        | both weeks; a running week and a non-Monday refused                                                                        | invariants, `workflow.test.ts`                                      | prepare form suggests the running week |
 | Action `digest`                        | the week's digest or a stale one                                                                                           | approved-value invariant, `workflow.test.ts`, `page.ts`             | another digest on the confirm form     |
 | The person acting (`ctx.userId`)       | managers, officers, an outsider                                                                                            | authorised-person invariant                                         | approver confirms                      |

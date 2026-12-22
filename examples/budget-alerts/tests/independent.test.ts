@@ -765,6 +765,23 @@ test("A money budget waits for the hourly recompute, which raises its alert once
   );
 });
 
+test("A money budget counts the time of today in its own zone, where the day can begin before the day in UTC", async (t) => {
+  // 15:30 in UTC is half past midnight in Tokyo, on the day after.
+  const { used } = await office(
+    t,
+    [
+      {
+        project: APP,
+        start: at(4, "15:30"),
+        end: at(4, "16:30"),
+        rate: 10_000,
+      },
+    ],
+    { timeZone: "Asia/Tokyo" },
+  );
+  assert.equal(await used("App"), "$100.00 (10 %)");
+});
+
 test("An alert that the receiver refuses or may have received is never sent again", async (t) => {
   const inbox = receiver(t);
   const { track, settled, pass } = await office(t, [], {

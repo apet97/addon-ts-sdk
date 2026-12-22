@@ -29,6 +29,8 @@ export interface ApprovalsStandIn {
   readonly fetch: typeof fetch;
   /** The status changes that the add-on sent, in order. */
   readonly patches: Patch[];
+  /** How often the add-on read the list of approval requests. */
+  reads: number;
   /**
    * Runs at each status change before Clockify gets it. It can change the request as another person would, and it can
    * return an HTTP status to answer instead.
@@ -72,6 +74,7 @@ export function approvalsStandIn(
 
   const standIn: ApprovalsStandIn = {
     patches: [],
+    reads: 0,
     fetch: async (input, init) => {
       const request = new Request(input, init);
       const url = new URL(request.url);
@@ -83,6 +86,7 @@ export function approvalsStandIn(
       )
         return Response.json([], { headers: { "Content-Range": "items */2" } });
       if (request.method === "GET" && target === route) {
+        standIn.reads += 1;
         const listed = await clock.fetch(request);
         if (!listed.ok) return listed;
         const items = (await listed.json()) as {
