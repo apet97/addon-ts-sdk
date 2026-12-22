@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { nodeNotice } from "../../create-clockify-addon/src/node-version.mjs";
 import { project, run, timeoutMs } from "./creator-projects.js";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -34,11 +35,19 @@ async function temporary() {
   return directory;
 }
 
+const notice = nodeNotice(process.versions.node)?.message;
+/** The printed lines. On a Node version older than a project needs, the creator says so on stderr, which `run` puts last. */
+const printed = (output: string) =>
+  output
+    .trimEnd()
+    .split("\n")
+    .filter((line) => line !== notice);
+
 /** The lines that the creator prints for a project. */
 function lines(directory: string, args: readonly string[], bin = join(repository, creator)) {
   const { status, output } = run(directory, process.execPath, [bin, directory, ...args]);
   expect(status, output).toBe(0);
-  return output.trimEnd().split("\n");
+  return printed(output);
 }
 
 async function withSpec(content: object) {
@@ -146,7 +155,7 @@ describe("the last line of a command in a generated project", { timeout: timeout
     for (const args of [["run", "typecheck"], ["test"], ["run", "regenerate"]]) {
       const { status, output } = run(directory, "npm", args);
       expect(status, output).toBe(0);
-      expect(output.trimEnd().split("\n").at(-1), args.join(" ")).toBe(finish);
+      expect(printed(output).at(-1), args.join(" ")).toBe(finish);
     }
   });
 
