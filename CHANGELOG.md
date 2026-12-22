@@ -576,6 +576,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the new generated scripts `posttypecheck` and `posttest`. `npm run verify` and `npm run verify:fast` call both commands
   with `--ignore-scripts`, so that the line does not appear in the middle of them. A `pretest` or `posttest` of your own
   does not run there any more: put such a check into `test`. Run `npm run regenerate` in an existing project.
+- `E_OPERATION_UNUSED` says how to end for a page or a lifecycle hook that is still the generated stub: "Implement it, or
+  remove the operation from uses." When a view or an action does the work of the page, the finding names it:
+  "components.hours.views.week calls it already. Remove it from the uses of components.hours." Before, it said only
+  "Implement it.", also when the list was the whole fault.
 
 ### Fixed
 
