@@ -628,7 +628,7 @@ rule. It fails when the emulator refused a request of the add-on with 501. `prev
 exact deploy commands, and fails until verify and the audit have passed for the current code;
 `--dry-run` starts a Node bundle offline and compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
 `generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and `runWorkflow` do the same
-from code. The [request guide](../docs/guides/request-to-addon.md) explains each step.
+from code. The [request guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/request-to-addon.md) explains each step.
 
 ### Generate programmatically
 
