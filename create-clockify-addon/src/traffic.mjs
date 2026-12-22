@@ -1,0 +1,229 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/** The rows on the default page of a list that names no size, where the list has another one than 50. */
+const defaultRows = new Map([["timeEntries.listInProgress", 10]]);
+const defaultPage = 50;
+const outages = {
+  500: () => Response.json({ message: "Internal error" }, { status: 500 }),
+  // The kit waits as long as the answer asks. The check shows what the page does with the error, not the pauses.
+  429: () =>
+    Response.json(
+      { message: "Too many requests", code: 429 },
+      { status: 429, headers: { "retry-after": "0" } },
+    ),
+};
+
+/** What the add-on does now: a request, a webhook or a job, with the calls that it makes. */
+const context = new AsyncLocalStorage();
+const note = (call) => {
+  for (let run = context.getStore(); run; run = run.outer) run.calls.push(call);
+};
+
+const pagingFields = new Set(["page", "page-size", "pageSize"]);
+const isObject = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The page and the size that a list request asks for, and the rest of it, which stays the same on every page. */
+function paging(url, text) {
+  let body;
+  try {
+    body = text ? JSON.parse(text) : undefined;
+  } catch {
+    body = undefined;
+  }
+  const query = Object.fromEntries(url.searchParams);
+  // A report takes its page in a filter inside the body.
+  const {
+    page,
+    "page-size": size,
+    pageSize = size,
+  } = [query, body, ...Object.values(isObject(body) ? body : {})].find(
+    (part) =>
+      isObject(part) &&
+      Object.keys(part).some((name) => pagingFields.has(name)),
+  ) ?? {};
+  const rest = [query, body].map((part) =>
+    JSON.stringify(part ?? {}, (name, value) =>
+      pagingFields.has(name) ? undefined : value,
+    ),
+  );
+  return {
+    page: Number(page ?? 1),
+    size: pageSize === undefined ? undefined : Number(pageSize),
+    list: [url.pathname, ...rest].join(" "),
+    everything: rest.every((part) => part === "{}"),
+  };
+}
+
+/** The rows of an answer and, where it says so, how many the whole list has. An object holds them in its longest list. */
+function rowsOf(answer) {
+  if (Array.isArray(answer)) return { rows: answer };
+  if (!isObject(answer)) return {};
+  const [rows] = Object.values(answer)
+    .filter(Array.isArray)
+    .sort((a, b) => b.length - a.length);
+  const total = answer.total ?? answer.count;
+  return { rows, total: typeof total === "number" ? total : undefined };
+}
+
+/**
+ * Watch what the add-on sends to the emulator. `transport` stands between the two, as in `openTwin`. `during(label, act)`
+ * runs `act` and returns the calls that it made, also after it answered. `job(name, act)` does so for one run of a job,
+ * whose calls are its own. `jobs` lists these runs. `withOutage` makes every call fail. `counts("refusals")` and
+ * `counts("time")` are false during `withoutRefusals` and `withoutTime`: what the emulator cannot answer, or the time
+ * that the add-on takes, then says nothing about the add-on. `openLists()` names the lists of which the add-on read a
+ * page and not the next one, and `shortLists()` the operations that never had a second page. `requests()` is the
+ * emulator's log, and `isPaged` tells whether an operation takes a page.
+ */
+export function watchTraffic(requests, isPaged) {
+  const lists = new Map();
+  const jobs = [];
+  const left = { refusals: 0, time: 0 };
+  let outage;
+
+  const without = (what) => async (act) => {
+    left[what]++;
+    try {
+      return await act();
+    } finally {
+      left[what]--;
+    }
+  };
+
+  async function follow(request, text, response, operation, label) {
+    if (!isPaged(operation)) return;
+    const { page, size, list, everything } = paging(new URL(request.url), text);
+    const { rows, total } = rowsOf(
+      await response
+        .clone()
+        .json()
+        .catch(() => undefined),
+    );
+    // One row is a look for the latest record or for any record, not a list.
+    if (!rows || size === 1) return;
+    const usual = defaultRows.get(operation) ?? defaultPage;
+    const last = response.headers.get("last-page");
+    const more =
+      last !== null
+        ? last === "false"
+        : total !== undefined
+          ? page * (size ?? usual) < total
+          : rows.length >= (size ?? usual);
+    const key = `${label} ${list}`;
+    const seen = lists.get(key) ?? { operation, label, pages: new Map() };
+    seen.pages.set(page, more);
+    seen.long ||= more || page > 1 || rows.length > usual;
+    seen.everything = everything;
+    lists.set(key, seen);
+  }
+
+  async function transport(request, next) {
+    const run = context.getStore();
+    if (outage) {
+      note({ operation: "outage" });
+      return outages[outage]();
+    }
+    const text = await request.clone().text();
+    const response = await next(request);
+    const path = new URL(request.url).pathname;
+    const logged = requests().findLast(
+      (entry) =>
+        entry.method === request.method &&
+        entry.status === response.status &&
+        path.endsWith(entry.path),
+    );
+    const operation = logged?.action ?? "unknown";
+    const unanswered = logged?.refusal?.reason;
+    note({ operation, ...(unanswered && { unanswered }) });
+    if (response.ok)
+      await follow(request, text, response, operation, run?.label);
+    return response;
+  }
+
+  return {
+    transport,
+    jobs,
+    counts: (what) => !left[what],
+    withoutRefusals: without("refusals"),
+    withoutTime: without("time"),
+    async during(label, act) {
+      const run = { label, calls: [], outer: context.getStore() };
+      return { value: await context.run(run, act), calls: run.calls };
+    },
+    async job(name, act) {
+      let from = context.getStore();
+      while (from?.outer) from = from.outer;
+      const run = {
+        name,
+        label: `job ${name}`,
+        startedBy: from?.label ?? "the start of the add-on",
+        status: "running",
+        calls: [],
+      };
+      jobs.push(run);
+      try {
+        const value = await context.run(run, act);
+        run.status = "succeeded";
+        return value;
+      } catch (error) {
+        run.status = "failed";
+        throw error;
+      }
+    },
+    async withOutage(status, act) {
+      outage = status;
+      try {
+        return await act();
+      } finally {
+        outage = undefined;
+      }
+    },
+    openLists: () =>
+      [...lists.values()].filter(({ pages }) =>
+        [...pages].some(([page, more]) => more && !pages.has(page + 1)),
+      ),
+    shortLists() {
+      const read = [...lists.values()];
+      const long = new Set(
+        read.filter((list) => list.long).map(({ operation }) => operation),
+      );
+      return read
+        .filter((list) => list.everything && !long.has(list.operation))
+        .map(({ operation }) => operation);
+    },
+  };
+}
+
+/** Why a run could not get what it asked for: the emulator holds no answer, or another service had to give it. */
+export function unmet(calls) {
+  const unanswered = calls.find((call) => call.unanswered)?.unanswered;
+  if (unanswered) return unanswered;
+  const outside = [
+    ...new Set(calls.flatMap((call) => call.outside ?? [])),
+  ].join(", ");
+  return (
+    outside && `it needs a real answer of ${outside}, and got an empty one`
+  );
+}
+
+/**
+ * Keep a local run local: a request to an address outside this machine is not sent and gets an empty 200 answer.
+ * A readiness check calls every action, and an action may mail or post something. The run that sent it remembers the
+ * address, because an add-on that needs more than an empty answer is right to fail. A call to a declared outside
+ * service goes to the receiver on this machine, which answers `{"ok":true}`, so the run remembers that one too.
+ */
+export function keepLocal() {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const { hostname, pathname } = new URL(
+      input instanceof Request ? input.url : input,
+    );
+    if (/^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(hostname)) {
+      const method = init?.method ?? input.method ?? "GET";
+      note({ outside: `an outside service (${method} ${pathname})` });
+      return original(input, init);
+    }
+    note({ outside: hostname });
+    return new Response("", { status: 200 });
+  };
+}

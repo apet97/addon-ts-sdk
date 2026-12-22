@@ -3,6 +3,7 @@ import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { majorToMinor, parseMajorUnits } from "@apet97/clockify115-sdk/domain";
 import { startJob, type ActionHandler } from "../generated/handlers.js";
+import { projections } from "../generated/projections.js";
 import { retainerFields, type RetainerValues } from "../lib/forms.js";
 import { MAX_PERIOD_DAYS } from "../lib/periods.js";
 import { database } from "../lib/retainers.js";
@@ -76,7 +77,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
   return {
     message: `Saved the retainer of ${name}.`,
     saved: name,
-    reconcile: await startJob("reconcile")(ctx),
+    reconcile: await startJob(projections.time_entries.job)(ctx),
   };
 };
 export default handler;

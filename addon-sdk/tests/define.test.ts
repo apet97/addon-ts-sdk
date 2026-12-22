@@ -1198,8 +1198,10 @@ describe("verified browser and application routes", () => {
     const [project] = emulator.state.projects;
     const known = await emulator.sendFromComponent("/api/project?projectId=" + project!.id);
     expect(known.status).toBe(200);
-    for (const id of ["5eedf00000000000000000ff", "not-an-id", "z".repeat(24)]) {
-      const missing = await emulator.sendFromComponent("/api/project?projectId=" + id);
+    for (const id of ["5eedf00000000000000000ff", "not-an-id", "z".repeat(24), "a b", "{}"]) {
+      const missing = await emulator.sendFromComponent(
+        "/api/project?projectId=" + encodeURIComponent(id),
+      );
       expect(missing.status, id).toBe(404);
       expect(await missing.json()).toEqual({ error: "Clockify has no record with that ID." });
     }
@@ -3158,6 +3160,8 @@ describe("durable jobs", () => {
       expect(queries.map((query) => query.sql.split(/\s+/)[2])).toEqual([
         "clockify_job_subjects",
         "clockify_job_leases",
+        // The new receipt, then the deletion of the old ones.
+        "clockify_job_receipts",
         "clockify_job_receipts",
       ]);
       return atomic([...queries, sql("UPDATE clockify_job_receipts SET status = 'invalid'")]);

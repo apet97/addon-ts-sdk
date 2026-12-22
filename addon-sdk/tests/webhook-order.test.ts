@@ -657,6 +657,90 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await lab.kept()).toBe(0);
   });
 
+  it("reports the error of its own handler when the turn is lost before the next stored delivery", async () => {
+    const entered = gate();
+    const resume = gate();
+    const taken = gate();
+    const release = gate();
+    let updates = 0;
+    let next: Promise<number> | undefined;
+    const lab: Lab = await open(
+      store,
+      () =>
+        defineAddon({
+          ...base,
+          webhooks: {
+            entries: webhook({
+              events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIMER_STOPPED"],
+              async handler({ event }) {
+                if (event === "TIME_ENTRY_DELETED") return;
+                if (event === "TIMER_STOPPED") {
+                  taken.open();
+                  return void (await release.opened);
+                }
+                if (++updates === 1) {
+                  entered.open();
+                  await resume.opened;
+                } else {
+                  // The handler outlives its lease of 1 second, and another delivery takes the turn.
+                  lab.clock.now += 1500;
+                  next = lab.send("TIMER_STOPPED");
+                  await taken.opened;
+                }
+                throw new Error("Attempt " + updates);
+              },
+            }),
+          },
+        }),
+      { now: 1_000_000_000_000 },
+      1000,
+    );
+    const update = lab.send("TIME_ENTRY_UPDATED");
+    await entered.opened;
+    lab.clock.now++;
+    expect(await lab.send("TIME_ENTRY_DELETED")).toBe(202);
+    resume.open();
+    // The second pass runs the update again, and its turn is lost before the deletion.
+    expect(await update).toBe(503);
+    expect(lab.errors.map(String)).toEqual(["Error: Attempt 1", "Error: Attempt 2"]);
+    release.open();
+    expect(await next).toBe(204);
+  });
+
+  it("asks for a once-only repeat again while the run that has its key can still fail", async () => {
+    const entered = gate();
+    const resume = gate();
+    const seen: string[] = [];
+    const { apps, ids, send } = await open(store, () =>
+      defineAddon({
+        ...base,
+        webhooks: {
+          entries: webhook({
+            events: "TIME_ENTRY_UPDATED",
+            mode: "once",
+            key: (payload) => payload.userId,
+            async handler({ payload }) {
+              seen.push(payload.id);
+              if (seen.length > 1) return;
+              entered.open();
+              await resume.opened;
+              throw new Error("Down");
+            },
+          }),
+        },
+      }),
+    );
+    // Both deliveries have the user's key, but they are about two entries, so the turn of the second one is free.
+    const first = send("TIME_ENTRY_UPDATED", { id: "one" });
+    await entered.opened;
+    expect(await send("TIME_ENTRY_UPDATED", { id: "two" })).toBe(503);
+    expect(await apps[0]!.failedWebhooks(ids)).toEqual([]);
+    resume.open();
+    expect(await first).toBe(500);
+    expect(await send("TIME_ENTRY_UPDATED", { id: "two" })).toBe(204);
+    expect(seen).toEqual(["one", "two"]);
+  });
+
   it("accepts nothing on the word of a replay, because Clockify does not send that one again", async () => {
     const entered = gate();
     const resume = gate();

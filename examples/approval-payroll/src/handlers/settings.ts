@@ -3,11 +3,10 @@ import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { people } from "../lib/people.js";
-import { settingsFields, settingsValues } from "../lib/settings.js";
-import { members } from "../lib/time.js";
+import { rosterOf, settingsFields, settingsValues } from "../lib/settings.js";
 
 const handler: ComponentHandler<"settings"> = async (ctx) => {
-  const roster = await members(ctx.clockify);
+  const config = await people(ctx.storage);
   return defineComponent({
     ...page("settings"),
     body: [
@@ -15,9 +14,9 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
       form({
         id: "people",
         action: "/actions/save",
-        fields: settingsFields(roster),
+        fields: settingsFields(await rosterOf(ctx.clockify, config)),
         submit: "Save",
-        values: settingsValues(await people(ctx.storage)),
+        values: settingsValues(config),
       }),
     ],
   })(ctx);

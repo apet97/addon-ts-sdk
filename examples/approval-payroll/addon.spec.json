@@ -100,6 +100,11 @@
       "by": "defaulted",
       "reason": "The add-on lists users with status ALL, so a deactivated user gets a line when they have entries in the week."
     },
+    "delivery.lostAnswer": {
+      "choice": "leave",
+      "by": "defaulted",
+      "reason": "A week that is exported twice can be paid twice. After a lost answer the add-on asks the payroll system for the batch, and a payroll officer decides about a new export."
+    },
     "records.deletedEntries": {
       "choice": "keep",
       "by": "defaulted",

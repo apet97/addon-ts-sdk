@@ -5,7 +5,7 @@ import {
   type HandlerResult,
   type AddonJobs,
 } from "@apet97/clockify-addon-sdk/define";
-import type { Context } from "./context.js";
+import type { Context, ProjectionInput } from "./context.js";
 
 export function startJob(job: string) {
   return async ({ jobs }: { readonly jobs: AddonJobs }) => {
@@ -25,9 +25,10 @@ export type ActionHandler<
 export type ComponentHandler<K extends "components.alerts" | "settings"> = (
   ctx: Context[K],
 ) => HandlerResponse | Promise<HandlerResponse>;
-export type WebhookHandler<K extends "webhooks.entries"> = (
-  ctx: Context[K],
-) => HandlerResponse | Promise<HandlerResponse>;
-export type JobHandler<K extends "jobs.recompute" | "jobs.deliver"> = (
-  ctx: Context[K],
-) => unknown;
+export type JobHandler<K extends "jobs.deliver"> = (ctx: Context[K]) => unknown;
+export type ProjectionChangedHandler<
+  K extends "projections.time_entries.changed",
+> = (ctx: Context[K], input: ProjectionInput[K]) => unknown;
+export type ProjectionReconciledHandler<
+  K extends "projections.time_entries.reconciled",
+> = (ctx: Context[K], input: ProjectionInput[K]) => unknown;

@@ -2,6 +2,7 @@
  * What the code of the pages must do for a person: draw a way to call each action, and say how many rows there are
  * when a table or list holds only some of them. scopes.mjs gives the TypeScript program of the project.
  */
+import { wraps } from "./syntax.mjs";
 
 const generated = /\/src\/generated\//;
 const blocks = { table: "rows", list: "items" };
@@ -12,16 +13,9 @@ const unknown = "\0";
 /** A query that gives only its first rows. LIMIT 1 reads one record. */
 const limited = /\bSELECT\b[^]*\bLIMIT\s+(?!1\b)[?\d\0$:@]/i;
 
-/** The expression inside parentheses, `await`, `as`, `satisfies` and `!`. */
+/** The expression inside parentheses, casts and `await`. */
 function bare(ts, node) {
-  while (
-    node &&
-    (ts.isParenthesizedExpression(node) ||
-      ts.isAwaitExpression(node) ||
-      ts.isAsExpression(node) ||
-      ts.isSatisfiesExpression(node) ||
-      ts.isNonNullExpression(node))
-  )
+  while (node && (wraps(ts, node) || ts.isAwaitExpression(node)))
     node = node.expression;
   return node;
 }

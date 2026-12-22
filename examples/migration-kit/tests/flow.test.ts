@@ -51,6 +51,7 @@ test("the page's forms, which post each field as a one-item array, read a CSV an
   assert.equal(read.status, "read", JSON.stringify(read));
   assert.equal(read.source, "csv");
   const saved = await run.post("/actions/mapping", {
+    migrationId: [read.migrationId],
     mapping: [JSON.stringify(read.mapping)],
   });
   assert.equal(saved.status, "saved", JSON.stringify(saved));
@@ -60,27 +61,25 @@ test("the mapping is refused once the import started, and when another save came
   await using run = await lab();
   const { csv } = csvRows(2);
   const read = await run.post("/actions/read", { csv });
-  const mapping = read.mapping as {
-    revision: number;
-    people: object;
-    projects: object;
-  };
-  assert.equal((await run.post("/actions/mapping", mapping)).status, "saved");
-  assert.equal(
-    (await run.post("/actions/mapping", mapping)).code,
-    "MAPPING_CHANGED",
-  );
+  const save = (change: object) =>
+    run.press("/actions/mapping", undefined, {
+      mapping: JSON.stringify({ ...(read.mapping as object), ...change }),
+    });
+  for (const mapping of ["{", "null", "{}"])
+    assert.equal(
+      (await run.press("/actions/mapping", undefined, { mapping })).code,
+      "MAPPING_INVALID",
+      mapping,
+    );
+  assert.equal((await save({})).status, "saved");
+  assert.equal((await save({})).code, "MAPPING_CHANGED");
   const preview = await run.post("/actions/preview");
   await run.settled(
     String(
       (await run.post("/actions/start", { digest: preview.digest })).subjectId,
     ),
   );
-  const locked = await run.post("/actions/mapping", {
-    ...mapping,
-    revision: 1,
-  });
-  assert.equal(locked.code, "MAPPING_LOCKED");
+  assert.equal((await save({ revision: 1 })).code, "MAPPING_LOCKED");
 });
 
 test("a start is refused when the preview is stale", async () => {
@@ -121,7 +120,7 @@ test("receipts carry across migrations: a second read writes nothing again, and 
   await using run = await lab();
   const { csv, names } = csvRows(4);
   await run.importAll({ csv });
-  assert.equal((await run.post("/actions/close")).status, "closed");
+  assert.equal((await run.press("/actions/close")).status, "closed");
   await run.post("/actions/read", {
     csv: csv.replace("Row 2,", "Row 2 changed,"),
   });
@@ -288,6 +287,7 @@ test("the page's forms: read and mapping take the browser's one-value arrays", a
   assert.equal(read.status, "read", JSON.stringify(read));
   assert.equal(read.entries, 2);
   const saved = await run.post("/actions/mapping", {
+    migrationId: [read.migrationId],
     mapping: [JSON.stringify(read.mapping)],
   });
   assert.equal(saved.status, "saved", JSON.stringify(saved));

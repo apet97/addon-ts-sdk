@@ -552,7 +552,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
       expect(covered.refusals).toEqual(report.refusals);
       expect(warn).toHaveBeenCalledTimes(1);
 
-      // A request that a step sends as a person is not the add-on's.
+      // A request that a step sends as a person is not the add-on's. It fails the run: the step changed nothing.
       warn.mockClear();
       const person = await checkInvariants({
         addon,
@@ -561,7 +561,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
           {
             name: "the owner sends an update the twin does not know",
             async run(world) {
-              const { status } = await world.userFetch()(
+              await world.userFetch()(
                 `${world.clock.url}/workspaces/${world.workspaceId}/time-entries/${ENTRY}`,
                 {
                   method: "PUT",
@@ -569,7 +569,6 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
                   body: JSON.stringify(body),
                 },
               );
-              expect(status).toBe(501);
             },
           },
         ],
@@ -577,6 +576,15 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
         runs: 1,
         length: 1,
       });
+      expect(person.failures).toMatchObject([
+        {
+          invariant: "the run completes",
+          phase: "step",
+          message: expect.stringMatching(
+            /^PUT \S+\/time-entries\/\w+ got no answer\. The emulator cannot answer timeEntries\.update/,
+          ),
+        },
+      ]);
       expect(person.refusals).toEqual([]);
       expect(warn).not.toHaveBeenCalled();
     } finally {
@@ -703,6 +711,68 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(report.failures[0]?.trace).toContain(
       "Clockify gave up on NEW_TIME_ENTRY after 49 attempts",
     );
+  });
+});
+
+describe("checkInvariants and a run that a webhook started", { timeout: 60_000 }, () => {
+  it("lets the run end before virtual time passes to the redelivery", async () => {
+    const ended: string[] = [];
+    const attempts = new Set<string>();
+    const report = await checkInvariants({
+      addon: defineAddon({
+        key: "run-and-refuse",
+        name: "Run and refuse",
+        baseUrl: "https://run.example",
+        store: "sqlite",
+        webhooks: {
+          tags: webhook({
+            events: "NEW_TAG",
+            async handler(ctx) {
+              const { id } = ctx.payload as { id: string };
+              if (attempts.has(id)) return;
+              attempts.add(id);
+              await ctx.jobs.start("slow", { subjectId: id });
+              // Clockify sends the delivery again after a minute, longer than the lease of the run.
+              throw new Error("Later.");
+            },
+          }),
+        },
+        jobs: {
+          slow: job({
+            async run(ctx) {
+              await new Promise((resolve) => setTimeout(resolve, 100));
+              ended.push(
+                await ctx.fence().then(
+                  () => "owned",
+                  (error: Error) => error.message,
+                ),
+              );
+            },
+          }),
+        },
+      }),
+      invariants: [],
+      steps: [
+        {
+          name: "a user saves a tag",
+          async run(world) {
+            const response = await world.userFetch()(
+              `${world.clock.url}/workspaces/${world.workspaceId}/tags`,
+              {
+                method: "POST",
+                headers: { "x-api-key": "local", "content-type": "application/json" },
+                body: JSON.stringify({ name: `Tag ${crypto.randomUUID()}` }),
+              },
+            );
+            if (!response.ok) throw new Error(`POST /tags returned ${response.status}.`);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(ended).toEqual(["owned"]);
   });
 });
 

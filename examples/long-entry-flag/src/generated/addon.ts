@@ -16,6 +16,12 @@ export const addon = defineAddon({
         "CREATE TABLE flagged_entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, start_at TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))",
       ],
     },
+    {
+      version: 2,
+      statements: [
+        "ALTER TABLE flagged_entries ADD COLUMN user_name TEXT NOT NULL DEFAULT ''",
+      ],
+    },
   ],
   components: {
     flagged: handlers.component.sidebar({

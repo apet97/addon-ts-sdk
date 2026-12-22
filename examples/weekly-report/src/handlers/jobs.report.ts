@@ -2,9 +2,8 @@ import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { Context } from "../generated/context.js";
 import type { JobHandler } from "../generated/handlers.js";
 import { readFailure, readNames, readWeek } from "../lib/clockify.js";
-import { MAX_SENDS, send } from "../lib/delivery.js";
+import { reportMessage, sendState, signingSecret } from "../lib/delivery.js";
 import {
-  countSend,
   database,
   MAX_BUILD_ATTEMPTS,
   readSettings,
@@ -21,7 +20,6 @@ import { summarize, type Summary } from "../lib/summary.js";
 import { dueWeek, weekStartOf } from "../lib/weeks.js";
 
 const KEEP_REPORTS = 104;
-const SENDS_PER_RUN = 8;
 
 type Ctx = Context["jobs.report"];
 
@@ -110,42 +108,23 @@ async function deliver(
   ctx: Ctx,
   db: SqlDatabase,
   installation: Installation,
-  saved: Saved,
+  { destination, saves }: Saved,
 ) {
+  const secret = await signingSecret(ctx);
   const results: string[] = [];
-  for (const report of await unsent(db, installation, SENDS_PER_RUN)) {
-    const { destination } = saved;
-    if (destination.kind === "none" || report.sends >= MAX_SENDS) {
-      await recordSend(
-        owned(ctx),
-        installation,
-        report.firstDay,
-        report.sends,
-        destination.kind === "none"
-          ? { delivery: "none" }
-          : {
-              delivery: "failed",
-              problem: `The add-on sent the report ${MAX_SENDS} times and recorded no answer.`,
-            },
-      );
-      continue;
-    }
-    if (!(await countSend(owned(ctx), installation, report))) continue;
-    await ctx.fence();
-    const state = await send(
-      ctx.outside.receiver,
-      destination.url,
-      saved.secret,
-      report,
-    );
-    await recordSend(
-      owned(ctx),
-      installation,
-      report.firstDay,
-      report.sends + 1,
-      state,
-    );
-    results.push(state.delivery);
+  for (const report of await unsent(db, installation)) {
+    const state =
+      destination.kind === "none" || secret === undefined
+        ? ({ delivery: "none" } as const)
+        : sendState(
+            await ctx.deliver("receiver", {
+              ...reportMessage(destination.url, secret, report),
+              // Saving the settings again sends a report that the URL refused.
+              attempt: saves,
+            }),
+          );
+    await recordSend(owned(ctx), installation, report.firstDay, state);
+    if (state.delivery !== "none") results.push(state.delivery);
   }
   return results;
 }

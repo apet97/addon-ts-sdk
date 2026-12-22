@@ -115,7 +115,8 @@ export function submission(item: Listed): Submission {
 }
 
 /**
- * Find approval requests with one bounded walk over the list of one status. unknown: the walk stopped at its bound.
+ * Find approval requests with one bounded walk over the list of one status. unknown: the walk stopped at its bound, or
+ * a page came incomplete, so a request that the walk did not see may still be there.
  */
 export async function findAll(
   clockify: Reader,
@@ -124,19 +125,15 @@ export async function findAll(
 ): Promise<(requestId: string) => Found> {
   const listed = new Map<string, Found>();
   let end: Found = { kind: "unlisted" };
+  const incomplete = () => (end = { kind: "unknown" });
   for await (const { items } of iterPages(
-    (page: PaginatedRequest) =>
-      clockify.approvals.list({
-        ...page,
-        status,
-        "sort-column": "ID",
-        "sort-order": "ASCENDING",
-      }),
+    (page: PaginatedRequest) => clockify.approvals.list({ ...page, status }),
     {},
     {
       pageSize: PAGE_SIZE,
       maxPages: MAX_PAGES,
-      onTruncated: () => (end = { kind: "unknown" }),
+      onTruncated: incomplete,
+      onPartialPage: incomplete,
     },
   )) {
     for (const item of items) {

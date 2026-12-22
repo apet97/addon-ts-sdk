@@ -1,9 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { compileSpec } from "./compile.mjs";
+import { compileSpec, operationsOf } from "./compile.mjs";
 import { database } from "./probe.mjs";
-import { uses } from "./spec-rules.mjs";
 import { ownMigrations } from "./stored-tables.mjs";
 
 /**
@@ -109,7 +108,7 @@ function checkNumbers({ runs, length, faultRate, seed, steps }) {
 }
 
 async function checkSuite(suite, manifest, checkInvariants) {
-  const called = new Set(uses(spec));
+  const called = operationsOf(spec, directory);
   names(suite, known.suite, "invariants");
   for (const list of [
     suite.invariants,
@@ -195,7 +194,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
 }
 
 /** Run the migrations of the spec, one version after the other, on an empty database of its store. */
-async function checkMigrations({ store, migrations = [] }) {
+async function checkMigrations({ store, migrations = [] }, kept) {
   if (!migrations.length) return;
   // D1 is SQLite. Miniflare is not there before npm install, so SQLite in memory runs its statements.
   const engine = store === "d1" ? "sqlite" : store;
@@ -204,8 +203,12 @@ async function checkMigrations({ store, migrations = [] }) {
   try {
     const { CLOCKIFY_INSTALLATIONS_TABLE_SQL, migrate, sql } =
       await import("@apet97/clockify-addon-sdk/stores/sql");
-    // A table of the add-on may reference the installations, which the SDK creates first.
-    await storage.db.run(sql(CLOCKIFY_INSTALLATIONS_TABLE_SQL));
+    // The SDK creates the installations and the tables of the projections first, and a migration may use them.
+    for (const statement of [
+      CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+      ...kept.flatMap(({ statements }) => statements),
+    ])
+      await storage.db.run(sql(statement));
     const sorted = ownMigrations({ store, migrations });
     for (const [index, { version }] of sorted.entries())
       try {
@@ -225,8 +228,8 @@ async function checkMigrations({ store, migrations = [] }) {
   }
 }
 
-const { manifest } = compileSpec(spec, { directory, source: directory });
-await checkMigrations(spec);
+const { manifest, kept } = compileSpec(spec, { directory, source: directory });
+await checkMigrations(spec, kept);
 // The invariants test runs in the project's folder.
 process.chdir(directory);
 try {

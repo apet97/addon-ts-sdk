@@ -1,4 +1,5 @@
 import { client, peer, sdk } from "./compile.mjs";
+import { bare, wraps } from "./syntax.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
 
 /** The seconds and the milliseconds of an hour. */
@@ -31,18 +32,19 @@ export function timeChecks({
     // An older client has no request schemas. Its updates then go unchecked.
   }
   const rows = new Map(catalog.map((row) => [row.operation, row]));
-  const inner = (node) => {
-    while (ts.isParenthesizedExpression(node)) node = node.expression;
-    return node;
-  };
+  const inner = (node) => bare(ts, node);
   const times = (node) =>
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.AsteriskToken;
 
-  /** The value of a number that the code writes out: a literal, a constant or a product of these. */
+  /**
+   * The value of a number that the code writes out: a literal, a constant or a product of these. A property of a
+   * constant object counts when the object is `as const`. Otherwise the code can change it.
+   */
   function constant(input, seen = new Set()) {
     const node = inner(input);
-    if (ts.isNumericLiteral(node)) return Number(node.text);
+    const type = checker.getTypeAtLocation(node);
+    if (type.isNumberLiteral()) return type.value;
     if (times(node)) {
       const left = constant(node.left, seen);
       const right = constant(node.right, seen);
@@ -70,10 +72,10 @@ export function timeChecks({
     ts.isPropertyAccessExpression(node.expression) &&
     node.expression.expression.getText() === "Math" &&
     names.includes(node.expression.name.text);
-  /** The node around an expression, without the parentheses. */
+  /** The node around an expression, without parentheses and casts. */
   const around = (node) => {
     let outer = node.parent;
-    while (ts.isParenthesizedExpression(outer)) outer = outer.parent;
+    while (wraps(ts, outer)) outer = outer.parent;
     return outer;
   };
   const binary = (node, ...kinds) =>

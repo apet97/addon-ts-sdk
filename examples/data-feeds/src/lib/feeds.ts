@@ -1,5 +1,5 @@
 import type { WorkspaceData } from "@apet97/clockify-addon-sdk/define";
-import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
+import { dayIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages } from "@apet97/clockify115-sdk/iter";
 import {
   GROUPINGS,
@@ -63,16 +63,6 @@ function validDay(day: string, timeZone: string) {
 
 function addDays(day: string, days: number) {
   return new Date(Date.parse(day) + days * DAY_MS).toISOString().slice(0, 10);
-}
-
-/** Today's date in a time zone. */
-export function localDay(now: number, timeZone: string) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(now);
 }
 
 export interface FeedInput {
@@ -162,8 +152,8 @@ export function queryOf(feed: FeedDefinition, now: number): DataQuery {
           timeZone: feed.timeZone,
         }
       : {
-          from: addDays(localDay(now, feed.timeZone), 1 - feed.range.days),
-          through: localDay(now, feed.timeZone),
+          from: addDays(dayIn(now, feed.timeZone), 1 - feed.range.days),
+          through: dayIn(now, feed.timeZone),
           timeZone: feed.timeZone,
         };
   return { metrics: feed.metrics, by: feed.by, period, where: feed.where };

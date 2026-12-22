@@ -14,7 +14,11 @@
       "path": "/notes",
       "views": { "notes": { "path": "/api/notes", "accessLevel": "EVERYONE" } },
       "actions": {
-        "addNote": { "path": "/api/notes", "accessLevel": "EVERYONE" }
+        "addNote": {
+          "path": "/api/notes",
+          "accessLevel": "EVERYONE",
+          "body": { "text": "string" }
+        }
       }
     }
   },

@@ -14,7 +14,12 @@ export const routes: readonly {
   body?: object;
   start?: { job: string; succeeded: string };
 }[] = [
-  { path: "/api/overtime/run", method: "POST", admin: true },
+  {
+    path: "/api/overtime/run",
+    method: "POST",
+    admin: true,
+    body: { weekStart: "2026-12-16" },
+  },
   {
     path: "/api/overtime",
     method: "GET",

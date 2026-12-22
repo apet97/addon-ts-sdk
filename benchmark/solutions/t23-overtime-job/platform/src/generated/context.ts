@@ -8,7 +8,7 @@ export interface Context {
   "components.overtime.actions.run": SDK.ComponentContext<
     Uses<"components.overtime.actions.run">,
     Settings
-  >;
+  > & { readonly body: SDK.InputValues<{ weekStart: "date" }> };
   "components.overtime.views.result": SDK.ComponentContext<
     Uses<"components.overtime.views.result">,
     Settings

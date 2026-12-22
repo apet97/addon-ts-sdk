@@ -1,13 +1,14 @@
 import {
   defineInvariants,
+  timeEntryFaults,
+  timeEntrySteps,
+  type CheckInvariantsOptions,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
-import { firstRow, sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { tokenCodec } from "../src/generated/codec.js";
-import { PAGE_SIZE } from "../src/lib/sync.js";
 
-const MINUTE = 60_000;
-const SETTLE_ATTEMPTS = 5;
+const HOUR = 3_600_000;
 
 interface TwinEntry {
   readonly id: string;
@@ -20,7 +21,7 @@ interface TwinEntry {
 }
 
 const secondsOf = ({ timeInterval: { start, end } }: TwinEntry) =>
-  Math.max(0, Math.round((Date.parse(end!) - Date.parse(start)) / 1000));
+  (Date.parse(end!) - Date.parse(start)) / 1000;
 
 /** The finished entries that Clockify holds for the workspace. */
 function twinEntries(world: InvariantWorld): TwinEntry[] {
@@ -28,36 +29,6 @@ function twinEntries(world: InvariantWorld): TwinEntry[] {
     (entry) =>
       entry.workspaceId === world.workspaceId && entry.timeInterval.end,
   );
-}
-
-function members(world: InvariantWorld): string[] {
-  return (world.clock.state.users as { id: string }[]).map(({ id }) => id);
-}
-
-async function rows(world: InvariantWorld) {
-  return (
-    await world.db.run(
-      sql(
-        "SELECT entry_id, user_id, seconds, minutes FROM ledger_entries WHERE workspace_id = ?",
-        [world.workspaceId],
-      ),
-    )
-  ).map((row) => ({
-    id: String(row.entry_id),
-    userId: String(row.user_id),
-    seconds: Number(row.seconds),
-    minutes: Number(row.minutes),
-  }));
-}
-
-async function stored(world: InvariantWorld, column: string) {
-  const row = await firstRow(
-    world.db,
-    sql(`SELECT ${column} AS value FROM ledger_totals WHERE workspace_id = ?`, [
-      world.workspaceId,
-    ]),
-  );
-  return Number(row?.value ?? 0);
 }
 
 /**
@@ -77,74 +48,30 @@ const minimums = new WeakMap<object, number>();
 const minimumSeconds = (world: InvariantWorld) =>
   minimums.get(world.clock) ?? 0;
 
-async function send(
+/** The sidebar's count and hours equal the finished entries that Clockify holds at or above the minimum. */
+async function pageDifference(
   world: InvariantWorld,
-  userId: string,
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<Response> {
-  const response = await world.userFetch(userId)(
-    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {
-      method,
-      headers: { "x-api-key": "local", "content-type": "application/json" },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    }),
-  );
-  if (!response.ok)
-    throw new Error(`${method} ${path} returned ${response.status}.`);
-  return response;
-}
-
-/** The twin delivers the matching webhook to the add-on as Clockify does, unless the step loses it. */
-async function createEntry(world: InvariantWorld, notify: boolean) {
-  if (!notify) world.loseWebhooks();
-  const userId = world.random.pick(members(world))!;
-  const start = Date.UTC(
-    2026,
-    0,
-    1 + world.random.int(28),
-    world.random.int(20),
-  );
-  // Whole seconds, not whole minutes, so rounding the minutes any way but up is caught.
-  // Some are exactly as long as the minimum, or a second shorter.
+): Promise<string | undefined> {
   const minimum = minimumSeconds(world);
-  const seconds =
-    minimum && world.random.chance(0.5)
-      ? minimum - world.random.int(2)
-      : 1 + world.random.int(240 * 60);
-  const response = await send(world, userId, "POST", "/time-entries", {
-    start: new Date(start).toISOString(),
-    end: new Date(start + seconds * 1000).toISOString(),
-    description: "Invariant step",
-  });
-  const created = (await response.json()) as TwinEntry;
-  world.note(`${userId} created ${created.id} (${seconds} s)`);
-}
-
-/** Delete a finished entry at random, with or without the webhook that reports it. */
-async function deleteEntry(world: InvariantWorld, notify: boolean) {
-  const entry = world.random.pick(twinEntries(world));
-  if (!entry) return;
-  if (!notify) world.loseWebhooks();
-  await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
-  world.note(`deleted ${entry.id}${notify ? "" : " without a webhook"}`);
-}
-
-async function reconcileUntilDone(world: InvariantWorld) {
-  for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt++) {
-    const outcomes = await world.runSchedules();
-    world.note(`reconcile: ${JSON.stringify(outcomes)}`);
-    if (outcomes.every(({ status }) => status === "succeeded")) return;
-  }
-  throw new Error(
-    `The reconcile job did not succeed in ${SETTLE_ATTEMPTS} attempts.`,
+  const counted = twinEntries(world).filter(
+    (entry) => secondsOf(entry) >= minimum,
   );
+  const seconds = counted.reduce((sum, entry) => sum + secondsOf(entry), 0);
+  const want = `${counted.length} finished entries, ${(seconds / 3600).toFixed(2)} hours in total.`;
+  const clock = world.clock as unknown as {
+    sendComponent(path: string): Promise<Response>;
+  };
+  const page = await clock.sendComponent("/components/ledger");
+  const text = (await page.text())
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  if (!text.includes(want))
+    return `The page says "${/\d+ finished entries[^.]*\./.exec(text)?.[0] ?? text}", but Clockify has "${want}"`;
 }
 
 /**
- * The ledger's business rules, the user actions and deliveries that exercise them,
- * and the twin's faults: rate limits and repeated pages during the jobs' list walks.
+ * The ledger's business rules, and the steps and faults that exercise them. checkInvariants adds the rule that the
+ * projection equals Clockify's entries.
  */
 export const ledgerInvariants = defineInvariants({
   env: {
@@ -154,168 +81,77 @@ export const ledgerInvariants = defineInvariants({
       ),
     ),
   },
-  emulator: {
-    // More entries than one page, so the jobs' list walks have later pages that a fault can repeat.
-    seed: {
-      entries: [
-        ...Array.from({ length: PAGE_SIZE + 10 }, (_, index) => ({
-          id: (0xe0000000 + index).toString(16).padStart(24, "0"),
-          description: "Earlier work",
-          timeInterval: {
-            start: new Date(
-              Date.UTC(2025, 11, 1, 9) + index * 3_600_000,
-            ).toISOString(),
-            end: new Date(
-              Date.UTC(2025, 11, 1, 9) +
-                index * 3_600_000 +
-                (index + 1) * MINUTE,
-            ).toISOString(),
-          },
-        })),
-        // A running timer: the ledger counts only finished entries.
-        {
-          id: "0000000000000000e00000ff",
-          description: "Running",
-          timeInterval: { start: "2026-01-15T09:00:00Z", end: null },
-        },
-      ],
-    },
-  },
-  invariants: [
-    {
-      name: "the total equals the sum of the ledger",
-      description:
-        "The stored total moves with each change, so it must match the rows it summarises.",
-      async check(world) {
-        const ledger = await rows(world);
-        const sum = ledger.reduce((total, row) => total + row.seconds, 0);
-        const [seconds, entries] = [
-          await stored(world, "seconds"),
-          await stored(world, "entries"),
-        ];
-        if (seconds !== sum || entries !== ledger.length)
-          return `The total says ${seconds} s in ${entries} entries, but the ledger holds ${sum} s in ${ledger.length}.`;
-      },
-    },
-    {
-      name: "a source entry is counted once",
-      async check(world) {
-        const ledger = await rows(world);
-        const ids = new Set(ledger.map(({ id }) => id));
-        if (ids.size !== ledger.length)
-          return "The ledger holds one source entry more than once.";
-      },
-    },
-    {
-      name: "minutes round each entry up",
-      async check(world) {
-        const wrong = (await rows(world)).find(
-          (row) => row.minutes !== Math.ceil(row.seconds / 60),
-        );
-        if (wrong)
-          return `Entry ${wrong.id} has ${wrong.minutes} minutes for ${wrong.seconds} s.`;
-      },
-    },
-  ],
+  invariants: [],
   settled: [
-    {
-      name: "after a reconcile the ledger matches Clockify",
-      async check(world) {
-        const minimum = minimumSeconds(world);
-        const expected = new Map(
-          twinEntries(world)
-            .filter((entry) => secondsOf(entry) >= minimum)
-            .map((entry) => [entry.id, entry]),
-        );
-        const ledger = await rows(world);
-        const extra = ledger.filter(({ id }) => !expected.has(id));
-        const wrong = ledger.filter(({ id, userId, seconds }) => {
-          const entry = expected.get(id);
-          return (
-            entry && (secondsOf(entry) !== seconds || entry.userId !== userId)
-          );
-        });
-        const missing = [...expected.keys()].filter(
-          (id) => !ledger.some((row) => row.id === id),
-        );
-        if (extra.length || wrong.length || missing.length)
-          return `Ledger differs from Clockify: ${missing.length} missing, ${extra.length} extra, ${wrong.length} with another duration or user.`;
-      },
-    },
     {
       name: "the page shows Clockify's finished entries and hours",
       description:
         "The sidebar's count and hours equal the finished entries Clockify holds at or above the minimum.",
+      check: pageDifference,
+    },
+    {
+      name: "a deleted entry leaves the page at once",
+      description:
+        "The projection's table keeps a deleted entry, marked as gone, until its next hourly run. The page leaves it out.",
       async check(world) {
-        const minimum = minimumSeconds(world);
-        const counted = twinEntries(world).filter(
-          (entry) => secondsOf(entry) >= minimum,
+        const entry = twinEntries(world).at(-1);
+        if (!entry) return;
+        const { clock, workspaceId } = world;
+        const response = await world.userFetch(entry.userId)(
+          new Request(
+            `${clock.url}/workspaces/${workspaceId}/time-entries/${entry.id}`,
+            { method: "DELETE", headers: { "x-api-key": "local" } },
+          ),
         );
-        const seconds = counted.reduce(
-          (sum, entry) => sum + secondsOf(entry),
-          0,
-        );
-        const want = `${counted.length} finished entries, ${(seconds / 3600).toFixed(2)} hours in total.`;
-        const clock = world.clock as unknown as {
-          sendComponent(path: string): Promise<Response>;
-        };
-        const page = await clock.sendComponent("/components/ledger");
-        const text = (await page.text())
-          .replace(/<[^>]+>/g, " ")
-          .replace(/\s+/g, " ");
-        if (!text.includes(want))
-          return `The page says "${/\d+ finished entries[^.]*\./.exec(text)?.[0] ?? text}", but Clockify has "${want}"`;
+        if (!response.ok)
+          throw new Error(`DELETE /time-entries returned ${response.status}.`);
+        return pageDifference(world);
       },
     },
   ],
   steps: [
+    ...timeEntrySteps,
     {
-      name: "a user adds an entry",
-      weight: 3,
-      run: (world) => createEntry(world, true),
-    },
-    {
-      name: "a user adds an entry and the webhook is lost",
-      run: (world) => createEntry(world, false),
-    },
-    {
-      name: "a user changes an entry",
+      name: "a user logs an entry as long as the minimum, or a second shorter",
       weight: 2,
       async run(world) {
-        const entry = world.random.pick(twinEntries(world));
-        if (!entry) return;
-        const start = Date.parse(entry.timeInterval.start);
-        const seconds = 1 + world.random.int(240 * 60);
-        await send(world, entry.userId, "PUT", `/time-entries/${entry.id}`, {
-          start: entry.timeInterval.start,
-          end: new Date(start + seconds * 1000).toISOString(),
-        });
-        world.note(`${entry.id} now ${seconds} s`);
+        const minimum = minimumSeconds(world);
+        if (!minimum) return;
+        const { clock, workspaceId } = world;
+        // Clockify keeps the start and the end of an entry in whole seconds.
+        const now = Math.floor(clock.now() / 1000) * 1000;
+        const start = now - (5 + world.random.int(48)) * HOUR;
+        const seconds = minimum - world.random.int(2);
+        const response = await world.userFetch(clock.userId)(
+          new Request(`${clock.url}/workspaces/${workspaceId}/time-entries`, {
+            method: "POST",
+            headers: {
+              "x-api-key": "local",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              start: new Date(start).toISOString(),
+              end: new Date(start + seconds * 1000).toISOString(),
+              description: "As long as the minimum",
+            }),
+          }),
+        );
+        if (!response.ok)
+          throw new Error(`POST /time-entries returned ${response.status}.`);
+        world.note(`logged an entry of ${seconds} s`);
       },
     },
     {
-      name: "a user deletes an entry",
-      run: (world) => deleteEntry(world, true),
-    },
-    {
-      name: "a user deletes an entry and the webhook is lost",
-      run: (world) => deleteEntry(world, false),
-    },
-    {
-      name: "the hourly reconcile runs",
-      async run(world) {
-        world.note(`reconcile: ${JSON.stringify(await world.runSchedules())}`);
-      },
-    },
-    {
-      name: "an admin starts a backfill",
+      name: "an admin starts a reconcile",
       async run(world) {
         const reply = (await (
           await world.action("/actions/backfill")
         ).json()) as { status?: string; subjectId?: string };
-        world.note(`backfill ${reply.status}`);
+        world.note(`reconcile ${reply.status}`);
         if (reply.subjectId)
-          world.note(`backfill ended ${await world.finished(reply.subjectId)}`);
+          world.note(
+            `reconcile ended ${await world.finished(reply.subjectId)}`,
+          );
       },
     },
     {
@@ -332,52 +168,52 @@ export const ledgerInvariants = defineInvariants({
       },
     },
   ],
-  settle: reconcileUntilDone,
-  faults: [
-    {
-      kind: "clockify-429",
-      operation: "timeEntries.listForUser",
-      retryAfter: 0,
-    },
-    { kind: "proxy-429", operation: "users.list" },
-    { kind: "repeat-page", operation: "timeEntries.listForUser" },
-    { kind: "partial-page", operation: "users.list" },
-    { kind: "webhook-repeat" },
-  ],
-  upgrade: {
-    from: 1,
-    async before(world) {
-      // Release 1 stored entries without minutes. Store what its webhooks would have stored.
-      const entries = twinEntries(world);
-      const total = entries.reduce((sum, entry) => sum + secondsOf(entry), 0);
-      await world.db.atomic([
-        ...entries.map((entry) =>
-          sql(
-            "INSERT INTO ledger_entries (workspace_id, entry_id, user_id, seconds) VALUES (?, ?, ?, ?)",
-            [world.workspaceId, entry.id, entry.userId, secondsOf(entry)],
-          ),
-        ),
+  faults: timeEntryFaults,
+});
+
+/** The first release or the last one that kept a ledger of its own, by its last migration, upgraded to the projection. */
+export const ledgerUpgrade = (
+  from: 1 | 3,
+): NonNullable<CheckInvariantsOptions["upgrade"]> => ({
+  from,
+  async before(world) {
+    // Store what the webhooks and the backfill of that release would have stored.
+    const entries = twinEntries(world);
+    if (!entries.length) throw new Error(`Release ${from} stored no entry.`);
+    const { workspaceId } = world;
+    await world.db.atomic([
+      ...entries.map((entry) =>
         sql(
-          "UPDATE ledger_totals SET seconds = ?, entries = ? WHERE workspace_id = ?",
-          [total, entries.length, world.workspaceId],
+          "INSERT INTO ledger_entries (workspace_id, entry_id, user_id, seconds) VALUES (?, ?, ?, ?)",
+          [workspaceId, entry.id, entry.userId, secondsOf(entry)],
         ),
-      ]);
-      world.note(`release 1 stored ${entries.length} entries`);
-    },
-    invariants: [
-      {
-        name: "an upgrade keeps every stored entry",
-        async check(world) {
-          const ledger = new Map(
-            (await rows(world)).map((row) => [row.id, row.seconds]),
-          );
-          const lost = twinEntries(world).filter(
-            (entry) => ledger.get(entry.id) !== secondsOf(entry),
-          );
-          if (lost.length)
-            return `The upgrade lost or changed ${lost.length} entries.`;
-        },
-      },
-    ],
+      ),
+      sql(
+        "INSERT INTO ledger_totals (workspace_id, seconds, entries) VALUES (?, ?, ?)",
+        [
+          workspaceId,
+          entries.reduce((sum, entry) => sum + secondsOf(entry), 0),
+          entries.length,
+        ],
+      ),
+      ...(from === 3
+        ? [
+            sql("UPDATE ledger_entries SET minutes = (seconds + 59) / 60"),
+            sql(
+              "INSERT INTO ledger_backfilled (workspace_id, user_id) VALUES (?, ?)",
+              [workspaceId, world.clock.userId],
+            ),
+          ]
+        : []),
+    ]);
+    world.note(`release ${from} stored ${entries.length} entries`);
   },
+  invariants: [
+    {
+      name: "an upgrade keeps every stored entry",
+      description:
+        "The page shows the same entries and hours right after the upgrade, before the first reconcile.",
+      check: pageDifference,
+    },
+  ],
 });

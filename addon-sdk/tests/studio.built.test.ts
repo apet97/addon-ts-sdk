@@ -1,10 +1,9 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import pg from "pg";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startAddonStudio } from "../../create-clockify-addon/src/index.mjs";
-import { generated, project, readinessTimeoutMs } from "./readiness-projects";
+import { generated, ownDatabase, project, readinessTimeoutMs } from "./readiness-projects";
 
 const fakeToken =
   "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzdHVkaW8tdGVzdC10b2tlbiJ9.c2lnbmF0dXJlLXZhbHVlLWZvci10ZXN0";
@@ -304,15 +303,7 @@ describe("add-on studio", () => {
   it.runIf(postgres)(
     "drops its PostgreSQL schemas when it closes while a webhook handler hangs",
     async () => {
-      const pool = new pg.Pool({ connectionString: postgres });
-      onTestFinished(() => pool.end());
-      const schemas = async () =>
-        (
-          await pool.query<{ name: string }>(
-            "SELECT schema_name AS name FROM information_schema.schemata WHERE schema_name LIKE 'ready\\_%'",
-          )
-        ).rows.map(({ name }) => name);
-      const before = await schemas();
+      const schemas = await ownDatabase(postgres!);
       const { directory, at } = await generated({ ...project, store: "postgres" });
       await writeFile(at("src/handlers/webhooks.count.ts"), hangingHandler);
       const studio = await startAddonStudio({ directory, port: 0 });
@@ -334,8 +325,9 @@ describe("add-on studio", () => {
         timeout: restartMs,
         interval: pollMs,
       });
+      expect(await schemas()).not.toEqual([]);
       await studio.close();
-      expect(await schemas()).toEqual(before);
+      expect(await schemas()).toEqual([]);
     },
     readinessTimeoutMs,
   );

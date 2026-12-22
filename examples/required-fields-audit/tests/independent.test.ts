@@ -255,8 +255,8 @@ test("backfill lists for each person their own entries of the last 30 days that 
   ]);
   assert.deepEqual((await app.settings()).slice(1), [
     "6 entries miss a required field.",
-    `User ${OWNER}: 3`,
-    `User ${OTHER}: 3`,
+    "Mock User: 3",
+    "Other User: 3",
   ]);
 });
 
@@ -686,8 +686,8 @@ test("the sidebar shows the latest 50 of 61 entries and the settings page counts
   assert.equal(lines[49], "2026-12-10T02:45:00Z · Entry 11 · missing project");
   assert.deepEqual((await app.settings()).slice(1), [
     "62 entries miss a required field.",
-    `User ${OWNER}: 61`,
-    `User ${OTHER}: 1`,
+    "Mock User: 61",
+    "Other User: 1",
   ]);
 });
 
@@ -710,7 +710,7 @@ test("an entry misses only fields that the workspace requires today", async (t) 
   ]);
   assert.deepEqual((await app.settings()).slice(1), [
     "1 entries miss a required field.",
-    `User ${OWNER}: 1`,
+    "Mock User: 1",
   ]);
   app.clock.configure({ settings: { forceDescription: false } });
   assert.deepEqual(await app.sidebar(), [
@@ -755,12 +755,12 @@ test("a backfill keeps an entry that moves to an earlier page while it reads, an
     },
   });
   assert.equal(await app.backfill(), "succeeded");
-  assert.ok((await app.settings()).includes(`User ${OWNER}: 251`));
+  assert.ok((await app.settings()).includes("Mock User: 251"));
   await app.pass(1_000);
   shift = true;
   assert.equal(await app.backfill(), "succeeded");
   assert.equal(shift, false);
-  assert.ok((await app.settings()).includes(`User ${OWNER}: 250`));
+  assert.ok((await app.settings()).includes("Mock User: 250"));
 });
 
 test("a backfill keeps an entry that is restored while the backfill reads it", async (t) => {

@@ -225,6 +225,7 @@ describe("the cron trigger of a Worker", () => {
     ],
     ['["0,15,30,45 * * * *"]', "jobs.often (every 5 minutes)"],
     ['["*/15 * * * *"]', "jobs.often (every 5 minutes)"],
+    ['["0,4,10,14,20,24,30,34,40,44,50,54 * * * *"]', "jobs.often (every 5 minutes)"],
     ['["0 * * * *"]', "jobs.often (every 5 minutes)"],
     ['["0 3 * * *"]', "jobs.often (every 5 minutes) and jobs.hourly (every hour)"],
     [
@@ -292,8 +293,17 @@ describe("the advice for the triggers in wrangler.toml", () => {
       `${set} this check cannot read the trigger "*/5 * * * MON-SUN" there`,
     ],
   ])("%s", (_, wrangler, advice) => {
-    expect(cronAdvice(wrangler, jobs)).toBe(advice);
-    expect(cronAdvice(wrangler, { manual: {} })).toBeUndefined();
+    expect(cronAdvice(wrangler, { jobs })).toBe(advice);
+    expect(cronAdvice(wrangler, { jobs: { manual: {} } })).toBeUndefined();
+  });
+
+  it("counts the hourly job that the SDK runs for a projection", () => {
+    const projections = { entries: { source: "timeEntries", running: false } };
+    expect(cronAdvice("", { projections })).toBe("add the cron trigger to wrangler.toml");
+    expect(cronAdvice(kept, { projections })).toBeUndefined();
+    expect(cronAdvice(`[triggers]\n${daily}`, { projections })).toBe(
+      `${set} the trigger there does not keep the period of projections.entries (every hour)`,
+    );
   });
 });
 

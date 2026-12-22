@@ -75,7 +75,7 @@
         ]
       },
       "kept": {
-        "tests/addon.e2e.test.ts": "75b5b890471a8074"
+        "tests/addon.e2e.test.ts": "d8a2ee7566cc31d1"
       }
     }
   },
@@ -93,7 +93,7 @@
     "regenerate": "create-clockify-addon --regenerate",
     "lint": "eslint src tests --max-warnings=0",
     "format:check": "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
-    "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
     "verify:fast": "npm run typecheck && npm run spec:check",
     "verify": "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check",
     "format": "prettier --write ."

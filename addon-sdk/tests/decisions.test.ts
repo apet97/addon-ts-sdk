@@ -99,7 +99,7 @@ async function proposed(request: string, spec: object) {
 
 /** The questions that a request and a spec raise. It asks the rules and writes no proposal. */
 function asks(request: string, spec: object) {
-  const states = decisionsOf(spec, compileSpec(spec).slots, request);
+  const states = decisionsOf(spec, compileSpec(spec), request);
   return open({ decisions: summarizeDecisions(states) });
 }
 
@@ -459,10 +459,11 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
         for (const id of missed) expect(rest, name).toContain(`- \`${id}\`: `);
       }
     }
-    expect(asked.size).toBe(44);
+    expect(asked.size).toBe(45);
     // Reads of time entries or reports that cover no period: all dates, one overlap, the whole budget.
     expect(alarms).toEqual([
       "t19-budget-burn: period.timeZone",
+      "t33-team-hours-board: period.timeZone",
       "Find overlapping and duplicate time entries: period.timeZone",
       "When a project reaches 100% of its budget, archive it or flag it: period.timeZone",
     ]);
@@ -580,6 +581,56 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     const entries = component({ list: { uses: ["timeEntries.listForUser"] } });
     expect(raised("Show the hours of closed projects.", entries)).toContain(
       "records.archivedProjects",
+    );
+  });
+
+  it("counts what a projection reads, stores and receives", async () => {
+    const { asked, proposal } = await proposed("Show the hours of each person.", {
+      ...viewPage([]),
+      projections: { entries: { source: "timeEntries", running: false } },
+      decisions: { "records.deletedEntries": { choice: "follow", by: "answered" } },
+    });
+    expect(asked).toEqual([
+      "period.timeZone",
+      "period.runningTimers",
+      "period.entryTypes",
+      "people.viewers",
+    ]);
+    expect(proposal).toContain(
+      "Asked because `projections.entries` follows time entries; `projections.entries` is a table of the add-on.",
+    );
+    expect(proposal).not.toContain("no webhook receives");
+  });
+
+  it("asks what 0 does when a person can empty a number field in Clockify's form", async () => {
+    const field = { id: "limit", name: "Daily hours", type: "NUMBER", value: 8 };
+    const form = (tab: object) => ({
+      ...base,
+      settings: { kind: "managed", tabs: [{ id: "general", name: "General", ...tab }] },
+    });
+    const request = "Flag days that are longer than a limit.";
+    const { directory, asked, proposal } = await proposed(request, form({ settings: [field] }));
+    expect(asked).toEqual(["settings.zero"]);
+    expect(proposal).toContain(
+      "### `settings.zero`: Clockify stores an emptied number field as 0. What does 0 do?",
+    );
+    expect(proposal).toContain("Asked because the setting `limit` takes a number.");
+    const refused = await refusal(approveAddon({ directory, by: "Reviewer", unattended: true }));
+    expect(refused).toMatchObject({ code: "E_WORKFLOW_UNDECIDED", item: "settings.zero" });
+
+    const group = { id: "limits", title: "Limits", settings: [field, { ...field, id: "week" }] };
+    const grouped = form({ groups: [group] });
+    const states = decisionsOf(grouped, compileSpec(grouped), request);
+    expect(summarizeDecisions(states)).toMatchObject([
+      { id: "settings.zero", triggers: ["the settings `limit` and `week` take a number"] },
+    ]);
+    // Nobody can empty a read-only field, and the form on a page of the add-on refuses an empty number.
+    expect(asks(request, form({ settings: [{ ...field, readOnly: true }] }))).toEqual([]);
+    expect(asks(request, { ...base, settings: { kind: "hosted" } })).toEqual([]);
+    // Two fields can need two rules, so `custom` states them.
+    const custom = { "settings.zero": { choice: "custom", by: "answered" } };
+    expect(() => compileSpec({ ...form({ settings: [field] }), decisions: custom })).toThrow(
+      /settings\.zero.*needs a reason that states the rule/,
     );
   });
 

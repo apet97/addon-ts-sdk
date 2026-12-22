@@ -6,57 +6,71 @@ acknowledge it. `create-clockify-addon` generated it from [`addon.spec.json`](ad
 
 ## What each path guarantees
 
-**Time entry webhooks.** A delivery is a notification that an entry changed. It can arrive late, twice or out of
-order, so the add-on does not store its payload:
+**The copy of the time entries.** The `projections` block of the spec declares it, and the SDK keeps it equal to
+Clockify. A webhook delivery only says that an entry changed, so the SDK reads the entry again and stores what Clockify
+returns. A late, repeated or reordered delivery changes nothing, also a deletion that arrives after a restore. A read
+that fails makes the webhook answer 500, and Clockify sends the event again. Every hour, and after each settings save, a
+job lists every user's entries, adds missed ones, corrects changed ones and removes those that Clockify does not find.
+[Projections](../../docs/maintainers/projections.md) has the rules.
 
-- For every event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the time the
-  read started. A stored entry changes only for a read that started later.
-- When Clockify says that it does not have the entry, the add-on marks the entry deleted. An old deletion that arrives
-  after the entry was restored finds the entry and changes nothing.
-- When Clockify does not show a new entry within a few seconds, the webhook answers 500 and Clockify sends the event
-  again. If the entry is still missing then, somebody deleted it.
-- When the read fails for any other reason, the webhook answers 500 too and Clockify sends the event again.
-- A second delivery of an identical payload reads the entry again and counts it once (`"mode": "reconcile"`). `once`
-  would drop an edit back to an earlier value, because its payload equals the payload of the earlier edit.
-- When a person splits an entry, Clockify reports the first part as updated and the second as new, so both count at once.
+The job lists the entries of every user that Clockify lists, deactivated people included. If Clockify does not list a
+person who was removed from the workspace, a new installation does not count that person's entries. Entries that the
+add-on already has stay.
 
-After it stores the entry, the add-on evaluates the time budgets of the projects that the entry is on and was on.
-It decides each crossing from the stored entries, never from a payload, so a late delivery of an older version
-raises no alert.
-
-A new estimate, a new reset and a new time zone take effect at a recompute, which first reads the entries of the
-period. Until a recompute succeeds, webhooks count the budget with the estimate, the reset and the time zone of the
-last one. Webhooks count a budget only after a first recompute has evaluated it, also after an upgrade from a version
-that did not store the time zone of the last recompute.
+A new estimate, a new reset and a new time zone take effect at a recompute. Until one succeeds, webhooks count the
+budget with the estimate, the reset and the time zone of the last one. Webhooks count a budget only after a first
+recompute has evaluated it.
 
 **What counts.** A time budget counts a whole entry in the period that it starts in, also when the entry ends in the
 next one. A running timer counts the time it has run when the add-on evaluates the budget: at each webhook for the
 project and at each recompute, not each minute. An entry in the future counts after it has started. A money budget
 changes only at a recompute, and it does not count expenses. Periods start in the time zone of the add-on's settings.
 
-**Recompute.** Every hour, and after each settings save, a job reads the detailed report of each budget period,
-brings the entries and the money totals to it, and evaluates every budget. It keeps what a webhook changed in the
-last 15 minutes, because the report can lag behind a change. So a lost event and a wrong read right after a change
-can stay for more than an hour.
+After each change, the add-on evaluates the time budgets of the projects that the entry is on and was on. It decides
+each crossing from the stored entries, never from a payload, so a late delivery of an older version raises no alert.
+
+**Recompute.** After the hourly job corrected the copy, it reads the budgets of the projects and the money totals of
+each budget period from the detailed report, and evaluates every budget.
+
+**Ended periods.** The use of a period can still change after its end: someone adds an entry for last week on Monday, a
+timer runs over the end, or the event of a change never came. A webhook evaluates only the period that runs. The next
+recompute evaluates each ended period whose entries changed, however long ago it ended, for time and for money. So an
+alert about an ended period can come up to an hour later. It names its period on the page, and as `periodStart` and
+`periodEnd` in the message. The add-on keeps one estimate for each budget. It compares an ended period with the estimate
+of the recompute before this one, also when the estimate has changed since.
 
 **Plan.** BASIC is the lowest plan of the add-on. A budget period can be longer than 31 days, and Clockify's
 documentation gives a report over more than 31 days from BASIC on. This was not measured on a FREE workspace.
 
 **Alerts.** Each crossing of a threshold in a budget period raises one alert, numbered in the workspace. A threshold
-arms again when use falls below it, and a new budget period arms every threshold.
+arms again when use falls below it, and each budget period has thresholds of its own.
 
 **Setup.** The first time the add-on knows the use of a budget, at the first settings save or after a new estimate
-or threshold, it raises no alert for the thresholds that use has already reached. The same holds when a change
-of the time zone or the reset moves the start of the period, also for a threshold that raised an alert before. The tab shows the highest of them, for example "already over 80 % at setup", and
-only a later crossing raises an alert. So saving the settings never posts a burst of alerts for budgets that were
-over before the add-on saw them. When the amount of an estimate that the add-on already knows is cut, each threshold
-that use now reaches is a crossing and raises an alert.
+or threshold, it raises no alert for the thresholds that use has already reached. The same holds when a change of the
+time zone or the reset moves the start of the period, also for a threshold that raised an alert before, and for a period
+that ended before the add-on saw the budget or before such a change. The tab shows the highest of them for the period
+that runs, for example "already over 80 % at setup", and only a later crossing raises an alert. So saving the
+settings never posts a burst of alerts for budgets that were over before the add-on saw them. When the amount of an
+estimate that the add-on already knows is cut, each threshold that use now reaches is a crossing and raises an alert.
 
 **Delivery.** A job posts each alert as JSON to the webhook URL, with an `x-budget-alerts-id` header and an
-`x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. A 2xx answer
-delivers the alert. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer or a lost connection may
-have delivered it, so it is not sent again. Only https addresses on public hosts receive alerts.
+`x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. The kit's `ctx.deliver`
+sends it and keeps its state:
+
+- A 2xx answer delivers the alert.
+- After a 429, or when nobody listens at the address, the alert waits, as long as the receiver asks. The next hourly
+  run after that posts the same text.
+- A redirect, 401, 404 or another answer about the address blocks the alert, and the page says so. It goes out after
+  an admin corrects the webhook URL or saves the settings again.
+- An answer about the alert itself, such as 422, refuses it for good.
+- A 5xx answer or a lost connection may have delivered it, so it is not sent again. The page shows it as sent without
+  a confirmation.
+
+Only https addresses on public hosts receive alerts.
 
 **Signing secret.** The settings page shows only whether a secret is saved, never the secret. An empty field keeps
 the saved secret, also when the webhook URL is removed. Only the clear box removes it, and a webhook URL needs a
-secret.
+secret. The database holds the secret encrypted (`ctx.secrets`).
+
+**Upgrade.** Migration 4 moves the entries that the earlier releases stored into the copy, so the budgets are right
+before the first recompute. Migration 5 keeps the state of each threshold, so an update raises no alert a second time.

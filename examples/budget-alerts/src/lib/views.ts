@@ -128,6 +128,7 @@ export const budgetColumns: readonly Column<Tracked>[] = [
 
 const deliveries = {
   pending: "Waiting to send",
+  blocked: "Not delivered",
   delivered: "Delivered",
   refused: "Not delivered",
   uncertain: "Sent, without a confirmation",
@@ -144,14 +145,30 @@ export const alertColumns: readonly Column<Alert>[] = [
   },
   {
     label: "Used",
-    value: ({ unit, used, budget, currency }) =>
-      `${amountOf(unit, used, currency)} of ${amountOf(unit, budget, currency)}`,
+    value: ({
+      unit,
+      used,
+      budget,
+      currency,
+      periodStart,
+      periodEnd,
+      raisedAt,
+    }) =>
+      `${amountOf(unit, used, currency)} of ${amountOf(unit, budget, currency)}` +
+      // Without its period, an alert about an ended one reads as one about the period that runs.
+      (periodEnd !== null && periodEnd <= raisedAt
+        ? `, from ${at(periodStart)} to ${at(periodEnd)}`
+        : ""),
   },
   { label: "Raised", value: ({ raisedAt }) => at(raisedAt) },
   {
     label: "Delivery",
     value: ({ delivery, reason }) =>
-      deliveries[delivery] + (reason ? `: ${reason}` : ""),
+      deliveries[delivery] +
+      (reason ? `: ${reason}` : "") +
+      (delivery === "blocked"
+        ? " Correct the webhook URL or save the settings again to send it."
+        : ""),
   },
   {
     label: "Acknowledged",

@@ -4,7 +4,7 @@ import { database } from "../lib/budgets.js";
 
 const handler: LifecycleHandler<"lifecycle.deleted"> = async (ctx) => {
   await database(ctx.db).atomic(
-    ["config", "budgets", "entries", "thresholds", "alerts"].map((table) =>
+    ["config", "budgets", "late_changes", "thresholds", "alerts"].map((table) =>
       sql(`DELETE FROM ${table} WHERE workspace_id = ?`, [ctx.workspaceId]),
     ),
   );

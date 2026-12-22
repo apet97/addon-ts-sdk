@@ -25,8 +25,9 @@
 - `links` ([links](#link-page)): Public pages that only a signed link opens, for people without a Clockify account, by ID. Each ID gets src/handlers/links.<id>.ts. A handler makes a link with ctx.links.url().
 - `lifecycle` ([object](#lifecycle)): Handlers that run after the SDK has processed a lifecycle event.
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
+- `projections` (map of ID to [projection](#projection)): A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection. At most 1 entries.
 - `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
-- `outside` (map of ID to [outside](#outside-service)): Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(). The proposal shows each one, and a call to any other host is refused.
+- `outside` (map of ID to [outside](#outside-service)): Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(), and a job sends it messages with ctx.deliver. The proposal shows each one, and a call to any other host is refused.
 - `variables` (map of ID to [variable](#operator-variable)): The variables that the operator sets for the add-on itself, by name, such as a license key. Declare a variable of an outside service there instead. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.variables.
 - `decisions` (map of ID to { choice, by, reason }): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry.
 
@@ -57,7 +58,7 @@
 - `path` (URL path): The URL path. The default is /actions/<id>. A :name segment, such as /api/sweeps/:jobId/cancel, arrives in ctx.params.
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `accessLevel` (`ADMINS`, `EVERYONE`): Who can call the action.
-- `start` (text): A job that the action starts. The action then has no handler file.
+- `start` (text): A job that the action starts, or `projection.<name>` for the hourly job of a projection. The action then has no handler file.
 - `calledBy` (text): Who calls the action when no page of the add-on does, in one sentence. The proposal shows it. Without it, --check reports an action that no page can call. 1 to 500 characters.
 - `query` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, `string?`, `date?`, `number?`, `integer?`, `boolean?`, `string[]?`): Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400.
 - `body` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, `string?`, `date?`, `number?`, `integer?`, `boolean?`, `string[]?`): JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400.
@@ -118,7 +119,7 @@
 ## Job
 
 - `concurrency` (`parallel`, `one-per-workspace`, `one-per-job`): parallel sets no limit. one-per-job allows one open run of this job in each workspace. one-per-workspace allows one open run of all such jobs in each workspace.
-- `every` (`5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`, `30 minutes`, `hour`, `day`): Start the job once per period for each active installation. The period counts from the start of the last run.
+- `every` (`5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`, `30 minutes`, `hour`, `day`): Start the job once per period for each active installation. The period counts from the check that started the last run.
 - `kind` (text): The kind of a started run. The default is the first kind.
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `states` (list of text): All states of a custom state table.
@@ -135,6 +136,15 @@
 - `succeeded` (text): The state after the run succeeds. Required.
 - `failed` (text): The state after the run fails. Required.
 - `interrupted` (text): The state after the process stops during the run. Required.
+
+## Projection
+
+- `source` (`timeEntries`): The Clockify records to copy. Required.
+- `fields` (list of `projectId`, `taskId`, `billable`, `description`): Columns to keep besides the entry's ID, user, start and end.
+- `running` (boolean): true keeps a running timer as a row without an end. false keeps finished entries only. Required.
+- `since` ({ days }): The window of the copy. Without it, the copy holds every entry.
+- `changed` ({ uses }): Run your code after each delivery, with the row before and after. The generator adds src/handlers/projections.<name>.changed.ts.
+- `reconciled` ({ uses }): Run your code in the hourly job after each complete reconcile. The generator adds src/handlers/projections.<name>.reconciled.ts.
 
 ## Lifecycle
 

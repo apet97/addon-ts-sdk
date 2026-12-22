@@ -8,7 +8,7 @@ export interface Context {
   "components.notes.actions.addNote": SDK.ComponentContext<
     Uses<"components.notes.actions.addNote">,
     Settings
-  >;
+  > & { readonly body: SDK.InputValues<{ text: "string" }> };
   "components.notes.views.notes": SDK.ComponentContext<
     Uses<"components.notes.views.notes">,
     Settings

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
@@ -8,6 +9,7 @@ import {
 import type { Context } from "../generated/context.js";
 import type { ActionHandler } from "../generated/handlers.js";
 import { LIST_LIMIT, listed, readFailure } from "../lib/clockify.js";
+import { SIGNING_SECRET, signingSecret } from "../lib/delivery.js";
 import {
   dayNamed,
   MAX_PROJECTS,
@@ -22,6 +24,7 @@ import {
 } from "../lib/store.js";
 
 const LAST_HOUR = 23;
+const SECRET_BYTES = 32;
 const LIMIT = LIST_LIMIT.toLocaleString("en");
 
 /** A project read by its ID, archived or not, as an ID in the list is. Undefined when Clockify has no such project. */
@@ -147,6 +150,12 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
             : `${failure.problem} Try again in ${Math.ceil(failure.retryAfterMs / 1_000)} s.`;
     }
   if (typeof projects === "string") throw new FormError({ projects });
+  // The first save makes the signing secret, and later saves keep it.
+  if ((await signingSecret(ctx)) === undefined)
+    await ctx.secrets.put(
+      SIGNING_SECRET,
+      randomBytes(SECRET_BYTES).toString("base64url"),
+    );
   await saveSettings(db, installation, {
     destination: destination
       ? { kind: "url", url: destination }

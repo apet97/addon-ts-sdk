@@ -1,4 +1,5 @@
 import type { WorkspaceData } from "./kit";
+import type { AddonSecrets } from "./secrets";
 import type { WebhookEventName, WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifyComponent } from "../clockify/generated/v1_6";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
@@ -41,10 +42,12 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   readonly db: SqlDatabase | undefined;
   /** JSON storage confined to this installation. Uninstall deletes it. */
   readonly storage: WorkspaceData;
-  /** The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call. */
+  /** The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call. */
   readonly outside: unknown;
   /** The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one. */
   readonly variables: Readonly<Record<string, string>>;
+  /** The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. A value that the operator sets for every installation is a variable, not one of these. */
+  readonly secrets: AddonSecrets;
   /**
    * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
    * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from

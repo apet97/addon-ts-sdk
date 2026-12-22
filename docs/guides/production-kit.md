@@ -181,6 +181,75 @@ action whose one write got the rate limit answers 503.
 An error of the add-on itself still answers 500 with no detail. To answer with your own status and text, throw
 `new HttpError(status, message)`. Webhooks are different: any failure answers 500 and Clockify delivers again.
 
+## Services outside Clockify
+
+Declare each service in `outside` of the spec: whose address it is, what the add-on sends or reads there, and
+the variables that the operator sets. The kit then owns the call: https only, a typed address only on a
+public host, no redirect, a deadline and a size limit. A handler has two ways to use the service:
+
+- `ctx.outside.<id>.fetch()` calls it and gives its answer. Use it for a read, and for a call whose answer
+  a person waits for.
+- `ctx.deliver("<id>", message)` of a job brings a message there, across runs and restarts.
+
+`npm run verify` refuses every other call to a host outside Clockify, a message to a service that the spec
+does not declare, and a body or a message for a service without `sends`. It also refuses a send with
+`ctx.outside` in a job, a webhook or a lifecycle hook, because nobody sees there that it failed (`E_RAW_SEND`).
+When such a handler needs the answer of the service and a repeat does no harm, such as a search by POST, write
+`// raw-send: <reason>` above the call. The recipe `outside-service.md` in the project's skill shows both ways,
+who gives each value, and how to test them.
+
+## Messages that must arrive
+
+`ctx.deliver` keeps a message in the table `clockify_addon_deliveries` until it is delivered or refused.
+
+```ts
+const sent = await ctx.deliver("receiver", {
+  id: report.id,
+  to: address,
+  body: report,
+  sign: { header: "x-report-signature", secret },
+});
+```
+
+- **One text for one ID.** The first call stores the exact body. Every send posts that text, and carries
+  the ID in the `idempotency-key` header. The same ID for another service is another message.
+- **No waiting in the job.** A call sends at most once. After a 429 the message waits as long as
+  `Retry-After` says, else 5 minutes, doubled after each send. A later call for the same ID sends it.
+  So call `ctx.deliver` in a scheduled job for each message that is not final.
+- **A slow receiver holds up a run once.** A request ends after 10 seconds. The other messages to
+  that address then wait too, also when only `readBack` got no answer. Messages to other addresses go
+  out. In the next run, a message that waited goes before one that failed.
+- **A wrong address loses nothing.** After a redirect, 401, 403, 404 or another answer about the
+  address, the message waits with `until: null`. It goes out when the address changes, or when `attempt` rises,
+  for example after a person saved the settings again.
+- **A 200 can be a failure.** The kit judges an answer by its status. Some services answer 200 for a failure too
+  and name it in the body, as the Slack Web API does. `readAnswer` of the message gets the body of a 2xx answer and
+  returns `"accepted"`, `{ refused: reason }` or `{ blocked: reason }`. A refused message ends, and a blocked one
+  waits with `until: null`. When nobody can read the answer, the message is `unknown`, and the add-on does not send
+  it again by itself.
+- **A lost answer is a decision.** After a 5xx, a broken connection, no answer or a process that
+  stopped during the send, the receiver may have the message. The decision `delivery.lostAnswer` in the spec
+  says whether the add-on sends it again (`send-again`) or not (`leave`). With `readBack`, the add-on asks the
+  receiver first, unless the address changed since the send: another receiver cannot say what the first one has.
+- **A limit.** After 10 sends to one address, or `maxSends`, the add-on stops, and the message waits with
+  `until: null`. The same happens with `send-again` when the receiver refuses a repeat, for example with 409.
+
+## Secrets of an installation
+
+`ctx.secrets` keeps the secrets that a person types in the add-on, or that the add-on makes, for one
+installation: a signing secret, the token of a bot, a private calendar address. Every handler and job has it.
+The kit encrypts each value with the key that protects the installation token (`ADDON_KEY`), and uninstall
+deletes them.
+
+```ts
+await ctx.secrets.put("signing", secret);
+const saved = await ctx.secrets.get("signing");
+await ctx.secrets.delete("signing");
+```
+
+Do not keep a secret in a table or in `ctx.storage`. `npm run ready` types a value into each `secret`
+form field and fails when a table holds it in plain text.
+
 ## Durable jobs with progress
 
 Declare jobs with `jobs`; they need SQL storage. Inside a run, report progress:

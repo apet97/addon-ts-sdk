@@ -314,38 +314,41 @@ for (const store of stores) {
     }
   });
 
-  test(`${store}: a pending list longer than the search bound records and closes nothing`, async (t) => {
-    const it = await lab(t, store, { without: ["beta", "internal"] });
-    await it.deliver();
-    const link = await only(it.links());
-    assert.equal((await it.view(link)).status, 200);
-    it.state.approvals.unshift(
-      ...Array.from({ length: MAX_PAGES * PAGE_SIZE }, (_, index) => ({
-        ...it.request,
-        id: index.toString(16).padStart(24, "0"),
-        status: { ...it.request.status },
-      })),
-    );
-    const logged = t.mock.method(console, "error", () => {});
-    const decided = await it.decide(link, { decision: "Approve", note: "" });
-    assert.equal(decided.status, 500);
-    await assert.rejects(
-      it.deliver("APPROVAL_REQUEST_STATUS_UPDATED", undefined, {
-        state: "APPROVED",
-      }),
-      /returned 5\d\d/,
-    );
-    const unknown = `Clockify lists more than ${MAX_PAGES * PAGE_SIZE} pending approval requests.`;
-    assert.equal(
-      logged.mock.calls.filter(({ arguments: [line] }) =>
-        String(line).includes(unknown),
-      ).length,
-      2,
-    );
-    assert.deepEqual(await it.phases(), [`${ACME}:open`]);
-    assert.deepEqual(it.standIn.patches, []);
-    assert.deepEqual(await it.trail(), { prepared: 1, viewed: 1 });
-  });
+  for (const cause of ["is longer than the search bound", "comes in part"])
+    test(`${store}: a pending list that ${cause} records and closes nothing`, async (t) => {
+      const it = await lab(t, store, { without: ["beta", "internal"] });
+      await it.deliver();
+      const link = await only(it.links());
+      assert.equal((await it.view(link)).status, 200);
+      if (cause === "comes in part") it.standIn.cut = "/approval-requests";
+      else
+        it.state.approvals.unshift(
+          ...Array.from({ length: MAX_PAGES * PAGE_SIZE }, (_, index) => ({
+            ...it.request,
+            id: index.toString(16).padStart(24, "0"),
+            status: { ...it.request.status },
+          })),
+        );
+      const logged = t.mock.method(console, "error", () => {});
+      const decided = await it.decide(link, { decision: "Approve", note: "" });
+      assert.equal(decided.status, 500);
+      await assert.rejects(
+        it.deliver("APPROVAL_REQUEST_STATUS_UPDATED", undefined, {
+          state: "APPROVED",
+        }),
+        /returned 5\d\d/,
+      );
+      const unknown = `Clockify did not list every pending approval request. The add-on reads at most ${MAX_PAGES * PAGE_SIZE}.`;
+      assert.equal(
+        logged.mock.calls.filter(({ arguments: [line] }) =>
+          String(line).includes(unknown),
+        ).length,
+        2,
+      );
+      assert.deepEqual(await it.phases(), [`${ACME}:open`]);
+      assert.deepEqual(it.standIn.patches, []);
+      assert.deepEqual(await it.trail(), { prepared: 1, viewed: 1 });
+    });
 
   test(`${store}: a rejection needs a note, and a decision covers the entries that the approver saw`, async (t) => {
     const it = await lab(t, store, { without: ["beta", "internal"] });
@@ -632,6 +635,54 @@ for (const store of stores) {
       assert.equal(decided.status, 200, name);
       assert.deepEqual(await it.phases(), [`${ACME}:${phase}`], name);
       assert.match(await it.page("/components/reviews"), shown, name);
+      if (phase === "decided") continue;
+      // The event of the change comes before the answer in the emulator. After the answer, or again, it adds nothing.
+      await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
+      assert.deepEqual(
+        await it.trail(),
+        { prepared: 1, viewed: 1, approved: 1, applied: 1 },
+        name,
+      );
+    }
+  });
+
+  test(`${store}: without an answer, the event of the request confirms the decision when it names the decided state and the entries did not change`, async (t) => {
+    for (const [state, changed, event] of [
+      ["APPROVED", false, "applied"],
+      ["APPROVED", true, "closed"],
+      ["REJECTED", false, "closed"],
+    ] as const) {
+      const it = await lab(t, store, { without: ["beta", "internal"] });
+      await it.deliver();
+      it.standIn.interrupt = () => 503;
+      assert.equal((await it.answer("Acme: Jane Doe", "Approve")).status, 200);
+      if (changed) {
+        const kickOff = it.state.entries.find(({ id }) => id === KICK_OFF);
+        assert.ok(kickOff);
+        kickOff.description = "Changed";
+        assert.ok((await it.touch("TIME_ENTRY_UPDATED", KICK_OFF)).ok);
+      }
+      const name = `${state}, ${changed ? "changed" : "decided"}`;
+      assert.deepEqual(
+        await it.phases(),
+        [`${ACME}:${changed ? "changed" : "decided"}`],
+        name,
+      );
+      it.request.status.state = state;
+      await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
+      assert.deepEqual(await it.phases(), [`${ACME}:closed`], name);
+      assert.deepEqual(
+        await it.trail(),
+        {
+          prepared: 1,
+          viewed: 1,
+          approved: 1,
+          "not-applied": 1,
+          ...(changed && { changed: 1 }),
+          [event]: 1,
+        },
+        name,
+      );
     }
   });
 
@@ -681,5 +732,14 @@ for (const store of stores) {
     assert.deepEqual(cleared.body, { message: "Saved 1 approver." });
     await it.deliver();
     assert.deepEqual(await it.phases(), [`${BETA}:open`]);
+  });
+
+  test(`${store}: the settings page never shows a list of clients that comes in part as the whole list`, async (t) => {
+    const it = await lab(t, store);
+    t.mock.method(console, "error", () => {});
+    it.standIn.cut = "/clients";
+    assert.equal((await it.clock.sendComponent("/settings")).status, 500);
+    delete it.standIn.cut;
+    assert.match(await it.page("/settings"), /value="Jane Doe"/);
   });
 }

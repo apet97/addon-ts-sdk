@@ -1,19 +1,38 @@
 import {
   checkbox,
+  listAll,
   text,
+  userNames,
   type TypedOutsideService,
 } from "@apet97/clockify-addon-sdk/define";
+import type { Context } from "../generated/context.js";
 import type { People } from "./people.js";
 
-/** The largest roster that the settings page lists. */
-export const MAX_PEOPLE = 200;
+type Roster = readonly { readonly id: string; readonly name: string }[];
+
+/**
+ * The people on the settings page: everyone who is active in the workspace, and everyone else who has a duty, so that a
+ * save keeps each duty that the admin did not take away.
+ */
+export async function rosterOf(
+  { users }: Pick<Context["settings"]["clockify"], "users">,
+  { managers, payroll }: People,
+): Promise<Roster> {
+  const [names, active] = await Promise.all([
+    userNames({ users }),
+    listAll(users.list, { status: "ACTIVE", "include-roles": false }),
+  ]);
+  const here = new Set(active.map(({ id }) => id));
+  return [...new Set([...here, ...managers, ...payroll])].map((id) => ({
+    id,
+    name: `${names.get(id) ?? id}${here.has(id) ? "" : " (not active)"}`,
+  }));
+}
 
 /** A checkbox per person for each duty, and the export address. */
-export function settingsFields(
-  roster: readonly { readonly id: string; readonly name: string }[],
-) {
+export function settingsFields(roster: Roster) {
   return [
-    ...roster.slice(0, MAX_PEOPLE).flatMap(({ id, name }) => [
+    ...roster.flatMap(({ id, name }) => [
       checkbox({
         id: `manager-${id}`,
         name: `${name}: manager`,

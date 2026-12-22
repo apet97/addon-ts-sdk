@@ -252,8 +252,8 @@ test("Backfill lists for each person the entries of the last 30 days that miss a
   ]);
   assert.deepEqual((await twin.settingsPage()).slice(1), [
     "4 entries miss a required field.",
-    `User ${ME}: 3`,
-    `User ${OTHER}: 1`,
+    "Mock User: 3",
+    "Other User: 1",
   ]);
 });
 
@@ -689,11 +689,11 @@ test("A backfill keeps an entry that moves to an earlier page while it reads, an
   });
   twin.require({ forceProjects: true });
   await twin.backfill();
-  assert.equal((await twin.settingsPage()).at(-1), `User ${ME}: 251`);
+  assert.equal((await twin.settingsPage()).at(-1), "Mock User: 251");
   shift = true;
   await twin.backfill();
   assert.equal(shift, false);
-  assert.equal((await twin.settingsPage()).at(-1), `User ${ME}: 250`);
+  assert.equal((await twin.settingsPage()).at(-1), "Mock User: 250");
 });
 
 test("A backfill keeps an entry that is restored while the backfill reads it", async (t) => {

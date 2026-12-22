@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { configDefaults, defineConfig } from "vitest/config";
+import { ByTime } from "./tests/by-time.mjs";
 
 const workerd = "tests/**/*.workerd.test.ts";
 const built = "tests/**/*.built.test.ts";
@@ -16,6 +17,7 @@ const creator = readdirSync(tests)
 export default defineConfig({
   test: {
     environment: "node",
+    sequence: { sequencer: ByTime },
     projects: [
       {
         extends: true,

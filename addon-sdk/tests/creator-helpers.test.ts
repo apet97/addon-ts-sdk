@@ -11,12 +11,22 @@ import {
   checkAddonReadiness,
   checkAddonScopes,
   generateApprovedAddon,
-  generateFromSpec,
   proposeAddon,
   startAddonRequest,
   verifyAddon,
 } from "create-clockify-addon";
 import { helperOperations } from "../../create-clockify-addon/src/scopes.mjs";
+import {
+  addon,
+  define,
+  entryList,
+  handler,
+  project,
+  timeoutMs,
+  verify,
+  view,
+  withKitHelper,
+} from "./creator-projects";
 
 // One test hides a package export from the creator, to stand for a package that does not export it.
 const hidden = vi.hoisted(() => ({ module: "" }));
@@ -40,82 +50,9 @@ vi.mock("node:module", async (importOriginal) => {
 
 const kit = resolve(import.meta.dirname, "..");
 const sdkManifest = "@apet97/clockify115-sdk/helper-operations.json";
-const entryList = "timeEntries.listForUser";
-
-// Each test type-checks a generated project in a child process, which a loaded machine slows several times over.
-const timeoutMs = 300_000;
-const view = "components.hours.views.week";
-
-/** A new add-on from these spec fields, with these handler files in place of their generated stubs. */
-async function project(fields: object, handlers: Readonly<Record<string, string>> = {}) {
-  const directory = await mkdtemp(join(tmpdir(), "creator-helpers-"));
-  onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await generateFromSpec({
-    directory,
-    spec: {
-      specVersion: 2,
-      key: "week-hours",
-      name: "Week hours",
-      runtime: "node",
-      store: "sqlite",
-      ...fields,
-    },
-  });
-  await symlink(
-    resolve(import.meta.dirname, "../../node_modules"),
-    join(directory, "node_modules"),
-    "junction",
-  );
-  for (const [id, source] of Object.entries(handlers))
-    await writeFile(join(directory, `src/handlers/${id}.ts`), source);
-  return directory;
-}
-
-/** A new add-on with one view that declares `uses`. Without a handler, the view keeps its generated stub. */
-const addon = (uses: readonly string[], handler?: string) =>
-  project(
-    { components: { hours: { type: "sidebar", views: { week: { uses } } } } },
-    handler === undefined ? {} : { [view]: handler },
-  );
-
-/** The project's own `npm run verify:fast`: the type check, then `create-clockify-addon --check`. */
-const verify = (directory: string) =>
-  spawnSync("npm", ["run", "--silent", "verify:fast"], { cwd: directory, encoding: "utf8" });
-
-/** One of the project's npm scripts, with its output. */
-const script = (directory: string, name: string) => {
-  // Prettier and ESLint colour their output when CI is set. The assertions read the plain text.
-  const result = spawnSync("npm", ["run", "--silent", name], {
-    cwd: directory,
-    encoding: "utf8",
-    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined },
-  });
-  return { status: result.status, output: result.stdout + result.stderr };
-};
 
 const findings = async (directory: string) =>
   (await checkAddonScopes({ directory })).findings.map(({ code, item }) => [code, item]);
-
-const handler = (imports: string, body: string) => `${imports}
-import type { ViewHandler } from "../generated/handlers.js";
-
-const handler: ViewHandler<"${view}"> = async (ctx) => {
-  const week = dayWindow("2026-01-05", "2026-01-11", "UTC");
-  let hours = 0;
-${body}
-  return json({ hours });
-};
-export default handler;
-`;
-
-const define = (...names: string[]) =>
-  `import { ${["dayWindow", "entryHours", "json", ...names].join(", ")} } from "@apet97/clockify-addon-sdk/define";`;
-
-const withKitHelper = (options: string) =>
-  handler(
-    define("timeEntriesIn"),
-    `  for await (const entry of timeEntriesIn(ctx.clockify, week${options})) hours += entryHours(entry);`,
-  );
 
 const withSdkHelper = handler(
   `${define()}\nimport { entriesStartingIn } from "@apet97/clockify115-sdk/dates";`,
@@ -181,89 +118,6 @@ describe("operations that a kit or SDK helper calls", () => {
         ["E_OPERATION_UNUSED", view],
         ["E_SCOPE_UNUSED", "TIME_ENTRY_READ"],
       ]);
-    },
-    timeoutMs,
-  );
-});
-
-describe("the format of a generated project", () => {
-  it(
-    "fails verify on a badly formatted handler, names npm run format, and passes after it",
-    async () => {
-      // This handler is correct, but Prettier wraps its long import line.
-      const source = withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }');
-      const directory = await addon([entryList], source);
-      const failed = script(directory, "verify");
-      expect(failed.status).not.toBe(0);
-      expect(failed.output).toContain(`[warn] src/handlers/${view}.ts`);
-      expect(failed.output).toContain("npm run format");
-
-      expect(script(directory, "format")).toMatchObject({ status: 0 });
-      expect(await readFile(join(directory, `src/handlers/${view}.ts`), "utf8")).toBe(
-        await format(source, { parser: "typescript" }),
-      );
-      expect(script(directory, "format:check")).toMatchObject({ status: 0 });
-      const passed = script(directory, "verify");
-      expect(passed.status, passed.output).toBe(0);
-    },
-    timeoutMs,
-  );
-});
-
-describe("temporary folders in a generated project", () => {
-  it(
-    "passes the format check and lint when a killed run left its folder behind",
-    async () => {
-      const directory = await addon(
-        [entryList],
-        await format(withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }'), {
-          parser: "typescript",
-        }),
-      );
-      // A killed --workflow verify and a killed planted-bug test each leave a folder of TypeScript files in the
-      // project root. Neither Prettier nor ESLint accepts this file.
-      for (const folder of [".workflow-invariants-Ab12Cd", `.planted-${crypto.randomUUID()}`]) {
-        await mkdir(join(directory, folder, "src"), { recursive: true });
-        await writeFile(join(directory, folder, "src/left.ts"), "const   unused = 1\n");
-      }
-      const checked = script(directory, "format:check");
-      expect(checked.status, checked.output).toBe(0);
-      const linted = script(directory, "lint");
-      expect(linted.status, linted.output).toBe(0);
-      const ignored = (await readFile(join(directory, ".gitignore"), "utf8")).split("\n");
-      expect(ignored).toEqual(expect.arrayContaining([".workflow-invariants-*/", ".planted-*/"]));
-    },
-    timeoutMs,
-  );
-});
-
-describe("the Stop hook of a generated project", () => {
-  it(
-    "formats the project, then reports a lint error on stderr with exit code 2",
-    async () => {
-      // This handler passes the type check. Prettier wraps its long import line, and ESLint rejects the unused variable.
-      const source = withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }').replace(
-        "  let hours = 0;\n",
-        "  let hours = 0;\n  const unused = 1;\n",
-      );
-      expect(source).toContain("const unused = 1;");
-      const directory = await addon([entryList], source);
-      const file = join(directory, `src/handlers/${view}.ts`);
-      const settings = JSON.parse(await readFile(join(directory, ".claude/settings.json"), "utf8"));
-      const { command } = settings.hooks.Stop[0].hooks[0] as { command: string };
-      const stop = () => spawnSync("sh", ["-c", command], { cwd: directory, encoding: "utf8" });
-
-      const blocked = stop();
-      expect(blocked.status, blocked.stderr).toBe(2);
-      expect(blocked.stdout).toBe("");
-      expect(blocked.stderr).toContain(`src/handlers/${view}.ts`);
-      expect(blocked.stderr).toContain("@typescript-eslint/no-unused-vars");
-      const formatted = await format(source, { parser: "typescript" });
-      expect(formatted).not.toBe(source);
-      expect(await readFile(file, "utf8")).toBe(formatted);
-
-      await writeFile(file, formatted.replace("  const unused = 1;\n", ""));
-      expect(stop()).toMatchObject({ status: 0, stdout: "" });
     },
     timeoutMs,
   );
@@ -483,6 +337,13 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           runtime: "node",
           store: "sqlite",
           components: { hours: { type: "sidebar", views: { week: { uses: [entryList] } } } },
+          outside: {
+            search: {
+              address: { url: "https://search.example.com" },
+              sends: ["the words to find"],
+            },
+          },
+          jobs: { index: {} },
           // The questions that a list of time entries raises, each with an answer, as an approval needs.
           decisions: Object.fromEntries(
             Object.entries({
@@ -507,12 +368,28 @@ describe("a direct call of an operation whose time window Clockify reads on the 
         parser: "typescript",
       });
       await writeFile(join(directory, `src/handlers/${view}.ts`), source);
+      const search = "the service takes a search by POST";
+      await writeFile(
+        join(directory, "src/handlers/jobs.index.ts"),
+        `import type { JobHandler } from "../generated/handlers.js";
+
+const handler: JobHandler<"jobs.index"> = async (ctx) => {
+  // raw-send: ${search}
+  const found = await ctx.outside.search.fetch("/find", { method: "POST" });
+  return { status: found.status };
+};
+export default handler;
+`,
+      );
 
       const result = await verifyAddon({ directory, offline: false });
       const step = result.checks.find(({ id }) => id === "verify");
       expect(step?.ok, step?.message).toBe(true);
       expect(step?.message).toContain(
         `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
+      );
+      expect(step?.message).toMatch(
+        /accepted E_RAW_SEND jobs\.index .* at src\/handlers\/jobs\.index\.ts:5, .* Reason given: the service takes/,
       );
       expect(step?.message).toMatch(
         new RegExp(`^accepted E_HOURS_FRACTION ${view} .* Reason given: ${rate}$`, "m"),
@@ -567,61 +444,6 @@ export const invariants = defineInvariants({
   steps: [{ name: "a user opens the page", run: () => undefined }],
 });
 `;
-
-describe("a handler that is still the generated stub", () => {
-  it(
-    "is pending in verify:fast, fails verify and the readiness check by name, and passes both once written",
-    async () => {
-      const directory = await addon([entryList]);
-      const unwritten = `E_OPERATION_UNUSED ${view} lists ${entryList} in uses, but its handler is still the generated stub.`;
-      // The Stop hook runs verify:fast after each step of the work, so an unwritten handler must not block it.
-      const fast = script(directory, "verify:fast");
-      expect(fast.status, fast.output).toBe(0);
-      expect(fast.output).toContain(`pending ${unwritten}`);
-      const full = script(directory, "verify");
-      expect(full.status).not.toBe(0);
-      expect(full.output).toContain(unwritten);
-      expect(full.output).not.toContain(`pending ${unwritten}`);
-      const ready = await checkAddonReadiness({ directory, audit: false });
-      expect(ready.ready).toBe(false);
-      expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({
-        status: "fail",
-        message: expect.stringContaining(unwritten),
-      });
-
-      await writeFile(
-        join(directory, `src/handlers/${view}.ts`),
-        await format(withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }'), {
-          parser: "typescript",
-        }),
-      );
-      for (const name of ["verify:fast", "verify"]) {
-        const written = script(directory, name);
-        expect(written.status, written.output).toBe(0);
-        expect(written.output).not.toContain("pending");
-      }
-    },
-    timeoutMs,
-  );
-
-  it(
-    "is still the stub after a change of its format",
-    async () => {
-      const directory = await addon([entryList]);
-      const file = join(directory, `src/handlers/${view}.ts`);
-      const stub = await readFile(file, "utf8");
-      const styled = await format(stub, { filepath: file, singleQuote: true, useTabs: true });
-      expect(styled).not.toBe(stub);
-      await writeFile(file, styled);
-      const { findings } = await checkAddonScopes({ directory });
-      expect(findings.find(({ item }) => item === view)).toMatchObject({
-        code: "E_OPERATION_UNUSED",
-        stub: true,
-      });
-    },
-    timeoutMs,
-  );
-});
 
 describe("a read of the process's own clock in the code a handler reaches", () => {
   /** A view that answers `at`, which `body` declares. */
@@ -1018,11 +840,17 @@ describe("the generated handler stub", () => {
 });
 
 describe("the recipes", () => {
-  it(
-    "local-time.md recommends a spec and a handler that pass verify",
-    async () => {
+  it.each([
+    ["local-time.md", ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("]],
+    [
+      "outside-service.md",
+      ["ctx.deliver(", ".fetch(address, {", "hook.problem(", "ctx.secrets.put("],
+    ],
+  ])(
+    "%s recommends a spec and handlers that pass verify",
+    async (name, calls) => {
       const recipe = await readFile(
-        resolve(kit, "../create-clockify-addon/skill/references/local-time.md"),
+        resolve(kit, "../create-clockify-addon/skill/references", name),
         "utf8",
       );
       const blocks = (language: string) =>
@@ -1030,12 +858,15 @@ describe("the recipes", () => {
           ([, text]) => text!,
         );
       const sources = blocks("ts");
-      for (const name of ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("])
-        expect(sources.join("\n")).toContain(name);
+      for (const call of calls) expect(sources.join("\n")).toContain(call);
       const directory = await project(
         JSON.parse(blocks("json")[0]!) as object,
+        // A block without a handler type is a part of a test.
         Object.fromEntries(
-          sources.map((source) => [/(?:View|Job)Handler<"([^"]+)">/.exec(source)![1]!, source]),
+          sources.flatMap((source) => {
+            const slot = /\w+Handler<"([^"]+)">/.exec(source)?.[1];
+            return slot ? [[slot, source]] : [];
+          }),
         ),
       );
       const result = verify(directory);

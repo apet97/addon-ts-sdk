@@ -215,7 +215,14 @@ type Lab = Awaited<ReturnType<typeof lab>>;
 /** Hold Clockify's answer to the first request whose address matches, after Clockify has made it. */
 function hold(address: RegExp) {
   let reading = () => {};
-  const read = new Promise<void>((resolve) => (reading = resolve));
+  const sent = new Promise<void>((resolve) => (reading = resolve));
+  // Fail the test when the add-on does not send the request, instead of waiting without an end.
+  const read = Promise.race([
+    sent,
+    delay(10 * SECOND, undefined, { ref: false }).then(() => {
+      throw new Error("The add-on did not send the request.");
+    }),
+  ]);
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
   let held = false;
@@ -357,7 +364,7 @@ test("a running timer counts until now, and its stop fixes the hours", async (t)
 });
 
 test("a split entry counts as its two parts, so a part that moves to another project leaves the first", async (t) => {
-  const { clock, save, track, change, pass, row, sent } = await workspace(
+  const { clock, save, track, change, pass, row } = await workspace(
     t,
     WEDNESDAY,
   );
@@ -365,20 +372,10 @@ test("a split entry counts as its two parts, so a part that moves to another pro
   await save({ id: APP });
   const start = "2026-11-16T09:00:00Z";
   const timeEntryId = await track(ANA, SITE, start, "2026-11-16T13:00:00Z");
-  const created = JSON.parse(sent("NEW_TIME_ENTRY").requestBody) as object;
   const at = "2026-11-16T10:00:00Z";
   const { record } = await clock.act("timeEntries.split", { timeEntryId, at });
-  // Clockify reports the first part as updated and the second as new (measured 2026-12-22). The emulator sends only
-  // TIME_ENTRY_SPLIT, which the add-on does not follow.
-  const [first, second] = record as Entry[];
-  for (const [event, { id, timeInterval }] of [
-    ["TIME_ENTRY_UPDATED", first!],
-    ["NEW_TIME_ENTRY", second!],
-  ] as const) {
-    const body = { ...created, id, timeInterval };
-    assert.equal((await clock.sendWebhook(event, body)).status, 204, event);
-    await pass(SECOND);
-  }
+  const [, second] = record as Entry[];
+  await pass(SECOND);
   assert.equal((await row("Site (project)")).Used, "4.0 h of 10.0 h");
   await change(ANA, "PUT", "/" + second!.id, {
     start: at,
@@ -452,10 +449,8 @@ test("each edit, move, deletion and restore changes the totals at once, also bac
 });
 
 test("a repeated or late webhook counts nothing twice and brings nothing back", async (t) => {
-  const { clock, save, track, change, pass, row, sent } = await workspace(
-    t,
-    WEDNESDAY,
-  );
+  const { clock, save, track, change, pass, reconcile, row, sent } =
+    await workspace(t, WEDNESDAY);
   await save({});
   const start = "2026-11-16T09:00:00Z";
   const id = await track(ANA, SITE, start, "2026-11-16T11:00:00Z");
@@ -498,8 +493,10 @@ test("a repeated or late webhook counts nothing twice and brings nothing back", 
     clock.clearFaults();
     assert.equal((await row("Site (project)")).Used, "5.0 h of 10.0 h", kind);
   }
-  // The old deletion arrives again after the restore.
+  // The old deletion arrives again after the restore. Clockify has the entry, so it stays, also at the next reconcile.
   assert.equal(await again("TIME_ENTRY_DELETED", created), "5.0 h of 10.0 h");
+  await reconcile();
+  assert.equal((await row("Site (project)")).Used, "5.0 h of 10.0 h");
 });
 
 test("when Clockify fails or limits the rate, the webhook answers 500 and the next delivery counts the entry", async (t) => {
@@ -523,7 +520,7 @@ test("when Clockify fails or limits the rate, the webhook answers 500 and the ne
   }
 });
 
-test("every hour the detailed report adds missed entries, corrects changed ones and removes lost ones", async (t) => {
+test("every hour the reconciliation adds missed entries, corrects changed ones and removes lost ones", async (t) => {
   const start = "2026-11-10T09:00:00Z";
   const changed = entry(1, ANA, SITE, start, "2026-11-10T11:00:00Z");
   const removed = entry(
@@ -557,7 +554,10 @@ test("every hour the detailed report adds missed entries, corrects changed ones 
   assert.deepEqual(await timer(), ["started"]);
   const { Used, Reconciled } = await row("Site (project)");
   assert.equal(Used, "6.5 h of 10.0 h"); // 2.5 + 4
-  assert.match(Reconciled ?? "", /^2026-11-18T13:00:01\.\d+Z: 3 corrected$/);
+  assert.match(
+    Reconciled ?? "",
+    /^2026-11-18T13:00:01\.\d+Z: 3 corrected in the workspace$/,
+  );
 });
 
 test("an old delivery that names an earlier client of the project does not move its hours", async (t) => {
@@ -688,21 +688,21 @@ test("an older read of a project does not bring back the client that a newer rea
   assert.equal(await clientSeconds(it), 0);
 });
 
-test("an older report does not bring back the client that a newer read of the project no longer has", async (t) => {
-  const report = hold(/\/reports\/detailed$/);
+test("an older list does not bring back the client that a newer read of the project no longer has", async (t) => {
+  const list = hold(/\/projects\?/);
   const start = Date.now() - 5 * HOUR;
   const on = (id: string, hours: number) =>
     labEntry(id.padStart(24, "0"), LAB_SITE, start, start + hours * HOUR);
   const it = await lab(t, "sqlite", {
     entries: [on("1", 1)],
-    transport: report.transport,
+    transport: list.transport,
   });
-  // The report of the reconciliation that the save starts still lists Site under Acme.
+  // The list of the reconciliation that the save starts still has Site under Acme.
   const saved = it.save({ target: "client", id: CLIENT });
-  await report.read;
+  await list.read;
   leaveClient(it, LAB_SITE);
   await it.deliver("NEW_TIME_ENTRY", on("2", 2));
-  report.release();
+  list.release();
   await saved;
   assert.equal(await clientSeconds(it), 0);
 });
@@ -740,45 +740,73 @@ test("a refused read of the project keeps the stored client until a reconciliati
   assert.equal(await clientSeconds(it), 0);
 });
 
-test("when Clockify fails the read of the project, the webhook answers 500 and stores nothing until the next delivery", async (t) => {
+test("when Clockify fails the read of the project, the webhook answers 500, and the client counts the entry with the next delivery", async (t) => {
   const { clock, save, track, pass, row, sent } = await workspace(t, WEDNESDAY);
-  await save({});
+  await save({ id: INTERNAL });
+  await save({ target: "client", id: ACME });
+  const used = async () => [
+    (await row("Internal (project)")).Used,
+    (await row("Acme (client)")).Used,
+  ];
+  // Internal joins Acme. No event says so.
+  const internal = clock.state.projects.find(({ id }) => id === INTERNAL);
+  assert.ok(internal);
+  Object.assign(internal, { clientId: ACME, clientName: "Acme" });
   clock.inject({
     kind: "server-error",
     remaining: 100,
     caller: "addon",
     operation: "projects.get",
   });
-  await track(BEN, SITE, "2026-11-16T09:00:00Z", "2026-11-16T11:00:00Z");
+  await track(BEN, INTERNAL, "2026-11-16T09:00:00Z", "2026-11-16T11:00:00Z");
   const codes = () =>
     sent("NEW_TIME_ENTRY").attempts.map(({ statusCode }) => statusCode);
   assert.deepEqual(codes(), [500]);
-  assert.equal((await row("Site (project)")).Used, "0.0 h of 10.0 h");
+  // The entry itself is right at once.
+  assert.deepEqual(await used(), ["2.0 h of 10.0 h", "0.0 h of 10.0 h"]);
   clock.clearFaults();
   await pass(MINUTE);
   assert.deepEqual(codes(), [500, 204]);
-  assert.equal((await row("Site (project)")).Used, "2.0 h of 10.0 h");
+  assert.deepEqual(await used(), ["2.0 h of 10.0 h", "2.0 h of 10.0 h"]);
 });
 
-test("a reconciliation keeps a webhook change of the last 15 minutes that the report does not show yet", async (t) => {
-  const { save, track, silently, pass, reconcile, row } = await workspace(
-    t,
-    WEDNESDAY,
+test("a reconciliation keeps an entry that the list does not show, until Clockify does not have it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(WEDNESDAY) });
+  const start = Date.now() - 5 * HOUR;
+  const tracked = labEntry(
+    "0".repeat(23) + "1",
+    LAB_SITE,
+    start,
+    start + 2 * HOUR,
   );
-  await save({});
-  const id = await track(
-    BEN,
-    SITE,
-    "2026-11-16T09:00:00Z",
-    "2026-11-16T11:00:00Z",
-  );
-  silently(id);
+  const it = await lab(t, "sqlite", {
+    transport: (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      const answer = await clock.fetch(request);
+      if (!/\/user\/[0-9a-f]+\/time-entries\?/.test(request.url)) return answer;
+      const rows = (await answer.json()) as { readonly id: string }[];
+      const headers = new Headers(answer.headers);
+      headers.delete("content-length");
+      return Response.json(
+        rows.filter(({ id }) => id !== tracked.id),
+        { headers },
+      );
+    },
+  });
+  const pass = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await it.clock.advance(ms);
+  };
+  await it.save({ target: "client", id: CLIENT });
+  await it.deliver("NEW_TIME_ENTRY", tracked);
   await pass(14 * MINUTE);
-  await reconcile();
-  assert.equal((await row("Site (project)")).Used, "2.0 h of 10.0 h");
+  await it.reconcile();
+  assert.equal(await clientSeconds(it), 2 * 3600);
+  // Clockify loses the entry, and no event says so.
+  it.change(tracked, false);
   await pass(2 * MINUTE);
-  await reconcile();
-  assert.equal((await row("Site (project)")).Used, "0.0 h of 10.0 h");
+  await it.reconcile();
+  assert.equal(await clientSeconds(it), 0);
 });
 
 test("a member sees the pace but cannot open the tab or the settings, nor save, remove or reconcile", async (t) => {

@@ -183,6 +183,15 @@ const kinds = ["save"] as const;`,
     expect(await refused({ ...spec, jobs: { count: { uses } } })).toContain(
       "plan: Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: timeEntries.createForUser needs BASIC (time-tracking, add-time-for-others) for the record of another user, and jobs.count acts for the whole workspace.",
     );
+    // A projection calls its handlers with the same token as a webhook or a job.
+    expect(
+      on("FREE", {
+        projections: { entries: { source: "timeEntries", running: false, changed: { uses } } },
+      }),
+    ).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("projections.entries.changed acts for the whole workspace."),
+    });
     // An action works with the rights of the person who starts it, and that person's own records need no plan.
     expect(on("FREE", { actions: { log: { uses } } })).toEqual({
       id: "plan",
@@ -408,6 +417,7 @@ const queue = ["/none"];`,
         "people.viewers": answer("admins"),
         "people.inactiveUsers": answer("active-only"),
         "records.archivedProjects": answer("active-only"),
+        "settings.zero": answer("value"),
       },
     };
     const { directory } = await project(decided);
@@ -517,6 +527,48 @@ const queue = ["/none"];`,
     expect(text).toContain("It runs in `jobs.count` (a schedule; `actions.recount`, ADMINS).");
     expect(text).toContain("`links.review.submit` (anyone with the link)");
     expect(text).not.toMatch(/`(?:tags\.create|projects\.list)` (?:deletes|overwrites)/);
+  });
+
+  it("shows a projection with its handlers, its table and who starts its job, and knows the lists and the calls of the SDK", async () => {
+    const text = await proposed(
+      {
+        ...spec,
+        actions: {
+          ...spec.actions,
+          refresh: { accessLevel: "ADMINS", start: "projection.entries" },
+        },
+        projections: {
+          entries: {
+            source: "timeEntries",
+            fields: ["projectId"],
+            running: false,
+            changed: { uses: ["timeEntries.updateForUser"] },
+            reconciled: { uses: ["timeEntries.delete"] },
+          },
+        },
+        migrations: [
+          ...spec.migrations,
+          // The SDK makes the table of the projection before the migrations of the add-on run.
+          { version: 2, statements: ["CREATE INDEX of_project ON entries (project_id)"] },
+        ],
+      },
+      suite({
+        before: `import { timeEntryFaults, timeEntrySteps } from "@apet97/clockify-addon-sdk/testing";`,
+        // Its faults name timeEntries.listForUser and users.list, which only the SDK calls here.
+        options: "faults: timeEntryFaults,",
+      }).replace("steps: [", "steps: [...timeEntrySteps, "),
+    );
+    for (const line of [
+      "- Projection `projections.entries`: a copy of every time entry, finished entries only, with `projectId`. The SDK keeps it with webhooks and an hourly job.",
+      "- Route `actions.refresh`, POST `/actions/refresh`, ADMINS, starts `projections.entries`.",
+      "- Stored tables: `entries`, `goals`. Uninstall deletes the workspace's rows from each.",
+      "- `timeEntries.updateForUser` overwrites a record in Clockify, which can belong to another person. It runs in `projections.entries.changed` (a Clockify event of a time entry).",
+      "- `timeEntries.delete` deletes a record in Clockify, which can belong to another person. It runs in `projections.entries.reconciled` (a schedule; `actions.refresh`, ADMINS).",
+      "Steps: every step of timeEntrySteps; an admin works.",
+      "Faults: every fault of timeEntryFaults.",
+    ])
+      expect(text).toContain(line);
+    expect(text).not.toContain("only on the happy path");
   });
 
   it("runs the migrations, and shows a table that uninstall cannot empty", async () => {

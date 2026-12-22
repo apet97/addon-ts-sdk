@@ -23,11 +23,14 @@ const eventsOf = (hook) => [hook.events].flat();
 
 /** The points of the webhooks that a person accepts in the proposal. */
 export function recordRisks(spec) {
-  const repaired = Object.values(spec.jobs ?? {}).some(
-    (job) =>
-      job.every &&
-      entryLists.some((operation) => job.uses?.includes(operation)),
-  );
+  // The hourly job of a projection reads the entries again too.
+  const repaired =
+    spec.projections !== undefined ||
+    Object.values(spec.jobs ?? {}).some(
+      (job) =>
+        job.every &&
+        entryLists.some((operation) => job.uses?.includes(operation)),
+    );
   if (repaired) return [];
   return Object.entries(spec.webhooks ?? {})
     .filter(([, hook]) =>

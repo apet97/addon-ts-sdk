@@ -1,5 +1,4 @@
 import type { ActionHandler } from "../generated/handlers.js";
-import { formBody } from "../lib/form.js";
 import {
   MigrationChanged,
   openMigration,
@@ -16,25 +15,24 @@ function record(value: unknown): Record<string, string> | undefined {
 }
 
 /**
- * Save the mapping. A mapping is refused once the import has started (MAPPING_LOCKED), and when someone saved another
- * one since the revision the request names (MAPPING_CHANGED). The page sends the mapping as JSON text in `mapping`.
+ * Save the mapping of the migration that the page shows. It is refused once the import has started (MAPPING_LOCKED), and
+ * when someone read another source (MIGRATION_CHANGED) or saved another mapping (MAPPING_CHANGED) after the page opened.
  */
 const handler: ActionHandler<"actions.mapping"> = async (ctx) => {
-  let body = formBody(ctx.body);
-  if (typeof body.mapping === "string") {
-    try {
-      body = JSON.parse(body.mapping) as Record<string, unknown>;
-    } catch {
-      return {
-        status: "refused",
-        code: "MAPPING_INVALID",
-        message: "The mapping is not JSON.",
-      };
-    }
+  let sent: Record<string, unknown>;
+  try {
+    // Object() because JSON can also be null, a number or a text.
+    sent = Object(JSON.parse(ctx.body.mapping)) as Record<string, unknown>;
+  } catch {
+    return {
+      status: "refused",
+      code: "MAPPING_INVALID",
+      message: "The mapping is not JSON.",
+    };
   }
-  const people = record(body.people);
-  const projects = record(body.projects);
-  if (!people || !projects || typeof body.revision !== "number")
+  const people = record(sent.people);
+  const projects = record(sent.projects);
+  if (!people || !projects || typeof sent.revision !== "number")
     return {
       status: "refused",
       code: "MAPPING_INVALID",
@@ -48,6 +46,13 @@ const handler: ActionHandler<"actions.mapping"> = async (ctx) => {
       message: "Read a source first.",
     };
   const migration = item.value;
+  if (migration.id !== ctx.body.migrationId)
+    return {
+      status: "refused",
+      code: "MIGRATION_CHANGED",
+      message:
+        "The mapping was not saved. Someone read another source after you opened this page. Open the page again.",
+    };
   if (migration.locked)
     return {
       status: "refused",
@@ -55,7 +60,7 @@ const handler: ActionHandler<"actions.mapping"> = async (ctx) => {
       message: "The mapping is locked because the import has started.",
       mapping: migration.mapping,
     };
-  if (body.revision !== migration.mapping.revision)
+  if (sent.revision !== migration.mapping.revision)
     return {
       status: "refused",
       code: "MAPPING_CHANGED",

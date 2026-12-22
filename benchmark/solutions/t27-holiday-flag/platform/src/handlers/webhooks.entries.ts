@@ -1,4 +1,4 @@
-import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { deliveredEntry, writeOnce } from "@apet97/clockify-addon-sdk/define";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { WebhookHandler } from "../generated/handlers.js";
@@ -32,11 +32,10 @@ function covers(holiday: Holiday, day: string) {
 }
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
-  const id = (ctx.payload as { id?: string }).id;
-  if (!id) return;
+  const { id } = ctx.payload;
   const read = () => ctx.clockify.timeEntries.get({ timeEntryId: id });
-  const entry = await read();
-  const userId: string | undefined = entry.userId;
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  const userId = entry?.userId;
   if (!userId || !entry.timeInterval.end) return;
   let timeZone = "UTC";
   for await (const { items } of iterPages(

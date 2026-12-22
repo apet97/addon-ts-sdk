@@ -20,6 +20,7 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 - [offline-test.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/offline-test.md): Write an offline test
 - [outside-service.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/outside-service.md): Talk to a service outside Clockify
 - [people.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/people.md): Find people: who works here, who left, who manages
+- [projection.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/projection.md): Keep a copy of time entries
 - [readiness.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/readiness.md): Run the readiness check
 - [request-workflow.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/request-workflow.md): Take a request to a verified add-on
 - [scheduled-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/scheduled-job.md): Add a scheduled job
@@ -57,7 +58,7 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 - [required-fields-audit-pg](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/required-fields-audit-pg/addon.spec.json): Lists time entries that miss a field the workspace requires.
 - [retainer-pace](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/retainer-pace/addon.spec.json): Shows how fast each client or project retainer uses its hours.
 - [short-entries](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/short-entries/addon.spec.json): Lists finished time entries shorter than an admin-set minimum on an admin sidebar page. It keeps the length of each finished entry, so a changed minimum applies at once.
-- [time-ledger](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/time-ledger/addon.spec.json): Keeps a ledger of every finished time entry with workspace totals. Webhooks feed it, an hourly job reconciles it and an admin can start a resumable backfill.
+- [time-ledger](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/time-ledger/addon.spec.json): Keeps a ledger of every finished time entry with workspace totals. A projection keeps it, and an admin can start the reconcile now.
 - [weekly-report](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/weekly-report/addon.spec.json): Builds a summary of the time and billable amounts of each week, keeps it on a page and sends it signed to a webhook URL.
 - [workspace-doctor](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/workspace-doctor/addon.spec.json): Explains wrong amounts, missing entries, rounding and time-zone surprises from the workspace's own records, without changing anything.
 

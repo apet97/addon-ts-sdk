@@ -44,7 +44,8 @@ the `APPROVAL_WRITE` scope:
 
 The add-on sends one status change for each complete decision and does not repeat it. When the request already has
 the decided state, the decision counts as applied. Clockify does not list rejected requests, so only an approval
-can match. The tab shows each complete decision that the add-on did not apply as "Decision recorded, not applied",
+can match there. An event from Clockify that names the decided state also confirms a decision, before the answer or
+without one, unless the entries changed after the approval. The tab shows each complete decision that the add-on did not apply as "Decision recorded, not applied",
 with the reason:
 
 - the timesheet has time that no approver checks
@@ -121,10 +122,11 @@ pages it reads. It then prepares and records nothing for that request, and the w
 CLOCKIFY_TEST_POSTGRES_URL=postgres://localhost:5432/test npm run verify -w client-approval
 ```
 
-The tests in `approval.test.ts` run each case on SQLite and on PostgreSQL. The Clockify emulator does not answer the approval request
-list or the status change for add-on tokens. [`tests/approvals-stand-in.ts`](tests/approvals-stand-in.ts) sends
-each of these requests to the emulator first, for its token and scope checks, and then answers from the emulator
-state. `npm run verify` therefore prints `warning E_TWIN_REFUSAL` for `approvals.list` and `approvals.updateStatus`,
-and `npm run ready` fails its check `twin.refusals`. [`tests/independent.test.ts`](tests/independent.test.ts) runs on
-SQLite only. It has its own answers for these two requests, which check the token but not the scopes. A check against
-live Clockify is pending.
+The tests in `approval.test.ts` run each case on SQLite and on PostgreSQL. In them,
+[`tests/approvals-stand-in.ts`](tests/approvals-stand-in.ts) stands between the add-on and the Clockify emulator. It
+keeps each status change that the add-on sends, and it lets a test act as another person just before one. It also adds
+what no recording of Clockify shows: the running entry of a timesheet, the answer to a rejection, and the refusal for a
+request that is no longer pending. The emulator does not answer such a status change, so `npm run verify` prints
+`warning E_TWIN_REFUSAL approvals.updateStatus`. [`tests/independent.test.ts`](tests/independent.test.ts) runs on SQLite
+only. It has its own answers for the list and the status change, which check the token but not the scopes. A check
+against live Clockify is pending.
