@@ -315,6 +315,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
   STANDARD.
+- A person who sends a file that is too large now sees the reason. The Node adapter, the local host, the Studio and the
+  tunnel read the rest of a refused request before they close the connection. Before, the connection was reset while the
+  browser still sent the file, and the page could only say that the add-on did not answer. A refused request may go on
+  sending for 30 seconds, with pauses of at most 5 seconds.
 - `create-clockify-addon --check` and `--regenerate` know a file that an older generator wrote. The
   generator writes some files once (`src/index.ts`, `tests/twin.ts`, `tests/addon.e2e.test.ts`,
   handler stubs and others), and some scripts and dependencies. Before, an old one stayed and
@@ -345,6 +349,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `csv-time-import`: a row whose entry came to Clockify after the preview is not added again. The import looks in Clockify
   again when it starts. Before, a file that was previewed while its own import ran was added twice by the next Start. An
   import that a stopped process left goes on before a newer one starts.
+- `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
+  when another admin had made it after the page was opened. The page names the person who previewed each file.
 - `migration-kit`: a new start takes the earlier final check off the page.
 - `migration-kit`: each start sends the rows and projects again that Clockify refused before.
 - `migration-kit`: the preview names the rows that it leaves out and why.

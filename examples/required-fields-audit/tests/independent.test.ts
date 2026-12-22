@@ -427,7 +427,7 @@ function onNextRead() {
   };
 }
 
-test("an entry that Clockify still returns after its deletion leaves the list with the second delivery", async (t) => {
+test("an entry that Clockify still returns after its deletion leaves the list with the next backfill", async (t) => {
   const trailing = onNextRead();
   const app = await start(t, undefined, { during: trailing.during });
   await app.backfill();
@@ -437,6 +437,7 @@ test("an entry that Clockify still returns after its deletion leaves the list wi
   assert.equal(trailing.armed(), false);
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
   await app.pass(61_000);
+  assert.equal(await app.backfill(), "succeeded");
   assert.deepEqual(await app.missing(), []);
 });
 

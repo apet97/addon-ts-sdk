@@ -15,6 +15,7 @@ import {
   startAddonRequest,
   type AddonSpec,
 } from "create-clockify-addon";
+import { older, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 
 // Each test type-checks or runs a generated project, which a loaded machine slows several times over.
 const timeoutMs = 300_000;
@@ -616,14 +617,24 @@ export default handler;
   timeoutMs,
 );
 
-it(
-  "runs the generated tests of a Worker project with outside services, and refuses a read of the Worker's env",
+const worker = { outside, runtime: "worker", store: "d1" };
+
+// The tests of a Worker project run in miniflare, which does not load on the oldest Node of the packages.
+it.skipIf(older(process.versions.node, projectNode))(
+  "runs the generated tests of a Worker project with outside services",
   async () => {
-    const worker = { outside, runtime: "worker", store: "d1" };
     const directory = await project(both, worker);
     typeCheck(directory);
     const tests = run(directory, "--import", "tsx", "--test", "tests/*.test.ts");
     expect(tests.status, tests.output).toBe(0);
+  },
+  timeoutMs,
+);
+
+it(
+  "refuses a read of the Worker's env and an undeclared connection",
+  async () => {
+    const directory = await project(both, worker);
     await writeFile(
       join(directory, `src/handlers/${slot}.ts`),
       handler(

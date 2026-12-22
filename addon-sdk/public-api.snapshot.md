@@ -11760,7 +11760,7 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
      * cannot be read.
      */
     residualData(identity: Identity): Promise<Record<string, number>>;
-    /** Webhook deliveries of one installation whose handler threw or answered 5xx, kept for replay. */
+    /** Webhook deliveries of one installation whose handler threw or answered 5xx, each until an attempt succeeds. */
     failedWebhooks(identity: Identity): Promise<WebhookFailure[]>;
     /** Run each kept failed delivery again through the same deduplication. A success removes it. */
     replayWebhooks(identity: Identity): Promise<ReplayOutcome[]>;

@@ -15,7 +15,17 @@ export const routes: readonly {
   start?: { job: string; succeeded: string };
 }[] = [
   { path: "/actions/preview", method: "POST", admin: true },
-  { path: "/actions/start", method: "POST", admin: true },
-  { path: "/actions/cancel", method: "POST", admin: true },
+  {
+    path: "/actions/start",
+    method: "POST",
+    admin: true,
+    body: { importId: "example" },
+  },
+  {
+    path: "/actions/cancel",
+    method: "POST",
+    admin: true,
+    body: { importId: "example" },
+  },
 ];
 export const schedules: readonly string[] = ["resume"];

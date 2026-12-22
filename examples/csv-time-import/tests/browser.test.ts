@@ -47,7 +47,7 @@ test("a person previews a file, sees each row on the same page and starts the im
         "document.querySelector('[data-notice]').textContent.includes('1 rows can be imported')",
       );
       const previewed = await page.text();
-      await page.click("main > button");
+      await page.click("form[action='/actions/start'] button");
       await page.waitFor(
         "document.querySelector('[data-notice]').textContent.includes('Started.')",
       );

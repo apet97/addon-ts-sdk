@@ -71,6 +71,18 @@ async function act(world: InvariantWorld, path: string, body: object = {}) {
   return JSON.parse(reply) as { status: string; importId?: string };
 }
 
+/** Press a button of the newest import that is open, as the page shows it. */
+async function press(world: InvariantWorld, path: string) {
+  const [open] = await world.db.run(
+    sql(
+      "SELECT import_id FROM csv_imports WHERE workspace_id = ? AND addon_id = ? AND status IN ('previewed', 'importing', 'failed') ORDER BY created_at DESC, import_id DESC LIMIT 1",
+      [world.workspaceId, world.addonId],
+    ),
+  );
+  if (!open) return { status: "nothing", importId: undefined };
+  return act(world, path, { importId: String(open.import_id) });
+}
+
 /** Let time pass, for Clockify and the add-on, until the import job has ended. */
 async function ended(world: InvariantWorld, importId: string) {
   const jobs = world.app.jobs.forInstallation(world, () =>
@@ -163,7 +175,7 @@ export const importInvariants = defineInvariants({
       name: "an admin starts the import",
       weight: 4,
       async run(world) {
-        const { importId } = await act(world, "/actions/start");
+        const { importId } = await press(world, "/actions/start");
         if (importId) await ended(world, importId);
       },
     },
@@ -171,14 +183,14 @@ export const importInvariants = defineInvariants({
       name: "an admin starts the import and the process dies",
       weight: 2,
       async run(world) {
-        await act(world, "/actions/start");
+        await press(world, "/actions/start");
         await delay(world.random.int(20));
         await world.restart({ crash: true, laterMs: LEASE_MS });
       },
     },
     {
       name: "an admin cancels",
-      run: (world) => act(world, "/actions/cancel"),
+      run: (world) => press(world, "/actions/cancel"),
     },
     {
       name: "an hour passes",

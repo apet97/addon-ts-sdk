@@ -175,6 +175,22 @@ export interface Reply {
   readonly message?: string;
 }
 
+type Action = "/actions/start" | "/actions/cancel";
+
+/** What the page sends when a person presses its first button with this action: the hidden fields of the form. */
+function pressed(page: string, action: Action): object {
+  const form = new RegExp(
+    `<form[^>]* action="${action}"[^>]*>(.*?)</form>`,
+    "s",
+  ).exec(page)?.[1];
+  assert.ok(form, `The page has a button for ${action}.`);
+  return Object.fromEntries(
+    [...form.matchAll(/ name="([^"]+)" type="hidden" value="([^"]*)"/g)].map(
+      ([, name, value]) => [name, value],
+    ),
+  );
+}
+
 /** Wrap the add-on's Clockify transport. */
 export type Transport = (clock: AddonEmulator) => typeof fetch;
 
@@ -185,11 +201,10 @@ export interface Lab extends AsyncDisposable {
   readonly server: RunningAddon;
   /** Start another add-on process on the same store. Requests from Clockify go to the newest process. */
   boot(transport?: Transport): Promise<RunningAddon>;
-  preview(csv: string): Promise<PreviewReply>;
-  action(
-    path: "/actions/start" | "/actions/cancel",
-    body?: object,
-  ): Promise<Reply>;
+  /** Preview a file as the admin who installed the add-on, or as another admin with this user ID. */
+  preview(csv: string, user?: string): Promise<PreviewReply>;
+  /** Press the first button with this action, on the page as it is now or on this page that a person still has open. */
+  action(path: Action, seen?: string): Promise<Reply>;
   /** Wait until the import job has ended and released its lease, then return the import status. */
   settled(importId: string): Promise<string>;
   page(): Promise<string>;
@@ -276,12 +291,20 @@ export async function lab(options: LabOptions): Promise<Lab> {
     (await clock.sendLifecycle("INSTALLED")).ok,
     "INSTALLED is accepted.",
   );
-  async function post(path: string, body: object) {
+  async function post(path: string, body: object, user?: string) {
     return clock.sendFromComponent(path, {
       method: "POST",
       body,
       role: "admin",
+      ...(user && { user }),
     });
+  }
+  async function page() {
+    const response = await clock.sendComponent("/components/import", {
+      role: "admin",
+    });
+    assert.equal(response.status, 200);
+    return response.text();
   }
   return {
     clock,
@@ -291,12 +314,12 @@ export async function lab(options: LabOptions): Promise<Lab> {
       return running;
     },
     boot,
-    async preview(csv) {
-      const response = await post("/actions/preview", { csv });
+    async preview(csv, user) {
+      const response = await post("/actions/preview", { csv }, user);
       return { code: response.status, body: await response.json() };
     },
-    async action(path, body = {}) {
-      const response = await post(path, body);
+    async action(path, seen) {
+      const response = await post(path, pressed(seen ?? (await page()), path));
       assert.equal(response.status, 200, path);
       return (await response.json()) as Reply;
     },
@@ -335,20 +358,18 @@ export async function lab(options: LabOptions): Promise<Lab> {
       }
       assert.fail(`Import ${importId} did not settle in ${POLLS} polls.`);
     },
-    async page() {
-      const response = await clock.sendComponent("/components/import", {
-        role: "admin",
-      });
-      assert.equal(response.status, 200);
-      return response.text();
-    },
+    page,
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
 
 /** Preview a file that the add-on can read. */
-export async function previewed(run: Lab, text: string): Promise<Preview> {
-  const { code, body } = await run.preview(text);
+export async function previewed(
+  run: Lab,
+  text: string,
+  user?: string,
+): Promise<Preview> {
+  const { code, body } = await run.preview(text, user);
   assert.equal(code, 200, JSON.stringify(body));
   const reply = body as Preview;
   assert.equal(reply.status, "previewed", JSON.stringify(body));
