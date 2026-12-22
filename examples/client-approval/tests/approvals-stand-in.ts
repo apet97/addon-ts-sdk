@@ -46,7 +46,9 @@ function refuse(status: number, message: string) {
  * only for a rejection, as Clockify does. A request that is not pending gets 400. Delete the stand-in when the
  * emulator answers these requests.
  */
-export function approvalsStandIn(clock: AddonEmulator): ApprovalsStandIn {
+export function approvalsStandIn(
+  clock: Pick<AddonEmulator, "backendUrl" | "workspaceId" | "state" | "fetch">,
+): ApprovalsStandIn {
   const route = `${clock.backendUrl}/workspaces/${clock.workspaceId}/approval-requests`;
   const state = clock.state as unknown as {
     approvals: readonly StandInApproval[];
