@@ -12,8 +12,9 @@ import type { Result } from "./handlers";
 import type { Passed } from "./outside";
 import type { OperationList, Uses } from "./policy";
 import { assertNever } from "../shared/assert-never";
-import { settingsChange, settingValues, UNFIT_SETTINGS_COLLECTION, type Values } from "./settings";
+import { settingsChange, settingValues, type Values } from "./settings";
 import { upgradeInstallation } from "./kit";
+import { KIT_COLLECTIONS } from "./kit-collections";
 import { reportAddonError } from "../shared/addon";
 import { AddonStorageError } from "../shared/errors";
 
@@ -252,8 +253,8 @@ export function registerLifecycle(router: Router, services: Services) {
           });
           if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
           // The owner has heard of the old value only. A later update may not take the new one either.
-          const heard = kit.data(workspaceId, addonId);
-          for (const id of changed) await heard.delete(UNFIT_SETTINGS_COLLECTION, id);
+          const heard = kit.own(workspaceId, addonId);
+          for (const id of changed) await heard.delete(KIT_COLLECTIONS.unfitSettings, id);
           return invoke(type, definition.onSettingsUpdated, request, claims, payload, {
             values,
             generation: current.generation,

@@ -2,6 +2,7 @@ import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createD1Database, migrate, sql, type D1DatabaseLike } from "../src/stores/d1";
 import { localD1, localD1Options } from "../src/testing";
+import { projectionRowTests } from "./projection-rows";
 
 const runtime = new Miniflare(convertV4MiniflareOptions(localD1Options));
 afterAll(() => runtime.dispose());
@@ -52,6 +53,8 @@ describe.each(ways)("a D1 database through %s", (_, open) => {
     ).rejects.toThrow(/too many SQL variables/);
   });
 });
+
+projectionRowTests(async () => createD1Database(localD1(runtime)));
 
 it("makes one request for each query and for each batch, and runs the stores of the kit", async () => {
   let requests = 0;

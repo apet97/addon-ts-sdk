@@ -5,6 +5,67 @@
 
 Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at https://raw.githubusercontent.com/apet97/clockify-ts-sdk/main/llms.txt.
 
+## Rules an agent must follow
+
+Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior-model.json`); the SDK applies them.
+
+- Never send a write again after Clockify may have applied it (AM-4): transport repeats after a 429 are reads-only.
+  In a job, send a new record with `ctx.processRow`, which sends at most once for each key of a `subjectId`. Send a change with `writeOnce`
+  (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a
+  write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:
+  after `Retry-After` or 1000 ms doubling to 10000 ms with jitter, at most 10 times, with the job's fence (or
+  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. When Clockify
+  says no (a 4xx with its message), it returns `refused` with that `message` at once: show it. After any other 429, a timeout
+  or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.
+- A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause
+  of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends
+  them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without
+  it, decide again in the next run of the job, or tell the person.
+- `ctx.clockify` does not send a write that breaks a measured input limit, such as a description that is too long. `writeOnce`
+  returns `refused` with Clockify's `message`: show it and do not send the same input again. A page action that lets the
+  error through answers 400 with that message.
+- To leave every record right when some writes get a 429, reconcile in passes instead of resending: read the records, send
+  each change still missing with `writeOnce`, then read again and send only what the fresh read still shows missing (bound
+  the passes). An update that sets fields is safe to send again once a fresh read shows it missing.
+  For an update, pass `read`: it runs before each send, and the write builds its body
+  (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit. `read` reads the record
+  last: another Clockify call after it can wait as long as a resend.
+- Somebody waits for the answer to a request: a person 25 s for a page, view, action or link, Clockify 7 s for a webhook or a
+  lifecycle call. The kit starts no wait that ends later. A read (GET or HEAD) answered 429 is sent again after the pause, at
+  most twice, except in a webhook, which Clockify sends again. Give work that needs longer, such as changes of many records
+  after a setting changed, to a job that the handler starts (`ctx.jobs.start`). In a job a rate-limited read waits at most
+  30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.
+- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first
+  page index is unknown per operation, so never treat a short or truncated walk as proof of absence.
+- Count days, weeks and months in the user's own time zone and week start (`viewerCalendar(ctx.clockify, ctx.claims)`):
+  build the period with `localPeriod` from `@apet97/clockify115-sdk/dates` and read entries with `timeEntriesIn`, which
+  asks which types count: breaks, holidays and time off are entries too (recipe `local-time.md`). Never send a local period's own instants as list bounds:
+  `npm run verify` rejects a direct `timeEntries.listForUser` call that can send `start` or `end` (`E_RAW_TIME_WINDOW`).
+- Read the time from `ctx.now()` and give it to library code as an argument. Never call `Date.now()` or `new Date()`
+  without an argument: `checkInvariants` and the local host run the add-on on Clockify's clock, at week starts and
+  daylight-saving changes, and only `ctx.now()` follows it. `npm run verify` rejects a raw clock read (`E_RAW_CLOCK`).
+- Find a clock hour of a local day with `clockHourIn(day, hour, timeZone)` (`@apet97/clockify-addon-sdk/define`), never by
+  adding hours to the start of a day or taking them off: a day with a clock change has 23 or 25 hours (`E_RAW_DAY_HOUR`).
+- Read the money of a detailed report row with `detailedAmount` (`@apet97/clockify115-sdk/reports`), never from `row.amount`:
+  Clockify rounds that field, so its sum differs from the total (`E_ROUNDED_AMOUNT`).
+- Keep every amount with its currency and never add amounts in different currencies. Rates, invoice and report amounts are in
+  minor units: 5000 is 50.00. The `amount` of an expense that you write is in major units, and its `total` in minor units:
+  `@apet97/clockify115-sdk/money` converts them. A total across several currencies is
+  unknown in the model.
+- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`
+  fails on a missing or extra scope. Of 175 operations, 148 have a recorded add-on scope, 5 are unverified (they
+  need `acceptUnverifiedOperations`) and 22 are unreachable with an add-on token.
+- Verify every lifecycle, component and webhook request before using it, and keep tokens out of logs and the browser.
+- Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id
+  <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall
+  revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every
+  `INSTALLED` and never key data by `addonId` alone ([token facts](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/addon-sdk/docs/token-validation.md)).
+- Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,
+  `planGuard` from `@apet97/clockify115-sdk` refuses a call the plan or a setting would refuse, and `checkRole` gives the measured role answer. A timer
+  started without a required project, task, tag or description cannot be stopped later, so supply them when you start it.
+- Test webhooks with the local host (`create-clockify-addon --host`, `--trigger <event>`): it makes the twin send every one of the
+  manifest schema's webhook events. Deploy a Workers spec project with `npm run deploy`, which runs `npm run verify` first.
+
 ## Skills
 
 - [build-clockify-addon](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/.claude/skills/build-clockify-addon/SKILL.md): Build a Clockify Marketplace add-on with create-clockify-addon and @apet97/clockify-addon-sdk.
@@ -78,63 +139,5 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 - [time-ledger](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/time-ledger/addon.spec.json): Keeps a ledger of every finished time entry with workspace totals. A projection keeps it, and an admin can start the reconcile now.
 - [weekly-report](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/weekly-report/addon.spec.json): Builds a summary of the time and billable amounts of each week, keeps it on a page and sends it signed to a webhook URL.
 - [workspace-doctor](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/workspace-doctor/addon.spec.json): Explains wrong amounts, missing entries, rounding and time-zone surprises from the workspace's own records, without changing anything.
-
-## Rules an agent must follow
-
-Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior-model.json`); the SDK applies them.
-
-- Never send a write again after Clockify may have applied it (AM-4): transport repeats after a 429 are reads-only.
-  Send writes with `writeOnce` (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a
-  write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:
-  after `Retry-After` or 1000 ms doubling to 10000 ms with jitter, at most 10 times, with the job's fence (or
-  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. When Clockify
-  says no (a 4xx with its message), it returns `refused` with that `message` at once: show it. After any other 429, a timeout
-  or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.
-- A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause
-  of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends
-  them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without
-  it, decide again in the next run of the job, or tell the person.
-- `ctx.clockify` does not send a write that breaks a measured input limit, such as a description that is too long. `writeOnce`
-  returns `refused` with Clockify's `message`: show it and do not send the same input again. A page action that lets the
-  error through answers 400 with that message.
-- To leave every record right when some writes get a 429, reconcile in passes instead of resending: read the records, send
-  each change still missing with `writeOnce`, then read again and send only what the fresh read still shows missing (bound
-  the passes). An update that sets fields is safe to send again once a fresh read shows it missing; for a create, search for
-  its marker first. For an update, pass `read`: it runs before each send, and the write builds its body
-  (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit. `read` reads the record
-  last: another Clockify call after it can wait as long as a resend.
-- Somebody waits for the answer to a request: a person 25 s for a page, view, action or link, Clockify 7 s for a webhook or a
-  lifecycle call. The kit starts no wait that ends later. A read (GET or HEAD) answered 429 is sent again after the pause, at
-  most twice, except in a webhook, which Clockify sends again. Give work that needs longer, such as changes of many records
-  after a setting changed, to a job that the handler starts (`ctx.jobs.start`). In a job a rate-limited read waits at most
-  30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.
-- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first
-  page index is unknown per operation, so never treat a short or truncated walk as proof of absence.
-- Count days, weeks and months in the user's own time zone and week start (`viewerCalendar(ctx.clockify, ctx.claims)`):
-  build the period with `localPeriod` from `@apet97/clockify115-sdk/dates` and read entries with `timeEntriesIn`, which
-  asks which types count: breaks, holidays and time off are entries too (recipe `local-time.md`). Never send a local period's own instants as list bounds:
-  `npm run verify` rejects a direct `timeEntries.listForUser` call that can send `start` or `end` (`E_RAW_TIME_WINDOW`).
-- Read the time from `ctx.now()` and give it to library code as an argument. Never call `Date.now()` or `new Date()`
-  without an argument: `checkInvariants` and the local host run the add-on on Clockify's clock, at week starts and
-  daylight-saving changes, and only `ctx.now()` follows it. `npm run verify` rejects a raw clock read (`E_RAW_CLOCK`).
-- Find a clock hour of a local day with `clockHourIn(day, hour, timeZone)` (`@apet97/clockify-addon-sdk/define`), never by
-  adding hours to the start of a day or taking them off: a day with a clock change has 23 or 25 hours (`E_RAW_DAY_HOUR`).
-- Read the money of a detailed report row with `detailedAmount` (`@apet97/clockify115-sdk/reports`), never from `row.amount`:
-  Clockify rounds that field, so its sum differs from the total (`E_ROUNDED_AMOUNT`).
-- Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are
-  unknown in the model; convert with `@apet97/clockify115-sdk/money`.
-- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`
-  fails on a missing or extra scope. Of 175 operations, 148 have a recorded add-on scope, 5 are unverified (they
-  need `acceptUnverifiedOperations`) and 22 are unreachable with an add-on token.
-- Verify every lifecycle, component and webhook request before using it, and keep tokens out of logs and the browser.
-- Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id
-  <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall
-  revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every
-  `INSTALLED` and never key data by `addonId` alone ([token facts](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/addon-sdk/docs/token-validation.md)).
-- Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,
-  `planGuard` from `@apet97/clockify115-sdk` refuses a call the plan or a setting would refuse, and `checkRole` gives the measured role answer. A timer
-  started without a required project, task, tag or description cannot be stopped later, so supply them when you start it.
-- Test webhooks with the local host (`create-clockify-addon --host`, `--trigger <event>`): it makes the twin send every one of the
-  manifest schema's webhook events. Deploy a Workers spec project with `npm run deploy`, which runs `npm run verify` first.
 
 Generated by `npm run docs:agents`; `npm run verify:docs` and `node scripts/agent-docs.mjs --check` fail when it is stale.

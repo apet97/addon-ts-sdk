@@ -1,4 +1,5 @@
 import { migrationDigestTests } from "./migration-digests";
+import { projectionRowTests } from "./projection-rows";
 import { stalledReconciliationTests } from "./reconcile-stalls";
 import { createJobStore, migrateJobs } from "../src/jobs";
 import { leaseGuard } from "../src/jobs/leases";
@@ -72,14 +73,17 @@ describe("PostgreSQL with independent sessions", () => {
     return db;
   });
 
-  migrationDigestTests(async () => {
+  /** A schema for one test. */
+  const fresh = async () => {
     const own = "test_" + crypto.randomUUID().replaceAll("-", "");
     await pool.query(`CREATE SCHEMA ${own}`);
     onTestFinished(async () => {
       await pool.query(`DROP SCHEMA ${own} CASCADE`);
     });
     return createPostgresDatabase(pool, { schema: own });
-  });
+  };
+  migrationDigestTests(fresh);
+  projectionRowTests(fresh);
 
   it("gives two namespaces their first digests at once in a database of an earlier kit", async () => {
     const start = (each: typeof db, namespace: string) =>

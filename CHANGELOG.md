@@ -135,6 +135,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   A job runs again after an error, so a lost answer gave a person the same days twice. The check follows the write through
   the functions of the project, and says when it cannot. Migration: send the write with `writeOnce` and store that it was
   sent, or give the reason in a `// bare-write: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_EXPENSE_UNITS` for an expense whose `amount` is a value times 100. Clockify
+  takes this amount in major units, but rates and invoice amounts in minor units, so the expense became 100 times too high
+  and no check saw it. Migration: send the amount without the factor. In a category with a unit price it is the number of
+  units. Where the 100 is a price or a number of units, give the reason in a `// expense-units: <reason>` comment above
+  the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
@@ -612,6 +617,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   remove the operation from uses." When a view or an action does the work of the page, the finding names it:
   "components.hours.views.week calls it already. Remove it from the uses of components.hours." Before, it said only
   "Implement it.", also when the list was the whole fault.
+- The spec schema, the main skill page and `E_ACTION_UNREACHABLE` say that a view or an action needs no component. The
+  schema called them routes "that pages call", so agents declared an empty sidebar page for an add-on that only answers a
+  route.
+- The handler stub says in which unit a handler writes an expense, below the call of `expenses.create` and
+  `expenses.update`: "amount: in major units, 12.5 is 12.50; in a category with a unit price, the number of units." The
+  text of `workspaceCurrency` in a stub said that all amounts of Clockify are in minor units. An add-on that followed it
+  booked an expense 100 times too high. Existing handlers do not change, so check each `amount` that you write.
+- The recipes for a webhook handler and for a view or an action name what an update can lose while Clockify answers 200:
+  `timeEntries.update` without `end` turns a finished entry into a running timer, and `tasks.update` without
+  `assigneeIds` and `userGroupIds` removes the assignees of the task.
+  `llms.txt` said that the units are unknown; it names them now.
 
 ### Fixed
 
@@ -784,6 +800,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   sends it.
   `ctx.fencedAtomic` and `ctx.progress` cost one query each instead of two, and `ctx.sleep` checks the job every ten
   seconds and at the end instead of four times a second.
+- `rows()` of a projection takes any number of values in `where`, such as the IDs of 300 people. Before, a filter with
+  about 100 values failed on D1, which takes 100 parameters in one statement.
 - The hourly job of a projection reads eight people at a time, and a run that ends early no longer starts over. With 300
   people and an answer of Clockify after 150 ms, the first copy takes 9 seconds and 431 D1 queries, not 45 seconds and
   2,121: Cloudflare ends a run after 1,000. Each group of eight stores how far the copy came, so the next run goes on

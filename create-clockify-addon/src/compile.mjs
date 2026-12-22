@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkDecisions, checkPlatform, checkQuestions } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
+import { expenseNote } from "./expense-units.mjs";
 import { replacingOperations, updateNote } from "./partial-updates.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { createdTables } from "./stored-tables.mjs";
@@ -563,7 +564,7 @@ export const helperExamples = {
   ],
   workspaceCurrency: [
     "const currency = await workspaceCurrency(ctx.clockify);",
-    `workspaceCurrency comes from "${sdk}/define". It gives the default currency code, such as "USD", or "" when there is none. An hourlyRate names its own currency, which can be another one.`,
+    `workspaceCurrency comes from "${sdk}/define". It gives the default currency code, such as "USD", or "" when there is none. Rates, invoice amounts, report amounts and the \`total\` of an expense are in minor units: 5000 is 50.00. The \`amount\` of an expense that you write is in major units: 50 is 50.00. An \`hourlyRate\` names its own currency, which can be another one.`,
   ],
 };
 
@@ -657,6 +658,7 @@ function callSheet(names, directory) {
         ]
       : [call];
     direct[0] = "ctx.clockify." + direct[0];
+    direct.splice(1, 0, ...expenseNote(name));
     calls[name] = taught(name, direct, manifests, unnamed);
   }
   return calls;

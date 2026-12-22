@@ -672,14 +672,13 @@ export default handler;
 const commands = {
   dev: "Rerun the signed offline test on each change.",
   start: "Start the add-on. It needs the variables in `deploy.md`.",
-  typecheck: "Type-check the project.",
+  typecheck: "Check the types.",
   "spec:check":
-    "Check that the spec, handlers and generated files agree. When an older generator wrote a file, run `npm run regenerate`.",
+    "Check that the spec, handlers and generated files agree. For a file of an older generator, run `npm run regenerate`.",
   doctor: "Check the spec and list missing or unused handler files.",
-  ready:
-    "Check Marketplace readiness, with the add-on running in the emulator.",
+  ready: "Check Marketplace readiness in the emulator.",
   studio:
-    "Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.",
+    "Serve the add-on and the emulator at a local URL, with state, logs and checks.",
   regenerate:
     "Rebuild the generated files and add missing handler files. A `kept` line names a file that you edited and that the generator now writes differently.",
   lint: "Run ESLint.",
@@ -691,7 +690,7 @@ const commands = {
   verify:
     "Run all checks and tests. Its last step is `planted`, for at most 60 s.",
   planted:
-    "Plant each bug in a copy of the project, run the tests on it, and warn when no test notices.",
+    "Plant each bug in a copy of the project, and warn when no test notices it.",
 };
 
 const variables = {
@@ -1179,7 +1178,7 @@ function references(types, scripts, projects) {
         "- **Receive each event that reports the change.** A stopped timer sends `TIMER_STOPPED`, not `NEW_TIME_ENTRY`. An add-on with `migrations` keeps what it learned about a record, so it needs each event that changes, removes or restores the record. The generator names the missing events (`E_WEBHOOK_EVENTS`). To leave one out on purpose, give the reason in `without`. The proposal shows it to the reviewer.",
         "- **Leave `mode` out** unless the work must not run twice and each event can happen only once for a record, such as `NEW_TAG` or `NEW_PROJECT`. `once` drops a delivery whose body was handled before. An entry that goes from 1 h to 2 h and back, or that is deleted, restored and deleted, sends an old body for a new change. The generator refuses `once` for such events (`E_WEBHOOK_MODE`).",
         "- Call an operation with named parameters and without `workspaceId`: `ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id })`. The new handler stub lists the parameters. Do not cast a request with `as never`: a cast hides a wrong name until the call fails.",
-        "- A PUT replaces the whole record. Build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`.",
+        "- A PUT replaces the whole record. Build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`. What a body leaves out can be lost, and the answer is still 200: without `end`, a finished entry becomes a running timer, and `tasks.update` without `assigneeIds` and `userGroupIds` removes the assignees of the task.",
         "- Take the tags and the task from the entry that you read. The payload of a time entry has `tags` and `task`, but no `tagIds` and no `taskId`. Only `TIME_ENTRY_SPLIT` has both.",
       ].join("\n"),
       "Deliveries about one record never run side by side: a delivery that finds its record busy waits in storage. With `reconcile`, the default mode, only the last waiting delivery of an event runs. Its payload can be old, because Clockify sends a refused delivery again later.",
@@ -1243,6 +1242,7 @@ function references(types, scripts, projects) {
       "A `NUMBER` setting takes whole numbers only. Clockify's form accepts any number, so the add-on refuses 15.5 with HTTP 400 and a message that names the field, and `ctx.settings` keeps the earlier value. When a fraction makes sense, such as 7.5 hours, set `\"fractions\": true`. Then check each column and calculation that gets the value: an `INTEGER` column cannot hold 7.5 in PostgreSQL. The proposal shows which numbers the setting takes. The `number` field of a form on the add-on's own page works the same way. Clockify's form saves when a changed field loses focus, and each save sends one `SETTINGS_UPDATED`. A field that an admin empties arrives as 0, and -3 arrives as 3, so decide what 0 does. The proposal asks it as `settings.zero`.",
       'A `TXT` or `LINK` setting may leave out `value`, or give `""`, for an empty default. Clockify needs at least one character, so the manifest carries a single space, and `ctx.settings` reads a value of exactly one space as `""`.',
       'A dropdown of people (`USER_DROPDOWN_SINGLE` or `USER_DROPDOWN_MULTIPLE`) cannot start empty. The manifest needs a `value`, and at installation Clockify sets it to the person who installs the add-on. So "nobody chosen yet" is not possible with `managed`. When the request needs it, use `hosted`: the add-on draws the form and can offer "nobody". With `managed`, give any text as the `value`, such as `"installer"`, or `["installer"]` for `USER_DROPDOWN_MULTIPLE`, and treat an ID that `users.list` does not know as the installer.',
+      "A managed dropdown has fixed values. When an admin picks a record of the workspace, such as a tag, a project or an expense category, use `hosted`. Draw the field with `dropdown` and `labels`, as in `ui-block.md`, and store the ID, because a name can change.",
 
       `The handler type is \`LifecycleHandler<"lifecycle.settingsUpdated">\`. ${has("LifecycleContext")}`,
       stub("managed", "lifecycle.settingsUpdated"),
@@ -1307,7 +1307,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
         "| show a period or a filter | A `form` without `action`. Read its fields with `parseQuery(fields, ctx.request.query)` and give the same values back in `values`. |",
         "| change one row of a table | A `form` in a column, with `hidden({ id, value })` for the record. The action checks that the record exists and that this person can change it. |",
         "| change a saved record or setting | `values` with the saved values. Without them a field shows its default, and the next save writes that default over the saved value. `values: {}` is right only when nothing is saved. |",
-        "| show a list that is too long to read at once | `const part = rowPart(ctx.request.query)`. Read `part.limit` rows from `part.offset`, count all rows, and give `{ rows, total, part }` to `table` or `list`. |",
+        "| show a list that is too long to read at once | `const part = rowPart(ctx.request.query)`, with `rowPart` from `@apet97/clockify-addon-sdk/ui/blocks`. Read `part.limit` rows from `part.offset`, count all rows, and give `{ rows, total, part }` to `table` or `list`. |",
         "| show only the newest rows | `total`, so that the page says how many there are. |",
         "| offer names for IDs | `{ ...dropdown({ id, name, value, allowedValues: ids }), labels }`, with `labels` from ID to name. More than 7 options show as a select list. |",
         "| read a file | `file({ id, name, accept })`. The action gets the text of the file, which must be UTF-8. The whole form can have 1 MiB, unless the runtime sets `maxBodyBytes`. |",
@@ -1342,7 +1342,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
       ].join("\n"),
       "## Read and write Clockify",
       [
-        "- An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record that you read, with the helper that the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`.",
+        "- An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record that you read, with the helper that the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`. What a body leaves out can be lost, and the answer is still 200: `timeEntries.update` without `end` turns a finished entry into a running timer, and `tasks.update` without `assigneeIds` and `userGroupIds` removes the assignees of the task.",
         "- Some PATCH calls replace a whole list or group too: `projects.updateMemberships` with one member removes all others. `npm run verify` refuses a body that leaves out what Clockify then resets (`E_PARTIAL_UPDATE`).",
         '- Read time entries with `timeEntriesIn(ctx.clockify, window, { userId, types: ["REGULAR"] })` from `@apet97/clockify-addon-sdk/define`, with `timeEntries.listForUser` in `uses`. It gives each finished entry of working time that starts in the window, which `ctx.days(from, to, timeZone)` or `dayWindow(from, to, timeZone)` builds. Read entries this way (`time-checks.md` says why). Without `userId` it reads every user, with `users.list` in `uses` too. `local-time.md` has the rules for days.',
         "- `listAll(ctx.clockify.tags.list)` reads every page or throws. `verify` refuses a direct list call that reads only the first page (`E_FIRST_PAGE`).",
@@ -1669,7 +1669,8 @@ const page = await twin.call("/api/team", { user: lea });`,
       "## Rules",
       [
         "- **Make each run safe to repeat.** Call `ctx.fence()` before each write outside the database. Write the rows of a page in one transaction. Give every loop, page walk and retry a named bound.",
-        "- **Send each write with `writeOnce`** from `@apet97/clockify-addon-sdk/define`: `ctx.clockify` never repeats a write itself. `npm run verify` rejects a write without it when Clockify applies each repeat, such as a new time entry (`E_BARE_WRITE`), because a job runs again after an error. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.",
+        "- **Send a new record with `ctx.processRow`**, such as an expense or an entry. It stores the row key and a marker before the send, and sends at most once for each key of one `subjectId`. Its `send` makes the create with `runWrite`. After a lost answer, its `readBack` looks for the record. `src/handlers/jobs.import.ts` of the shape `import` and of `examples/csv-time-import` shows this.",
+        "- **Send a change of a record with `writeOnce`** from `@apet97/clockify-addon-sdk/define`. `ctx.clockify` never repeats a write itself. `npm run verify` rejects a bare write when Clockify applies each repeat (`E_BARE_WRITE`), because a job runs again after an error. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.",
         "- **Read the answer of `ctx.jobs.start`.** `--check` reports `E_START_UNREAD` when nobody reads it.",
       ].join("\n"),
       "## A start that is refused",
@@ -1700,7 +1701,7 @@ return {
         "- when Clockify says no (a 4xx with its message), returns `refused` with that `message` at once: store it for the person",
         "- reads back after a 429 with another body, a 5xx or a lost answer, and returns `applied` or `unresolved`",
       ].join("\n"),
-      "While writes stay `unresolved`, work in bounded passes: list the records, send each missing change with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update that is missing is safe to send again. Before a create, search for its marker.",
+      "While writes stay `unresolved`, work in bounded passes: list the records, send each missing change with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update that is missing is safe to send again. A new record does not go in such a pass: send it with `ctx.processRow`.",
       "## Outside a job",
       "Somebody waits for the answer: a person 25 s for a page, view, action or link, and Clockify 7 s for a webhook or a lifecycle call. The kit starts no wait that ends later:",
       [
@@ -2035,7 +2036,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 # Build a Clockify add-on
 
-\`addon.spec.json\` declares the add-on. \`create-clockify-addon\` compiles it into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in \`src/handlers/\` and shared code in \`src/lib/\`. The generator owns \`src/generated/\`, \`manifest.json\` and the copies of this skill, so do not edit them.
+\`create-clockify-addon\` compiles \`addon.spec.json\` into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in \`src/handlers/\` and shared code in \`src/lib/\`. The generator owns \`src/generated/\`, \`manifest.json\` and the copies of this skill, so do not edit them.
 
 ## Done means
 
@@ -2064,7 +2065,7 @@ Where an answer is not what the code does now, change the code and \`workflow/in
 When a person must approve the add-on before you write it, follow \`request-workflow.md\`. It adds a proposal, an approval, the audit and a preview bundle to the steps below.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
-2. Write \`addon.spec.json\`. \`spec.md\` lists the fields. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
+2. Write \`addon.spec.json\`. \`spec.md\` lists the fields. A view or an action needs no component: put it in \`views\` or \`actions\`. Declare a component only when you write its page. In a handler's \`uses\` list, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
 4. Write each new handler file. Its stub shows how to call each operation in \`uses\` on \`ctx.clockify\`, or the helper of the SDK to use instead. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the time entries, \`projection.md\`. For mail, chat or another service, \`outside-service.md\`. For totals by day, week or month, \`local-time.md\`. To end a running timer, \`stop-timer.md\`. For names, managers and people who left, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`. For a value that people change too, such as a rate, \`own-values.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. Recipe: \`offline-test.md\`.
@@ -2078,12 +2079,12 @@ ${Object.keys(scripts)
   .map((name) => `- \`npm run ${name}\`: ${commands[name]}`)
   .join("\n")}
 
-\`node_modules/create-clockify-addon/README.md\` lists the refusal codes. \`npx create-clockify-addon --help\` lists the commands and options. The recipes \`spec.md\` and \`spec-parts.md\` list the spec fields.
+\`grep <code> node_modules/create-clockify-addon/README.md\` explains a refusal code. \`npx create-clockify-addon --help\` lists the commands and options. The recipes \`spec.md\` and \`spec-parts.md\` list the spec fields.
 
 ## Limits
 
-- Offline checks run against the emulator. It answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit on a real account.
-- Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
+- The emulator answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit.
+- Only a live developer workspace shows the installation, the pages in the real Clockify frame and real webhook deliveries.
 - A handler gets only the operations in its \`uses\` list. An operation without evidence of add-on token access needs \`acceptUnverifiedOperations\`.
 - \`lifecycle.installed\` and \`lifecycle.deleted\` cannot call Clockify. Set up the workspace in a job: \`installation-job.md\`.
 `;
@@ -2241,6 +2242,69 @@ export async function renderLlms(
     "",
     `Calls to Clockify go through \`@apet97/clockify115-sdk\`; its own index is at ${clientLlms}.`,
     "",
+    "## Rules an agent must follow",
+    "",
+    "Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior-model.json`); the SDK applies them.",
+    "",
+    `- Never send a write again after Clockify may have applied it (AM-4): transport repeats after a 429 are ${value("addon.replayAfter429")}.`,
+    "  In a job, send a new record with `ctx.processRow`, which sends at most once for each key of a `subjectId`. Send a change with `writeOnce`",
+    "  (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a",
+    '  write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:',
+    `  after \`Retry-After\` or ${value("retry.refusedWritePause")} ms doubling to ${value("retry.refusedWritePause") * value("retry.refusedWriteCap")} ms with jitter, at most ${value("retry.refusedWrites")} times, with the job's fence (or`,
+    "  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. When Clockify",
+    "  says no (a 4xx with its message), it returns `refused` with that `message` at once: show it. After any other 429, a timeout",
+    "  or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.",
+    "- A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause",
+    "  of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends",
+    "  them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without",
+    "  it, decide again in the next run of the job, or tell the person.",
+    "- `ctx.clockify` does not send a write that breaks a measured input limit, such as a description that is too long. `writeOnce`",
+    "  returns `refused` with Clockify's `message`: show it and do not send the same input again. A page action that lets the",
+    "  error through answers 400 with that message.",
+    "- To leave every record right when some writes get a 429, reconcile in passes instead of resending: read the records, send",
+    "  each change still missing with `writeOnce`, then read again and send only what the fresh read still shows missing (bound",
+    "  the passes). An update that sets fields is safe to send again once a fresh read shows it missing.",
+    "  For an update, pass `read`: it runs before each send, and the write builds its body",
+    "  (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit. `read` reads the record",
+    "  last: another Clockify call after it can wait as long as a resend.",
+    "- Somebody waits for the answer to a request: a person 25 s for a page, view, action or link, Clockify 7 s for a webhook or a",
+    "  lifecycle call. The kit starts no wait that ends later. A read (GET or HEAD) answered 429 is sent again after the pause, at",
+    "  most twice, except in a webhook, which Clockify sends again. Give work that needs longer, such as changes of many records",
+    "  after a setting changed, to a job that the handler starts (`ctx.jobs.start`). In a job a rate-limited read waits at most",
+    `  ${value("addon.hintCap")} ms and repeats up to ${value("addon.waits")} times. Clockify allows ${limit.limit} requests per ${limit.seconds} s per add-on and workspace.`,
+    "- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first",
+    `  page index is ${claim("rest.page-origin").label} per operation, so never treat a short or truncated walk as proof of absence.`,
+    "- Count days, weeks and months in the user's own time zone and week start (`viewerCalendar(ctx.clockify, ctx.claims)`):",
+    "  build the period with `localPeriod` from `@apet97/clockify115-sdk/dates` and read entries with `timeEntriesIn`, which",
+    "  asks which types count: breaks, holidays and time off are entries too (recipe `local-time.md`). Never send a local period's own instants as list bounds:",
+    "  `npm run verify` rejects a direct `timeEntries.listForUser` call that can send `start` or `end` (`E_RAW_TIME_WINDOW`).",
+    "- Read the time from `ctx.now()` and give it to library code as an argument. Never call `Date.now()` or `new Date()`",
+    "  without an argument: `checkInvariants` and the local host run the add-on on Clockify's clock, at week starts and",
+    "  daylight-saving changes, and only `ctx.now()` follows it. `npm run verify` rejects a raw clock read (`E_RAW_CLOCK`).",
+    "- Find a clock hour of a local day with `clockHourIn(day, hour, timeZone)` (`@apet97/clockify-addon-sdk/define`), never by",
+    "  adding hours to the start of a day or taking them off: a day with a clock change has 23 or 25 hours (`E_RAW_DAY_HOUR`).",
+    "- Read the money of a detailed report row with `detailedAmount` (`@apet97/clockify115-sdk/reports`), never from `row.amount`:",
+    "  Clockify rounds that field, so its sum differs from the total (`E_ROUNDED_AMOUNT`).",
+    "- Keep every amount with its currency and never add amounts in different currencies. Rates, invoice and report amounts are in",
+    "  minor units: 5000 is 50.00. The `amount` of an expense that you write is in major units, and its `total` in minor units:",
+    "  `@apet97/clockify115-sdk/money` converts them. A total across several currencies is",
+    `  ${claim("data.currency-scalar").label} in the model.`,
+    "- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`",
+    `  fails on a missing or extra scope. Of ${scopes.length} operations, ${statuses.recorded ?? 0} have a recorded add-on scope, ${statuses.unverified ?? 0} are unverified (they`,
+    `  need \`acceptUnverifiedOperations\`) and ${statuses.unreachable ?? 0} are unreachable with an add-on token.`,
+    "- Verify every lifecycle, component and webhook request before using it, and keep tokens out of logs and the browser.",
+    "- Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id",
+    "  <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall",
+    "  revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every",
+    "  `INSTALLED` and never key data by `addonId` alone ([token facts](" +
+      raw +
+      "addon-sdk/docs/token-validation.md)).",
+    "- Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,",
+    "  `planGuard` from `@apet97/clockify115-sdk` refuses a call the plan or a setting would refuse, and `checkRole` gives the measured role answer. A timer",
+    "  started without a required project, task, tag or description cannot be stopped later, so supply them when you start it.",
+    "- Test webhooks with the local host (`create-clockify-addon --host`, `--trigger <event>`): it makes the twin send every one of the",
+    "  manifest schema's webhook events. Deploy a Workers spec project with `npm run deploy`, which runs `npm run verify` first.",
+    "",
     "## Skills",
     "",
     ...skills.map((s) => link(s.name, s.path, firstSentence(s.description))),
@@ -2268,66 +2332,6 @@ export async function renderLlms(
         spec.description ?? spec.name,
       ),
     ),
-    "",
-    "## Rules an agent must follow",
-    "",
-    "Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior-model.json`); the SDK applies them.",
-    "",
-    `- Never send a write again after Clockify may have applied it (AM-4): transport repeats after a 429 are ${value("addon.replayAfter429")}.`,
-    "  Send writes with `writeOnce` (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a",
-    '  write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:',
-    `  after \`Retry-After\` or ${value("retry.refusedWritePause")} ms doubling to ${value("retry.refusedWritePause") * value("retry.refusedWriteCap")} ms with jitter, at most ${value("retry.refusedWrites")} times, with the job's fence (or`,
-    "  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. When Clockify",
-    "  says no (a 4xx with its message), it returns `refused` with that `message` at once: show it. After any other 429, a timeout",
-    "  or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.",
-    "- A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause",
-    "  of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends",
-    "  them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without",
-    "  it, decide again in the next run of the job, or tell the person.",
-    "- `ctx.clockify` does not send a write that breaks a measured input limit, such as a description that is too long. `writeOnce`",
-    "  returns `refused` with Clockify's `message`: show it and do not send the same input again. A page action that lets the",
-    "  error through answers 400 with that message.",
-    "- To leave every record right when some writes get a 429, reconcile in passes instead of resending: read the records, send",
-    "  each change still missing with `writeOnce`, then read again and send only what the fresh read still shows missing (bound",
-    "  the passes). An update that sets fields is safe to send again once a fresh read shows it missing; for a create, search for",
-    "  its marker first. For an update, pass `read`: it runs before each send, and the write builds its body",
-    "  (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit. `read` reads the record",
-    "  last: another Clockify call after it can wait as long as a resend.",
-    "- Somebody waits for the answer to a request: a person 25 s for a page, view, action or link, Clockify 7 s for a webhook or a",
-    "  lifecycle call. The kit starts no wait that ends later. A read (GET or HEAD) answered 429 is sent again after the pause, at",
-    "  most twice, except in a webhook, which Clockify sends again. Give work that needs longer, such as changes of many records",
-    "  after a setting changed, to a job that the handler starts (`ctx.jobs.start`). In a job a rate-limited read waits at most",
-    `  ${value("addon.hintCap")} ms and repeats up to ${value("addon.waits")} times. Clockify allows ${limit.limit} requests per ${limit.seconds} s per add-on and workspace.`,
-    "- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first",
-    `  page index is ${claim("rest.page-origin").label} per operation, so never treat a short or truncated walk as proof of absence.`,
-    "- Count days, weeks and months in the user's own time zone and week start (`viewerCalendar(ctx.clockify, ctx.claims)`):",
-    "  build the period with `localPeriod` from `@apet97/clockify115-sdk/dates` and read entries with `timeEntriesIn`, which",
-    "  asks which types count: breaks, holidays and time off are entries too (recipe `local-time.md`). Never send a local period's own instants as list bounds:",
-    "  `npm run verify` rejects a direct `timeEntries.listForUser` call that can send `start` or `end` (`E_RAW_TIME_WINDOW`).",
-    "- Read the time from `ctx.now()` and give it to library code as an argument. Never call `Date.now()` or `new Date()`",
-    "  without an argument: `checkInvariants` and the local host run the add-on on Clockify's clock, at week starts and",
-    "  daylight-saving changes, and only `ctx.now()` follows it. `npm run verify` rejects a raw clock read (`E_RAW_CLOCK`).",
-    "- Find a clock hour of a local day with `clockHourIn(day, hour, timeZone)` (`@apet97/clockify-addon-sdk/define`), never by",
-    "  adding hours to the start of a day or taking them off: a day with a clock change has 23 or 25 hours (`E_RAW_DAY_HOUR`).",
-    "- Read the money of a detailed report row with `detailedAmount` (`@apet97/clockify115-sdk/reports`), never from `row.amount`:",
-    "  Clockify rounds that field, so its sum differs from the total (`E_ROUNDED_AMOUNT`).",
-    "- Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are",
-    `  ${claim("data.currency-scalar").label} in the model; convert with \`@apet97/clockify115-sdk/money\`.`,
-    "- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`",
-    `  fails on a missing or extra scope. Of ${scopes.length} operations, ${statuses.recorded ?? 0} have a recorded add-on scope, ${statuses.unverified ?? 0} are unverified (they`,
-    `  need \`acceptUnverifiedOperations\`) and ${statuses.unreachable ?? 0} are unreachable with an add-on token.`,
-    "- Verify every lifecycle, component and webhook request before using it, and keep tokens out of logs and the browser.",
-    "- Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id",
-    "  <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall",
-    "  revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every",
-    "  `INSTALLED` and never key data by `addonId` alone ([token facts](" +
-      raw +
-      "addon-sdk/docs/token-validation.md)).",
-    "- Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,",
-    "  `planGuard` from `@apet97/clockify115-sdk` refuses a call the plan or a setting would refuse, and `checkRole` gives the measured role answer. A timer",
-    "  started without a required project, task, tag or description cannot be stopped later, so supply them when you start it.",
-    "- Test webhooks with the local host (`create-clockify-addon --host`, `--trigger <event>`): it makes the twin send every one of the",
-    "  manifest schema's webhook events. Deploy a Workers spec project with `npm run deploy`, which runs `npm run verify` first.",
     "",
     "Generated by `npm run docs:agents`; `npm run verify:docs` and `node scripts/agent-docs.mjs --check` fail when it is stale.",
     "",

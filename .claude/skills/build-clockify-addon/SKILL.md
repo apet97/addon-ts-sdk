@@ -5,7 +5,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 # Build a Clockify add-on
 
-`addon.spec.json` declares the add-on. `create-clockify-addon` compiles it into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in `src/handlers/` and shared code in `src/lib/`. The generator owns `src/generated/`, `manifest.json` and the copies of this skill, so do not edit them.
+`create-clockify-addon` compiles `addon.spec.json` into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in `src/handlers/` and shared code in `src/lib/`. The generator owns `src/generated/`, `manifest.json` and the copies of this skill, so do not edit them.
 
 ## Done means
 
@@ -38,7 +38,7 @@ Where an answer is not what the code does now, change the code and `workflow/inv
 When a person must approve the add-on before you write it, follow `request-workflow.md`. It adds a proposal, an approval, the audit and a preview bundle to the steps below.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick `runtime` and `store` from `deploy.md`.
-2. Write `addon.spec.json`. `spec.md` lists the fields. In the `uses` list of a handler, put each Clockify operation that it calls, by its name in `@apet97/clockify115-sdk`.
+2. Write `addon.spec.json`. `spec.md` lists the fields. A view or an action needs no component: put it in `views` or `actions`. Declare a component only when you write its page. In a handler's `uses` list, put each Clockify operation that it calls, by its name in `@apet97/clockify115-sdk`.
 3. Generate. For a new project, run `npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json`, then `npm install` in `my-addon`. In a project, run `npm run regenerate`, then `npm run doctor`, and `npm install` if `package.json` changed.
 4. Write each new handler file. Its stub shows how to call each operation in `uses` on `ctx.clockify`, or the helper of the SDK to use instead. Recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`. For a copy of the time entries, `projection.md`. For mail, chat or another service, `outside-service.md`. For totals by day, week or month, `local-time.md`. To end a running timer, `stop-timer.md`. For names, managers and people who left, `people.md`. For a source outside Clockify that changes, `import-in-step.md`. For a value that people change too, such as a rate, `own-values.md`.
 5. Test offline: `npm test` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in `tests/routes.test.ts`: seed the workspace with `twin.user`, call the route with a signed token with `twin.call`, and check the reply and the workspace, including the success path. Recipe: `offline-test.md`.
@@ -50,25 +50,25 @@ When a person must approve the add-on before you write it, follow `request-workf
 
 - `npm run dev`: Rerun the signed offline test on each change.
 - `npm run start`: Start the add-on. It needs the variables in `deploy.md`.
-- `npm run typecheck`: Type-check the project.
-- `npm run spec:check`: Check that the spec, handlers and generated files agree. When an older generator wrote a file, run `npm run regenerate`.
+- `npm run typecheck`: Check the types.
+- `npm run spec:check`: Check that the spec, handlers and generated files agree. For a file of an older generator, run `npm run regenerate`.
 - `npm run doctor`: Check the spec and list missing or unused handler files.
-- `npm run ready`: Check Marketplace readiness, with the add-on running in the emulator.
-- `npm run studio`: Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.
+- `npm run ready`: Check Marketplace readiness in the emulator.
+- `npm run studio`: Serve the add-on and the emulator at a local URL, with state, logs and checks.
 - `npm run regenerate`: Rebuild the generated files and add missing handler files. A `kept` line names a file that you edited and that the generator now writes differently.
 - `npm run lint`: Run ESLint.
 - `npm run format`: Format every file with Prettier.
 - `npm run format:check`: Check the format. When it fails, run `npm run format`.
-- `npm run planted`: Plant each bug in a copy of the project, run the tests on it, and warn when no test notices.
+- `npm run planted`: Plant each bug in a copy of the project, and warn when no test notices it.
 - `npm run test`: Run the tests in `tests/`.
 - `npm run verify:fast`: Type-check and check the generated files. It lists an unwritten handler as `pending`. The Claude Stop hook runs `format`, this and `lint`.
 - `npm run verify`: Run all checks and tests. Its last step is `planted`, for at most 60 s.
 
-`node_modules/create-clockify-addon/README.md` lists the refusal codes. `npx create-clockify-addon --help` lists the commands and options. The recipes `spec.md` and `spec-parts.md` list the spec fields.
+`grep <code> node_modules/create-clockify-addon/README.md` explains a refusal code. `npx create-clockify-addon --help` lists the commands and options. The recipes `spec.md` and `spec-parts.md` list the spec fields.
 
 ## Limits
 
-- Offline checks run against the emulator. It answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit on a real account.
-- Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
+- The emulator answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit.
+- Only a live developer workspace shows the installation, the pages in the real Clockify frame and real webhook deliveries.
 - A handler gets only the operations in its `uses` list. An operation without evidence of add-on token access needs `acceptUnverifiedOperations`.
 - `lifecycle.installed` and `lifecycle.deleted` cannot call Clockify. Set up the workspace in a job: `installation-job.md`.
