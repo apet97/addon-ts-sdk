@@ -362,6 +362,12 @@
               "maxLength": 500,
               "description": "Who calls the action when no page of the add-on does, in one sentence. The proposal shows it. Without it, --check reports an action that no page can call."
             },
+            "forOthers": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "description": "Why every member may change what belongs to another person with the action although Clockify does not check it, in one sentence. The proposal shows it. Without it, --ready refuses an action that does so."
+            },
             "query": {
               "$ref": "#/definitions/inputs",
               "description": "Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400."

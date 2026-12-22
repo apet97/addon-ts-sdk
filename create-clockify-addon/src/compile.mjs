@@ -333,7 +333,8 @@ function declarations(spec, directory) {
         "TypeScript reads a file named *.d.ts as a declaration. Choose another ID.",
       );
     filenames.add(filename);
-    const { start, calledBy, ...options } = input;
+    // The proposal shows the reasons in calledBy and forOthers. The runtime does not know them.
+    const { start, calledBy, forOthers, ...options } = input;
     if (
       start !== undefined &&
       !Object.hasOwn(spec.jobs ?? {}, start) &&
@@ -361,6 +362,7 @@ function declarations(spec, directory) {
       uses: input.uses ?? [],
       start,
       calledBy,
+      forOthers,
       handler,
       descriptor,
     });
@@ -785,8 +787,15 @@ export function compileSpec(
   const admins = new Set();
   for (const { spec: page, path, method, admin, subroute } of pages) {
     const item = byHandler.get(page.handler);
-    if (subroute) item.route = { path, method, admin };
-    else {
+    if (subroute) {
+      item.route = { path, method, admin };
+      if (admin && item.forOthers)
+        refuse(
+          "E_SPEC_SCHEMA",
+          item.id + ".forOthers",
+          "Only admins can call this action, so it needs no reason. Remove forOthers.",
+        );
+    } else {
       owners.set(item.id, path);
       if (admin) admins.add(item.id);
     }

@@ -251,6 +251,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists and, unless it reports a new record, about one that is gone. `lifecycle.cleanup` warns about each table
   that held no row to delete. Requests to addresses outside the machine are answered locally with an empty 200, and
   those to a service in `outside` with `{}`. A run that fails after such a request is a warning that names it.
+- `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member, with the
+  ID of another person's time entry, approval, user or row, and fails when a started job or a table of the add-on then
+  changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
+  reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can
+  call.
 - `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
   and still count against the 2 seconds of `performance`.
 - The generated `tests/addon.e2e.test.ts` runs in the same workspace, sends the same deliveries of each webhook

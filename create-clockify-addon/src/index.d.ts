@@ -84,6 +84,8 @@ type Pages = {
       readonly start?: string;
       /** Who calls the action when no page of the add-on does. The proposal shows it. */
       readonly calledBy?: string;
+      /** Why every member may change what belongs to another person with the action. The proposal shows it. */
+      readonly forOthers?: string;
     }
   >;
   readonly views?: Named<Route>;

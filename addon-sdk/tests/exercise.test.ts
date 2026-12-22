@@ -59,7 +59,14 @@ async function exercise({
   const clock = {
     workspaceId: "00000000000000000000aa00",
     now: () => Date.parse("2026-12-22T00:00:00Z"),
-    state: { projects: [{ id: project }], tags: [{ id: "00000000000000000000aa02" }] },
+    userId: "00000000000000000000aa03",
+    state: {
+      projects: [{ id: project }],
+      tags: [{ id: "00000000000000000000aa02" }],
+      users: [{ id: "00000000000000000000aa04", roles: [] }],
+      entries: [],
+      approvals: [],
+    },
     sendComponent: async (path: string) => {
       visited.push(path);
       return page!({ path }, clockify);
@@ -91,6 +98,7 @@ async function exercise({
       webhookExamples: webhook ? [{ event, path: "/webhooks/tags", payload: { id: "gone" } }] : [],
     },
     exampleDeliveries,
+    isWrite: () => false,
     sendRoute: async (path: string, { body, raw }: { body?: unknown; raw?: string }) =>
       answer({ path, body, raw }, clockify),
   }).run();

@@ -188,6 +188,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
             actions: { sync: { calledBy: "The payroll program at night." } },
           },
         },
+        actions: { vote: { calledBy: "A bot.", forOthers: "A vote on any entry is public." } },
       }),
     );
     await writeFile(at("workflow/invariants.ts"), invariants);
@@ -200,6 +201,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(proposal).not.toContain("Page `components.panel.views.csv`");
     expect(proposal).toContain(
       "- No page calls `components.panel.actions.sync`. Its caller: The payroll program at night.",
+    );
+    expect(proposal).toContain(
+      "- With `actions.vote` every member can change what belongs to another person, and Clockify does not check it: A vote on any entry is public.",
     );
   });
 
