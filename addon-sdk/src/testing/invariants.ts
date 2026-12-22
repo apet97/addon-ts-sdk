@@ -31,6 +31,7 @@ import {
 } from "./everyday";
 import { EVERYDAY_FAULTS, type Trouble } from "./everyday-faults";
 import { finishedJob } from "./finished-job";
+import { onlyDeclaredRoutes } from "./declared-routes";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
 import { progressReads } from "./job-progress";
 import {
@@ -278,7 +279,10 @@ export interface InvariantWorld {
   loseWebhooks(count?: number): void;
   /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
   repeatWebhooks(count?: number): void;
-  /** Send a page action as the installing user, or as another person of the workspace, and return its response. */
+  /**
+   * Send a page action as the installing user, or as another person of the workspace, and return its response. It throws
+   * when the add-on declares no action with this path, so a wrong path fails the run.
+   */
   action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
   /** Open a link of `ctx.links.url` as a person without an account does. With `form`, send the form of the page. */
   open(link: string, form?: object): Promise<Response>;
@@ -860,7 +864,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const first = options.seed ?? 1;
   const rate = options.faultRate ?? DEFAULT_FAULT_RATE;
   const open = options.database ?? memoryDatabase;
-  const manifest = (await options.addon.compile()).manifest;
+  const { manifest, pages: routes } = await options.addon.compile();
   const minimalPlan = manifest.minimalSubscriptionPlan;
   const weights = options.steps.map((step) => step.weight ?? 1);
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
@@ -1037,6 +1041,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     // Before the lines that count a dropped fault: one that waits for the end of a rule is not dropped.
     const withoutFaults = holdFaults(clock);
     const follow = explainTimeouts(clock);
+    onlyDeclaredRoutes(clock, routes, () => app);
     // Watch at the twin itself, so that a transport that calls the twin past `next` hides no refusal of the add-on. In a
     // default step the report names the refusal, and the log does not.
     if (into) Object.assign(clock, { fetch: into.watch(clock.fetch, () => inDefault) });

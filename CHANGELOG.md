@@ -570,6 +570,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and the generated `tests/addon.e2e.test.ts` use it. Each watches the twin itself, so a `transport`
   that answers in its place hides no refusal, and leaves out requests without an add-on token, which
   are a person's.
+- A step or a rule of `checkInvariants` that calls an action, a view or a page that the add-on does not declare fails the
+  run, and the message names the wrong path and the declared ones. This holds for `world.action`,
+  `world.clock.sendFromComponent` and `world.clock.sendComponent`. Before, the add-on answered 404, and a step that did
+  not look at the answer passed although it had done nothing.
 - `world.userFetch` of `checkInvariants` throws when the twin has no measured answer (HTTP 501), so the run fails
   and names the request. Before, a step that went on after a 501 changed nothing, and nobody saw that its suite
   checked less. Change such a step to a request that Clockify's recordings cover.
