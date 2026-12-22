@@ -245,15 +245,10 @@ node benchmark/run.mjs --sandbox off --tasks t01,t10,t11 --agent "node $PWD/benc
 ## Twin limits that shaped the tasks
 
 The twin answers only what it has recorded and answers other requests with 501. The tasks avoid
-those gaps, and `CONTRACT.md` tells agents to try another endpoint on a 501. Measured while
-building the tasks: creating a time entry without a description, with a project or tags, or as a
-running timer answers 501, as does changing an entry's project or tags and creating a project with
-a client or a rate. Detailed and summary reports answer 501 for a workspace whose currency is not
-USD. Updating an entry's description, billable flag or times, creating tags, clients, projects and
-tasks, archiving and renaming tags, deleting entries and paged reads work. Since then the twin
-reads the `start` and `end` of an entry list in the caller's time zone, as Clockify does. It
-answers 501 there only when the caller has no known zone and an entry starts within 14 hours of a
-bound.
+those gaps, and `CONTRACT.md` tells agents to try another endpoint on a 501. Two gaps matter for a
+new task. A report that shows amounts needs a whole number as `hourlyRate` and as `costRate` in each
+entry of its period, in the currency of the workspace; the twin's own two entries have none. And
+`openTwin` uses recorded answers only, so the twin refuses an entry without a description.
 
 ## The twin's clock while grading
 
@@ -274,7 +269,4 @@ assertion in `check(<category>, ...)`. Then run `--dry-run --tasks <id>`. The ru
 tasks exist.
 
 A step the test needs (such as `twin.create`) that the twin refuses is a `harness` failure. It can
-depend on the add-on's own behaviour, so the stub cannot always reveal it: `t09-tag-normalizer`
-used to create `CLIENT WORK` once a working add-on had renamed a tag to `client work`, and the twin
-answers 501 to a tag whose name matches another's except for case (it now creates ` Client  Work`). Avoid setup writes that
-collide, case-insensitively, with names a correct add-on produces.
+depend on what the add-on did before, so the stub cannot always reveal it.

@@ -13,12 +13,12 @@ npx create-clockify-addon . --host --screenshots shots --role admin --plan PRO -
 This installs the add-on, opens and screenshots every component and settings page in headless
 Chrome, delivers each declared webhook, uninstalls it and prints a JSON report. `ok` is true only
 when install and uninstall succeeded, every page answered as expected without reaching outside the
-host, each declared webhook event was delivered, no row of any table still holds the workspace's ID
-and nothing tried to reach the network. Otherwise `failures` names each problem in a sentence, and
-the command exits 1. A page answers 200, except that an admin-only component and the settings page
-must answer 403 when the role is neither owner nor admin, since Clockify shows them only to those
-two. On macOS, `--offline` also denies all outbound connections at the operating-system level,
-including raw sockets and `node:http(s)`.
+host, each declared webhook event that the host can make was delivered, no row of any table still
+holds the workspace's ID and nothing tried to reach the network. Otherwise `failures` names each
+problem in a sentence, and the command exits 1. A page answers 200, except that an admin-only
+component and the settings page must answer 403 when the role is neither owner nor admin, since
+Clockify shows them only to those two. On macOS, `--offline` also denies all outbound connections at
+the operating-system level, including raw sockets and `node:http(s)`.
 
 The host needs the testkit, `@apet97/clockify115-testkit`. Until version 1.4 is on npm, use a
 project that `npm run local:new` made from a source checkout: its `node_modules` links to the
@@ -125,9 +125,8 @@ request still reaches the network.
 Screenshots need Chrome or Chromium; set `CHROME_PATH` if it is not in a usual location.
 
 The emulator answers each call from recorded Clockify behaviour for the chosen role and plan. Like
-`checkInvariants`, the host runs it with `decisions: "model"`: a request no recording covers, such as
-adding a tag to an entry, is answered from the behaviour model's observed outcomes for that role and
-plan. A combination without any evidence answers 501, so pick a role and plan that the operations you
-use were recorded with, or treat the 501 as a gap to record. `state().refusals` and the report's
-`refusals` list each such request. `openHostSession({ decisions: "recorded" })`
-allows only recorded answers.
+`checkInvariants`, the host runs it with `decisions: "model"`: a request no recording covers is
+answered from the behaviour model's observed outcomes for that role and plan. A combination without
+any evidence answers 501, so pick a role and plan that the operations you use were recorded with, or
+treat the 501 as a gap to record. `state().refusals` and the report's `refusals` list each such
+request. `openHostSession({ decisions: "recorded" })` allows only recorded answers.
