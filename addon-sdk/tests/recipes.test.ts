@@ -400,6 +400,19 @@ test("an entry without a title is not taken for the one of an untitled event", a
   assert.deepEqual([created, unresolved, entries().length], [1, 0, 2]);
 });
 
+test("a person who adds the missing entry beside other work gives it to the import", async (t) => {
+  const { clock, entries, follow, undo, find, person } = await office(t);
+  clock.inject({ kind: "disconnect-after-write", operation: "timeEntries.createForUser", remaining: 1 });
+  assert.equal((await follow(third)).unresolved, 1);
+  await person("PUT", "/" + find("mtg"), { start: third.start, end: third.end, description: "other work" });
+  assert.equal((await follow(third)).unresolved, 1);
+  await person("POST", "", { start: third.start, end: third.end, description: "mtg" });
+  const { created, unresolved } = await follow(third);
+  assert.deepEqual([created, unresolved, entries().length], [0, 0, 2]);
+  assert.equal((await undo()).removed, 1);
+  assert.deepEqual(entries(), ["other work 11-03T09:00 11-03T10:00"]);
+});
+
 test("a person who puts an edited entry back gives it to the import again", async (t) => {
   const { clock, entries, follow, find, person } = await office(t);
   clock.inject({ kind: "disconnect-after-write", operation: "timeEntries.createForUser", remaining: 1 });

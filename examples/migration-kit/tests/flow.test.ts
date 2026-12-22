@@ -246,6 +246,7 @@ test("an entry that a person edits after its create lost the answer is not writt
     new Date(Date.parse(start) + 60_000).toISOString();
   for (const edited of ["description", "start"]) {
     let sends = -1;
+    let missing: ReturnType<typeof entriesNamed>[number] | undefined;
     const transport: Transport = (clock) => async (input, init) => {
       const request = new Request(input, init);
       const cut =
@@ -254,6 +255,7 @@ test("an entry that a person edits after its create lost the answer is not writt
       const response = await clock.fetch(request);
       if (!cut || ++sends) return response;
       const [entry] = entriesNamed(clock, lost);
+      missing = structuredClone(entry);
       const times = entry!.timeInterval as { start: string };
       if (edited === "start") times.start = later(times.start);
       else entry!.description = "Edited";
@@ -271,15 +273,29 @@ test("an entry that a person edits after its create lost the answer is not writt
     for (const { stop } of [stopped, await start()]) {
       assert.equal(stop?.code, "ENTRY_EDITED");
       assert.match(stop.message, /^Clockify may have added row c2 /);
+      assert.match(
+        stop.message,
+        /If that entry is other work, leave it and add/,
+      );
       assert.equal(run.clock.state.entries.length, before + 3);
     }
     assert.equal(sends, 0);
+    const { entries } = run.clock.state;
+    if (edited === "start") {
+      // It is other work: the person leaves it and adds the missing one, which the import then takes as its own.
+      const other = entriesNamed(run.clock, lost)[0]!;
+      const { timeInterval } = missing!;
+      entries.push({ ...other, id: "0000000000000000000000f1", timeInterval });
+      assert.equal((await start()).status, "imported");
+      assert.equal(entries.length, before + 4);
+      assert.equal((await run.check()).report?.status, "passed");
+      continue;
+    }
     // The person deletes the entry, so the import can write it.
-    const changed = run.clock.state.entries.findIndex(
-      ({ description }) =>
-        description === (edited === "start" ? lost : "Edited"),
+    entries.splice(
+      entries.findIndex(({ description }) => description === "Edited"),
+      1,
     );
-    run.clock.state.entries.splice(changed, 1);
     assert.equal((await start()).status, "imported");
     assertEachOnce(run.clock, names);
   }

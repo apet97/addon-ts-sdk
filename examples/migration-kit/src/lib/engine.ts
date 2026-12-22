@@ -467,7 +467,7 @@ export async function runImport(
       const named = editedRows.slice(0, EDITED_NAMED).join(", ");
       throw new Stop(
         "ENTRY_EDITED",
-        `Clockify may have added ${editedRows.length === 1 ? "row" : "rows"} ${named}${more > 0 ? ` and ${more} more` : ""}, but it has only an entry like it that a person may have changed. The import does not write it again. Give one entry in Clockify the times, project and description of the source, or delete the changed one. Then continue the import.`,
+        `Clockify may have added ${editedRows.length === 1 ? "row" : "rows"} ${named}${more > 0 ? ` and ${more} more` : ""}, but it has only an entry like it that a person may have changed. The import does not write it again. If that entry is other work, leave it and add the missing one by hand, with the times, project and description of the source. If it is the changed one, give it these values again or delete it. Then continue the import.`,
       );
     }
     await report("The import is complete.");
