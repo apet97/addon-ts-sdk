@@ -455,8 +455,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     for (const example of recorded) {
       const directory = await mkdtemp(join(tmpdir(), "workflow-approved-"));
       onTestFinished(() => rm(directory, { recursive: true, force: true }));
-      for (const name of ["workflow", "addon.spec.json"])
-        await cp(join(examples, example, name), join(directory, name), { recursive: true });
+      for (const name of ["workflow", "addon.spec.json", "icon.svg"])
+        if (existsSync(join(examples, example, name)))
+          await cp(join(examples, example, name), join(directory, name), { recursive: true });
       const proposal = () => readFile(join(directory, "workflow/PROPOSAL.md"), "utf8");
       const committed = await proposal();
       const run = await runWorkflow({ directory });
