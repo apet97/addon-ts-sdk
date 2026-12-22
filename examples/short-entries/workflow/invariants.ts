@@ -18,14 +18,21 @@ interface TwinEntry {
   };
 }
 
-/** What the steps did in one run: the minimum the admin set and the entries users saved. */
-const runs = new WeakMap<object, { minimum: number; touched: Set<string> }>();
+/** What the steps did in one run: the minimum the admin set, the entries users saved, and those from before. */
+const runs = new WeakMap<
+  object,
+  { minimum: number; touched: Set<string>; before: Set<string> }
+>();
 function run(world: InvariantWorld) {
   let state = runs.get(world.clock);
   if (!state)
     runs.set(
       world.clock,
-      (state = { minimum: DEFAULT_MINIMUM, touched: new Set() }),
+      (state = {
+        minimum: DEFAULT_MINIMUM,
+        touched: new Set(),
+        before: new Set(),
+      }),
     );
   return state;
 }
@@ -119,7 +126,20 @@ function finishedTouched(world: InvariantWorld) {
     .filter((entry): entry is TwinEntry => Boolean(entry?.timeInterval.end));
 }
 
+/** The finished entries that somebody saved since the installation, in a step of this file or of the harness. */
+function finishedSaved(world: InvariantWorld) {
+  const { before, touched } = run(world);
+  return [...twin(world).values()].filter(
+    ({ id, timeInterval }) =>
+      timeInterval.end &&
+      (touched.has(id) || (world.everyday(id) && !before.has(id))),
+  );
+}
+
 export const invariants = defineInvariants({
+  setup(world) {
+    run(world).before = new Set(twin(world).keys());
+  },
   invariants: [
     {
       name: "only entries shorter than the minimum are listed",
@@ -127,7 +147,9 @@ export const invariants = defineInvariants({
         "Every listed entry still exists in Clockify, is finished, has the listed duration and is shorter than the current minimum.",
       async check(world) {
         const entries = twin(world);
-        for (const row of await listed(world)) {
+        const rows = await listed(world);
+        world.compared(rows.length, "an entry on the list");
+        for (const row of rows) {
           const entry = entries.get(row.id);
           if (!entry)
             return `Entry ${row.id} is listed but was deleted in Clockify.`;
@@ -146,9 +168,14 @@ export const invariants = defineInvariants({
         "A finished entry saved during the run and shorter than the minimum appears on the page, once.",
       async check(world) {
         const ids = new Set((await listed(world)).map(({ id }) => id));
-        const missing = finishedTouched(world).filter(
-          (entry) => secondsOf(entry) < limit(world) && !ids.has(entry.id),
+        const short = finishedSaved(world).filter(
+          (entry) => secondsOf(entry) < limit(world),
         );
+        world.compared(
+          short.length,
+          "a saved entry that is shorter than the minimum",
+        );
+        const missing = short.filter((entry) => !ids.has(entry.id));
         if (missing.length)
           return `${missing.length} short entries are missing from the list, such as ${missing[0]!.id}.`;
       },
@@ -174,7 +201,7 @@ export const invariants = defineInvariants({
           id: string;
           name: string;
         }[];
-        const expected = finishedTouched(world)
+        const expected = finishedSaved(world)
           .map((entry) => ({ ...entry, length: secondsOf(entry) }))
           .filter(({ length }) => length < limit(world))
           .sort((a, b) => a.length - b.length)
@@ -182,6 +209,7 @@ export const invariants = defineInvariants({
             const person = people.find(({ id }) => id === userId)?.name;
             return `${person} · ${Math.floor(length / 60)} min ${length % 60} s`;
           });
+        world.compared(expected.length, "a short entry on the page");
         // Entries of the same length have no order among them.
         const lengths = (rows: string[]) =>
           rows.map((row) => row.split("·")[1]);
@@ -198,9 +226,7 @@ export const invariants = defineInvariants({
       name: "a user saves a finished entry",
       weight: 4,
       async run(world) {
-        const userId = world.random.pick(
-          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
-        )!;
+        const userId = world.random.pick(world.people())!;
         const start = Date.UTC(
           2026,
           0,
@@ -239,9 +265,7 @@ export const invariants = defineInvariants({
     {
       name: "a user starts a timer and stops it",
       async run(world) {
-        const userId = world.random.pick(
-          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
-        )!;
+        const userId = world.random.pick(world.people())!;
         const length = seconds(world);
         const end = Math.floor(world.now() / MINUTE) * MINUTE;
         const response = await send(world, userId, "POST", "/time-entries", {

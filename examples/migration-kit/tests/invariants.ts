@@ -271,6 +271,7 @@ export const migrationInvariants = defineInvariants({
     {
       name: INVARIANTS.once,
       check(world) {
+        world.compared(runOf(world).names.length, "a row of a source");
         const twice = duplicates({ clock: twinOf(world) }, runOf(world).names);
         if (twice.length) return `Written twice: ${twice.join(", ")}.`;
       },
@@ -280,6 +281,7 @@ export const migrationInvariants = defineInvariants({
       check(world) {
         const last = runOf(world).last;
         if (!last) return;
+        world.compared(last.names.length, "a row of an import that ended");
         if (last.migration.status !== "imported")
           return `The import ended ${last.migration.status} (${last.migration.stop?.code ?? "no stop"}).`;
         const missing = absent({ clock: twinOf(world) }, last.names);
@@ -293,6 +295,7 @@ export const migrationInvariants = defineInvariants({
         const wrong: string[] = [];
         for (const fact of runOf(world).facts.values())
           for (const entry of entriesNamed(run.clock, fact.name)) {
+            world.compared(1, "an entry that an import created");
             const found = differences(run, fact, entry as TwinEntry);
             if (found.length) wrong.push(`${fact.name}: ${found.join(", ")}`);
           }
@@ -312,6 +315,7 @@ export const migrationInvariants = defineInvariants({
         // billable amount Clockify computes from the hourly rate.
         const last = runOf(world).last!;
         const facts = last.names.map((name) => runOf(world).facts.get(name)!);
+        world.compared(facts.length, "a row that a final check read");
         const expected = { seconds: 0, billableCents: 0 };
         for (const fact of facts) {
           const seconds = Math.round((fact.end - fact.start) / 1000);

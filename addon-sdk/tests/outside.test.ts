@@ -9,6 +9,7 @@ import {
 import { serve } from "../src/runtime/node";
 import { worker } from "../src/runtime/worker";
 import { checkInvariants, outsideReceiver, type OutsideReceiver } from "../src/testing";
+import { bareWorld } from "./bare-world";
 
 const mail = {
   address: { variable: "MAIL_API_URL" },
@@ -122,11 +123,12 @@ describe("a variable of the add-on itself", () => {
     ).rejects.toThrow("Set LICENSE_KEY: the add-on needs it.");
     const seen: unknown[] = [];
     const report = await checkInvariants({
+      ...bareWorld,
       addon: licensed(seen),
       runs: 1,
       length: 1,
       steps: [{ name: "nothing", run: () => undefined }],
-      invariants: [{ name: "it runs", check: () => undefined }],
+      invariants: [{ name: "it runs", check: (world) => world.compared(1, "a run") }],
     });
     expect(report.failures).toEqual([]);
     expect(seen).toEqual(seen.map(() => ({ LICENSE_KEY: "example-secret-value" })));
@@ -320,6 +322,7 @@ describe("a call to an outside service", () => {
 
 it("gives an invariant the calls to the outside services, and sends them nowhere else", async () => {
   const report = await checkInvariants({
+    ...bareWorld,
     addon: addon({ mail }),
     runs: 1,
     length: 1,
@@ -327,8 +330,11 @@ it("gives an invariant the calls to the outside services, and sends them nowhere
     invariants: [
       {
         name: "one message at installation",
-        check: ({ outside }) =>
-          outside.calls.map(({ path, body }) => path + body).join() === "/messageshello",
+        check(world) {
+          const { calls } = world.outside;
+          world.compared(calls.length, "a message");
+          return calls.map(({ path, body }) => path + body).join() === "/messageshello";
+        },
       },
     ],
   });
@@ -338,6 +344,7 @@ it("gives an invariant the calls to the outside services, and sends them nowhere
 it("gives the handler of the removal the outside services too", async () => {
   const receivers: OutsideReceiver[] = [];
   await checkInvariants({
+    ...bareWorld,
     addon: addon({ mail }),
     runs: 1,
     length: 1,

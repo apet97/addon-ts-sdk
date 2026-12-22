@@ -22,6 +22,13 @@ interface Named {
   readonly id: string;
   readonly name: string;
 }
+interface Person extends Named {
+  readonly email: string;
+}
+interface Project extends Named {
+  readonly public: boolean;
+  readonly memberships?: readonly { readonly userId: string }[] | null;
+}
 
 /** The calendar day of an instant in a time zone, worked out here and not by the add-on. */
 const dayOf = (instant: number, timeZone: string) =>
@@ -44,16 +51,22 @@ async function read(world: InvariantWorld, from: string, to: string) {
   return { total: /([\d.]+) hours from/.exec(page)?.[1], rows };
 }
 
-/** What the page must show: the sums of the twin's own entries. */
+/** The label of a person. Two people with one name have their email address beside it. */
+function personName(users: readonly Person[], id: string) {
+  const user = users.find((item) => item.id === id);
+  if (!user) return id;
+  const namesakes = users.filter(({ name }) => name === user.name);
+  return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
+}
+
+/** What the page must show: the sums of the twin's own entries. Two people or projects with one name have a line each. */
 function expected(world: InvariantWorld, from: string, to: string) {
   const { users, projects, entries } = world.clock.state as unknown as {
-    users: Named[];
+    users: Person[];
     projects: Named[];
     entries: TwinEntry[];
   };
-  const name = (list: readonly Named[], id: string) =>
-    list.find((item) => item.id === id)?.name ?? id;
-  const sums = new Map<string, number>();
+  const lines = new Map<string, { name: string; time: number }>();
   let total = 0;
   for (const { userId, projectId, type, timeInterval } of entries) {
     const day = dayOf(Date.parse(timeInterval.start), world.setting.timeZone);
@@ -61,16 +74,17 @@ function expected(world: InvariantWorld, from: string, to: string) {
     if (day < from || day > to) continue;
     const time = Date.parse(timeInterval.end) - Date.parse(timeInterval.start);
     total += time;
-    for (const line of [
-      name(users, userId),
-      projectId ? name(projects, projectId) : "No project",
-    ])
-      sums.set(line, (sums.get(line) ?? 0) + time);
+    const project = projects.find(({ id }) => id === projectId);
+    for (const [id, name] of [
+      [userId, personName(users, userId)],
+      [project?.id ?? "none", project?.name ?? "No project"],
+    ] as const)
+      lines.set(id, { name, time: time + (lines.get(id)?.time ?? 0) });
   }
   const hours = (time: number) => (time / HOUR).toFixed(2);
   return {
     total: hours(total),
-    rows: [...sums].map(([line, time]) => [line, hours(time)]),
+    rows: [...lines.values()].map(({ name, time }) => [name, hours(time)]),
   };
 }
 
@@ -116,6 +130,7 @@ export const invariants = defineInvariants({
         const to = shift(world.random.pick([0, 1])!);
         const page = await read(world, from, to);
         const wanted = expected(world, from, to);
+        world.compared(wanted.rows.length, "working time of the last days");
         if (page.total !== wanted.total)
           return `From ${from} to ${to} the page shows ${page.total} hours. Clockify has ${wanted.total}.`;
         if (sorted(page.rows) !== sorted(wanted.rows))
@@ -129,6 +144,7 @@ export const invariants = defineInvariants({
           "/components/report",
           { user: MEMBER, role: "member" },
         );
+        world.compared(1, "a member who opens the page");
         if (status !== 403) return `The page answered a member ${status}.`;
       },
     },
@@ -138,11 +154,17 @@ export const invariants = defineInvariants({
       name: "a person saves an entry around midnight",
       weight: 3,
       async run(world) {
-        const { users, projects } = world.clock.state as unknown as {
-          users: Named[];
-          projects: Named[];
-        };
-        const user = world.random.pick(users)!.id;
+        const user = world.random.pick(world.people());
+        if (!user) return;
+        // Clockify refuses an entry on a private project whose members do not include the person.
+        const projects = (
+          world.clock.state.projects as readonly Project[]
+        ).filter(
+          (item) =>
+            !world.everyday(item.id) &&
+            (item.public ||
+              item.memberships?.some((row) => row.userId === user)),
+        );
         const start =
           Math.floor(world.now() / HOUR) * HOUR -
           world.random.int(5 * 24) * HOUR;

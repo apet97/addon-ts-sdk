@@ -80,7 +80,7 @@ const suite = ({ step = "", options = "", before = "" } = {}) => `import {
 } from "@apet97/clockify-addon-sdk/testing";
 ${before}
 export const invariants = defineInvariants({
-  invariants: [{ name: "a goal is kept", check: () => undefined }],
+  invariants: [{ name: "a goal is kept", check: (world: InvariantWorld) => world.compared(1, "a goal") }],
   steps: [{ name: "an admin works", async run(world: InvariantWorld) { world.note("start"); ${step} } }],
   ${options}
 });
@@ -359,6 +359,147 @@ export default [
       await refused(spec, suite().replace('name: "an admin works",', "$& weight: 0,")),
     ).toContain("Give at least one step a positive weight.");
   });
+
+  describe("a rule that never says what it compared", () => {
+    const rule = (check: string, before = "") =>
+      suite({ before }).replace(/check: .* }\],/, () => `check: ${check} }],`);
+    /** One more rule beside the one of the suite. */
+    const beside = (before: string, more: string) =>
+      suite({ before }).replace("}],", () => `}, ${more}],`);
+    const silent = (name = "a goal is kept") =>
+      new RegExp(
+        `E_INVARIANTS_NOT_COMPARED workflow/invariants\\.ts:\\d+ the rule "${name}" never says what it compared.*world\\.compared\\(`,
+      );
+
+    it.each<[how: string, invariants: string, name?: string]>([
+      ["without a parameter", rule("() => undefined")],
+      ["with the type of the world", rule("(world: InvariantWorld) => { world.note('looked'); }")],
+      [
+        "with a helper that has the type too",
+        rule(
+          "(world: InvariantWorld) => look(world)",
+          "const look = (world: InvariantWorld) => { world.note('looked'); };",
+        ),
+      ],
+      [
+        "with a function of Node.js",
+        rule(
+          "(world: InvariantWorld) => assert.ok(world.random)",
+          'import assert from "node:assert/strict";',
+        ),
+      ],
+      [
+        "with a helper that calls itself",
+        rule("() => count(3)", "function count(left: number): void { if (left) count(left - 1); }"),
+      ],
+      [
+        "in a list with a name",
+        beside('const rules = [{ name: "a goal is seen", check: () => undefined }];', "...rules"),
+        "a goal is seen",
+      ],
+    ])("refuses it %s", async (_how, invariants, name) => {
+      expect(await refused(spec, invariants)).toMatch(silent(name));
+    });
+
+    it("refuses it when no work is pending, after an upgrade and after removal", async () => {
+      const quiet = (name: string) => `{ name: "${name}", check: () => undefined }`;
+      const next = { version: 2, statements: ["CREATE INDEX by_hours ON goals (hours)"] };
+      const message = await refused(
+        { ...spec, migrations: [...spec.migrations, next] },
+        suite({
+          options: `settled: [${quiet("no count waits")}],
+            removed: [${quiet("no goal is left")}],
+            upgrade: { from: 1, invariants: [${quiet("the old goals are kept")}] },`,
+        }),
+      );
+      for (const name of ["no count waits", "no goal is left", "the old goals are kept"])
+        expect(message).toMatch(silent(name));
+      expect(message).not.toMatch(silent());
+    });
+
+    it.each([
+      [
+        "through helpers of the file",
+        rule(
+          "(world: InvariantWorld) => check(world)",
+          `const goals = (world: InvariantWorld) => world.compared(1, "a goal");
+const check = (world: InvariantWorld) => goals(world);`,
+        ),
+      ],
+      ["with a part of the world", rule('({ compared }: InvariantWorld) => compared(1, "a goal")')],
+      [
+        "with a function that a helper gets as a value",
+        rule(
+          "(world: InvariantWorld) => [world].forEach(goals)",
+          'const goals = (world: InvariantWorld) => { world.compared(1, "a goal"); };',
+        ),
+      ],
+      [
+        "with a function that makes the rule",
+        beside(
+          `const kept = (name: string) => ({
+  name,
+  check: (world: InvariantWorld) => world.compared(1, name),
+});`,
+          'kept("a goal is seen")',
+        ),
+      ],
+    ])("accepts a rule that says it %s", async (_how, invariants) => {
+      expect(await proposed(spec, invariants)).toContain("# Proposal");
+    });
+  });
+
+  it("shows the reviewer which defaults of the harness the author leaves out, and why", async () => {
+    const options = `defaults: {
+      "a year passes": { leaveOut: "Goals are for one month" },
+      "a week passes": { weight: 3 },
+    },`;
+    const text = await proposed(spec, suite({ options }));
+    expect(text).toContain("- Left out: a year passes. Reason: Goals are for one month");
+    expect(text).toContain("- a week passes: 3 times as often.");
+    expect(
+      await refused(spec, suite({ options: 'defaults: { "a day passes": { weight: 3 } },' })),
+    ).toContain("a day passes");
+    expect(
+      await refused(spec, suite({ options: 'defaults: { "a year passes": { leaveOut: "" } },' })),
+    ).toContain("leaveOut reason in words");
+  });
+
+  it.each([
+    [
+      "the reason",
+      'const reason = "Goals are for one month";',
+      'defaults: { "a year passes": { leaveOut: reason } },',
+      "reason as a text",
+    ],
+    [
+      "the entry",
+      'const year = { leaveOut: "Goals are for one month" };',
+      'defaults: { "a year passes": year },',
+      "reason as a text",
+    ],
+    [
+      "all of them",
+      'const defaults = { "a year passes": { leaveOut: "Goals are for one month" } };',
+      "defaults,",
+      "reason as a text",
+    ],
+    [
+      "the weight",
+      "const often = 3;",
+      'defaults: { "a year passes": { weight: often } },',
+      "weight as a number",
+    ],
+  ])(
+    "refuses a default that a variable hides from the reviewer: %s",
+    async (_what, before, options, advice) => {
+      const message = await refused(spec, suite({ before, options }));
+      expect(message).toContain(
+        'E_INVARIANTS_OPTION workflow/invariants.ts: the proposal cannot show what defaults says about "a year passes".',
+      );
+      expect(message).toContain(advice);
+    },
+  );
 
   it("refuses invariants that throw while they load", async () => {
     const message = await refused(
@@ -647,7 +788,6 @@ const queue = ["/none"];`,
       "Faults: every fault of timeEntryFaults.",
     ])
       expect(text).toContain(line);
-    expect(text).not.toContain("only on the happy path");
   });
 
   it("runs the migrations, and shows a table that uninstall cannot empty", async () => {

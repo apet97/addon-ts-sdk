@@ -26,6 +26,8 @@ interface Save<T> {
 
 /** What a run did, and each message that is due, by month, project and percent. */
 interface Done {
+  /** The time zone of the settings. The admin can live in another one later. */
+  readonly timeZone: string;
   /** The hours of each project. 0 removes the limit. */
   readonly limits: Map<string, Save<number>[]>;
   readonly percents: Save<readonly number[]>[];
@@ -41,17 +43,17 @@ const runs = new WeakMap<object, Done>();
 const done = (world: InvariantWorld) => runs.get(world.clock)!;
 
 /** The month of an instant in the zone of the settings, worked out here and not by the add-on. */
-const monthOf = (instant: number, timeZone: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone }).format(instant).slice(0, 7);
+const monthOf = (world: InvariantWorld, instant: number) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: done(world).timeZone })
+    .format(instant)
+    .slice(0, 7);
 
 /** What a month has: the last save in this month or before it. */
 const inMonth = <T>(
   world: InvariantWorld,
   saves: readonly Save<T>[],
   month: string,
-) =>
-  saves.filter(({ at }) => monthOf(at, world.setting.timeZone) <= month).at(-1)
-    ?.value;
+) => saves.filter(({ at }) => monthOf(world, at) <= month).at(-1)?.value;
 
 /** What the page says about the message of each alert, by month, project and percent. */
 async function messages(world: InvariantWorld) {
@@ -90,7 +92,7 @@ async function configure(
     percents: value.join(", "),
     destination: "https://hooks.example.com/clockify",
     secret: SECRET,
-    timeZone: world.setting.timeZone,
+    timeZone: done(world).timeZone,
   });
   done(world).percents.push({ at: world.now(), value });
 }
@@ -112,7 +114,7 @@ function timeIn(world: InvariantWorld, month: string, project: string) {
     const { start, end } = entry.timeInterval;
     if (entry.projectId !== project || !end) continue;
     if ((entry.type ?? "REGULAR") !== "REGULAR") continue;
-    if (monthOf(Date.parse(start), world.setting.timeZone) !== month) continue;
+    if (monthOf(world, Date.parse(start)) !== month) continue;
     used += Date.parse(end) - Date.parse(start);
   }
   return used;
@@ -122,8 +124,8 @@ function timeIn(world: InvariantWorld, month: string, project: string) {
 async function check(world: InvariantWorld) {
   await world.runSchedules();
   const { limits, percents, due } = done(world);
-  const month = monthOf(world.now(), world.setting.timeZone);
-  const before = monthOf(Date.parse(month) - DAY, "UTC");
+  const month = monthOf(world, world.now());
+  const before = new Date(Date.parse(month) - DAY).toISOString().slice(0, 7);
   for (const period of [before, month])
     for (const [project, saves] of limits) {
       const hours = inMonth(world, saves, period);
@@ -170,9 +172,9 @@ async function logTime(
 /** Wait until the month has 30 minutes left, so that the next check runs in the next month. */
 async function toMonthEnd(world: InvariantWorld) {
   const half = HOUR / 2;
-  const month = monthOf(world.now(), world.setting.timeZone);
+  const month = monthOf(world, world.now());
   let end = Math.ceil(world.now() / half) * half;
-  while (monthOf(end, world.setting.timeZone) === month) end += half;
+  while (monthOf(world, end) === month) end += half;
   await world.advance(Math.max(0, end - half - world.now()));
 }
 
@@ -183,6 +185,7 @@ export const invariants = defineInvariants({
   emulator: (seed) => (seed % 2 ? { now: "2026-07-01T09:00:00.000Z" } : {}),
   async setup(world) {
     const state: Done = {
+      timeZone: world.setting.timeZone,
       limits: new Map(),
       percents: [],
       due: new Map(),
@@ -208,6 +211,7 @@ export const invariants = defineInvariants({
         "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none.",
       async check(world) {
         const { due, taken } = done(world);
+        world.compared(due.size, "a threshold that is reached");
         const sent = new Set<string>();
         for (const { body } of taken) {
           const { month, project, threshold, hours, limitHours } =
@@ -236,6 +240,7 @@ export const invariants = defineInvariants({
         "The signature is the HMAC-SHA256 of the time and the body, with the secret that the admin typed.",
       check(world) {
         const { taken } = done(world);
+        world.compared(taken.length, "a message that the receiver has");
         const ids = taken.map(({ headers }) => headers.get("idempotency-key"));
         if (new Set(ids).size !== taken.length)
           return "Two messages have one ID.";
@@ -265,6 +270,7 @@ export const invariants = defineInvariants({
           .map((saves) => saves.at(-1)!.value)
           .filter((hours) => hours > 0)
           .sort();
+        world.compared(wanted.length, "a project with a limit");
         if (shown.join() !== wanted.join())
           return `The page shows [${shown.join()}], set are [${wanted.join()}].`;
       },
@@ -279,7 +285,9 @@ export const invariants = defineInvariants({
     {
       name: "no message waits when the receiver works",
       async check(world) {
-        for (const [key, message] of await messages(world))
+        const shown = await messages(world);
+        world.compared(shown.size, "an alert");
+        for (const [key, message] of shown)
           if (message.startsWith("Waits")) return `${key}: ${message}`;
       },
     },
@@ -339,7 +347,7 @@ export const invariants = defineInvariants({
         const project = world.random.pick(PROJECTS)!;
         // Also a limit that the hours reach exactly, and in the last minutes of a month.
         if (world.random.chance(0.3)) await toMonthEnd(world);
-        const month = monthOf(world.now(), world.setting.timeZone);
+        const month = monthOf(world, world.now());
         const exact = timeIn(world, month, project) / HOUR;
         await setLimit(world, project, world.random.pick([7.5, 20, exact])!);
         await check(world);

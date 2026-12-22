@@ -14,7 +14,7 @@ const skip = process.env.CLOCKIFY_WORKFLOW_RUNS_INVARIANTS !== undefined;
 test(
   "the approved invariants hold across seeded runs with faults and removal",
   { skip },
-  async () => {
+  async (t) => {
     const report = await checkInvariants({
       addon,
       env: {
@@ -26,6 +26,8 @@ test(
       },
       ...invariants,
     });
-    assert.ok(report.ok, formatInvariantReport(report));
+    const text = formatInvariantReport(report);
+    t.diagnostic(text);
+    assert.ok(report.ok, text);
   },
 );
