@@ -12,6 +12,7 @@ export {
 export { checkAddonReadiness, readinessGuidance } from "./ready.mjs";
 export { checkAddonScopes } from "./scopes.mjs";
 export { decisionPoints } from "./decisions.mjs";
+export { findAddonImpact } from "./impact.mjs";
 export { startAddonStudio } from "./studio.mjs";
 export {
   startLocalHost,

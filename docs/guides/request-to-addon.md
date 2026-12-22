@@ -77,6 +77,15 @@ matches them. It shows:
 - risks: writes that a retry could apply twice, operations without evidence of add-on access,
   fields that need a higher plan than the lowest plan of the add-on, tables that uninstall does not
   empty, and a missing description or icon
+- after an earlier approval, the changes since then: scopes, operations, webhooks, handlers, job
+  states, migrations, invariants, decisions and each other field of the spec
+
+The list of changes compares the files with the copy that `workflow/approval.json` keeps of what was
+approved. It also names a migration that the change needs: for another store, for a dropped job state,
+and for an approved migration whose statements changed. The digest covers the list, so the approval of
+an old proposal does not approve a new one. When the record has no copy, or a copy that does not match
+the approved hashes, the proposal says that the changes are unknown and asks for a full review. When
+nothing changed, `propose` prints one line and says so.
 
 The approval records the reviewer's name and a digest of the request, the spec, the invariants
 and the proposal. If any of them changes afterwards, `generate`, `verify`, `audit` and `preview`

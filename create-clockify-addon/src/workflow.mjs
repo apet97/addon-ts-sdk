@@ -40,6 +40,7 @@ import {
 import { blocked, checkAddonReadiness } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
+import { changeLines, reviewChanges } from "./spec-diff.mjs";
 import { generateFromSpec } from "./spec.mjs";
 import {
   keyRule,
@@ -298,6 +299,24 @@ function invariantOutline(text, directory) {
     upgrade: [],
     steps: [],
     faults: [],
+    /** Each named object with its code, for the comparison with the approved invariants. */
+    items: [],
+  };
+  const spans = [];
+  const keep = (list, name, node) => {
+    spans.push([node.getStart(source), node.getEnd()]);
+    const about = value(node, "description");
+    const description = string(about);
+    outline.items.push({
+      list,
+      name,
+      description,
+      // The comparison reports a description by its text, so the code leaves it out.
+      code: description
+        ? text.slice(node.getStart(source), about.getStart(source)) +
+          text.slice(about.getEnd(), node.getEnd())
+        : node.getText(source),
+    });
   };
   const string = (node) =>
     node &&
@@ -345,22 +364,35 @@ function invariantOutline(text, directory) {
       if (list === "faults") {
         const kind = string(value(node, "kind"));
         const operation = string(value(node, "operation"));
-        if (kind)
-          outline.faults.push(operation ? `${kind} on ${operation}` : kind);
+        if (kind) {
+          const fault = operation ? `${kind} on ${operation}` : kind;
+          outline.faults.push(fault);
+          keep(list, fault, node);
+        }
       } else if (
         name &&
         list &&
-        Object.hasOwn(outline, list) &&
-        list !== "exported"
-      )
+        ["invariants", "settled", "upgrade", "steps"].includes(list)
+      ) {
         outline[list].push({ name, ...(description && { description }) });
+        keep(list, name, node);
+      }
     }
     node.forEachChild(visit);
   });
+  let end = 0;
+  let rest = "";
+  for (const [from, to] of spans) {
+    if (from < end) continue;
+    rest += text.slice(end, from);
+    end = to;
+  }
+  // Without separators, so that a new item in a list is no change of the code around it.
+  outline.rest = (rest + text.slice(end)).replace(/[\s,]+/g, "");
   return outline;
 }
 
-function catalogFor(directory) {
+export function catalogFor(directory) {
   const operations = peer(
     client + "/addon-scopes",
     directory,
@@ -374,39 +406,43 @@ function catalogFor(directory) {
   return { operations, behavior };
 }
 
-/** One row per Clockify operation that the spec's handlers call, with the behaviour model's claims. */
-function effectRows(plan, { operations, behavior }) {
-  const rows = new Map(operations.map((row) => [row.operation, row]));
+/** What one Clockify operation does, the scope it needs and whether a repeat is safe, with the behaviour model's claims. */
+export function operationFacts(operation, { operations, behavior }) {
+  const row = operations.find((item) => item.operation === operation);
+  let model;
+  try {
+    model = behavior?.(operation);
+  } catch {
+    model = undefined;
+  }
+  const effectClaim = model?.effect.find(({ id }) => id.endsWith(".effect"));
+  const kind =
+    effectClaim?.value?.kind ?? (row?.method === "GET" ? "read" : "write");
+  const repeat = model?.repeatSafe[0];
+  const scope = row?.addonScope;
+  return {
+    operation,
+    request: row ? `${row.method} ${row.path}` : "unknown",
+    effect: kind,
+    write: kind !== "read",
+    evidence: effectClaim ? effectClaim.label : "inferred from the method",
+    scope: scope?.scope ?? "none",
+    scopeEvidence: scope?.status ?? "unknown",
+    repeat: repeat?.value?.repeat ?? "unknown",
+    repeatEvidence: repeat?.label ?? "unknown",
+  };
+}
+
+/** One row per Clockify operation that the spec's handlers call. */
+function effectRows(plan, catalog) {
   const callers = new Map();
   for (const slot of plan.slots)
     for (const operation of slot.uses)
       callers.set(operation, [...(callers.get(operation) ?? []), slot.id]);
-  return [...callers.keys()].sort().map((operation) => {
-    const row = rows.get(operation);
-    let model;
-    try {
-      model = behavior?.(operation);
-    } catch {
-      model = undefined;
-    }
-    const effectClaim = model?.effect.find(({ id }) => id.endsWith(".effect"));
-    const kind =
-      effectClaim?.value?.kind ?? (row?.method === "GET" ? "read" : "write");
-    const repeat = model?.repeatSafe[0];
-    const scope = row?.addonScope;
-    return {
-      operation,
-      request: row ? `${row.method} ${row.path}` : "unknown",
-      effect: kind,
-      write: kind !== "read",
-      evidence: effectClaim ? effectClaim.label : "inferred from the method",
-      scope: scope?.scope ?? "none",
-      scopeEvidence: scope?.status ?? "unknown",
-      repeat: repeat?.value?.repeat ?? "unknown",
-      repeatEvidence: repeat?.label ?? "unknown",
-      callers: callers.get(operation),
-    };
-  });
+  return [...callers.keys()].sort().map((operation) => ({
+    ...operationFacts(operation, catalog),
+    callers: callers.get(operation),
+  }));
 }
 
 function risks({ spec, plan, effects, outline, decisions, directory }) {
@@ -445,7 +481,8 @@ function section(title, lines) {
 }
 
 function renderProposal(parts) {
-  const { request, spec, plan, effects, outline, decisions } = parts;
+  const { request, spec, plan, effects, outline, decisions, changes } =
+    parts;
   const { manifest } = plan;
   const reads = effects.filter((row) => !row.write);
   const writes = effects.filter((row) => row.write);
@@ -456,6 +493,7 @@ function renderProposal(parts) {
     `# Proposal: ${spec.name} (${code(spec.key)})`,
     `Generated by ${code("create-clockify-addon . --workflow propose")} from ${code(workflowFiles.request)}, ${code(workflowFiles.spec)} and ${code(workflowFiles.invariants)}. Do not edit it; change those files and propose again.`,
     `Review the request, the spec, the plan of API effects and the invariants below. To approve exactly this proposal, run ${code('create-clockify-addon . --workflow approve --by "<your name>"')} in the project directory. Any later change to these files needs a new proposal and a new approval before code is generated or verified.`,
+    ...(changes ? [section("Changes since the approval", changes)] : []),
     section("Request", [request]),
     section("Decisions", renderDecisions(decisions)),
     section("Add-on", addonLines(spec, plan)),
@@ -549,40 +587,106 @@ async function draft(directory) {
   const effects = effectRows(plan, catalog);
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan.slots, asked);
-  const proposal = await formatted(
-    workflowFiles.proposal,
-    renderProposal({
-      request: asked,
-      spec,
-      plan,
-      effects,
-      outline,
-      decisions,
-      directory,
-    }),
-  );
-  const inputs = {
-    [workflowFiles.request]: request,
-    [workflowFiles.spec]: specText,
-    [workflowFiles.invariants]: invariantsText,
-    [workflowFiles.proposal]: proposal,
-  };
   // The generator rewrites addon.spec.json in its own key order and adds $schema, so the spec is hashed by content.
   const { $schema: _schema, ...content } = spec;
-  inputs[workflowFiles.spec] = canonical(content);
-  const hashes = Object.fromEntries(
-    Object.entries(inputs).map(([name, text]) => [name, sha256(text)]),
-  );
+  /** The proposal with this list of changes, and the digest that covers both. */
+  const propose = async (changes) => {
+    const proposal = await formatted(
+      workflowFiles.proposal,
+      renderProposal({
+        request: asked,
+        spec,
+        plan,
+        effects,
+        outline,
+        decisions,
+        changes,
+        directory,
+      }),
+    );
+    const hashes = Object.fromEntries(
+      Object.entries({
+        [workflowFiles.request]: request,
+        [workflowFiles.spec]: canonical(content),
+        [workflowFiles.invariants]: invariantsText,
+        [workflowFiles.proposal]: proposal,
+      }).map(([name, text]) => [name, sha256(text)]),
+    );
+    return {
+      proposal,
+      hashes,
+      changes,
+      digest: sha256(JSON.stringify(hashes)),
+    };
+  };
+  /** What an approval keeps of this proposal, so that the next proposal can say what changed. */
+  const reviewed = {
+    spec: content,
+    invariants: invariantsText,
+    effects,
+    handlers: plan.slots.filter(({ start }) => !start).map(({ id }) => id),
+  };
+  const approval = await readApproval(directory);
+  // An approved proposal keeps the list of changes that the approval covered.
+  let result = await propose(approval?.changes);
+  if (approval && result.digest !== approval.digest)
+    result = await propose(
+      changesSince(approval, {
+        reviewed,
+        hashes: result.hashes,
+        outline,
+        directory,
+      }),
+    );
   return {
-    proposal,
-    hashes,
-    digest: sha256(JSON.stringify(hashes)),
+    ...result,
+    approval,
+    reviewed,
     effects,
     outline,
     spec,
     plan,
     decisions,
   };
+}
+
+/** The approval record, or undefined when there is none or the file does not hold one. */
+async function readApproval(directory) {
+  try {
+    const approval = JSON.parse(await read(directory, workflowFiles.approval));
+    return typeof approval?.digest === "string" ? approval : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/** What differs between the files that an approval covers and the current ones, as the lines of the proposal. */
+function changesSince(approval, { reviewed, hashes, outline, directory }) {
+  const { approved, files } = approval;
+  const by = `The approval by ${approval.approvedBy} on ${approval.approvedAt}`;
+  // A copy that does not match the approved hashes proves nothing about what the reviewer saw.
+  if (
+    !approved ||
+    sha256(canonical(approved.spec)) !== files?.[workflowFiles.spec] ||
+    sha256(approved.invariants) !== files[workflowFiles.invariants]
+  )
+    return [
+      `${by} keeps no copy of what it approved, so the changes are unknown. Review the whole proposal.`,
+    ];
+  const changes = reviewChanges(
+    {
+      ...approved,
+      request: files[workflowFiles.request],
+      outline: invariantOutline(approved.invariants, directory),
+    },
+    { ...reviewed, request: hashes[workflowFiles.request], outline },
+  );
+  return [
+    `${by} does not cover this proposal. These parts changed since then:`,
+    "",
+    ...changeLines(changes),
+  ];
 }
 
 /**
@@ -653,6 +757,15 @@ export async function proposeAddon({ directory = "." } = {}) {
     directory: target,
     proposal: join(target, workflowFiles.proposal),
     digest: result.digest,
+    ...(result.approval && {
+      approval: {
+        approvedBy: result.approval.approvedBy,
+        approvedAt: result.approval.approvedAt,
+        ...(result.approval.digest === result.digest
+          ? { current: true }
+          : { current: false, changes: result.changes }),
+      },
+    }),
     effects: result.effects,
     decisions: summarizeDecisions(result.decisions),
     invariants: [
@@ -668,13 +781,7 @@ async function approvalState(directory) {
   const current = await draft(directory);
   if (current.missing) return { current };
   const written = await read(directory, workflowFiles.proposal);
-  const approvalText = await read(directory, workflowFiles.approval);
-  let approval;
-  try {
-    approval = approvalText && JSON.parse(approvalText);
-  } catch {
-    approval = undefined;
-  }
+  const { approval } = current;
   const changed = approval
     ? Object.keys(current.hashes).filter(
         (name) => approval.files?.[name] !== current.hashes[name],
@@ -790,7 +897,15 @@ export async function approveAddon({
     digest: state.current.digest,
     files: state.current.hashes,
   };
-  await put(target, workflowFiles.approval, JSON.stringify(approval));
+  await put(
+    target,
+    workflowFiles.approval,
+    JSON.stringify({
+      ...approval,
+      changes: state.current.changes,
+      approved: state.current.reviewed,
+    }),
+  );
   return { directory: target, ...approval };
 }
 

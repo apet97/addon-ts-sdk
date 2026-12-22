@@ -230,14 +230,14 @@ function analyse(ts, directory, catalog, library = false) {
     if (!packages.has(folder)) packages.set(folder, packageAround(file)?.name);
     return packages.get(folder);
   };
-  /** What the manifest of a function's package lists for it, or undefined. */
+  /** The name of a helper function and what the manifest of its package lists for it, or undefined. */
   function helper(declaration) {
     const name = declaration.name ?? declaration.parent?.name;
     if (!name || !ts.isIdentifier(name)) return;
     const from = packageOf(declaration.getSourceFile().fileName);
     const helpers = from && manifestOf(from)?.helpers;
     return helpers && Object.hasOwn(helpers, name.text)
-      ? helpers[name.text]
+      ? { name: name.text, ...helpers[name.text] }
       : undefined;
   }
   /** Whether a node runs only for some inputs: inside a branch of `if`, `switch`, `?:`, `&&`, `||` or `??`. */
@@ -421,12 +421,13 @@ function analyse(ts, directory, catalog, library = false) {
     const visited = new Map();
     const queue = [[root, false]];
     let branch = false;
-    const add = (operation, node, may = false) => {
+    const add = (operation, node, { may = false, via } = {}) => {
       if (known.has(operation))
         calls.push({
           operation,
           at: where(node),
           may: may || (library && (branch || inBranch(node))),
+          ...(via && { via }),
         });
     };
     /** A call that project code makes itself, which sends a time window unless its request shows none. */
@@ -532,9 +533,10 @@ function analyse(ts, directory, catalog, library = false) {
         const declaration = checker.getResolvedSignature(node)?.declaration;
         const called = declaration && !own(declaration) && helper(declaration);
         if (called) {
-          for (const operation of called.uses) add(operation, node);
+          const via = called.name;
+          for (const operation of called.uses) add(operation, node, { via });
           for (const operation of called.mayUse ?? [])
-            add(operation, node, true);
+            add(operation, node, { may: true, via });
         }
         const reading =
           declaration && !own(declaration) && readingOf(node, declaration);
@@ -579,19 +581,16 @@ function analyse(ts, directory, catalog, library = false) {
   };
 }
 
-/**
- * Compare the Clockify calls that the code makes with the operations and scopes that the spec declares.
- * The result proves the scopes minimal and complete, or lists each finding with a code and a location.
- * A direct call of an operation whose time window Clockify reads on the caller's clock is a finding too,
- * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
- * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
- * `// raw-clock: <reason>` comment above it accepts it. The result lists the accepted ones as escapes.
- * A call that shows another reading than the spec's `decisions` block records is a finding as well.
- */
-export async function checkAddonScopes(options = {}) {
-  const directory = resolve(options.directory ?? ".");
+/** A link page and its submit handler share one uses list, so they count as one handler. */
+export const handlerOf = ({ type, id }) =>
+  type === "LinkSubmit" ? id.replace(/\.submit$/, "") : id;
+
+/** The file that holds a slot's handler. */
+export const handlerFile = ({ id }) => handlers + id + ".ts";
+
+/** The compiled spec of a project and the analysis of its src. Refuses when the project cannot load what they need. */
+export async function analyseAddon(directory) {
   const ts = loadTypeScript(directory);
-  if (!ts && options.optional) return;
   if (!ts)
     refuse(
       "E_SCOPE_CHECK_UNAVAILABLE",
@@ -610,23 +609,42 @@ export async function checkAddonScopes(options = {}) {
     source: directory,
     operations: catalog,
   });
-  const rows = new Map(catalog.map((row) => [row.operation, row]));
   const analysis = analyse(ts, directory, catalog);
-  if (!analysis) {
-    if (options.optional) return;
+  if (!analysis)
     refuse(
       "E_SCOPE_CHECK_UNAVAILABLE",
       directory,
       `TypeScript cannot resolve ${sdk} and ${client} from src. Run npm install.`,
     );
+  return { spec, catalog, plan, analysis };
+}
+
+/**
+ * Compare the Clockify calls that the code makes with the operations and scopes that the spec declares.
+ * The result proves the scopes minimal and complete, or lists each finding with a code and a location.
+ * A direct call of an operation whose time window Clockify reads on the caller's clock is a finding too,
+ * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
+ * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
+ * `// raw-clock: <reason>` comment above it accepts it. The result lists the accepted ones as escapes.
+ * A call that shows another reading than the spec's `decisions` block records is a finding as well.
+ */
+export async function checkAddonScopes(options = {}) {
+  const directory = resolve(options.directory ?? ".");
+  let analysed;
+  try {
+    analysed = await analyseAddon(directory);
+  } catch (error) {
+    if (options.optional && error.code === "E_SCOPE_CHECK_UNAVAILABLE") return;
+    throw error;
   }
+  const { spec, catalog, plan, analysis } = analysed;
+  const rows = new Map(catalog.map((row) => [row.operation, row]));
   const findings = [];
   const escapes = [];
   const slots = {};
   const used = new Map();
   /** The places of the direct time-window calls and clock reads already reported, since handlers share code. */
   const reported = new Set();
-  /** A link page and its submit handler share one uses list, so they are checked together. */
   const groups = new Map();
   /** Operations that only unimplemented generated stubs declare. */
   const pending = new Set();
@@ -636,10 +654,9 @@ export async function checkAddonScopes(options = {}) {
   let unwritten = false;
   for (const slot of plan.slots) {
     if (slot.start) continue;
-    const id =
-      slot.type === "LinkSubmit" ? slot.id.replace(/\.submit$/, "") : slot.id;
+    const id = handlerOf(slot);
     const group = groups.get(id) ?? { files: [], declared: new Set() };
-    group.files.push(handlers + slot.id + ".ts");
+    group.files.push(handlerFile(slot));
     for (const operation of slot.uses) group.declared.add(operation);
     groups.set(id, group);
   }

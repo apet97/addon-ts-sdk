@@ -790,7 +790,7 @@ assert.equal(entry.description, "General work");`,
         "| Step | Command | Done when |",
         "| --- | --- | --- |",
         '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. |',
-        "| propose | `create-clockify-addon <dir> --workflow propose` | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. |",
+        "| propose | `create-clockify-addon <dir> --workflow propose` | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. After an approval it also lists what changed since then. |",
         '| approve | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed. |',
         "| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install` | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist. |",
         "| complete | Write the handlers it lists | No handler that calls Clockify, or handles a webhook, job or action, is still the generated stub. |",
@@ -847,6 +847,7 @@ The approval refuses with \`E_WORKFLOW_UNDECIDED\` while a question has no entry
         "| preview | The bundle did not build or serve its manifest | Fix the build or the startup error it shows. |",
         "| preview | Verify or the audit has not passed for the current code | Run `--workflow verify`, then `--workflow audit`. |",
       ].join("\n"),
+      '## Change an approved add-on\n\nEdit the spec, the invariants or the request, then run `--workflow propose` again. "Changes since the approval" in `workflow/PROPOSAL.md` lists each new, dropped and changed scope, operation, webhook, handler, job state, migration, invariant, decision and spec field. Show this list to the person first. `Migration needed` marks stored data that the change would break: write that migration, then propose again. The old approval does not cover the new proposal, so stop for a new approval. When nothing changed, the command prints one line that starts with `Nothing changed since`, and the approval stays valid.\n\nWhen Clockify changes an operation, find the code that uses it: `create-clockify-addon <dir> --impact projects.create`, or `--impact @drift-report.json` for the drifted operations of a drift report. `<dir>` is one project or a folder of projects. It prints each handler, what runs it, and the file and line of each call, also when a helper such as `timeEntriesIn` makes the call. Add `--json` for a tool.',
     ]),
   };
 }

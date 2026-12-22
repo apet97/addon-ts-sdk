@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "kind": "clockify-drift-report",
+  "verdict": "drift",
+  "mode": "twin",
+  "target": {
+    "name": "twin (production stand-in)",
+    "environment": "production"
+  },
+  "startedAt": "2026-12-22T00:19:46.552Z",
+  "finishedAt": "2026-12-22T00:19:49.773Z",
+  "valuesCaptured": false,
+  "reason": null,
+  "planted": ["createProject.nullable.response.archived"],
+  "totals": {
+    "checks": 5,
+    "pass": 4,
+    "drift": 1,
+    "inconclusive": 0,
+    "excluded": 0,
+    "requests": 2
+  },
+  "cleanup": {
+    "prefix": "clockify-drift-probe-",
+    "cleanedUp": true,
+    "sweptLeftovers": 0
+  },
+  "coverage": null,
+  "steps": [
+    {
+      "operationId": "getWorkspaceProjects",
+      "action": "projects.list",
+      "status": 200,
+      "failure": null,
+      "checks": [
+        {
+          "operationId": "getWorkspaceProjects",
+          "check": "status",
+          "claim": "getWorkspaceProjects.outcome.1fc5f92bbea3b92eb97b",
+          "label": "observed",
+          "result": "pass",
+          "expected": [200],
+          "observed": 200
+        },
+        {
+          "operationId": "getWorkspaceProjects",
+          "check": "nullable",
+          "claim": "getWorkspaceProjects.nullable.response:item.archived",
+          "label": "inferred",
+          "field": "response[].archived",
+          "result": "pass",
+          "expected": "non-null",
+          "observed": "non-null"
+        }
+      ]
+    },
+    {
+      "operationId": "createProject",
+      "action": "projects.create",
+      "status": 201,
+      "failure": null,
+      "checks": [
+        {
+          "operationId": "createProject",
+          "check": "status",
+          "claim": "createProject.outcome.1fc5f92bbea3b92eb97b",
+          "label": "observed",
+          "result": "pass",
+          "expected": [201],
+          "observed": 201
+        },
+        {
+          "operationId": "createProject",
+          "check": "generated",
+          "claim": "createProject.generated.id",
+          "label": "observed",
+          "field": "id",
+          "result": "pass",
+          "expected": "server-generated value",
+          "observed": "present"
+        },
+        {
+          "operationId": "createProject",
+          "check": "nullable",
+          "claim": "createProject.nullable.response.archived",
+          "label": "inferred",
+          "field": "response.costRate",
+          "result": "drift",
+          "expected": "non-null",
+          "observed": "null on 1/1"
+        }
+      ]
+    }
+  ]
+}
