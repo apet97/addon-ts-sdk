@@ -134,7 +134,7 @@ Asked because the spec asks it.
 
 Asked because the spec asks it.
 
-**Answer: `admins`, a default that the requester did not give.** Reason: Only an admin can approve the timesheet then.
+**Answer: `admins`, a default that the requester did not give.** Reason: An admin can approve each timesheet, and otherwise nobody hears that it waits.
 
 - `admins` (chosen): The owner and the admins, with a text that says so.
 - `nobody`: Nobody.
@@ -198,12 +198,12 @@ After every step:
 - a reminder comes in the person's own morning: On a Monday or a Wednesday, from 9:00 to 12:00 on the clock of the person's time zone. A reminder that could not go out by 12:00 is not sent later.
 - nobody gets a reminder on a day off: A day off is a whole day of approved time off, a holiday of the person, or a day that is no working day in the person's profile. A pending request, half a day and some hours are no day off. Somebody whom an admin switched off gets no reminder, and on Monday nobody gets one for a week in which every day was a day off.
 - each reminder goes to a person who has something to do: On Monday: a person whose timesheet of the last full week is neither open nor approved. The week starts on the day in the person's own profile, or in the workspace when the profile has none. A request for expenses alone is no timesheet. On Wednesday: the team managers or project managers who may approve an open timesheet. When there is none, or each of them has a day off, the owner and the admins.
-- the tab names everybody without a reminder, and why: For the Monday and the Wednesday of this week, until the morning is over: exactly the people whom the rules above leave out, each with the reason. On Wednesday only the people with a role that can approve timesheets.
+- the tab names everybody without a reminder, and why: For the Monday and the Wednesday of this week, until the morning is over: exactly the people whom the rules above leave out, each with the reason. On Wednesday only the people with a role that can approve timesheets. A deactivated person is not in the tab.
 - the tab says when Slack takes no messages: Without a token, or after Slack refused the saved one, the tab says so, because then nobody gets a reminder.
 
 When no work is pending:
 
-- everybody who has something to do gets the reminder: In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it.
+- everybody who has something to do gets the reminder: In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it. A short fault of Slack costs nobody the reminder.
 
 Steps: a morning passes for somebody; somebody books time off, and it is approved; a request for time off moves or is refused after all; an admin adds a holiday, which sends no event; an admin removes a holiday; an admin switches somebody off or on; somebody submits the timesheet of last week; an approver decides about a timesheet; an admin changes a profile, which sends no event about it; Slack answers the next message with 200, but not with a success; Slack gets a new token, and an admin saves it later or never; the Worker starts again.
 Faults: webhook-repeat; webhook-lost; clockify-429; server-error.
@@ -211,5 +211,4 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 ## Risks to review
 
-- No rule and no step of the invariants tries this answer, so an add-on that does something else passes them. `people.inactiveUsers` (`active-only`) needs a deactivated person. Add it to a rule or a step now, or test it when the code is there: `--ready` names what is still untested.
 - `outside.slack` gets data from Clockify: the email address of each person who gets a reminder, to find the person's Slack account, to a person: the first and the last day of the week whose timesheet is not submitted and to an approver: that timesheets wait for approval. Uninstalling the add-on does not delete it there.

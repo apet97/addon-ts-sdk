@@ -20,6 +20,6 @@ This project runs on worker with the d1 store. For npm start, set these in .dev.
 - DEVELOPER_MODE=true: with the parent origin https://developer.clockify.me, and only with it.
 - ADDON_KEY: 32 random bytes in base64. Keep it stable, in the host secret store.
 
-Replace the D1 database ID in wrangler.toml and bind the database as DB.
+npm run deploy creates the D1 database and writes its ID to wrangler.toml. Keep the placeholder there until then.
 
 Keep credentials and tokens out of logs and browser responses.

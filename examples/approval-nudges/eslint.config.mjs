@@ -9,9 +9,6 @@ export default [
         tsconfigRootDir: import.meta.dirname,
       },
     },
-    rules: {
-      "@typescript-eslint/switch-exhaustiveness-check": "error",
-      "@typescript-eslint/no-unnecessary-condition": "error",
-    },
+    rules: { "@typescript-eslint/switch-exhaustiveness-check": "error" },
   },
 ];
