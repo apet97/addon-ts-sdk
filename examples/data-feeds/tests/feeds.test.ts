@@ -22,9 +22,9 @@ const input = {
   from: "",
   through: "",
   timeZone: "Asia/Tokyo",
-  projects: "00000000000000000000a001",
-  clients: "",
-  users: "",
+  projects: ["00000000000000000000a001"],
+  clients: [],
+  users: [],
   format: "csv",
 };
 
@@ -43,11 +43,10 @@ test("a definition is checked field by field", () => {
         from: "2026-12-10",
         through: "2026-12-01",
         timeZone: "Mars/Olympus",
-        projects: "not-an-id",
       }),
     (error: unknown) =>
       error instanceof FeedInputError &&
-      ["metrics", "by", "through", "timeZone", "projects"].every(
+      ["metrics", "by", "through", "timeZone"].every(
         (field) => field in error.errors,
       ),
   );
@@ -264,6 +263,107 @@ async function checkPageAndActions(target: CompiledAddon) {
 
 test("the page lists a feed as defined, and create, rotate and revoke answer with working URLs", () =>
   checkPageAndActions(addon));
+
+test("the form lists projects, clients and people by name, tells two with one name apart, and takes several", async () => {
+  const l = await lab(addon, { entries: entries(random(4), "2026-11-01", 3) });
+  try {
+    const { projects, clients, users } = l.clock.state as unknown as Record<
+      "projects" | "clients" | "users",
+      {
+        id: string;
+        name: string;
+        email?: string;
+        clientId?: string;
+        archived?: boolean;
+      }[]
+    >;
+    const [apollo, borealis, cygnus] = projects;
+    const [acme, globex] = clients;
+    // Three projects are called Apollo: of one client, of another and of none.
+    borealis!.name = "Apollo";
+    const plain = "00000000000000000000a004";
+    const archived = "00000000000000000000a005";
+    projects.push(
+      { ...cygnus!, id: plain, name: "Apollo", clientId: "" },
+      { ...cygnus!, id: archived, name: "Zephyr", archived: true },
+    );
+    // With these, the people take two pages of the list. Two of them have one name.
+    const person = users.find(({ id }) => id === OTHER)!;
+    for (let n = 0; n < 300; n++)
+      users.push({
+        ...person,
+        id: (0xb000 + n).toString(16).padStart(24, "0"),
+        name: n < 2 ? "Ana Lee" : `Person ${n}`,
+        email: `person${n}@example.com`,
+      });
+    const read = l.clock.requests.length;
+    const html = await (
+      await l.clock.sendComponent("/components/feeds")
+    ).text();
+    const lists = l.clock.requests
+      .slice(read)
+      .filter(({ action }) => action?.endsWith(".list"));
+    assert.equal(lists.length, 4, "one request for each page of each list");
+    const offered = (field: string) =>
+      [
+        ...html.matchAll(
+          new RegExp(
+            `name="${field}" type="checkbox" value="([^"]*)"[^>]*><label[^>]*>([^<]*)`,
+            "g",
+          ),
+        ),
+      ].map(([, id, label]) => [id, label]);
+    assert.deepEqual(offered("projects"), [
+      [apollo!.id, "Apollo (Acme)"],
+      [borealis!.id, "Apollo (Globex)"],
+      [plain, "Apollo (no client)"],
+      [cygnus!.id, "Cygnus"],
+      [archived, "Zephyr"],
+    ]);
+    assert.deepEqual(offered("clients"), [
+      [acme!.id, "Acme"],
+      [globex!.id, "Globex"],
+    ]);
+    assert.equal(offered("users").length, users.length);
+    assert.deepEqual(
+      offered("users")
+        .map(([, label]) => label)
+        .filter((label) => label!.startsWith("Ana")),
+      ["Ana Lee (person0@example.com)", "Ana Lee (person1@example.com)"],
+    );
+
+    const period = { from: "2026-11-01", through: "2026-11-03" };
+    const chosen = {
+      projects: [apollo!.id, cygnus!.id],
+      clients: [acme!.id],
+      users: [OTHER, l.clock.userId].sort(),
+    };
+    const { url } = await l.create({ ...period, ...chosen });
+    const { query } = (await (await l.pull(url, "json")).json()) as {
+      query: { where: Record<string, string[]> };
+    };
+    for (const [field, ids] of Object.entries(chosen))
+      assert.deepEqual(query.where[field]?.toSorted(), ids, field);
+    const refused = await l.clock.sendFromComponent("/actions/create", {
+      method: "POST",
+      body: { ...CREATE_DEFAULTS, ...period, projects: "not-an-id" },
+    });
+    assert.deepEqual(
+      [refused.status, await refused.json()],
+      [400, { errors: { projects: "Select only the listed options." } }],
+    );
+
+    // A new workspace has no clients.
+    clients.length = 0;
+    const page = await l.clock.sendComponent("/components/feeds");
+    assert.match(
+      await page.text(),
+      /Only these clients.{1,200}The workspace has none\./,
+    );
+  } finally {
+    await l.close();
+  }
+});
 
 test("a feed's owner has access when they are the last admin of a long user list, and not without the role", async () => {
   const admin = (id: string) => ({
