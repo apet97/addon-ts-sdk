@@ -139,6 +139,27 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
     expect(proposal).toContain("To which day belongs an entry that ends after midnight?");
     expect(proposal).toContain("- `start` (the code now): The whole entry counts");
     expect(proposal).toContain("- `split`: The part before midnight");
+    // The proposal has 20 KB, and an agent sees 2 KB of an output. The command shows one question, of which two are a little longer.
+    const propose = spawnSync(process.execPath, [creator, ".", "--workflow", "propose"], {
+      cwd: directory,
+      encoding: "utf8",
+    });
+    const command = /^ {2}(awk .*)$/m.exec(propose.stdout)?.[1] ?? "";
+    const show = (id: string) =>
+      spawnSync("sh", ["-c", command.replace(/### \.[\w.]+\.:/, `### .${id}.:`)], {
+        cwd: directory,
+        encoding: "utf8",
+      }).stdout;
+    for (const { id, question } of decisions.filter(({ open }) => open)) {
+      const shown = show(id);
+      expect(shown, id).toMatch(new RegExp(`^### \`${id}\`: `));
+      expect(shown).toContain(question);
+      expect(shown).toContain("OPEN: no answer yet");
+      expect(shown.match(/^##/gm)).toHaveLength(1);
+      // The last line of the edit, so nothing is cut off.
+      expect(shown).toContain('"defaulted"');
+      expect(shown.length, id).toBeLessThan(3_000);
+    }
     const approve = () => approveAddon({ directory, by: "Reviewer", unattended: true });
     await expect(approve()).rejects.toMatchObject({ code: "E_WORKFLOW_UNDECIDED" });
     await answerAll(directory);

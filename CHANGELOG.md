@@ -639,6 +639,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--workflow propose` prints a command that shows one open question of `workflow/PROPOSAL.md`, with its options and the
+  spec edit that answers it. The whole file can have 20 KB, and an agent often sees only the start of an output.
 - `--spec` and `--regenerate` write `tests/invariants.test.ts` when the project has `workflow/invariants.ts`. Only
   `--workflow generate` and `--shape` did, so the rules of another project never ran, and `--ready` said that it had none.
   An existing test stays as it is. `--ready` warns when the rules file has no rule yet.

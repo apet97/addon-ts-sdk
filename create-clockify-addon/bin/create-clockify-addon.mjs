@@ -253,7 +253,8 @@ async function workflow(values, positionals) {
         : []),
       ...(open.length
         ? [
-            `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal shows each question with an example and the spec edit that answers it.`,
+            `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal is long. This command shows one question, with its example and the spec edit that answers it. Run it for each ID:`,
+            `  awk '/^##/ { p = /^### .${open[0].id}.:/ } p' '${result.proposal.replaceAll("'", `'\\''`)}'`,
             "Ask the requester, write the answers in addon.spec.json, then propose again. The approval is refused until then.",
           ]
         : [
