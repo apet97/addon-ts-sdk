@@ -123,6 +123,25 @@ export function createdTables(spec) {
   return tables;
 }
 
+const typed =
+  /(?:^\s*\(|,|\bADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?)\s*("[^"]+"|[\w$]+)\s+([a-z]\w*)/gi;
+const wholeType = /^(?:(?:BIG|SMALL)?(?:INT|SERIAL)|INTEGER|INT[248])$/i;
+
+/** The names of the columns that hold whole numbers in each table that has them. */
+export function wholeColumns(spec) {
+  const found = new Map();
+  for (const { statements } of ownMigrations(spec))
+    for (const text of statements.map(bare)) {
+      const columns = (create.exec(text) ?? alter.exec(text))?.at(-1) ?? "";
+      for (const [, column, type] of columns.matchAll(typed))
+        found.set(
+          plain(column),
+          wholeType.test(type) && found.get(plain(column)) !== false,
+        );
+    }
+  return new Set([...found.keys()].filter((column) => found.get(column)));
+}
+
 /**
  * Each table that the add-on stores, with whether it has a workspace_id column: those of its projections (`kept`),
  * then those that the migrations leave. SQLite answers for sqlite and d1. PostgreSQL needs a server, and a proposal

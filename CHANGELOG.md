@@ -95,9 +95,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait, also when `writeOnce` has
   a `read` and the write does not use its record. It also reports another Clockify call between the last read of the
   record and the update, because that call can wait as long as a resend. `E_HOURS_FRACTION`: a number of hours times 3600
-  or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. `E_RECORD_UNNAMED`: a direct
-  `timeEntries.updateForUser`. Migration: use `writeOnce` with a `read` that reads the record last, `hoursToMilliseconds`
-  and `stopTimer`.
+  or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. A value with the name of an
+  `INTEGER` column passes. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`. Migration: use `writeOnce` with a
+  `read` that reads the record last, `hoursToMilliseconds` and `stopTimer`.
 - `create-clockify-addon --check` reports `E_OTHER_STOPPED` for a `stopTimer` in a project that never looks for the answer
   `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
   the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
