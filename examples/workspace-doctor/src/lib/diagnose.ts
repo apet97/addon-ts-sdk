@@ -244,11 +244,36 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
       (entry) => entry.billable && entry.hourlyRate === null,
     );
     if (!missing.length) return undefined;
+    const priced = missing.flatMap((entry) => {
+      const { projectId } = entry;
+      const now = projectId ? currentRate(snapshot, projectId) : undefined;
+      return projectId && now?.amount ? [{ entry, now, projectId }] : [];
+    });
+    const first = priced.at(0);
+    const all = priced.length === missing.length;
+    const setRate = `Set a rate ${first ? "for the others " : ""}on the project, the member or the workspace, and apply it to past entries if this time should be billed.`;
     return {
       title: "Billable time without a rate",
-      explanation: `${plural(missing.length, "billable entry", "billable entries")} ${verb(missing.length, "carries", "carry")} no hourly rate, so ${verb(missing.length, "it counts", "they count")} as billable time with no amount.`,
-      next: "Set a rate on the project, the member or the workspace, and apply it to past entries if this time should be billed.",
-      evidence: missing.slice(0, CITED).map(cite.entry),
+      explanation:
+        `${plural(missing.length, "billable entry", "billable entries")} ${verb(missing.length, "carries", "carry")} no hourly rate, so ${verb(missing.length, "it counts", "they count")} as billable time with no amount.` +
+        (first
+          ? ` The rate ${all ? "for this work" : `for ${priced.length} of them`} is now ${money(first.now)}/h` +
+            (priced.length > 1
+              ? `, for example on "${first.entry.description || "No description"}"`
+              : "") +
+            `. Clockify does not reprice past entries on its own. At the current rate ${verb(priced.length, "it", "they")} would come to ` +
+            `${totals(priced.map(({ entry, now }) => amount(now, elapsedSeconds(entry.start, entry.end))))}.`
+          : ""),
+      next: first
+        ? "If this time should be billed, an admin can change the rate again and choose to apply it to past entries." +
+          (all ? "" : ` ${setRate}`)
+        : setRate,
+      evidence: [
+        ...[...new Set(priced.map(({ projectId }) => projectId))].map(
+          cite.project,
+        ),
+        ...missing.slice(0, CITED).map(cite.entry),
+      ],
     };
   },
   "not-billable"(snapshot, cite) {

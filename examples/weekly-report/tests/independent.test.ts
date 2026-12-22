@@ -15,8 +15,8 @@ import {
 } from "./lab.js";
 import { startTwin } from "./twin.js";
 
-// These tests were written from the text of the add-on's pages, its spec and the recorded behaviour of Clockify,
-// before its handlers were read. Each expected number is worked out by hand from the entries in the test.
+// These tests were first written from the text of the add-on's pages, its spec and the recorded behaviour of Clockify.
+// Some of them were corrected after the handlers were read. Each expected number is worked out by hand from the entries in the test.
 
 const MEMBER = "0000000000000000000000b2";
 const DAY_MS = 24 * HOUR_MS;
@@ -297,6 +297,52 @@ test("The billable amount equals Clockify's own total to the cent, and two curre
     kind: "known",
     byCurrency: [{ currency: "USD", minor: 50 }],
   });
+});
+
+test("Each line is rounded once, a half cent up, and the page says that rounded lines can differ from the total", async () => {
+  const work = (
+    projectId: string,
+    minute: number,
+    seconds: number,
+    rate: number,
+  ) =>
+    entry({
+      userId: OWNER,
+      projectId,
+      start: `2026-12-07T01:${String(minute).padStart(2, "0")}:00Z`,
+      end: `2026-12-07T01:${String(minute).padStart(2, "0")}:${String(seconds).padStart(2, "0")}Z`,
+      rate,
+    });
+  await using app = await lab({
+    store: "sqlite",
+    transport: recordedEarnings,
+    entries: [
+      // 30 times 20 s at 33.33 is 10 min at 33.33: 555.5 cents, so 5.56.
+      ...Array.from({ length: 30 }, (_, minute) =>
+        work(PROJECTS.joined, minute, 20, 3333),
+      ),
+      // 30 s at 20.00 is 16.67 cents, so 0.17, on each of two projects.
+      work(PROJECTS.public, 40, 30, 2000),
+      work(PROJECTS.hidden, 41, 30, 2000),
+    ],
+  });
+  await save(app);
+  await app.run();
+  const page = await app.page();
+  // 555.5 + 16.67 + 16.67 = 588.83 cents. The lines show 5.56 + 0.17 + 0.17 = 5.90.
+  assert.equal(table(page, "Weekly reports")[0]?.[4], "$5.89");
+  assert.deepEqual(
+    sorted(table(page, "Projects")).map(([name, , , amount]) => [name, amount]),
+    [
+      ["Hidden Project", "$0.17"],
+      ["Joined Project", "$5.56"],
+      ["Public Project", "$0.17"],
+    ],
+  );
+  assert.match(
+    page.replaceAll(/\s+/g, " "),
+    /Each line is rounded on its own, so the lines can add up to a little more or less than the total\./,
+  );
 });
 
 test("An entry across midnight counts whole, and one across the end of the week counts once, in the week where it starts", async () => {

@@ -206,6 +206,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The `workspace-doctor` example reads on after a short page in the middle of a list, and names every cause in the
+  records that follow it. When a page comes back empty or twice, it still says what it did not check.
+- The `workspace-doctor` example explains billable time that Clockify recorded at 0 with the rate that is set now: it
+  gives the rate, what the time would come to, and the step that applies the rate to past entries. It asks for a new
+  rate only when none is set.
+- The `workspace-doctor` example asks an admin beyond the first 2,000 members of a workspace for a member's email. It
+  says "Try again" only when a page of the member list was lost.
+- The `weekly-report` example rounds an amount of exactly half a cent up, and its page says that rounded lines can add up
+  to a little more or less than the total.
+- The `retainer-pace` example reads the client of a project from Clockify when a webhook shows another project than the
+  entry has now, or another client than the stored one. Overlapping or late deliveries no longer take hours out of a
+  client's total or add them to a client that the project left.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper

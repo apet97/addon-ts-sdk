@@ -79,9 +79,12 @@ function add(into: Tally, row: ReportRow): Tally {
   return into;
 }
 
+/** Removes the error of floating-point sums, so that an exact half of a minor unit rounds up. */
+const exact = (value: number) => Math.round(value * 1e6) / 1e6;
+
 const money = (currency: string, value: number): Money => ({
   currency,
-  minor: roundMinorUnits(reportedMinorUnits(value)),
+  minor: roundMinorUnits(reportedMinorUnits(exact(value))),
 });
 
 function lineAmount(sums: Tally, amounts: WeekReport["amounts"]): Amount {

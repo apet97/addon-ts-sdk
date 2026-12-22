@@ -4,8 +4,8 @@ import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
 import { member, OWNER, project } from "./lab.js";
 import { startTwin } from "./twin.js";
 
-// Written from README.md alone, before the handlers were read. Every expected value is worked out
-// by hand from the seeds below; no value comes from the add-on's code.
+// These tests check the promises of README.md. Every expected figure is worked out by hand from the seeds below. The
+// names of the causes and the phrases around a figure are those of the add-on's answers.
 
 type Twin = Awaited<ReturnType<typeof startTwin>>;
 type Options = NonNullable<Parameters<typeof startTwin>[1]>;
@@ -214,6 +214,61 @@ test("billable time is named as without a rate when Clockify records its rate as
   assert.deepEqual(answer.causes, ["no-rate"]);
   assert.deepEqual(entriesOf(answer.finding("no-rate")), [
     `entry:${created.body.id}`,
+  ]);
+});
+
+test("time recorded at 0 before a rate was set is named with the rate that is set now and what the time would come to", async (t) => {
+  const twin = await start(t, {
+    seed: {
+      users: [mira],
+      projects: [
+        project(WEBSITE, "Website", usd(8000), []),
+        project(APP, "App", usd(0), []),
+      ],
+      entries: [
+        entry(
+          1,
+          MIRA,
+          "2026-10-27T14:00:00Z",
+          "2026-10-27T16:30:00Z",
+          priced(WEBSITE, usd(0)),
+        ),
+        entry(
+          2,
+          MIRA,
+          "2026-10-28T14:00:00Z",
+          "2026-10-28T15:00:00Z",
+          priced(APP, usd(0)),
+        ),
+      ],
+    },
+  });
+  // Website has a rate now: 2.5 h at 80.00 is 200.00. A new rate would not help, only its use for past time.
+  const website = await ask(twin, "Wrong amounts", mira, "2026-10-27");
+  assert.deepEqual(website.causes, ["no-rate"]);
+  assert.match(website.message, /now 80\.00 USD\/h.*\b200\.00 USD\b/);
+  assert.match(website.message, /apply it to past entries/);
+  assert.doesNotMatch(website.message, /Set a rate/);
+  // App has none, so there is no amount to give.
+  const app = await ask(twin, "Wrong amounts", mira, "2026-10-28");
+  assert.deepEqual(app.causes, ["no-rate"]);
+  assert.match(app.message, /Set a rate on the project/);
+  assert.doesNotMatch(app.message, /USD/);
+  // Both days: only the time on Website gets an amount, and both next steps are there.
+  const both = await ask(
+    twin,
+    "Wrong amounts",
+    mira,
+    "2026-10-27",
+    "2026-10-28",
+  );
+  const { explanation, evidence } = both.finding("no-rate");
+  assert.match(explanation, /2 billable entries.*1 of them.*\b200\.00 USD\b/);
+  assert.match(both.message, /apply it to past entries.*Set a rate/);
+  assert.deepEqual([...evidence].sort(), [
+    cites(1),
+    cites(2),
+    `project:${WEBSITE}`,
   ]);
 });
 
@@ -439,7 +494,7 @@ test("only an owner or admin gets an answer", async (t) => {
   assert.equal((await as({ role: "admin", user: ANA })).status, 200);
 });
 
-test("when a page of entries is empty or cut short, or a read fails, the doctor says so and concludes nothing from missing records", async (t) => {
+test("when a page of entries is empty or comes twice, or a read fails, the doctor says so and concludes nothing from missing records", async (t) => {
   const hour = 3_600_000;
   const first = Date.parse("2026-10-05T10:00:00Z");
   const iso = (at: number) => new Date(at).toISOString().replace(".000", "");
@@ -476,11 +531,10 @@ test("when a page of entries is empty or cut short, or a read fails, the doctor 
   assert.match(await page(twin), /450 entries \(450 h 00 min\)/);
   twin.clock.clearFaults();
 
-  // An empty first page, a first page without half of its rows, and the first page sent again as the second.
-  for (const [kind, page] of [
-    ["skip-page", 1],
-    ["partial-page", 1],
-    ["repeat-page", 2],
+  // The first page comes empty, or comes again as the second: the answer counts only what arrived and says what it lacks.
+  for (const [kind, page, counted] of [
+    ["skip-page", 1, undefined],
+    ["repeat-page", 2, "200 entries (200 h 00 min)"],
   ] as const) {
     twin.clock.inject({
       kind,
@@ -493,6 +547,8 @@ test("when a page of entries is empty or cut short, or a read fails, the doctor 
     assert.equal(status, 200, kind);
     assert.match(body.message, /Not checked: .*entries/, kind);
     assert.doesNotMatch(body.message, /has no entries for this period/);
+    if (counted) assert.ok(body.message.includes(counted), body.message);
+    else assert.doesNotMatch(body.message, /\d entr(y|ies) \(/);
     twin.clock.clearFaults();
   }
 
@@ -507,6 +563,77 @@ test("when a page of entries is empty or cut short, or a read fails, the doctor 
   const unread = await about("Missing entries");
   assert.equal(unread.status, 400);
   assert.match(unread.body.errors.member, /incomplete/);
+});
+
+test("an admin beyond the first 2,000 members is asked for an email, and the email works", async (t) => {
+  // The emulator lists members by email, so Ana comes after 2,000 others.
+  const twin = await start(t, {
+    seed: {
+      users: [
+        ...Array.from({ length: 2000 }, (_, index) =>
+          member(entryId(100_000 + index), `Aaron ${index}`, "UTC"),
+        ),
+        ana,
+      ],
+      entries: [
+        entry(1, ANA, "2026-10-28T17:00:00Z", "2026-10-28T18:00:00Z", {
+          billable: false,
+        }),
+      ],
+    },
+  });
+  const asAna: Viewer = { role: "admin", user: ANA };
+  const about = (who?: { email: string }) =>
+    send(twin, "Wrong amounts", who, "2026-10-28", "2026-10-28", asAna);
+  // A new try reads the same 2,000 members, so the form must not ask for one.
+  const empty = await about();
+  assert.equal(empty.status, 400, JSON.stringify(empty.body));
+  assert.equal(empty.body.errors.member, "Enter a member's email.");
+  const named = await about(ana);
+  assert.equal(named.status, 200, JSON.stringify(named.body));
+  assert.match(named.body.message, /1 entry \(1 h 00 min\)/);
+});
+
+test("a short page in the middle of a list does not end the read", async (t) => {
+  const first = Date.parse("2026-10-05T10:00:00Z");
+  const iso = (at: number) => new Date(at).toISOString().replace(".000", "");
+  const hour = 3_600_000;
+  const twin = await start(t, {
+    seed: {
+      users: [mira],
+      entries: Array.from({ length: 450 }, (_, index) =>
+        entry(
+          index + 1,
+          MIRA,
+          iso(first + index * hour),
+          iso(first + (index + 1) * hour),
+          { billable: false },
+        ),
+      ),
+    },
+  });
+  // The first page has 199 rows and says that more follow. The emulator drops the row that is missing from the page, so
+  // 199, 200 and 50 rows arrive.
+  twin.clock.inject({
+    kind: "partial-page",
+    page: 1,
+    rows: 199,
+    remaining: 1,
+    caller: "addon",
+    operation: "timeEntries.listForUser",
+  });
+  const answer = await ask(
+    twin,
+    "Wrong amounts",
+    mira,
+    "2026-10-05",
+    "2026-10-31",
+  );
+  assert.match(
+    answer.finding("not-billable").explanation,
+    /449 entries \(449 h 00 min\)/,
+  );
+  assert.doesNotMatch(answer.message, /Not checked/);
 });
 
 test("the doctor changes nothing in Clockify, looks at no more than 31 days, and leaves no data after uninstall", async (t) => {

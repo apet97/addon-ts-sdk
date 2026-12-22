@@ -16,11 +16,14 @@ pass to the customer, citing the entries, settings and members it read. `create-
 
 Money always keeps its currency and amounts in different currencies are never added. A rate Clockify does not give
 stays unknown, never zero. Clockify sends 0 where nobody set a rate, so a billable entry with a rate of 0 counts as
-billable time without a rate. Dates are calendar days in the member's profile time zone, at most 31 days, the audit
-window of the behaviour model. When a page of a list comes back empty, short or twice, the answer says what was not
-checked instead of concluding from missing records. When Clockify answers a read with an error, there is no answer:
-the request fails and the page keeps the last diagnosis. Only the check for a deactivated member may fail alone; the
-answer then says so.
+billable time without a rate. When the project, the member or the workspace has a rate now, the answer gives that rate
+and what the time would come to; for time without a project it gives neither. Dates are calendar days in the member's
+profile time zone, at most 31 days, the audit window of the behaviour model. When a page of a list comes back empty or
+twice, the answer says what was not checked instead of concluding from missing records. The doctor reads at most 2,000
+records of a list; an admin beyond the first 2,000 members enters their own email. Clockify can send a short page in
+the middle of a list, so the doctor reads on after one and does not report it. When Clockify answers a read with an
+error, there is no answer: the request fails and the page keeps the last diagnosis. Only the check for a deactivated
+member may fail alone; the answer then says so.
 
 ## Read only
 
@@ -47,8 +50,8 @@ each admin is kept in `ctx.storage`, which uninstall deletes.
 - `tests/outputs.test.ts`: ten planted changes to the answer or the page, each breaking "the answer and the page
   say what the doctor read", and eight that ignore an input, each breaking that rule or "it names each planted
   cause".
-- `tests/independent.test.ts`: the promises of this README as an admin meets them, written without reading the
-  handlers, with expected values worked out by hand.
+- `tests/independent.test.ts`: the promises of this README as an admin meets them, with expected figures worked out
+  by hand.
 - `tests/host.test.ts`: `create-clockify-addon --host --offline` installs, screenshots and removes it.
 
 ## Output coverage
@@ -83,7 +86,7 @@ fail.
 | Member `name`, `email`, workspace membership status                                         | active or INACTIVE                                                                                                        | named-cause and answer invariants           | —                                                         |
 | Entry `timeInterval.start`, `end`                                                           | whole hours, 1 h 07 min 40 s, across the DST change, early UTC morning, running                                           | named-cause and answer invariants           | UTC start; durations truncated                            |
 | Entry `billable`                                                                            | billable, non-billable                                                                                                    | named-cause invariant                       | every entry billable                                      |
-| Entry `hourlyRate`                                                                          | 80.00 or 50.00 in EUR or USD, none, 0 (`independent.test.ts`)                                                             | named-cause and answer invariants           | billable entry without a rate priced; every amount in EUR |
+| Entry `hourlyRate`                                                                          | 80.00 or 50.00 in EUR or USD, none, 0 (`independent.test.ts`, `rates.test.ts`)                                            | named-cause and answer invariants           | billable entry without a rate priced; every amount in EUR |
 | Entry `description`, `id`, `projectId`                                                      | six descriptions on one project                                                                                           | answer invariant                            | —                                                         |
 | Project `hourlyRate`, member rate (`memberships[].hourlyRate`)                              | project 80.00 without a member rate; project 60.00 with the member at 80.00                                               | named-cause and answer invariants           | project rate read where the member has one                |
 | Project `hourlyRate` 0, workspace member rate (`workspaces.get` `memberships[].hourlyRate`) | project 0 (Clockify's "no rate") with the member's workspace rate 12.00 or 15.00 USD, as the developer workspace answered | `rates.test.ts`                             | —                                                         |

@@ -13,13 +13,18 @@ order, so the add-on does not store its payload:
 - For every other event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
   time the read started. A read that started before the stored one changes nothing. So a late delivery of an older
   version, a late creation after a deletion and a late start after a stop change nothing.
-- When Clockify refuses the read, for example with 400, 403 or 404, the entry stays as it is, and the next delivery
-  for it or the next reconciliation settles it. A deleted entry has nothing to read, so it stays deleted until
+- A client retainer needs the client of each project. When the event shows another project than the read entry, or
+  another client than the stored one, the add-on reads the project with `projects.get` and stores the client that
+  Clockify returns. So an overlapping or late event does not move hours to a wrong client. When Clockify refuses this
+  read, the stored client stays until the next reconciliation.
+- When Clockify refuses the read of the entry, for example with 400, 403 or 404, the entry stays as it is, and the next
+  delivery for it or the next reconciliation settles it. A deleted entry has nothing to read, so it stays deleted until
   Clockify returns it again after a restore.
 - When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the
   event again.
 - A repeated delivery reads the entry again and counts it once (`"mode": "reconcile"`). `"mode": "once"` would be wrong
-  here: an entry that returns to an earlier version sends an identical payload, and the add-on would ignore the change.
+  here: an entry that returns to an earlier version can send an identical payload, and the add-on would ignore the
+  change.
 - A deletion that arrives after the entry was restored removes its hours until a reconciliation more than 15 minutes
   later brings them back.
 
