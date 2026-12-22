@@ -520,6 +520,32 @@ describe("a projection reconciles with complete lists", () => {
     expect(await rows()).toMatchObject([{ id: ENTRY, billable: true, projectId: null }]);
   });
 
+  it("gives a migrated row without a user its user, keeps it until then, and drops one that nobody has", async () => {
+    const { db, held, ctx, rows } = await workspace();
+    held.set(idOf(1), entry(idOf(1)));
+    held.set(idOf(2), entry(idOf(2), { userId: OTHER_USER }));
+    for (const id of [idOf(1), idOf(2), idOf(3)])
+      await db.run(
+        sql(
+          "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) VALUES ('workspace-a', ?, '', 0, 1000, NULL, 0, 0, 0)",
+          [id],
+        ),
+      );
+    clockAt(NOW);
+    const during: string[][] = [];
+    const progress = async () => void during.push((await rows()).map(({ id }) => id).sort());
+    expect(await reconcileProjection(entries, { ...ctx, progress } as never)).toEqual({
+      users: 2,
+      entries: 2,
+      corrected: 3,
+    });
+    expect(during[0]).toEqual([idOf(1), idOf(2), idOf(3)]);
+    expect(await rows()).toMatchObject([
+      { id: idOf(1), userId: USER, billable: true },
+      { id: idOf(2), userId: OTHER_USER, billable: true },
+    ]);
+  });
+
   it("drops a tombstone at the next reconcile after the delete", async () => {
     const { db, held, deliver, reconcile } = await workspace();
     held.set(ENTRY, entry(ENTRY));

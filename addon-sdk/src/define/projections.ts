@@ -408,7 +408,8 @@ export async function reconcileProjection(
   for (const [index, { id: userId }] of users.entries()) {
     const at = ctx.now();
     const listed = await listEntries(projection, ctx, userId, scopeAt(projection, at));
-    // A tombstone stored without a row has no user, so each user's pass also reads those: a listed entry replaces one.
+    // A tombstone stored without a row has no user, and neither has a row that an add-on's migration copied without
+    // one. Each user's pass also reads those: a listed entry replaces one.
     const rows = await db.run(
       sql(`${selectStored(projection)} WHERE workspace_id = ? AND user_id IN (?, '')`, [
         workspaceId,
@@ -420,6 +421,8 @@ export async function reconcileProjection(
     for (const id of new Set([...listed.keys(), ...stored.keys()])) {
       const row = listed.get(id);
       const kept = stored.get(id);
+      // The list of another user can still have it.
+      if (!row && live(kept)?.userId === "") continue;
       const write = decide(kept, row ? { at, kind: "present", row } : { at, kind: "absent" });
       if (write.kind !== "keep")
         statements.push(writeStatement(projection, workspaceId, id, kept, write));
@@ -431,7 +434,12 @@ export async function reconcileProjection(
   }
   // Every list of this run started after `startedAt`, so no list of this run can bring an older tombstone's entry back.
   const { from } = scopeAt(projection, startedAt);
-  await ctx.fencedAtomic([
+  const [unlisted] = await ctx.fencedAtomic([
+    // No user's list had these rows.
+    sql(
+      `DELETE FROM ${projection.name} WHERE workspace_id = ? AND user_id = '' AND gone = 0 AND observed_at < ? RETURNING id`,
+      [workspaceId, startedAt],
+    ),
     sql(`DELETE FROM ${projection.name} WHERE workspace_id = ? AND gone = 1 AND observed_at < ?`, [
       workspaceId,
       startedAt,
@@ -446,7 +454,11 @@ export async function reconcileProjection(
           ),
         ]),
   ]);
-  return { users: users.length, entries: listedEntries, corrected };
+  return {
+    users: users.length,
+    entries: listedEntries,
+    corrected: corrected + unlisted!.length,
+  };
 }
 
 async function readRows(

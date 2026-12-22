@@ -93,6 +93,9 @@ Two indexes follow: `(workspace_id, user_id)` and `(workspace_id, started_at)`.
 
 - The kit runs the migration at startup, before the add-on's own migrations, in the namespace
   `addon:<key>:projection:<name>`. An add-on migration can add an index to the table.
+- An add-on's migration can copy the rows of an older table of its own into it, with `observed_at` of the old row or 0.
+  `user_id` can be `''` when the old table did not keep the user. The next reconcile sets it, and deletes the row
+  when no user's list has the entry.
 - The table has `workspace_id`, so uninstall deletes its rows as it does for every add-on table.
 - `entries.rows(ctx, filter)` never returns a tombstone. Add-on SQL on the table must say `gone = 0`. The examples
   say `state <> 'deleted'` today, so this is not a new duty.
