@@ -315,7 +315,7 @@ async function complete(
       request,
     ),
   ]);
-  if (!completed.length) return;
+  if (!completed?.length) return;
   const result = partial
     ? "partial"
     : await apply(ctx.clockify, requestId, "APPROVED", "");

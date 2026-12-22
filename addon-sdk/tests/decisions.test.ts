@@ -38,6 +38,8 @@ const base = {
   description: "Shows who logged less than expected.",
   runtime: "node",
   store: "sqlite",
+  // The plan that has each operation, so no request here fails for its plan.
+  minimalSubscriptionPlan: "ENTERPRISE",
 };
 
 /** What an author drafts for the request: a weekly report and the list of people, read by a daily job. */
@@ -93,6 +95,12 @@ async function proposed(request: string, spec: object) {
   const result = await proposeAddon({ directory });
   const proposal = await readFile(at("workflow/PROPOSAL.md"), "utf8");
   return { directory, result, asked: open(result), proposal };
+}
+
+/** The questions that a request and a spec raise. It asks the rules and writes no proposal. */
+function asks(request: string, spec: object) {
+  const states = decisionsOf(spec, compileSpec(spec).slots, request);
+  return open({ decisions: summarizeDecisions(states) });
 }
 
 /** A sidebar page with one view. */
@@ -285,13 +293,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       "scheduling.list",
       "timeEntries.listForUser",
     ])
-      expect((await proposed(claimed, viewPage([operation]))).asked, operation).toContain(
-        "people.viewers",
-      );
+      expect(asks(claimed, viewPage([operation])), operation).toContain("people.viewers");
     const link = { ...base, links: { status: { uses: ["approvals.list"] } } };
-    expect((await proposed("Show the status of a timesheet.", link)).asked).toContain(
-      "people.viewers",
-    );
+    expect(asks("Show the status of a timesheet.", link)).toContain("people.viewers");
 
     // Tags are no records of people. A question that needs only a word is still visible.
     const tags = await proposed("Show the tags.", viewPage(["tags.list"]));
@@ -304,6 +308,7 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     const decisions = {
       "period.timeZone": { choice: "instants", by: "answered" },
       "period.runningTimers": { choice: "skipped", by: "answered" },
+      "period.entryTypes": { choice: "work", by: "answered" },
       "people.viewers": { choice: "recipients", by: "answered" },
     };
     const request = "Show our client their hours of this month on a page behind a secret link.";
@@ -352,9 +357,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       expect(await money(request), request).toEqual(["money.amount", "money.currency"]);
   });
 
-  it("knows the common words for money, roles, weeks, rounding and finished projects", async () => {
+  it("knows the common words for money, roles, weeks, rounding and finished projects", () => {
     const reads = viewPage(["reports.summary", "users.list"]);
-    const asked = async (request: string) => (await proposed(request, reads)).asked;
+    const asked = (request: string) => asks(request, reads);
     for (const [id, requests] of Object.entries({
       "money.amount": [
         "Show the margin on every client.",
@@ -384,12 +389,13 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       "period.rounding": ["Bill our lawyers' time in six-minute units."],
       "records.archivedProjects": ["Show the hours of completed projects."],
     }))
-      for (const request of requests) expect(await asked(request), request).toContain(id);
+      for (const request of requests) expect(asked(request), request).toContain(id);
     // Hours for payroll are hours. A superior result and a single minute are neither a role nor a rounding rule.
-    const plain = await asked("Show the hours for payroll in a superior layout, minute by minute.");
+    const plain = asked("Show the hours for payroll in a superior layout, minute by minute.");
     expect(plain).toEqual([
       "period.timeZone",
       "period.runningTimers",
+      "period.entryTypes",
       "people.viewers",
       "people.inactiveUsers",
     ]);
@@ -435,10 +441,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       const request = task ? await read(`tasks/${task}/request.md`) : idea.request!;
       const spec = task
         ? (JSON.parse(await read(`solutions/${task}/platform/addon.spec.json`)) as object)
-        : { ...base, minimalSubscriptionPlan: "PRO", ...idea.spec };
+        : { ...base, ...idea.spec };
       const draft = { ...spec, decisions: {} };
-      const states = decisionsOf(draft, compileSpec(draft).slots, request);
-      const found = open({ decisions: summarizeDecisions(states) });
+      const found = asks(request, draft);
       const name = task ?? request.split(".")[0]!;
       asked.set(name, found);
       for (const id of found) if (![...left, ...stated].includes(id)) alarms.push(`${name}: ${id}`);
@@ -554,29 +559,26 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     }
   });
 
-  it("raises the time zone, the week and the archived projects from each part that has them", async () => {
-    const asks = async (request: string, spec: object) =>
-      (await proposed(request, { ...base, ...spec })).asked;
+  it("raises the time zone, the week and the archived projects from each part that has them", () => {
+    const raised = (request: string, spec: object) => asks(request, { ...base, ...spec });
     const component = (views: object) => ({ components: { page: { type: "sidebar", views } } });
     // The spec alone: a view or an input with "week" in its name.
-    expect(await asks("Show the tags.", component({ week: {} }))).toEqual(["period.weekStart"]);
-    expect(
-      await asks("Show the tags.", component({ list: { query: { weekOf: "string" } } })),
-    ).toEqual(["period.weekStart"]);
+    expect(raised("Show the tags.", component({ week: {} }))).toEqual(["period.weekStart"]);
+    expect(raised("Show the tags.", component({ list: { query: { weekOf: "string" } } }))).toEqual([
+      "period.weekStart",
+    ]);
     // The spec and a word: a job, and the list of holidays.
     const job = { jobs: { remind: { every: "day" } } };
-    expect(await asks("Send a reminder each week.", job)).toEqual([
+    expect(raised("Send a reminder each week.", job)).toEqual([
       "period.timeZone",
       "period.weekStart",
     ]);
-    expect(await asks("Send a reminder.", job)).toEqual([]);
+    expect(raised("Send a reminder.", job)).toEqual([]);
     const holidays = component({ list: { uses: ["holidays.list"] } });
-    expect(await asks("Show the holidays of the next days.", holidays)).toEqual([
-      "period.timeZone",
-    ]);
-    expect(await asks("Show the holidays.", holidays)).toEqual([]);
+    expect(raised("Show the holidays of the next days.", holidays)).toEqual(["period.timeZone"]);
+    expect(raised("Show the holidays.", holidays)).toEqual([]);
     const entries = component({ list: { uses: ["timeEntries.listForUser"] } });
-    expect(await asks("Show the hours of closed projects.", entries)).toContain(
+    expect(raised("Show the hours of closed projects.", entries)).toContain(
       "records.archivedProjects",
     );
   });
