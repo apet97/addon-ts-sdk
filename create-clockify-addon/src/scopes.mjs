@@ -14,7 +14,7 @@ import {
 } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { project } from "./project.mjs";
-import { refuse } from "./schema.mjs";
+import { givesReason, refuse } from "./schema.mjs";
 
 const handlers = "src/handlers/";
 
@@ -296,7 +296,7 @@ function analyse(ts, directory, catalog, library = false) {
           : [undefined],
     );
   }
-  /** The reason in a `// <tag>: <reason>` comment on the line above a node or above its statement. */
+  /** The reason in a `// <tag>: <reason>` comment on the line above a node or above its statement, empty when it gives none. */
   function escapeReason(node, tag) {
     const file = node.getSourceFile();
     const starts = file.getLineStarts();
@@ -307,7 +307,8 @@ function analyse(ts, directory, catalog, library = false) {
       const { line } = file.getLineAndCharacterOfPosition(start);
       const above = file.text.slice(starts[line - 1] ?? 0, starts[line]);
       const found = /^\s*\/\/\s*([\w-]+):(.*)$/.exec(above.trimEnd());
-      if (found?.[1] === tag) return found[2].trim();
+      if (found?.[1] === tag)
+        return givesReason(found[2]) ? found[2].trim() : "";
     }
   }
   /** Whether a name is the built-in one, not a declaration of the project. */

@@ -675,12 +675,17 @@ export default handler;
         `accepted E_RAW_CLOCK ${view} reads the process's clock with Date.now() at ${at(source, "Date.now()")}. Reason given: ${reason}`,
       );
 
-      const empty = await checkAddonScopes({
-        directory: await addon([], clocked("  // raw-clock:\n  const at = Date.now();")),
-      });
-      expect(empty.findings.map(({ code }) => code)).toEqual(["E_RAW_CLOCK"]);
-      expect(empty.findings[0]?.message).toContain("gives no reason");
-      expect(empty.escapes).toEqual([]);
+      for (const nothing of ["", " <reason>"]) {
+        const empty = await checkAddonScopes({
+          directory: await addon(
+            [],
+            clocked(`  // raw-clock:${nothing}\n  const at = Date.now();`),
+          ),
+        });
+        expect(empty.findings.map(({ code }) => code)).toEqual(["E_RAW_CLOCK"]);
+        expect(empty.findings[0]?.message).toContain("gives no reason");
+        expect(empty.escapes).toEqual([]);
+      }
     },
     timeoutMs,
   );

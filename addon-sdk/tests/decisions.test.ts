@@ -195,10 +195,12 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     expect((await refusal(proposeAddon({ directory }))).item).toBe(
       "$.decisions.period.rounding.reason",
     );
-    await withDecision("period.rounding", { choice: "exact", by: "defaulted", reason: "  " });
-    expect((await refusal(proposeAddon({ directory }))).item).toBe(
-      "$.decisions.period.rounding.reason",
-    );
+    for (const reason of ["  ", "<why this reading>"]) {
+      await withDecision("period.rounding", { choice: "exact", by: "defaulted", reason });
+      expect((await refusal(proposeAddon({ directory }))).item).toBe(
+        "$.decisions.period.rounding.reason",
+      );
+    }
     await withDecision("period.moon", { choice: "full", by: "answered" });
     expect((await refusal(proposeAddon({ directory }))).reason).toContain("Unknown decision");
     await withDecision("people.covered", { choice: "bosses", by: "answered" });

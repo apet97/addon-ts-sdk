@@ -117,9 +117,18 @@ describe("the events that a spec must receive", () => {
         code: "E_WEBHOOK_EVENTS",
         item: `webhooks.w.without.${Object.keys(without)[0]}`,
       });
-    expect(refusal({ w: { events: "NEW_TIME_ENTRY", without: { TIMER_STOPPED: "" } } })?.code).toBe(
-      "E_SPEC_SCHEMA",
-    );
+    // The last one is the placeholder of the advice, copied as it is.
+    const [, copied] = /"TIMER_STOPPED": "(<.*>)"/.exec(
+      refusal({ w: { events: "NEW_TIME_ENTRY" } })!.reason,
+    )!;
+    for (const empty of ["", " ", "\n", copied])
+      expect(
+        refusal({ w: { events: "NEW_TIME_ENTRY", without: { TIMER_STOPPED: empty } } }),
+        JSON.stringify(empty),
+      ).toMatchObject({
+        code: "E_SPEC_SCHEMA",
+        item: "$.webhooks.w.without.TIMER_STOPPED",
+      });
 
     const directory = await mkdtemp(join(tmpdir(), "webhook-events-"));
     onTestFinished(() => rm(directory, { recursive: true, force: true }));

@@ -1,4 +1,4 @@
-import { refuse } from "./schema.mjs";
+import { givesReason, refuse } from "./schema.mjs";
 
 /**
  * The decision points of a request: questions with more than one valid reading, which no test of the
@@ -539,7 +539,7 @@ export function checkDecisions(decisions) {
         item + ".choice",
         `Expected one of ${point.options.map((option) => option.id).join(", ")}.`,
       );
-    if (entry.reason !== undefined && !entry.reason.trim())
+    if (entry.reason !== undefined && !givesReason(entry.reason))
       refuse(
         "E_SPEC_SCHEMA",
         item + ".reason",

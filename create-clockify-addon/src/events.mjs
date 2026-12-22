@@ -1,4 +1,4 @@
-import { refuse } from "./schema.mjs";
+import { givesReason, refuse } from "./schema.mjs";
 
 /**
  * The events that tell the whole story of a record: it appears, changes, goes and comes back. They follow the
@@ -133,7 +133,13 @@ export function checkWebhookEvents(spec) {
     }
   const left = new Set();
   for (const [id, hook] of hooks)
-    for (const event of Object.keys(hook.without ?? {})) {
+    for (const [event, reason] of Object.entries(hook.without ?? {})) {
+      if (!givesReason(reason))
+        refuse(
+          "E_SPEC_SCHEMA",
+          `$.webhooks.${id}.without.${event}`,
+          "Write the reason: why the add-on does not need this event.",
+        );
       if (!needed.has(event))
         refuse(
           "E_WEBHOOK_EVENTS",
