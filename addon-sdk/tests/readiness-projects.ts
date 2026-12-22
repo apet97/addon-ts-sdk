@@ -23,6 +23,14 @@ export const project = {
   lifecycle: { installed: {}, deleted: {}, settingsUpdated: {}, statusChanged: {} },
   jobs: { backfill: { concurrency: "one-per-workspace", every: "hour" } },
   settings: { kind: "hosted", actions: { start: { start: "backfill" } } },
+  // The one question that this spec raises. `written` holds the test of the answer.
+  decisions: {
+    "period.runningTimers": {
+      choice: "counted",
+      by: "defaulted",
+      reason: "The add-on counts entries and no hours, so a timer counts from its start.",
+    },
+  },
 } as const;
 
 export const auditPage = "src/handlers/components.audit.ts";
@@ -57,7 +65,7 @@ export default handler;
 `;
 }
 
-/** The handlers of `project` that would otherwise still be the generated stubs. */
+/** The handlers of `project` that would otherwise still be the generated stubs, and the test of its recorded answer. */
 const written = {
   [auditPage]: auditHandler(),
   "src/handlers/webhooks.count.ts": handlerFile(
@@ -70,9 +78,22 @@ const written = {
     "jobs.backfill",
     "return { ran: ctx.now() };",
   ),
+  "tests/count.test.ts": `import assert from "node:assert/strict";
+import { test } from "node:test";
+import count from "../src/handlers/webhooks.count.js";
+
+test("counts a timer that still runs", async () => {
+  const counted: unknown[] = [];
+  await count({
+    payload: { id: "running", timeInterval: { end: null } },
+    storage: { put: async (_kind: string, id: string) => counted.push(id) },
+  } as never);
+  assert.deepEqual(counted, ["running"]);
+});
+`,
 };
 
-/** Write the handlers of `project`, for a copy of its spec too. */
+/** Write these files of `project`, for a copy of its spec too. */
 export async function writeHandlers(at: (name: string) => string) {
   for (const [name, text] of Object.entries(written)) await writeFile(at(name), text);
 }
