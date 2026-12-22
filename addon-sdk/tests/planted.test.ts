@@ -878,6 +878,24 @@ test("the longest", () => assert.equal(longest([5, 5, 3]), 5));`),
     expect(plantedVerdict(lines.join("\n"))?.ok).toBe(false);
   });
 
+  it("notices a failed test whose long report arrives in one piece", async () => {
+    const directory = await project({
+      "src/a.ts": "export const long = (seconds: number) => seconds > 28_800;\n",
+      "tests/a.test.ts": testFile(`import { writeSync } from "node:fs";
+import { long } from "../src/a.js";
+if (long(28_800)) {
+  writeSync(1, "not ok 1 - the limit itself is not long\\n" + "# a long report\\n".repeat(2_500));
+  process.exit(1);
+}
+test("the limit itself is not long", () => assert.ok(true));`),
+    });
+    expect(await checkPlantedBugs({ directory })).toMatchObject({
+      tried: 1,
+      noticed: 1,
+      unseen: [],
+    });
+  });
+
   it("names the places after the first 20, where it tries no bug", async () => {
     const directory = await project({
       "src/a.ts": Array.from(

@@ -544,13 +544,15 @@ class Trials {
     let late = false;
     let tested = false;
     const read = (chunk) => {
-      output = (output + chunk).slice(-20_000);
+      output += chunk;
       tested ||= /^\s*(?:not )?ok \d/m.test(output);
       if (!failed && /^\s*not ok\b(?!.*# (?:TODO|SKIP))/m.test(output)) {
         failed = true;
         // A PostgreSQL test drops its schema when it ends.
         if (!whole) stop(child);
       }
+      // Only now: the report of a failed rule can be longer than this, and it follows the line that says "not ok".
+      output = output.slice(-20_000);
     };
     child.stdout.on("data", read);
     child.stderr.on(
