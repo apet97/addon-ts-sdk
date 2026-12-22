@@ -2033,7 +2033,7 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(calls).toBe(5);
   });
 
-  it("reports a webhook whose body it does not know, because Clockify sends the same one again", async () => {
+  it("reports a signed webhook whose body it refuses, because Clockify sends the same body again", async () => {
     const onError = vi.fn();
     const handler = vi.fn();
     const addon = defineAddon({
@@ -2043,18 +2043,15 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     const { emulator, ids } = await emulate(addon, { onError });
     await emulator.sendLifecycle("INSTALLED");
     const deliver = (payload: object) => emulator.sendWebhook("NEW_TIME_ENTRY", payload);
-    expect((await deliver(entry("other"))).status).toBe(401);
-    expect(onError).not.toHaveBeenCalled();
-
     // The API gives a rate as an object, and a webhook gives it as a number.
     const record = { ...entry(ids.workspaceId), hourlyRate: { amount: 5000, currency: "USD" } };
     expect((await deliver(record)).status).toBe(400);
+    expect((await deliver(entry("other"))).status).toBe(401);
     expect(handler).not.toHaveBeenCalled();
+    const lost = "A NEW_TIME_ENTRY webhook was refused, so its change is lost: ";
     expect(onError.mock.calls.map(([{ message }, { source }]) => [source, message])).toEqual([
-      [
-        "router",
-        "The body of a NEW_TIME_ENTRY webhook has a form that the Clockify SDK does not know. No handler ran, and the change is lost.",
-      ],
+      ["router", lost + "Invalid payload for NEW_TIME_ENTRY."],
+      ["router", lost + "Missing or conflicting webhook workspace."],
     ]);
   });
 
