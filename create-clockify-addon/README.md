@@ -431,10 +431,13 @@ try every bug, which can take some minutes in a project with slow tests.
 
 A bug in the first two kinds is missed only with a reason. Either no test runs the code or
 has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
-write to its store, `ctx.storage` included, in two runs, while the runs without the bug agree. When
-the runs without the bug differ, the bug gets `warning E_PLANTED_UNSTABLE`. An ID that the emulator
-draws at random does not count as a difference. A bug that changes nothing of
-this is printed as a `note`, because the changed code can mean the same. A run in which no test notices any
+write to its store, `ctx.storage` included. To be sure of a change, the check runs the test three more
+times without the bug and with it, in turn. All runs without the bug must agree, and all runs with it must
+show the same change. When each run with the bug shows something new, but the runs of one side differ among
+themselves, the bug gets `warning E_PLANTED_UNSTABLE`. What comes and goes from run to run is no effect of
+the bug: an ID that the emulator draws at random, the order of two rows that only such an ID decides, or one
+more state of a page that a test reads until a job ends. A bug without an effect is printed as a `note`,
+because the changed code can mean the same. A run in which no test notices any
 bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` fail `npm run ready`.
 
 All test processes start at the same time of the clock, so a shown minute is the same in each run.

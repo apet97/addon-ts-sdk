@@ -27,9 +27,9 @@ function evidence({ why, difference }) {
 export const missedText = (missed) =>
   `${missed.places.join(", ")}: no test and no invariant notices this planted bug: ${missed.bug}${evidence(missed)} ${missed.check}`;
 
-/** One sentence group for a bug whose effect the test's own changing answers hide. */
+/** One sentence group for a bug whose effect nobody can tell from what changes in each run. */
 const undecidedText = ({ places, bug, difference }) =>
-  `${places.join(", ")}: no test and no invariant notices this planted bug: ${bug} Nobody can tell whether it changes an answer, because two runs without the bug also differ: ${difference.what} gives ${quoted(difference.is)} or ${quoted(difference.was)}. Give the test fixed data.`;
+  `${places.join(", ")}: no test and no invariant notices this planted bug: ${bug} Nobody can tell whether it changes an answer, because the answers differ from run to run: ${difference.what} gives ${quoted(difference.is)} or ${quoted(difference.was)}. Give the test fixed data.`;
 
 const nothingText = ({ tried }) =>
   `No test and no invariant notices any of the ${tried} planted bugs, so nothing shows that they can fail. Compare an answer of the add-on with a value that the test works out itself, or list a bug that a test must notice in tests/planted.json.`;
