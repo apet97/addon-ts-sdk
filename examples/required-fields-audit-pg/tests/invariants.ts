@@ -99,12 +99,20 @@ function missing(world: InvariantWorld, since = windowStart(world)) {
     .filter(({ lacks }) => lacks.length);
 }
 
+/** The text of a page. A page that met an incomplete list of Clockify says so, and a person opens it again. */
 async function text(world: InvariantWorld, path: string) {
-  const response = await world.clock.sendComponent(path);
-  const body = await response.text();
-  if (response.status !== 200)
-    throw new Error(`${path} returned ${response.status}: ${body}`);
-  return body;
+  const open = async () => {
+    const response = await world.clock.sendComponent(path);
+    return { status: response.status, body: await response.text() };
+  };
+  let page = await open();
+  if (page.status === 500 && page.body.includes("answer was not complete")) {
+    world.note(`${path}: a list of Clockify was not complete`);
+    page = await open();
+  }
+  if (page.status !== 200)
+    throw new Error(`${path} returned ${page.status}: ${page.body}`);
+  return page.body;
 }
 
 export const auditInvariants = defineInvariants({

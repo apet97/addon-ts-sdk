@@ -1,6 +1,6 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { defineAddon, HttpError, job, linkPage, type CompiledAddon } from "../src/define";
+import { defineAddon, HttpError, job, linkPage, listAll, type CompiledAddon } from "../src/define";
 import { createClockifyAesGcmTokenCodec } from "../src";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { defineComponent } from "../src/ui/component";
@@ -15,11 +15,16 @@ type Fault = { method: string; answer: () => Response | undefined };
 const own429 = (headers: HeadersInit = {}) =>
   Response.json({ code: 429, message: "Too many requests" }, { status: 429, headers });
 
-function addonWith(wrap: (error: unknown) => unknown = (error) => error): CompiledAddon {
+type ListTags = () => PromiseLike<readonly object[]>;
+
+function addonWith(
+  wrap: (error: unknown) => unknown = (error) => error,
+  tagsOf: (list: ListTags) => PromiseLike<unknown> = (list) => list(),
+): CompiledAddon {
   const uses = ["tags.list", "tags.create"] as const;
-  const read = async (ctx: { clockify: { tags: { list(): PromiseLike<unknown> } } }) => {
+  const read = async (ctx: { clockify: { tags: { list: ListTags } } }) => {
     try {
-      return await ctx.clockify.tags.list();
+      return await tagsOf(ctx.clockify.tags.list);
     } catch (error) {
       throw wrap(error);
     }
@@ -272,6 +277,27 @@ describe("a read of Clockify that fails in a route", () => {
         status === 401 ? 403 : status,
         null,
       ]);
+    }
+  });
+
+  it("says that a page of a whole list came back incomplete", async () => {
+    const tags = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ id: `t${index}`, name: `Tag ${index}` }));
+    for (const [what, answer] of [
+      ["more rows than asked for", () => Response.json(tags(201))],
+      [
+        "a short page before the last",
+        () => Response.json(tags(1), { headers: { "last-page": "false" } }),
+      ],
+    ] as const) {
+      const { readers, onError } = await start(
+        { method: "GET", answer },
+        addonWith(undefined, listAll),
+      );
+      const page = await readers.page();
+      expect([page.status, page.headers.get("retry-after")], what).toEqual([500, null]);
+      expect(await told(page), what).toContain("Clockify&#39;s answer was not complete");
+      expect(onError).toHaveBeenCalledOnce();
     }
   });
 

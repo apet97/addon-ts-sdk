@@ -1,0 +1,143 @@
+import { pageUse } from "./page-use.mjs";
+import { verdict } from "./verdict.mjs";
+
+/** What the SDK gives its codec as the context of a link. */
+const linkContext = "clockify-addon-link:v1";
+/** How many links to one page a run opens, the newest first. */
+const maxOpened = 3;
+
+/** A codec for an add-on without a SQL store. The SDK would else seal its links with a key that nobody sees. */
+export async function memoryCodec(load) {
+  const { createClockifyAesGcmTokenCodec } = await load(
+    "@apet97/clockify-addon-sdk",
+  );
+  return createClockifyAesGcmTokenCodec(
+    await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]),
+  );
+}
+
+/**
+ * See each link that the add-on makes, wherever it goes: the SDK seals it with the codec of the store. `codec` is the one
+ * to give to the add-on, and `made` holds the links by their page and subject.
+ */
+export function watchLinks(codec) {
+  const made = new Map();
+  return {
+    made,
+    codec: {
+      decode: (...given) => codec.decode(...given),
+      async encode(plain, context) {
+        const credential = await codec.encode(plain, context);
+        if (context === linkContext) {
+          const { l: id, s: subject } = JSON.parse(plain);
+          const key = JSON.stringify([id, subject]);
+          // The newest link comes last.
+          made.delete(key);
+          made.set(key, { id, credential });
+        }
+        return credential;
+      },
+    },
+  };
+}
+
+/** Open one link: read the page, and fill in and send its form. */
+async function openLink(
+  { path, feed, credential },
+  { header, world, origin, ask },
+) {
+  /** What the last answers without success said, for the page and for its form. */
+  const refused = {};
+  let broken;
+  let opened = false;
+  let taken = false;
+  async function answer(method, url, init) {
+    const { response, text, broke } = await ask(`${method} ${path}`, url, {
+      method,
+      ...init,
+    });
+    refused[method] = response.ok ? undefined : text;
+    if (broke) broken ??= text;
+    return response;
+  }
+  if (feed) {
+    const url = `${path}?key=${encodeURIComponent(credential)}`;
+    opened = (await answer("GET", url)).ok;
+  } else {
+    const headers = { [header]: credential };
+    const visitor = pageUse({
+      pages: [{ path }],
+      world,
+      async visit(url) {
+        const response = await answer("GET", url, { headers });
+        if (!response.ok) return {};
+        opened = true;
+        return { html: await response.text() };
+      },
+      async send(form, request) {
+        const response = await answer("POST", request.path, {
+          headers: {
+            ...headers,
+            origin,
+            "sec-fetch-site": "same-origin",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(request.body),
+        });
+        const { ok } = response;
+        taken ||= ok;
+        const { errors, message } = await response.json().catch(() => ({}));
+        return { ok, errors, message };
+      },
+    });
+    await visitor.walk({ all: true });
+  }
+  return {
+    broken,
+    opened,
+    taken,
+    refused: opened ? (taken ? undefined : refused.POST) : refused.GET,
+  };
+}
+
+/**
+ * Open the links that the add-on made as the person who got them does, with the link and without a login, and fill in the
+ * form that a link page shows.
+ *
+ * `links` holds the link slots of the plan, each with its `path` and whether it is a `feed`, and `made` the links of this
+ * run. `visitor` has the name of the `header` that carries a link, the `origin` of the add-on, what the person knows
+ * (`world`), and `ask(label, path, init)`, which sends a request of a stranger and returns the `response`, a `text` about
+ * it, and whether the add-on `broke`.
+ */
+export async function openLinks(links, made, visitor) {
+  const failures = [];
+  const warnings = [];
+  const unseen = [];
+  const forms = [];
+  for (const { id, path, feed } of links) {
+    const newest = [...made.values()].filter((one) => one.id === id).reverse();
+    if (!newest.length) unseen.push(id);
+    let last;
+    for (const { credential } of newest.slice(0, maxOpened)) {
+      last = await openLink({ path, feed, credential }, visitor);
+      if (last.broken || last.opened) break;
+    }
+    if (last?.broken) failures.push(last.broken);
+    else if (last?.refused) warnings.push(last.refused);
+    if (last?.taken) forms.push(id);
+  }
+  return verdict("links.open", {
+    failures,
+    failed: "These links break for a person who opens them without a login:",
+    warnings,
+    warned:
+      "These links refused a person without a login, right after the add-on made them:",
+    unseen: unseen.length
+      ? `The add-on made no link to these pages in this run, so nothing shows that they open: ${unseen.join(", ")}. Open one in a test of your own.`
+      : undefined,
+    passed: `Each link page opens for a person who has only the link${forms.length ? `, and takes its form (${forms.join(", ")})` : ""}.`,
+  });
+}

@@ -1133,7 +1133,7 @@ describe("spec project ownership", () => {
   function olderFiles(files: Record<string, string>) {
     for (const name of writtenOnce)
       files[name] = name.endsWith(".json")
-        ? files[name]!.replace("ES2022", "ES2021")
+        ? files[name]!.replace("ES2025", "ES2021")
         : name.endsWith("s") // .ts and .mjs
           ? `${files[name]}\nexport const older = {written: "by an older generator", list: [1, 2]};\n`
           : `${files[name]}\nolder line\n`;

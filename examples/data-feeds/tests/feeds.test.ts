@@ -211,16 +211,16 @@ async function checkPageAndActions(target: CompiledAddon) {
           role: "admin",
         })
       ).text();
-    assert.match(await theirs(), /<td>Mock User<\/td>/);
     const { users } = l.clock.state as unknown as {
-      users: { id: string; settings: { timeZone: string } }[];
+      users: { id: string; email: string; settings: { timeZone: string } }[];
     };
-    const maker = users.splice(
-      users.findIndex(({ id }) => id === l.clock.userId),
-      1,
-    );
+    const maker = users.find(({ id }) => id === l.clock.userId)!;
+    // Clockify lists the users by email. This is the last one, so a list without its end would not name the maker.
+    maker.email = "zoe@example.com";
+    assert.match(await theirs(), /<td>Mock User<\/td>/);
+    users.splice(users.indexOf(maker), 1);
     assert.match(await theirs(), /<td>Someone who left the workspace<\/td>/);
-    users.push(...maker);
+    users.push(maker);
     assert.match(
       html,
       /entries and billableDuration have a number only in the total lines/,

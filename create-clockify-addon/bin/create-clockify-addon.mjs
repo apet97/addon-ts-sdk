@@ -576,7 +576,7 @@ try {
       }
       console.log(
         report.ready
-          ? "\nNo check failed. In the Developer Portal, add the descriptions, privacy policy, screenshots and pricing yourself."
+          ? "\nNo check failed. This did not run npm run verify, which checks the types, the lint rules and all tests. In the Developer Portal, add the descriptions, privacy policy, screenshots and pricing yourself."
           : "\nFix each fail line, then run --ready again.",
       );
     }

@@ -576,7 +576,10 @@ export interface ReadinessOptions {
   readonly directory?: string;
   /** Run npm audit on production dependencies. Defaults to true. */
   readonly audit?: boolean;
-  /** Run tests/invariants.test.ts of the project. Defaults to true. */
+  /**
+   * Run tests/invariants.test.ts of the project, and its other tests when a route gave the check itself no success.
+   * Defaults to true.
+   */
   readonly invariants?: boolean;
   /** Plant bugs and run the project's tests against each, which can take some minutes. Defaults to true. */
   readonly planted?: boolean;
@@ -633,6 +636,8 @@ export interface ScopeFinding {
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
     | "E_FIELD_EMPTY"
+    | "E_BODY_UNDECLARED"
+    | "E_ROWS_UNSCOPED"
     | "E_WORKER_GLOBAL"
     | "E_ROUNDED_AMOUNT"
     | "E_RAW_DAY_HOUR"
@@ -741,6 +746,8 @@ export interface ScopeReport {
  * that reads the first page of a list, when no code asks for the next one, E_FIRST_PAGE.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
+ * A query on a table with a `workspace_id` column that does not choose its rows by it is the finding E_ROWS_UNSCOPED.
+ * A form field that the `body` of its action does not declare is the finding E_BODY_UNDECLARED: the kit drops it.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */
 export function checkAddonScopes(

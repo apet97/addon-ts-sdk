@@ -210,8 +210,10 @@ settings page its title, the default style `/assets/page.css` and the generated
 `@apet97/clockify-addon-sdk/ui/blocks`, so the page can also use the tables,
 lists and forms of that entry. The style follows the Clockify light and dark
 themes, and the page CSP still allows only same-origin styles. The script adds
-one button for each action that the page declares and that needs no fields. A
-button posts to its action with the viewer's token and shows a readable result:
+one button for each action that the page declares and that needs no fields,
+unless your code names the path of the action, as a form of your own does. Run
+`npm run regenerate` after you draw such a form. A button posts to its action
+with the viewer's token and shows a readable result:
 the job start or its refusal reason, a returned string or `message` field, or
 the HTTP error. After a success it draws the page again, so the page handler
 shows the new state. The generated page draws a form for each other action.
@@ -219,7 +221,11 @@ shows the new state. The generated page draws a form for each other action.
 only a caller outside the pages uses the action, name that caller in `calledBy`
 of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
 for a form field that a person may leave empty when the `body` of its action refuses
-an empty one: declare `string?`, or give the field `required: true`.
+an empty one: declare `string?`, or give the field `required: true`. It reports
+`E_BODY_UNDECLARED` when the form of an action has a field that the `body` in the
+spec does not declare: the kit drops such a field. A form with a `secret` field
+needs an action without `body`, because the box that clears the secret cannot be
+declared. `parseForm` then checks every field.
 
 `ctx.clockify` in an action has the rights of the person who calls, so Clockify
 refuses what that person may not do. Clockify checks nothing that a job does,
@@ -345,6 +351,8 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_PLANTED_NONE`                                   | No test notices any planted bug. Compare an answer with a value that the test works out itself.                                                                                                                                                                                         |
 | `E_PLANTED_TEST`                                   | Do not read or change the text of `src` in a test. Use free ports and own files. List your own bug in `tests/planted.json`.                                                                                                                                                             |
 | `E_PLANTED`                                        | Repair the entry of `tests/planted.json` that the message names, or make the project's tests pass.                                                                                                                                                                                      |
+| `E_BODY_UNDECLARED`                                | The action reads a field that its `body` does not declare, or its page has a button that sends no fields. Declare each field of the form. Leave `body` out for a form with a `secret` field.                                                                                            |
+| `E_ROWS_UNSCOPED`                                  | The query takes the rows of every workspace in a table. One database holds the data of all customers, so choose the rows by `workspace_id = ?` too, with `ctx.workspaceId`.                                                                                                             |
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A message or a call with a body is refused without it.                                                                                                                                                                         |
@@ -522,13 +530,13 @@ that a tool can read. The checks are:
   check corrects it by what the message says, such as "Enter a month as YYYY-MM."
   Then the jobs run, and the check presses the buttons that the pages show now. A
   view or an action that no page shows gets example values. A route that answers
-  HTTP 500 to any of this fails. A route that refuses it all, whose
-  test in `tests/routes.test.ts` is still the generated one, and that no other
-  test calls, fails too: nothing shows that it works. A test calls a route when it
-  has the whole path, with a value for each parameter, and the method, as in
-  `twin.call("/api/imports/" + id + "/undo", { method: "POST" })`. With a test of
-  your own a refusal is a warning. A route whose path got no ID of a record is a
-  warning until a test calls it.
+  HTTP 500 to any of this fails. For a route that refuses it all, the check runs
+  the project's own tests, `tests/*.test.ts`, until the route has answered one of
+  them with success. It does not matter how the test calls the route. A route that
+  never did fails: nothing shows that it works. The generated test of a route in
+  `tests/routes.test.ts` accepts every answer below 500, so it does not count. A
+  route that the check cannot judge is a warning until a test shows it: the
+  emulator has no answer for one of its calls, or no record for its path.
 - `pages.buttons`: it names the forms that the check filled in and the buttons that
   it pressed. A page that opens in a new workspace and breaks after somebody used
   one of them fails, and so does a form that sends to a path that is no action. A
@@ -537,12 +545,33 @@ that a tool can read. The checks are:
   fails too. Declare the fields under `body` of the action, so that it gets no
   button, and draw a form with that action.
 - `actions.access`: the check calls each action that every member can call as a
-  plain member, with the ID of a time entry, an approval or a user of somebody
-  else, or of a row that the add-on keeps about somebody else. The action fails
-  when a job that it starts then changes such a record in Clockify, or when a row
-  about it changes in a table of the add-on and no call for the member named the
-  record. `forOthers` of the action in the spec gives the reason when this is
-  meant. An action whose body the spec does not declare is a warning.
+  plain member who just joined the workspace, so nobody gave this person a right
+  in the settings of the add-on. It sends the ID of a time entry, an approval or
+  a user of somebody else, or of a row that the add-on keeps about somebody
+  else. The action fails when a job that it starts then changes such a record in
+  Clockify, or when a row about it changes in a table of the add-on and no call
+  for the member named the record. `forOthers` of the action in the spec gives
+  the reason when this is meant. The check takes the fields from `body` of the
+  action. When the spec does not declare them, it sends the forms that the owner
+  sees on the pages. An action is a warning when no page has a form for it, or
+  when it refuses every value that the check enters.
+- `links.open`: the check opens the links that the add-on made during the run as a
+  person who has only the link, without a login, and fills in and sends the form of
+  the page. A link page or a form that answers HTTP 500 fails. A link page to which
+  the run made no link is a warning, because nothing shows that it opens. An add-on
+  without `links` has no such line.
+- `names.escaped`: in the emulator, the name of each client, project, task and
+  person and the description of each time entry end with `&lt;b&gt;"Avalon's"`. A
+  page, a link page or an HTML message to an outside service that turns this into
+  a tag does not escape the name, and fails: a name could put a script there.
+  `html` and the blocks of the kit write each value as text, and `unsafeHtml` does
+  not.
+- `workspaces.apart`: the check installs the add-on in a second workspace too, with
+  the same database, and people do the same there. A page, a view or a message for
+  one workspace that holds a record of the other fails, and so does a removal that
+  deletes rows of the other. Something that works in the first workspace only fails
+  too, for example because the key of a table lacks `workspace_id`. `--check` finds
+  a query that takes the rows of every workspace in the code (`E_ROWS_UNSCOPED`).
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
@@ -558,6 +587,13 @@ that a tool can read. The checks are:
   the check runs the job once more and refuses its first message. A job that does
   not send the others fails, and the check names the job and the message. A job
   whose messages no run showed is a warning.
+- `jobs.people`, for a Worker only: the check fills the workspace up to 300 people
+  and runs the jobs once more. A run that sends more than 1,000 queries to D1
+  fails, because Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts
+  as one query. A job that worked with a few people and breaks with 300 fails too:
+  D1 takes at most 100 parameters in one query. The number of queries is only a
+  warning for the job with which the SDK keeps a projection, because most of them
+  are the SDK's own.
 - `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
   job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page
@@ -577,10 +613,9 @@ that a tool can read. The checks are:
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
 - `secrets.stored`: no table holds a secret that a person types in plain text.
-  The check opens each page, types an example into each `secret` form field and
-  into each empty address field, and submits the form. The jobs run after that. It
-  is a warning when the action does not accept the example.
-  Keep such a secret with `ctx.secrets`.
+  When the check fills in a form with a `secret` field, it types an example there
+  and looks for it in every table. It is a warning when the action does not accept
+  the form. Keep such a secret with `ctx.secrets`.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
   catalogue, not from the spec, so a table keyed by another column name fails
