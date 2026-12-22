@@ -1,0 +1,26 @@
+[
+  {
+    "bug": "an add-on that reads the days in UTC",
+    "file": "src/handlers/components.report.ts",
+    "from": "dayWindow(from, to, timeZone)",
+    "to": "dayWindow(from, to, \"UTC\")"
+  },
+  {
+    "bug": "an add-on that counts breaks",
+    "file": "src/lib/report.ts",
+    "from": "types: [\"REGULAR\"],",
+    "to": "types: \"all\","
+  },
+  {
+    "bug": "an add-on that leaves out time without a project",
+    "file": "src/lib/report.ts",
+    "from": "    total += time;",
+    "to": "    if (!project) continue;\n    total += time;"
+  },
+  {
+    "bug": "an add-on that opens the page for everybody",
+    "file": "src/generated/addon.ts",
+    "from": "accessLevel: \"ADMINS\"",
+    "to": "accessLevel: \"EVERYONE\""
+  }
+]

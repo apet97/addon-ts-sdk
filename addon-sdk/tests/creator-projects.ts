@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { onTestFinished } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { generateFromSpec } from "create-clockify-addon";
 
 export const entryList = "timeEntries.listForUser";
@@ -46,15 +47,32 @@ export const addon = (uses: readonly string[], handler?: string) =>
 export const verify = (directory: string) =>
   spawnSync("npm", ["run", "--silent", "verify:fast"], { cwd: directory, encoding: "utf8" });
 
-/** One of the project's npm scripts, with its output. */
-export const script = (directory: string, name: string) => {
-  // Prettier and ESLint colour their output when CI is set. The assertions read the plain text.
-  const result = spawnSync("npm", ["run", "--silent", name], {
+/** A command in the project, with its output. */
+export function run(directory: string, command: string, args: readonly string[]) {
+  // Prettier and ESLint colour their output when CI is set, and npm names each script. The assertions read the plain text.
+  const { status, stdout, stderr } = spawnSync(command, args, {
     cwd: directory,
     encoding: "utf8",
-    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined },
+    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined, npm_config_loglevel: "silent" },
   });
-  return { status: result.status, output: result.stdout + result.stderr };
+  return { status, output: stdout + stderr };
+}
+
+/** One of the project's npm scripts, with its output. */
+export const script = (directory: string, name: string) => run(directory, "npm", ["run", name]);
+
+/**
+ * `npm run verify` without its last step, which plants bugs for up to 60 s. That step has its own tests in
+ * planted.test.ts, the CI jobs verify:planted run it for each example and shape, and workflow-verify.test.ts runs the
+ * whole script.
+ */
+export const verifyWithoutPlanted = (directory: string) => {
+  const { scripts } = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
+    scripts: { verify: string };
+  };
+  const steps = scripts.verify.split(" && ");
+  expect(steps.pop()).toMatch(/^npm run planted /);
+  return run(directory, "sh", ["-c", steps.join(" && ")]);
 };
 
 /** A view that reads the entries of a week with this code. */

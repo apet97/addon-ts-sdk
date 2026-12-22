@@ -1,0 +1,164 @@
+[
+  {
+    "bug": "an uncertain send treated as absent without a read-back",
+    "file": "src/lib/engine.ts",
+    "from": "readBack: (stored, prior) =>\n          settle(prior.reason, () => search(markerOf(stored))),",
+    "to": "readBack: () => ({ status: \"absent\", confirmed: true }),"
+  },
+  {
+    "bug": "a lost answer treated as not sent",
+    "file": "src/lib/engine.ts",
+    "from": "if (outcome.status === \"refused\")\n    return {\n      status: \"refused\",\n      reason: outcome.reason.kind === \"rate-limited\" ? RATE_LIMITED : NOT_SENT,\n      error: outcome.error,\n    };\n  return {\n    status: \"possibly-committed\",\n    cause:\n      outcome.cause === \"error-reply\"\n        ? `${REPLIED}${outcome.code ?? \"error-reply\"}`\n        : outcome.cause,\n  };",
+    "to": "return { status: \"refused\", reason: NOT_SENT };"
+  },
+  {
+    "bug": "a CSV adapter that ends every entry 15 minutes early",
+    "file": "src/lib/adapters/csv.ts",
+    "from": "end: iso(end),",
+    "to": "end: iso(end - 15 * 60_000),"
+  },
+  {
+    "bug": "a final check that counts a minute more per row on both sides",
+    "file": "src/lib/source.ts",
+    "from": "  return Math.round((Date.parse(entry.end) - Date.parse(entry.start)) / 1_000);",
+    "to": "  return Math.round((Date.parse(entry.end) - Date.parse(entry.start)) / 1_000) + 60;"
+  },
+  {
+    "bug": "a project the import creates as private",
+    "file": "src/lib/clockify.ts",
+    "from": "{ name, isPublic: true }",
+    "to": "{ name, isPublic: false }"
+  },
+  {
+    "bug": "a read that ignores the admin's time zone",
+    "file": "src/handlers/actions.read.ts",
+    "from": "const timeZone = text(body.timeZone) || \"UTC\";",
+    "to": "const timeZone = \"UTC\";"
+  },
+  {
+    "bug": "Harvest days that start at 09:00 UTC in any zone",
+    "file": "src/lib/adapters/harvest.ts",
+    "from": "wallClock(row.spent_date, DAY_START_MINUTES, timeZone);",
+    "to": "wallClock(row.spent_date, DAY_START_MINUTES, \"UTC\");"
+  },
+  {
+    "bug": "an import that leaves the member's rate as it is",
+    "file": "src/lib/engine.ts",
+    "from": "segment.billableCents > 0 ? segment.billableCents : null,",
+    "to": "null,"
+  },
+  {
+    "bug": "a page that asks for the progress under the migration's ID",
+    "file": "src/handlers/components.migrate.ts",
+    "from": "ctx.jobs.progress(importSubject(migration))",
+    "to": "ctx.jobs.progress(migration.id)"
+  },
+  {
+    "bug": "a CSV adapter that ignores the cost rate column",
+    "file": "src/lib/adapters/csv.ts",
+    "from": "const costRate = rate(cell(\"cost_rate\"));",
+    "to": "const costRate = rate(\"\");"
+  },
+  {
+    "bug": "a CSV adapter that keys people by email only",
+    "file": "src/lib/adapters/csv.ts",
+    "from": "const personId = email ? fold(email) : fold(name);",
+    "to": "const personId = fold(email);"
+  },
+  {
+    "bug": "a Harvest adapter that leaves the client out of a project's name",
+    "file": "src/lib/adapters/harvest.ts",
+    "from": "const base = project.client?.name\n        ? `${project.name} (${project.client.name})`\n        : project.name;",
+    "to": "const base = project.name;"
+  },
+  {
+    "bug": "a Harvest adapter that numbers a taken name instead of using the project's code",
+    "file": "src/lib/adapters/harvest.ts",
+    "from": "${project.code || String(seen + 1)}",
+    "to": "${String(seen + 1)}"
+  },
+  {
+    "bug": "a mapping suggestion that matches people by name only",
+    "file": "src/lib/plan.ts",
+    "from": "      (person.email &&\n",
+    "to": "      (false &&\n"
+  },
+  {
+    "bug": "a mapping suggestion that maps a source project to an archived one",
+    "file": "src/lib/plan.ts",
+    "from": "(p) => !p.archived && fold(p.name) === fold(project.name),",
+    "to": "(p) => fold(p.name) === fold(project.name),"
+  },
+  {
+    "bug": "a kit that counts skipped rows as entries",
+    "file": "src/handlers/actions.read.ts",
+    "from": "entries: snapshot.entries.length,",
+    "to": "entries: snapshot.entries.length + snapshot.skipped.length + 1,"
+  },
+  {
+    "bug": "a kit that leaves the people's mapping out",
+    "file": "src/handlers/actions.read.ts",
+    "from": "      people: {\n        ...suggested.people,",
+    "to": "      people: {\n        ...{},"
+  },
+  {
+    "bug": "a kit that previews every row as written earlier",
+    "file": "src/handlers/actions.preview.ts",
+    "from": "writtenEarlier: plan.writtenEarlier,",
+    "to": "writtenEarlier: rows(plan).length,"
+  },
+  {
+    "bug": "a kit that shows the preview's skipped rows as changed",
+    "file": "src/handlers/components.migrate.ts",
+    "from": "${migration.preview.changedSinceImport} changed",
+    "to": "${migration.preview.skipped + 1} changed"
+  },
+  {
+    "bug": "a kit that shows the found seconds as the expected ones",
+    "file": "src/handlers/components.migrate.ts",
+    "from": "${migration.report.actual.seconds} s and\n          ${migration.report.actual.billableCents} cents.",
+    "to": "${migration.report.expected.seconds + 1} s and\n          ${migration.report.actual.billableCents} cents."
+  },
+  {
+    "bug": "a kit that counts a second's fraction twice in the final check",
+    "file": "src/lib/engine.ts",
+    "from": "    expected.seconds += seconds(source);",
+    "to": "    expected.seconds += seconds(source) + 1;"
+  },
+  {
+    "bug": "a kit that closes a checked migration as partial",
+    "file": "src/handlers/components.migrate.actions.close.ts",
+    "from": "? \"COMPLETE\"",
+    "to": "? \"PARTIAL\""
+  },
+  {
+    "bug": "a preview that takes an inactive project member for an active one",
+    "file": "src/lib/plan.ts",
+    "from": "m.userId === stream.userId && m.active)",
+    "to": "m.userId === stream.userId)"
+  },
+  {
+    "bug": "a final check that ignores the person Clockify shows",
+    "file": "src/lib/engine.ts",
+    "from": "if (entry.userId && entry.userId !== row.userId)",
+    "to": "if (entry.userId && entry.userId !== entry.userId)"
+  },
+  {
+    "bug": "a final check that ignores the times Clockify shows",
+    "file": "src/lib/engine.ts",
+    "from": "const end = entry.timeInterval?.end ?? \"\";",
+    "to": "const end = source.end;"
+  },
+  {
+    "bug": "a final check that ignores the billable flag Clockify shows",
+    "file": "src/lib/engine.ts",
+    "from": "        entry.billable && start && end",
+    "to": "        source.billable && start && end"
+  },
+  {
+    "bug": "a final check that ignores the hourly rate Clockify shows",
+    "file": "src/lib/engine.ts",
+    "from": "    const hourly = hourlyOf(entry);",
+    "to": "    const hourly = undefined as number | undefined;"
+  }
+]

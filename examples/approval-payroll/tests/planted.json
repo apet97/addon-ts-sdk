@@ -1,0 +1,116 @@
+[
+  {
+    "bug": "a settings form that accepts any export address",
+    "file": "src/lib/settings.ts",
+    "from": "if (problem) return { error: problem };",
+    "to": "if (problem && problem === destination) return { error: problem };"
+  },
+  {
+    "bug": "ignoring a change to approved time",
+    "file": "src/lib/periods.ts",
+    "from": "  if (!changed.length) return \"unchanged\";",
+    "to": "  return \"unchanged\";"
+  },
+  {
+    "bug": "an export that takes a new ID in each run and never asks the payroll system",
+    "file": "src/lib/destination.ts",
+    "from": "    id: body.batchId,\n    to: destination,\n    body,\n    readBack: `${destination.replace(/\\/$/, \"\")}/${body.batchId}`,\n",
+    "to": "    id: crypto.randomUUID(),\n    to: destination,\n    body,\n"
+  },
+  {
+    "bug": "letting the approver confirm their own approval",
+    "file": "src/lib/people.ts",
+    "from": "      return userId === approvedBy\n",
+    "to": "      return userId === approvedBy && false\n"
+  },
+  {
+    "bug": "a batch that drops the first approved line",
+    "file": "src/lib/destination.ts",
+    "from": "    lines: period.lines.map(",
+    "to": "    lines: period.lines.slice(1).map("
+  },
+  {
+    "bug": "a batch that names the payroll officer as approver and the manager as confirmer",
+    "file": "src/lib/destination.ts",
+    "from": "    approvedBy: period.approval?.by,\n    confirmedBy: period.confirmation?.by,",
+    "to": "    approvedBy: period.confirmation?.by,\n    confirmedBy: period.approval?.by,"
+  },
+  {
+    "bug": "a batch whose week runs Monday to Monday",
+    "file": "src/lib/destination.ts",
+    "from": "      end: new Date(to - 1).toISOString().slice(0, 10),",
+    "to": "      end: new Date(to).toISOString().slice(0, 10),"
+  },
+  {
+    "bug": "a pay week that drops Sunday",
+    "file": "src/lib/periods.ts",
+    "from": "export const PERIOD_MS = 7 * DAY_MS;",
+    "to": "export const PERIOD_MS = 6 * DAY_MS;"
+  },
+  {
+    "bug": "a line that pays only billable time",
+    "file": "src/lib/time.ts",
+    "from": "    if (end) seconds +=",
+    "to": "    if (end && entry.billable) seconds +="
+  },
+  {
+    "bug": "a line that counts a running timer up to now",
+    "file": "src/lib/time.ts",
+    "from": "    if (end) seconds += Math.round((Date.parse(end) - began) / 1000);",
+    "to": "    seconds += Math.round(((end ? Date.parse(end) : Date.now()) - began) / 1000);"
+  },
+  {
+    "bug": "a line that sends the week's two instants to the entry list as they are",
+    "file": "src/lib/time.ts",
+    "from": "  for await (const entry of timeEntriesIn(\n    clockify,\n    { start: new Date(from).toISOString(), end: new Date(to).toISOString() },\n    { userId: user.id, running: true, types: [\"REGULAR\"] },\n  )) {",
+    "to": "  for (const entry of (await clockify.timeEntries.listForUser({ userId: user.id, start: new Date(from).toISOString(), end: new Date(to).toISOString(), 'page-size': 200 })).filter((item) => (item.type ?? 'REGULAR') === 'REGULAR' && Date.parse(item.timeInterval.start) >= from && Date.parse(item.timeInterval.start) < to)) {"
+  },
+  {
+    "bug": "a batch that names the week's first approver after a re-approval",
+    "file": "src/lib/destination.ts",
+    "from": "    approvedBy: period.approval?.by,",
+    "to": "    approvedBy: period.history.find((h) => h.event === \"approved\")?.by,"
+  },
+  {
+    "bug": "a page whose hours leave out a person",
+    "file": "src/handlers/components.payroll.ts",
+    "from": "hours(period.lines.reduce(",
+    "to": "hours(period.lines.slice(1).reduce("
+  },
+  {
+    "bug": "a page that names the wrong approver",
+    "file": "src/handlers/components.payroll.ts",
+    "from": "Approved by ${nameOf(config, period.approval?.by",
+    "to": "Approved by ${nameOf(config, period.confirmation?.by"
+  },
+  {
+    "bug": "a page that shows the ID of who did what",
+    "file": "src/handlers/components.payroll.ts",
+    "from": "nameOf(config, item.by)",
+    "to": "item.by"
+  },
+  {
+    "bug": "a confirm form that carries another digest",
+    "file": "src/handlers/components.payroll.ts",
+    "from": "hidden({ id: \"digest\", value: period.digest })",
+    "to": "hidden({ id: \"digest\", value: period.lines[0]?.digest ?? \"\" })"
+  },
+  {
+    "bug": "a prepare form that suggests the week still running",
+    "file": "src/handlers/components.payroll.ts",
+    "from": "periodOf(ctx.now() - PERIOD_MS)",
+    "to": "periodOf(ctx.now())"
+  },
+  {
+    "bug": "a history listed oldest first",
+    "file": "src/handlers/components.payroll.ts",
+    "from": "=> b.at - a.at;",
+    "to": "=> a.at - b.at;"
+  },
+  {
+    "bug": "an approval answer that reports another stage",
+    "file": "src/lib/workflow.ts",
+    "from": "return { ok: true, stage: result.stage, message: \"Approved.\" };",
+    "to": "return { ok: true, stage: \"open\", message: \"Approved.\" };"
+  }
+]

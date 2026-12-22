@@ -146,7 +146,7 @@ it(
   ${remind("chat", '"messages"', goOn)}`),
     })(at);
     const found = async () =>
-      (await checkAddonReadiness({ directory, audit: false })).checks.find(
+      (await checkAddonReadiness({ directory, audit: false, planted: false })).checks.find(
         ({ id }) => id === "jobs.messages",
       );
     expect(await found()).toMatchObject({

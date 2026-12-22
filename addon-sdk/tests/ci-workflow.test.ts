@@ -131,7 +131,7 @@ describe("the ci:verify gate and the CI jobs", () => {
       ).toEqual(["${{ matrix.node-version }}"]);
   });
 
-  it("verifies each example in one job, and tries its planted bugs in one job", () => {
+  it("verifies each example in one job, and tries the planted bugs of each example and shape in one job", () => {
     const folder = resolve(repoRoot, "examples");
     const has = (name: string, file: string) => existsSync(resolve(folder, name, file));
     const examples = readdirSync(folder).filter((name) => has(name, "package.json"));
@@ -156,10 +156,14 @@ describe("the ci:verify gate and the CI jobs", () => {
       });
     };
     expect(listed("verify:examples", "verify").toSorted()).toEqual(examples.toSorted());
-    expect(listed("verify:planted", "planted").toSorted()).toEqual(planted.toSorted());
-    // The creator writes the step into each project with a spec, so one example cannot have it alone.
-    const generated = examples.filter((name) => has(name, "addon.spec.json"));
-    if (planted.length) expect(planted).toEqual(generated);
+    // shapes.test.ts leaves the step out of the verify of each shape too.
+    const shapes = readdirSync(resolve(repoRoot, "create-clockify-addon/shapes"));
+    expect(shapes).toContain("team-report");
+    expect(listed("verify:planted", "planted").toSorted()).toEqual(
+      [...planted, ...shapes.map((name) => `shapes/${name}`)].toSorted(),
+    );
+    // The creator writes the step into each project with a spec, so no example can lack it.
+    expect(planted).toEqual(examples.filter((name) => has(name, "addon.spec.json")));
   });
 
   it("packs without the prepack chain, because ci:verify runs each of its steps", () => {

@@ -31,9 +31,9 @@ function attributesOf(text) {
 }
 
 /** The tags and texts of a page in their order: `{ start, attributes }`, `{ end }` or `{ text }`. */
-function* partsOf(html) {
+export function* partsOf(html) {
   const tags =
-    /<!--[\s\S]*?-->|<(\/?)([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+    /<!--[\s\S]*?-->|<(\/?)([a-z][\w:-]*)((?:[^>=]|=(?!\s*["'])|=\s*"[^"]*"|=\s*'[^']*')*)>/gi;
   let at = 0;
   for (let found = tags.exec(html); found; found = tags.exec(html)) {
     const [, end, tag, inside] = found;
@@ -308,9 +308,12 @@ function valuesOf(kind, { now, email, address }, { name = "", label = "" }) {
   }
 }
 
-/** The example that a text gives, such as Europe/Berlin in "An IANA time zone, such as Europe/Berlin." */
+/**
+ * The example that a text gives, such as Europe/Berlin in "An IANA time zone, such as Europe/Berlin." Without quotes it
+ * has a digit, a capital or a sign in it: "such as the last month" gives none.
+ */
 const example =
-  /(?:\bfor example|\bsuch as|\be\.g\.|\bexample:)[\s,:]*(?:"([^"]+)"|“([^”]+)”|(\S*[\dA-Z@/:_-]\S*))/i;
+  /\b(?:[Ff]or example|[Ss]uch as|[Ee]\.g\.|[Ee]xample:)[\s,:]*(?:"([^"]+)"|“([^”]+)”|(\S*[\dA-Z@/:_-]\S*))/;
 /** Three dots, or a format such as YYYY-MM, are no value. */
 const unfinished = /…|\.\.\.|Y{4}|\bHH\b/;
 
@@ -339,7 +342,7 @@ const cells = [
   [/billable/i, () => "true"],
   [/currency/i, () => "USD"],
   [/hour|quantity|amount|price|cost|number|^id$/i, () => "1"],
-  [/note|description|comment/i, () => plainText],
+  [/note|description|comment/i, ({ text = plainText }) => text],
 ];
 
 /** One row for a file whose columns a text names, such as "Columns: person, project, start, end." */
@@ -357,9 +360,15 @@ function sheet(text, world) {
     if (/start|begin|from/i.test(name)) return clock("09:00");
     if (/end|stop|until/i.test(name)) return clock("10:00");
     const cell = cells.find(([pattern]) => pattern.test(name));
-    return cell ? cell[1](world) : (world.recordName(name) ?? plainText);
+    return cell
+      ? cell[1](world)
+      : (world.recordName(name) ?? world.text ?? plainText);
   });
-  return [names, row].map((line) => line.join(",")).join("\n") + "\n";
+  const quoted = (cell) =>
+    /[",\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+  return (
+    [names, row.map(quoted)].map((line) => line.join(",")).join("\n") + "\n"
+  );
 }
 
 /** A number that the field takes: within min and max, and on a step that starts at min. */
@@ -391,7 +400,7 @@ function numbers({ min, max, step, values }, said) {
  *
  * `world` has the time `now`, the `email` and the `address` to type, the `secret` for a password, `recordId(text)` for
  * the ID of a record that a text names, `recordName(text)` for its name, and `used(id)`, which tells whether time was
- * tracked on a record.
+ * tracked on a record. `text` is what the person writes where no text asks for anything else.
  */
 export function answersOf(field, world, said) {
   const { kind, name, label, hint, placeholder, values, options } = field;
@@ -439,6 +448,7 @@ export function answersOf(field, world, said) {
           ...read(hint, world, field),
           ...read(label, world, field),
           ...(said ? numbers({ values: [] }, said) : []),
+          world.text,
           plainText,
         ]),
         [""],

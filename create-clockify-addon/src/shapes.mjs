@@ -22,7 +22,6 @@ export const shapes = Object.freeze([
       "Not for one person's own hours, for a check of rules or for a file.",
     shared: {
       "weekly-report": ["icon.svg", "src/lib/subjects.ts"],
-      "data-feeds": ["tests/planted.ts"],
     },
   },
   {
@@ -32,7 +31,7 @@ export const shapes = Object.freeze([
       "Not for a page that only shows the total, or for a reminder at a fixed time.",
     shared: {
       "budget-alerts": ["icon.svg"],
-      "data-feeds": ["src/lib/stored.ts", "tests/planted.ts"],
+      "data-feeds": ["src/lib/stored.ts"],
     },
   },
   {
@@ -42,7 +41,7 @@ export const shapes = Object.freeze([
       "Not for a change that the add-on makes by itself when a record is saved.",
     shared: {
       "required-fields-audit": ["icon.svg"],
-      "data-feeds": ["src/lib/stored.ts", "tests/planted.ts"],
+      "data-feeds": ["src/lib/stored.ts"],
     },
   },
   {
@@ -63,7 +62,6 @@ export const shapes = Object.freeze([
         "src/lib/imports.ts",
         "src/lib/rows.ts",
       ],
-      "data-feeds": ["tests/planted.ts"],
     },
   },
   {
@@ -79,7 +77,6 @@ export const shapes = Object.freeze([
         "src/lib/access.ts",
         "src/lib/csv-cell.ts",
         "src/lib/stored.ts",
-        "tests/planted.ts",
       ],
     },
   },

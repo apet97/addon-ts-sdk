@@ -12,6 +12,7 @@ import {
   checkAddonReadiness,
   checkAddonScopes,
   generateApprovedAddon,
+  generateFromSpec,
   proposeAddon,
   startAddonRequest,
   verifyAddon,
@@ -305,7 +306,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
         `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
       );
       // The readiness report passes the scope check and shows the accepted call to the person who reads it.
-      const ready = await checkAddonReadiness({ directory, audit: false });
+      const ready = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({
         status: "pass",
         message: expect.stringContaining(
@@ -926,6 +927,8 @@ describe("the recipes", () => {
           }),
         ),
       );
+      // Where a page draws the form for an action itself, the recipe asks for this step.
+      if (recipe.includes("Run `npm run regenerate`")) await generateFromSpec({ directory });
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(await findings(directory)).toEqual([]);
