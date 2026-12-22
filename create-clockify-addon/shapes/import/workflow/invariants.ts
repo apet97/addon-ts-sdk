@@ -8,7 +8,9 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const EMAIL = "mock@example.com";
 const OTHER_MEMBER = "0000000000000000000000b2";
-const HEADER = "user,start,duration,description";
+/** The name of a project that is archived before the first file. */
+const ARCHIVED = "Closed work";
+const HEADER = "user,start,duration,description,project";
 const ROWS = 3;
 
 interface Row {
@@ -62,16 +64,20 @@ async function act(world: InvariantWorld, path: string, body: object) {
   return reply;
 }
 
-/** Upload rows with times in the zone of the user. The file also has a repeated row and an unknown user. */
+/**
+ * Upload rows with times in the zone of the user. The file also has a repeated row, an unknown user and an archived
+ * project.
+ */
 async function preview(world: InvariantWorld, rows: readonly Row[]) {
   const line = ({ start, description }: Row) =>
-    `${EMAIL},${local(start, world.setting.timeZone)},1:00,${description}`;
+    `${EMAIL},${local(start, world.setting.timeZone)},1:00,${description},`;
   const reply = await act(world, "/actions/preview", {
     csv: [
       HEADER,
       ...rows.map(line),
       line(rows[0]!),
-      "nobody@example.com,2026-01-12 09:00,1:00,Nobody",
+      "nobody@example.com,2026-01-12 09:00,1:00,Nobody,",
+      `${EMAIL},2026-01-12 09:00,1:00,File of closed work,${ARCHIVED}`,
     ].join("\n"),
   });
   if (reply.status !== "previewed")
@@ -82,6 +88,26 @@ async function preview(world: InvariantWorld, rows: readonly Row[]) {
   });
 }
 
+/** A person changes the workspace in Clockify, the owner by default. */
+async function inClockify(
+  world: InvariantWorld,
+  method: string,
+  path: string,
+  body: object,
+  user?: string,
+) {
+  const response = await world.userFetch(user)(
+    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {
+      method,
+      headers: { "x-api-key": "local", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+  if (!response.ok)
+    throw new Error(`${method} ${path} returned ${response.status}.`);
+  return (await response.json()) as { readonly id: string };
+}
+
 /** A person saves an entry with the text of a row. Without an end, it is a running timer. */
 async function saveEntry(
   world: InvariantWorld,
@@ -89,22 +115,12 @@ async function saveEntry(
   { description, start }: Row,
   end?: number,
 ) {
-  const response = await world.userFetch(user)(
-    new Request(
-      `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
-      {
-        method: "POST",
-        headers: { "x-api-key": "local", "content-type": "application/json" },
-        body: JSON.stringify({
-          start: new Date(start).toISOString(),
-          ...(end && { end: new Date(end).toISOString() }),
-          description,
-        }),
-      },
-    ),
-  );
-  if (!response.ok)
-    throw new Error(`Saving an entry returned ${response.status}.`);
+  const entry = {
+    start: new Date(start).toISOString(),
+    ...(end && { end: new Date(end).toISOString() }),
+    description,
+  };
+  await inClockify(world, "POST", "/time-entries", entry, user);
 }
 
 /** Rows of a new file, at noon UTC of days on which no clock changes near that time. */
@@ -162,6 +178,12 @@ export const invariants = defineInvariants({
     done(world).others = new Set(
       (world.clock.state.entries as { id: string }[]).map(({ id }) => id),
     );
+    const project = { name: ARCHIVED };
+    const { id } = await inClockify(world, "POST", "/projects", project);
+    await inClockify(world, "PUT", `/projects/${id}`, {
+      ...project,
+      archived: true,
+    });
     await preview(world, rows);
   },
   /** Keep what the add-on sends to make an entry. */
@@ -208,7 +230,7 @@ export const invariants = defineInvariants({
     {
       name: "a request has only what the file has",
       description:
-        "This file has no column for projects, tasks or tags, so no request and no row of the preview names one.",
+        "No valid row of the file names a project, a task or a tag, so no request and no row of the preview does.",
       async check(world) {
         const saved = await world.db.run({
           sql: "SELECT mapping FROM csv_import_rows WHERE mapping IS NOT NULL",
@@ -233,6 +255,8 @@ export const invariants = defineInvariants({
         world.compared(1, "a file with wrong rows");
         if (!text.includes("No user has this email or name."))
           return "The page does not say that a user is unknown.";
+        if (!text.includes("No active project has this name."))
+          return "The page does not say that a project is archived.";
         if (!text.includes("This row repeats row 2."))
           return "The page does not say that a row is there twice.";
       },

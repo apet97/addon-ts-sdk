@@ -1431,7 +1431,7 @@ return {
       "The hook then has no handler file. When the first call of the job comes before Clockify accepts the token, the SDK sends it again after 100 ms and then after longer pauses, for at most a minute. A missing scope ends the run at once, and the error names the scope.",
       "The subject ID is the job ID: when Clockify sends the installation again, one run is open at a time, and a later installation runs the job again. So make it safe to repeat. When all places for jobs are taken, the installation is answered and the job starts when a place is free. A stopped process ends the run, and so does a Worker about [30 seconds after its answer](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil). The SDK starts the job again when the lease of the ended run is over, at most two minutes later: at the next event of this installation (a page, an action, a webhook or a link) or at the next check of the schedules, which runs every five minutes. The job needs no `every` for that.",
       "A run that throws is tried again in the same way: first after about 5 minutes, then after pauses that double, at most once a day, until a run succeeds or the add-on is removed. A run that returns has finished the set-up, so throw when something is still missing, such as a write that `writeOnce` could not apply. After a missing scope or plan feature the next try comes a day later.",
-      'When the installation also stores something of its own, store it at the start of the job. Only a handler gets the payload of the installation. For that, leave out `start`, write the handler, and start the job in it with `ctx.jobs.start("setup", { subjectId: "setup" })`.',
+      'When the installation also stores something of its own, store it at the start of the job. Only a handler gets the payload of the installation. For that, leave out `start`, write the handler, and start the job in it with `ctx.jobs.start("setup", { subjectId: "setup" })`. The SDK does not start that run again when it fails or stops. So give the job `every` too: with `hour` it runs again an hour later.',
       "The signed test starts each job and waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
     ]),
     "projection.md": recipe("Keep a copy of time entries", [
@@ -1580,7 +1580,7 @@ assert.equal(entry.description, "General work");`,
       ].join("\n"),
       "`.env.example` lists the variables of the spec: those in `variables` and those of the services in `outside`. The add-on does not start while one is missing or malformed.",
       "## Deploy a Workers project",
-      "Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run. One run of it serves about 75 installations with a small job: `scheduled-job.md` says how to get more. Never put `ADDON_KEY` in `wrangler.toml`.",
+      "Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run and a failed set-up waits for the next event. One run of it serves about 75 installations with a small job: `scheduled-job.md` says how to get more. Never put `ADDON_KEY` in `wrangler.toml`.",
       [
         "1. Sign in with `wrangler login`. The deploy goes to that Cloudflare account.",
         "2. Set each secret and service address from `.env.example` in the environment of the deploy command. The command stores them as Worker secrets.",

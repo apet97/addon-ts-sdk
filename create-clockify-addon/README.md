@@ -455,8 +455,9 @@ that a tool can read. The checks are:
   is a warning, because the spec does not say whose record it is.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a cron trigger that keeps the period of
-  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. The placeholder of the D1 database ID
-  is a warning: the first `npm run deploy` creates the database and writes its ID.
+  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. When the installation starts a job, a
+  trigger must fire on each day, because it also tries a failed set-up again. The placeholder of the
+  D1 database ID is a warning: the first `npm run deploy` creates the database and writes its ID.
   An environment with its own triggers must keep the periods too. Write triggers with numbers,
   because the check does not read names such as `MON`.
 - `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each

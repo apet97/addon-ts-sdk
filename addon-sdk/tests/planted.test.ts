@@ -453,7 +453,7 @@ type Planted = {
 async function runtimeWith(bug: { readonly helper: string; readonly bug: string }) {
   const folder = await mkdtemp(join(tmpdir(), "planted-runtime-"));
   onTestFinished(() => rm(folder, { recursive: true, force: true }));
-  for (const name of ["runtime.mjs", "steady.mjs"])
+  for (const name of ["runtime.mjs", "steady.mjs", "clone.mjs"])
     await cp(join(repository, "create-clockify-addon/src/planted", name), join(folder, name));
   await writeFile(join(folder, "bug.mjs"), `export default ${JSON.stringify(bug)};`);
   return (await import(/* @vite-ignore */ join(folder, "runtime.mjs"))) as Planted;
