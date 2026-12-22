@@ -13,6 +13,7 @@ import {
   PREVIEW_FIELDS,
   readHeader,
   readRow,
+  type Directory,
   type ReadRow,
 } from "../lib/rows.js";
 
@@ -37,9 +38,10 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
       `The file has more than ${MAX_ROWS} rows. Split it into smaller files.`,
     );
   const read: ReadRow[] = [];
+  let directory: Directory;
   let existing: ReadonlyMap<string, string>;
   try {
-    const directory = await readDirectory(ctx.clockify);
+    directory = await readDirectory(ctx.clockify);
     const seen = new Map<string, number>();
     for (const { row, cells } of data)
       read.push(await readRow(row, cells, columns, directory, seen));
@@ -60,10 +62,11 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
       : { ...row, outcome: "pending" };
   });
   const importId = crypto.randomUUID();
+  const person = directory.users.find(({ id }) => id === ctx.userId);
   await db.atomic(
     storePreview(
       { workspaceId: ctx.workspaceId, addonId: ctx.addonId, importId },
-      ctx.now(),
+      { createdAt: ctx.now(), previewedBy: person?.name ?? "An admin" },
       rows,
     ),
   );
