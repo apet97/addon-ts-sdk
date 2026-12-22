@@ -4,8 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { generateFromSpec, type AddonSpec } from "create-clockify-addon";
+import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { invariantsTestSource } from "../../create-clockify-addon/src/workflow.mjs";
-import { noWorker } from "./node-needs";
+import { noWorker, tooOldFor } from "./node-needs";
+
+// It uses AsyncDisposableStack, which came with Node 24.
+const noPostgres = tooOldFor("The generated test of a PostgreSQL project", projectNode);
 
 const handler = `import { json } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
@@ -116,6 +120,7 @@ it.for(
     if (store === "d1" && noWorker) return skip(noWorker);
     if (store === "postgres" && !process.env.CLOCKIFY_TEST_POSTGRES_URL)
       return skip("needs CLOCKIFY_TEST_POSTGRES_URL");
+    if (store === "postgres" && noPostgres) return skip(noPostgres);
     const directory = await mkdtemp(join(tmpdir(), "generated-databases-"));
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
     await generateFromSpec({
