@@ -1,6 +1,4 @@
-import { localWallClock, wallClockFormatter } from "./days";
-
-const DAY_MS = 86_400_000;
+import { instantOf, wallClockFormatter } from "./days";
 
 /** The records of a CSV text, or the row where a quoted field does not close. */
 export type ParsedCsv =
@@ -61,7 +59,8 @@ const TIME =
  * Clockify's own lists do, so 02:30 becomes 03:30. Throws for an unknown zone.
  */
 export function parseTime(text: string, timeZone: string): ParsedTime | undefined {
-  const format = wallClockFormatter(timeZone);
+  // An unknown zone throws for each text, also for one that needs no zone.
+  wallClockFormatter(timeZone);
   const match = TIME.exec(text.trim());
   if (!match) return undefined;
   const [, day, minute, second = ":00", sign, hours, minutes] = match;
@@ -74,10 +73,5 @@ export function parseTime(text: string, timeZone: string): ParsedTime | undefine
     return { time: sign === "-" ? wallClock + offset : wallClock - offset, skipped: false };
   }
   if (/z$/i.test(match[0])) return { time: wallClock, skipped: false };
-  const withOffsetAt = (instant: number) => wallClock - (localWallClock(format, instant) - instant);
-  const before = withOffsetAt(wallClock - DAY_MS);
-  const time = [before, withOffsetAt(wallClock + DAY_MS)].find(
-    (instant) => localWallClock(format, instant) === wallClock,
-  );
-  return { time: time ?? before, skipped: time === undefined };
+  return instantOf(wallClock, timeZone);
 }

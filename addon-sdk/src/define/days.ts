@@ -28,7 +28,7 @@ export function wallClockFormatter(timeZone: string): Intl.DateTimeFormat {
 }
 
 /** The local date and time at an instant, in milliseconds as if it were UTC. */
-export function localWallClock(format: Intl.DateTimeFormat, instant: number): number {
+function localWallClock(format: Intl.DateTimeFormat, instant: number): number {
   const parts = format.formatToParts(new Date(instant));
   const part = (type: string) => parts.find((item) => item.type === type)?.value;
   const year = Number(part("year"));
