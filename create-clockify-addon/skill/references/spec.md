@@ -22,8 +22,8 @@
 - `components` (map of ID to [component](#component)): Pages that Clockify shows in a frame, by ID. Each ID gets src/handlers/components.<id>.ts.
 - `webhooks` (map of ID to [webhook](#webhook)): Event subscriptions, by ID. Each ID gets src/handlers/webhooks.<id>.ts. At most 20 entries.
 - `settings` ([managed](spec-parts.md#managed-settings) or [hosted](spec-parts.md#hosted-settings)): A settings form that Clockify shows from the manifest (managed), or a settings page that the add-on serves (hosted).
-- `actions` ([actions](#action-or-view)): POST routes that pages call, by ID. Each ID without start gets src/handlers/actions.<id>.ts.
-- `views` ([views](#action-or-view)): GET routes that send data to pages, by ID. Each ID gets src/handlers/views.<id>.ts.
+- `actions` ([actions](#action-or-view)): POST routes, by ID. They need no component. When no page calls an action, name its caller in calledBy. Each ID without start gets src/handlers/actions.<id>.ts.
+- `views` ([views](#action-or-view)): GET routes that return data, by ID. They need no component. Each ID gets src/handlers/views.<id>.ts.
 - `links` ([links](spec-parts.md#link-page)): Public pages that only a signed link opens, for people without a Clockify account, by ID. Each ID gets src/handlers/links.<id>.ts. A handler makes a link with ctx.links.url().
 - `lifecycle` ([object](spec-parts.md#lifecycle)): Handlers that run after the SDK has processed a lifecycle event.
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
