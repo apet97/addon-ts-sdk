@@ -1823,7 +1823,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   };
 
   /** Each job and service that had a message, and whether the job was seen to go on after a refused one. */
-  const senders = new Map<string, { several: boolean; wentOn: boolean }>();
+  const senders = new Map<string, { several: boolean; wentOn: boolean; alone: boolean }>();
   /**
    * One seed in one world. When a job had several messages for a service, the seed comes once more with the first one
    * refused. Returns the first violation.
@@ -1835,17 +1835,24 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     if (failure) return failure;
     const [seed, drawn, upgrade, , big] = given;
     for (const { job, service, several, first } of jobs.senders()) {
-      const sender = senders.get(`${job} ${service}`) ?? { several, wentOn: false };
+      const sender = senders.get(`${job} ${service}`) ?? {
+        several,
+        wentOn: false,
+        alone: false,
+      };
       senders.set(`${job} ${service}`, sender);
       sender.several ||= several;
-      if (!first || sender.wentOn || !refusesFirst.length) continue;
+      if (!first || !refusesFirst.length) continue;
+      // A run that shared its messages shows less than one that had them alone, so that one is still tried.
+      if (sender.wentOn && (first.shared || sender.alone)) continue;
       const before = counting;
       counting = false;
       const again = await attempt(seed, drawn, upgrade, undefined, big, first);
       counting = before;
       if (again.failure) return again.failure;
-      if (!again.jobs.over) continue;
+      if (!again.jobs.judged) continue;
       sender.wentOn = true;
+      sender.alone ||= !first.shared;
       checks++;
       count(faultCounts, FIRST_REFUSED.name);
     }

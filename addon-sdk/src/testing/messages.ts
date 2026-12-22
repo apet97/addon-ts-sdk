@@ -34,8 +34,10 @@ export interface FirstMessage {
   readonly run: number;
   /** Its place among the messages of the run, from 0. */
   readonly place: number;
-  /** How many other messages the run gave to the service after it. */
+  /** How many other messages the run gave to the service after it, together with the runs beside it. */
   readonly others: number;
+  /** Whether another run of the job beside it had messages for the service. */
+  readonly shared: boolean;
 }
 
 /** A job that had messages for a service. */
@@ -44,7 +46,10 @@ export interface MessageSender {
   readonly service: string;
   /** Whether it had several in one run. */
   readonly several: boolean;
-  /** The first message of the first such run that can come again. A run during which a person changed something cannot. */
+  /**
+   * The first message of the first such run that can come again. A run during which a person changed something cannot.
+   * A run that shared its messages with another one counts only when no other run can come again.
+   */
   readonly first?: FirstMessage;
 }
 
@@ -59,6 +64,8 @@ export interface WatchedMessages {
   senders(): MessageSender[];
   /** Whether the run whose first message was refused has ended. */
   readonly over: boolean;
+  /** Whether the runs beside it have ended too, so that `leftUndone` can say what is missing. */
+  readonly judged: boolean;
   /** What that run left undone, as a sentence. */
   leftUndone(): string | undefined;
 }
@@ -66,12 +73,27 @@ export interface WatchedMessages {
 /** The request header that tells the receiver which message a call brings. */
 const MARK = "x-addon-test-message";
 
-/** How many other messages a run gave to the same service after the one at `place`. */
-function othersAfter(messages: readonly JobMessage[], place: number): number {
+/** How many other messages a run gave to the same service after the one at `place`, with those of the runs beside it. */
+function othersAfter(
+  messages: readonly JobMessage[],
+  place: number,
+  beside: readonly { readonly messages: readonly JobMessage[] }[] = [],
+): number {
   const { service, id } = messages[place]!;
-  const later = messages.slice(place + 1).filter((message) => message.service === service);
-  return new Set(later.map((message) => message.id).filter((other) => other !== id)).size;
+  const others = [...messages.slice(place + 1), ...beside.flatMap((run) => run.messages)];
+  return new Set(
+    others
+      .filter((message) => message.service === service && message.id !== id)
+      .map((message) => message.id),
+  ).size;
 }
+
+/**
+ * A run that starts this soon after another one of its job is beside it, like one at the same time. Which of the two
+ * takes a message that waits is a matter of a moment, and differs when the same steps come again. The next run of a
+ * schedule is no such run, because at least a minute lies between two of them.
+ */
+const BESIDE_MS = 1_000;
 
 /**
  * Note the messages of the add-on's jobs. `answer` decides what a service says to each. With `refused`, a message of
@@ -86,12 +108,15 @@ export function watchMessages(
   const runs: {
     readonly job: string;
     readonly messages: Noted[];
+    readonly began: number;
+    /** When it stopped, also when it was cut off. */
+    stopped: number;
     ended: boolean;
     failed: boolean;
     changed: boolean;
   }[] = [];
   const watched =
-    <C extends Pick<AddonJobContext, "deliver" | "fence">>(
+    <C extends Pick<AddonJobContext, "deliver" | "fence" | "now">>(
       job: string,
       work: (ctx: C) => unknown,
     ) =>
@@ -100,6 +125,8 @@ export function watchMessages(
       const noted = {
         job,
         messages: [] as Noted[],
+        began: ctx.now(),
+        stopped: Number.POSITIVE_INFINITY,
         ended: false,
         failed: false,
         changed: false,
@@ -116,6 +143,7 @@ export function watchMessages(
         noted.failed = true;
         throw error;
       } finally {
+        noted.stopped = ctx.now();
         // A run that lost its job was cut off, so its messages are not all that it had.
         noted.ended = await ctx.fence().then(
           () => true,
@@ -134,7 +162,21 @@ export function watchMessages(
       ? message
       : undefined;
   };
+  /** The other runs of the job beside this one that had messages for the service. */
+  const besides = (run: number, service: string) => {
+    const { job, began, stopped } = runs[run]!;
+    return runs.filter(
+      (other, index) =>
+        index !== run &&
+        other.job === job &&
+        other.began <= stopped + BESIDE_MS &&
+        began <= other.stopped + BESIDE_MS &&
+        other.messages.some((message) => message.service === service),
+    );
+  };
   const over = () => Boolean(target()?.sent && runs[refused!.run]!.ended);
+  const judged = () =>
+    over() && besides(refused!.run, refused!.service).every(({ ended }) => ended);
   return {
     addon: jobs.length ? redefineAddon(addon, { jobs: Object.fromEntries(jobs) }) : addon,
     attach(receiver) {
@@ -173,8 +215,16 @@ export function watchMessages(
           const place = messages.findIndex(
             (message) => message.service === service && message.sent,
           );
-          const others = ended && !changed && place >= 0 ? othersAfter(messages, place) : 0;
-          const first = known?.first ?? (others ? { job, service, run, place, others } : undefined);
+          const beside = besides(run, service);
+          const whole = [{ ended, changed }, ...beside].every(
+            (each) => each.ended && !each.changed,
+          );
+          const others = whole && place >= 0 ? othersAfter(messages, place, beside) : 0;
+          const shared = beside.length > 0;
+          const first =
+            others && (!known?.first || (known.first.shared && !shared))
+              ? { job, service, run, place, others, shared }
+              : known?.first;
           const several = known?.several || othersAfter(messages, given) > 0;
           if (failed && !several) continue;
           found.set(key, { job, service, several, ...(first && { first }) });
@@ -184,11 +234,14 @@ export function watchMessages(
     get over() {
       return over();
     },
+    get judged() {
+      return judged();
+    },
     leftUndone() {
-      if (!over()) return undefined;
+      if (!judged()) return undefined;
       const { job, service, run, place, others } = refused!;
       const { messages } = runs[run]!;
-      const missing = others - othersAfter(messages, place);
+      const missing = others - othersAfter(messages, place, besides(run, service));
       return missing > 0
         ? `When ${service} refused the message ${JSON.stringify(messages[place]!.id)} of the job ${job} with HTTP 422, the job did not send ${missing} of the ${others} other ${others === 1 ? "message" : "messages"} that it had for ${service}. Note the result of each message, and go on with the next one.`
         : undefined;

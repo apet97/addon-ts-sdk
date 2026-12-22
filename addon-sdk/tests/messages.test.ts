@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   defineAddon,
   job,
+  json,
   redefineAddon,
   webhook,
   type AddonJobContext,
@@ -32,7 +33,7 @@ const outside = {
 } as const;
 type Context = WithOutside<AddonJobContext, typeof outside>;
 
-/** An add-on whose hourly job is `run`. */
+/** An add-on whose hourly job is `run`. An action starts it once more. */
 const hourlyJob = (run: (ctx: Context) => unknown) =>
   defineAddon({
     key: "reminders",
@@ -41,6 +42,9 @@ const hourlyJob = (run: (ctx: Context) => unknown) =>
     outside,
     delivery: { lostAnswer: "send-again" },
     jobs: { remind: job({ every: "hour", run: (ctx) => run(ctx as Context) }) },
+    actions: (action) => ({
+      again: action({ handler: async (ctx) => json(await ctx.jobs.start("remind")) }),
+    }),
   });
 
 type Send = (person: string) => Promise<DeliveryResult>;
@@ -185,6 +189,120 @@ describe("a refused message", { timeout: 120_000 }, () => {
     });
     expect(written).toEqual([
       "checkInvariants: the job remind went on to its other messages when chat refused one.",
+    ]);
+  });
+
+  /**
+   * An add-on with six messages for two runs that follow each other at once. `split` says how many the first of them
+   * takes in the n-th world. When a message is refused, the job calls `stop`, and goes on when that does nothing.
+   */
+  const twoRuns = (split: (world: number) => number, stop: (result: DeliveryResult) => void) => {
+    let worlds = 0;
+    let open: string[] = [];
+    let runs = 0;
+    /** The number of runs in each world. */
+    const ran: number[] = [];
+    const addon = hourlyJob(async (ctx) => {
+      const most = runs++ % 2 ? open.length : split(worlds);
+      for (const id of open.slice(0, most)) {
+        const result = await ctx.deliver("chat", { id, to: "messages", body: { id } });
+        if (result.status === "refused") stop(result);
+        open = open.filter((other) => other !== id);
+      }
+    });
+    const options = {
+      addon,
+      ...suite(),
+      setup() {
+        worlds++;
+        runs = 0;
+      },
+      steps: [
+        {
+          name: "two events come at the same time",
+          async run(world: InvariantWorld) {
+            open = Array.from({ length: 6 }, (_, index) => `message-${index}`);
+            await world.runSchedules();
+            const started = await world.action("/actions/again");
+            await world.finished(((await started.json()) as { subjectId: string }).subjectId);
+            ran.push(runs);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+      faultRate: 0,
+    };
+    return { options, ran };
+  };
+
+  it.each([
+    ["one run took them all, and then two shared them", [6, 3]],
+    ["two runs shared them, and then one took them all", [3, 6]],
+    ["the two runs shared them in another way", [4, 1]],
+  ])("passes a job that goes on when %s", async (_how, split) => {
+    const { options, ran } = twoRuns(
+      (world) => split[world - 1]!,
+      () => undefined,
+    );
+    const written = await lines(async () => {
+      const report = await checkInvariants(options);
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+    });
+    expect(ran).toEqual([2, 2]);
+    expect(written).toEqual([
+      "checkInvariants: the job remind went on to its other messages when chat refused one.",
+    ]);
+  });
+
+  it.each([[[6, 6]], [[6, 3]], [[3, 6]], [[3, 3]]])(
+    "fails a job that stops at it, also with another run beside it (%j)",
+    async (split) => {
+      const { options, ran } = twoRuns(
+        (world) => split[world - 1] ?? 6,
+        ({ status }) => {
+          throw new Error(`The message is ${status}.`);
+        },
+      );
+      const [failure] = (await checkInvariants(options)).failures;
+      expect(failure).toMatchObject({
+        invariant: INVARIANT_REFUSED_MESSAGE,
+        message: expect.stringContaining("did not send 5 of the 5 other messages"),
+      });
+      expect(ran.slice(0, 2)).toEqual([2, 2]);
+    },
+  );
+
+  it("fails a job that leaves its other messages to the run an hour later", async () => {
+    let open: string[] = [];
+    const addon = hourlyJob(async (ctx) => {
+      for (const id of [...open]) {
+        open = open.filter((other) => other !== id);
+        const { status } = await ctx.deliver("chat", { id, to: "messages", body: { id } });
+        if (status === "refused") return;
+      }
+    });
+    const hours = {
+      name: "messages come, and two hours pass",
+      async run(world: InvariantWorld) {
+        open = [...PEOPLE];
+        await world.runSchedules();
+        await world.runSchedules();
+      },
+    };
+    const report = await checkInvariants({
+      addon,
+      ...suite(),
+      steps: [hours],
+      runs: 1,
+      length: 1,
+      faultRate: 0,
+    });
+    expect(report.failures).toMatchObject([
+      {
+        invariant: INVARIANT_REFUSED_MESSAGE,
+        message: expect.stringContaining("did not send 2 of the 2 other messages"),
+      },
     ]);
   });
 

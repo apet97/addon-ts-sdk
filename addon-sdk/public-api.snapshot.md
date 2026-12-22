@@ -9121,8 +9121,10 @@ export interface FirstMessage {
     readonly run: number;
     /** Its place among the messages of the run, from 0. */
     readonly place: number;
-    /** How many other messages the run gave to the service after it. */
+    /** How many other messages the run gave to the service after it, together with the runs beside it. */
     readonly others: number;
+    /** Whether another run of the job beside it had messages for the service. */
+    readonly shared: boolean;
 }
 /** A job that had messages for a service. */
 export interface MessageSender {
@@ -9130,7 +9132,10 @@ export interface MessageSender {
     readonly service: string;
     /** Whether it had several in one run. */
     readonly several: boolean;
-    /** The first message of the first such run that can come again. A run during which a person changed something cannot. */
+    /**
+     * The first message of the first such run that can come again. A run during which a person changed something cannot.
+     * A run that shared its messages with another one counts only when no other run can come again.
+     */
     readonly first?: FirstMessage;
 }
 export interface WatchedMessages {
@@ -9144,6 +9149,8 @@ export interface WatchedMessages {
     senders(): MessageSender[];
     /** Whether the run whose first message was refused has ended. */
     readonly over: boolean;
+    /** Whether the runs beside it have ended too, so that `leftUndone` can say what is missing. */
+    readonly judged: boolean;
     /** What that run left undone, as a sentence. */
     leftUndone(): string | undefined;
 }
