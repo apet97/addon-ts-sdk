@@ -9597,6 +9597,7 @@ export interface JobStore<T extends JobStateTableSpec = typeof STANDARD_JOB_STAT
         readonly after?: string;
         readonly limit?: number;
     }): Promise<JobRow[]>;
+    /** The receipt of a run. It stays for seven days after the run started. Then the next start of the subject deletes it. */
     getReceipt(id: string): Promise<JobReceipt | undefined>;
     /** Returns the number of receipts interrupted by this sweep. */
     repairInterrupted(): Promise<number>;
@@ -9757,6 +9758,10 @@ export type Outcome<R, Details = unknown> = {
     readonly status: "interrupted";
     readonly error: string;
 } & Details);
+/** A receipt stays this long after its run started. The next start of its subject deletes the older ones. */
+export declare const JOB_RECEIPT_DAYS = 7;
+/** The most receipts that one start deletes. A start stays short while it works through a long history. */
+export declare const MAX_RECEIPTS_PER_CLEANUP = 500;
 export type JobReceipt = {
     readonly id: string;
     readonly subjectId: string;

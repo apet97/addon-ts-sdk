@@ -17,6 +17,11 @@ export type Outcome<R, Details = unknown> =
   | { readonly status: "failed"; readonly error: string }
   | ({ readonly status: "interrupted"; readonly error: string } & Details);
 
+/** A receipt stays this long after its run started. The next start of its subject deletes the older ones. */
+export const JOB_RECEIPT_DAYS = 7;
+/** The most receipts that one start deletes. A start stays short while it works through a long history. */
+export const MAX_RECEIPTS_PER_CLEANUP = 500;
+
 export type JobReceipt = {
   readonly id: string;
   readonly subjectId: string;
@@ -120,6 +125,14 @@ export async function beginRun<T extends JobStateTableSpec>(
         existing ? subject.revision + 1 : 1,
         ...lease.params,
       ],
+    ),
+    // The new receipt is the latest, so the schedule still finds the last start. A repair ends each receipt of an open run.
+    sql(
+      `DELETE FROM clockify_job_receipts WHERE id IN (
+        SELECT id FROM clockify_job_receipts WHERE subject_id = ? AND status <> 'running' AND started_at < ?
+        ORDER BY started_at LIMIT ${MAX_RECEIPTS_PER_CLEANUP}
+      ) AND EXISTS (SELECT 1 FROM clockify_job_receipts WHERE id = ?)`,
+      [subject.id, time - JOB_RECEIPT_DAYS * 86_400_000, receiptId],
     ),
   ]);
   const row = results[changes.length].length === 1 ? results[0].at(0) : undefined;

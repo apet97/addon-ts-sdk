@@ -819,6 +819,10 @@ function references(types, scripts, projects) {
   const tick = types.constant(schedules, "SCHEDULE_TICK_MS");
   const minutes = tick.value / 60_000;
   const margin = types.constant(schedules, "SCHEDULE_MARGIN_MS").value / 1_000;
+  const kept = types.constant(
+    "addon-sdk/src/jobs/receipts.ts",
+    "JOB_RECEIPT_DAYS",
+  ).value;
   const expiry = types.constant(links, "DEFAULT_LINK_EXPIRY_SECONDS");
   const longest = types.constant(links, "MAX_LINK_EXPIRY_SECONDS");
   const passes = types.constant(
@@ -889,7 +893,7 @@ function references(types, scripts, projects) {
         "- A period has no time of day. For a report at 08:00 in the user's time zone, run every hour or more often, and let the run decide with `ctx.now()` whether the report is due and not yet sent.",
         "- To act on something that happens at any minute, such as a timer that has run for 12 hours, take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.",
       ].join("\n"),
-      `The handler type is \`JobHandler<"jobs.<id>">\`. Return a JSON value; the SDK stores it as the result.\n\n${members(context("AddonJobContext"))}`,
+      `The handler type is \`JobHandler<"jobs.<id>">\`. Return a JSON value; the SDK stores it as the result in the receipt of the run. A receipt stays for ${kept} days. After that, the next run of the job deletes it. So keep data that you need later in a table of your own.\n\n${members(context("AddonJobContext"))}`,
       stub("daily", "jobs.digest"),
       "The signed test runs each scheduled job and checks that it succeeds. `npm run studio` starts due jobs, or starts them as if a period had passed. For a long job, read `background-job.md`.",
     ]),

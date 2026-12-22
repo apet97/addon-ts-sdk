@@ -2140,6 +2140,95 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       expect(await db.run(sql(`SELECT * FROM clockify_job_${table}`))).toEqual([]);
   });
 
+  describe("the receipts of a subject that starts again and again", () => {
+    const DAY = 86_400_000;
+    const start = { subjectId: "task", kind: "run", run: () => "new" } as const;
+    beforeEach(async () => {
+      time = Date.UTC(2026, 11, 16);
+      await createJobStore(db, { now }).createSubject(input);
+    });
+    const ids = async () =>
+      (
+        await other.run(
+          sql("SELECT id FROM clockify_job_receipts WHERE subject_id = 'task' ORDER BY started_at"),
+        )
+      ).map(({ id }) => id);
+
+    /** The receipts of earlier runs, one each `every` ms up to now: `earlier-1` is the latest one. */
+    const earlier = (count: number, every: number, status = "succeeded") =>
+      other.run(
+        sql(
+          `WITH RECURSIVE runs(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM runs WHERE n < ?)
+          INSERT INTO clockify_job_receipts
+            (id, subject_id, generation, workspace_id, addon_id, kind, owner, status, started_at)
+          SELECT 'earlier-' || n, s.id, s.generation, s.workspace_id, s.addon_id, s.kind, 'earlier', ?,
+            CAST(? AS BIGINT) - n * CAST(? AS BIGINT)
+          FROM runs, clockify_job_subjects s WHERE s.id = 'task'`,
+          [count, status, time, every],
+        ),
+      );
+
+    it("stay for seven days, and the next start deletes the older ones", async () => {
+      await earlier(10, DAY);
+      const runner = createJobRunner(db, { now, autoRenew: false });
+      const started = await runner.executeOnce(start);
+      if (started.status !== "succeeded") throw new Error(started.status);
+      expect(await ids()).toEqual([
+        ...[7, 6, 5, 4, 3, 2, 1].map((day) => `earlier-${day}`),
+        started.receiptId,
+      ]);
+      // Another subject keeps its receipts until it starts itself.
+      time += 30 * DAY;
+      await runner.store.createSubject({ ...input, id: "other" });
+      expect((await runner.executeOnce({ ...start, subjectId: "other" })).status).toBe("succeeded");
+      expect(await ids()).toHaveLength(8);
+    });
+
+    it("stay when another process takes the start", async () => {
+      await earlier(1, 30 * DAY);
+      const runner = createJobRunner(
+        {
+          ...db,
+          async atomic(statements) {
+            await other.run(sql("UPDATE clockify_job_subjects SET revision = revision + 1"));
+            return db.atomic(statements);
+          },
+        },
+        { now, autoRenew: false },
+      );
+      expect(await runner.executeOnce(start)).toEqual({ status: "refused", reason: "conflict" });
+      expect(await ids()).toEqual(["earlier-1"]);
+    });
+
+    it("stay while they say that a run is open, so the repair still finds them", async () => {
+      await earlier(1, 30 * DAY, "running");
+      const runner = createJobRunner(db, { now, autoRenew: false });
+      expect((await runner.executeOnce(start)).status).toBe("succeeded");
+      expect(await ids()).toContain("earlier-1");
+      expect(await runner.repairInterrupted()).toBe(1);
+      time += DAY;
+      expect((await runner.executeOnce(start)).status).toBe("succeeded");
+      expect(await ids()).not.toContain("earlier-1");
+    });
+
+    it("stay below a fixed number after a year of starts each five minutes", async () => {
+      const minutes = 5 * 60_000;
+      const perDay = DAY / minutes;
+      await earlier(365 * perDay, minutes);
+      const runner = createJobRunner(db, { now, autoRenew: false });
+      expect((await runner.executeOnce(start)).status).toBe("succeeded");
+      // One start deletes a bounded part, the oldest receipts first, so that it stays short.
+      const left = await ids();
+      expect(left).toHaveLength(365 * perDay + 1 - 500);
+      expect(left[0]).toBe(`earlier-${365 * perDay - 500}`);
+      for (let run = 0; run < 210; run++) {
+        time += minutes;
+        expect((await runner.executeOnce(start)).status).toBe("succeeded");
+      }
+      expect(await ids()).toHaveLength(7 * perDay + 1);
+    }, 180_000);
+  });
+
   it("does not repair a newer revision between the stale read and lease acquisition", async () => {
     const first = createJobRunner(db, { now, autoRenew: false, leaseMs: 5 });
     await first.store.createSubject(input);

@@ -35,6 +35,7 @@ export interface JobStore<T extends JobStateTableSpec = typeof STANDARD_JOB_STAT
     subjectId: string,
     options?: { readonly after?: string; readonly limit?: number },
   ): Promise<JobRow[]>;
+  /** The receipt of a run. It stays for seven days after the run started. Then the next start of the subject deletes it. */
   getReceipt(id: string): Promise<JobReceipt | undefined>;
   /** Returns the number of receipts interrupted by this sweep. */
   repairInterrupted(): Promise<number>;

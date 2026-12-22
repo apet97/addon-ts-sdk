@@ -121,6 +121,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   end of the run, and an hourly job ran every 65 minutes. A job is due from one minute before its
   period ends, because a timer and a cron trigger are not exact. An index on the job receipts (jobs
   migration 6) finds the last start.
+- A job receipt stays for seven days. After that, the next start of the same subject deletes it, at
+  most 500 receipts in one start. Before, a job that ran every five minutes added 288 rows a day for
+  each installation, and none went away. The receipts of open runs and the newest receipt stay.
 - New projects set `noUncheckedIndexedAccess` in `tsconfig.json`, with and without a spec. A match
   or a list item that can be missing has `undefined` in its type, so the lint rule
   `no-unnecessary-condition` accepts the guard. An existing project keeps its `tsconfig.json`; add

@@ -24,7 +24,7 @@ What a period promises:
 - A period has no time of day. For a report at 08:00 in the user's time zone, run every hour or more often, and let the run decide with `ctx.now()` whether the report is due and not yet sent.
 - To act on something that happens at any minute, such as a timer that has run for 12 hours, take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.
 
-The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stores it as the result.
+The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stores it as the result in the receipt of the run. A receipt stays for 7 days. After that, the next run of the job deletes it. So keep data that you need later in a table of your own.
 
 - `fence`: Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`.
 - `writeFence`: Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does.
