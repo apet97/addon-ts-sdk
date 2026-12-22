@@ -1520,7 +1520,7 @@ Object.assign(other!, {
   ],
 });`,
       ),
-      "Test a project with two managers, a project without a manager and a project whose manager is deactivated.",
+      'Test a project with two managers, a project without a manager and a project whose manager is deactivated. To deactivate somebody in a test, set `membershipStatus: "INACTIVE"` in the `memberships` of the person and leave `status` at `ACTIVE`, as Clockify does (measured).',
       "## A view for team managers",
       '`ctx.claims.workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER`. The token of a team manager says `REGULAR_USER`, like the token of a plain member (measured). So give the view or action `accessLevel: "EVERYONE"` and ask Clockify for the roles of the viewer. `entities` names the people of the team. The owner and the admins see everyone here:',
       json("team"),

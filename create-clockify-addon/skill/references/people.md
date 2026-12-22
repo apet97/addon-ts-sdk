@@ -79,7 +79,7 @@ Object.assign(other!, {
 });
 ```
 
-Test a project with two managers, a project without a manager and a project whose manager is deactivated.
+Test a project with two managers, a project without a manager and a project whose manager is deactivated. To deactivate somebody in a test, set `membershipStatus: "INACTIVE"` in the `memberships` of the person and leave `status` at `ACTIVE`, as Clockify does (measured).
 
 ## A view for team managers
 
