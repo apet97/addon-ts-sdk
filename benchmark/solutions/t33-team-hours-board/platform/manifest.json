@@ -1,0 +1,42 @@
+{
+  "key": "team-hours-board",
+  "name": "Team hours board",
+  "schemaVersion": "1.3",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["TIME_ENTRY_READ", "USER_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Team hours",
+      "path": "/board",
+      "accessLevel": "EVERYONE"
+    }
+  ],
+  "webhooks": [
+    {
+      "event": "NEW_TIME_ENTRY",
+      "path": "/projections/entries/new-time-entry"
+    },
+    {
+      "event": "NEW_TIMER_STARTED",
+      "path": "/projections/entries/new-timer-started"
+    },
+    { "event": "TIMER_STOPPED", "path": "/projections/entries/timer-stopped" },
+    {
+      "event": "TIME_ENTRY_UPDATED",
+      "path": "/projections/entries/time-entry-updated"
+    },
+    {
+      "event": "TIME_ENTRY_DELETED",
+      "path": "/projections/entries/time-entry-deleted"
+    }
+  ],
+  "description": "Shows how much time each person has tracked."
+}

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import pkg from "../package.json" with { type: "json" };
 import { cronLine } from "./cron.mjs";
-import { e2e, routeTests, twinHelper } from "./e2e.mjs";
+import { e2e, projectionTest, routeTests, twinHelper } from "./e2e.mjs";
 import { projectNode } from "./node-version.mjs";
 import { envExample, envExampleText, operatorVariables } from "./outside.mjs";
 import { header, routeSamples, sources } from "./typescript.mjs";
@@ -239,7 +239,10 @@ export function project(plan, options) {
   const start = worker ? "worker" : "serve";
   const routeTested = routeSamples(slots).length > 0;
   // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.
-  const harness = routeTested || slots.some((s) => s.type === "Webhook");
+  const harness =
+    routeTested ||
+    plan.kept.length > 0 ||
+    slots.some((s) => s.type === "Webhook");
   const modules = [
     sdk + "/define",
     sdk + "/runtime/" + spec.runtime,
@@ -311,8 +314,11 @@ ${cronLine}
       ${memory ? "" : 'import {tokenCodec} from "./generated/codec.js";'}
       ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
     ...(!memory && { "src/generated/codec.ts": header + codec }),
-    "tests/addon.e2e.test.ts": e2e(spec),
+    "tests/addon.e2e.test.ts": e2e(plan),
     ...(harness && { "tests/twin.ts": twinHelper(spec) }),
+    ...(plan.kept.length > 0 && {
+      "tests/projections.test.ts": projectionTest(spec),
+    }),
     ...(routeTested && {
       "tests/routes.test.ts": routeTests(routeSamples(slots)),
     }),

@@ -212,7 +212,7 @@ export interface InvariantWorld {
   loseWebhooks(count?: number): void;
   /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
   repeatWebhooks(count?: number): void;
-  /** Send a page action as the owner, or as another roster member with `user` and `role`, and return its response. */
+  /** Send a page action as the installing user, or as another person of the workspace, and return its response. */
   action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
   /**
    * Stop the add-on and start a new instance on the same database, as a process restart.
@@ -227,11 +227,12 @@ export interface InvariantWorld {
   finished(subjectId: string): Promise<string | undefined>;
 }
 
-/** A roster member who sends a page action. */
+/** A person of the workspace who sends a page action: one with this ID, one with this role, or both. */
 export interface InvariantActor {
+  /** The ID of an active member of the emulator's workspace. The token names the role that the workspace gives them. */
   readonly user?: string;
-  /** The role in the viewer token. The default is the emulator's role for its own user and `member` for another. */
-  readonly role?: string;
+  /** Someone who holds this role. The emulator adds a person when nobody has it. With `user`, that person must hold it. */
+  readonly role?: "owner" | "admin" | "team_manager" | "project_manager" | "member";
 }
 
 /**
@@ -276,7 +277,7 @@ export interface CheckInvariantsOptions {
    * before those redeliveries.
    */
   readonly invariants: readonly AddonInvariant[];
-  /** Rules checked only after `settle`, when no work is pending. */
+  /** Rules checked only after `settle` and the reconcile of each projection, when no work is pending. */
   readonly settled?: readonly AddonInvariant[];
   /** Rules checked after removal, besides the built-in removal rules. */
   readonly removed?: readonly AddonInvariant[];
@@ -292,7 +293,10 @@ export interface CheckInvariantsOptions {
     next: (request: Request) => Promise<Response>,
     world: InvariantWorld,
   ): Promise<Response>;
-  /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
+  /**
+   * Finish pending work, for example by running the scheduled jobs, before the settled rules. A projection needs none:
+   * its hourly job runs after this.
+   */
   settle?(world: InvariantWorld): unknown;
   /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
   readonly faults?: readonly InvariantFault[];
@@ -787,9 +791,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return clock.sendFromComponent(path, {
           method: "POST",
           body: body ?? {},
-          ...(as?.user !== undefined &&
-            as.user !== clock.userId && { user: as.user, role: "member" }),
-          ...(as?.role !== undefined && { role: as.role }),
+          ...as,
         });
       },
       advance: (ms) => time.advance(ms),
@@ -971,11 +973,16 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         trace.push("settle");
         await options.settle(world);
       }
-      await settled([...options.invariants, ...(options.settled ?? [])], "settled");
-      // Each projection the add-on declares gets its rule, with no rule or settle of the add-on's own.
+      // Each projection the add-on declares gets its rule, with no rule or settle of the add-on's own. It comes before
+      // the settled rules: those read a table that is right, or the failure names the table.
       const projections = options.addon.definition.projections ?? [];
       if (projections.length) {
         doing = { phase: "settled", what: "the check of the projections" };
+        // The check drops the faults that the twin still holds. The ones of deliveries wait here.
+        const queued = inbound.lose + inbound.repeat;
+        if (queued) trace.push(`quiet: ${queued} queued webhook fault(s) dropped`);
+        inbound.lose = 0;
+        inbound.repeat = 0;
         await builtIn(INVARIANT_PROJECTION, "settled", () =>
           reconcileProjections(world, projections),
         );
@@ -984,6 +991,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             projectionDifference(world, projection),
           );
       }
+      await settled([...options.invariants, ...(options.settled ?? [])], "settled");
       // Open each page once more when a job reported its progress, so that a page that shows it asks for it.
       if (events.some((event) => event.type === "job-progress" && event.askedBy === undefined)) {
         doing = { phase: "settled", what: "a last look at each page" };

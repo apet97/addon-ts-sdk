@@ -1,5 +1,5 @@
-// Release 1 of this add-on is installed in workspaces. These tests start on its tables, as release-1.json keeps them,
-// with the rows that it stored, so they fail when a change of the tables forgets the installations that exist.
+// Release 1 of this add-on is installed in workspaces. These tests start on its tables, which migration 1 makes, with
+// the rows that it stored, so they fail when a change of the tables forgets the installations that exist.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sql, type SqlStatement } from "@apet97/clockify-addon-sdk/stores/sql";

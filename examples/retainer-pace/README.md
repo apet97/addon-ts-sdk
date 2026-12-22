@@ -1,37 +1,41 @@
 # Retainer pace
 
 This add-on keeps the hours of each client or project retainer, shows the pace in a sidebar and a Projects tab, and
-corrects the totals from the detailed report every hour. `create-clockify-addon` generated it from
+corrects its copy of the time entries every hour. `create-clockify-addon` generated it from
 [`addon.spec.json`](addon.spec.json).
 
 ## What each path guarantees
 
-**Time entry webhooks.** A delivery is a notification that an entry changed. It can arrive late, twice or out of
-order, so the add-on does not store its payload:
+**The copy of the time entries.** The `projections` block of the spec declares it, and the SDK keeps it equal to
+Clockify. A webhook delivery only says that an entry changed, so the SDK reads the entry again and stores what Clockify
+returns. A late, repeated or reordered delivery changes nothing, also a deletion that arrives after a restore. A read
+that fails makes the webhook answer 500, and Clockify sends the event again. Every hour, and after each settings change,
+a job lists every user's entries, adds missed ones, corrects changed ones and removes those that Clockify does not find.
+[Projections](../../docs/maintainers/projections.md) has the rules.
 
-- For every event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
-  time the read started. A read that started before the stored one changes nothing. So a late delivery of an older
-  version, a late creation after a deletion and a late start after a stop change nothing.
-- A client retainer needs the client of each project. For every event except a deletion, the add-on also reads the
-  project of the entry with `projects.get` and stores the client that Clockify returns, with the time the read started.
-  An older read changes nothing, so an overlapping or late event does not move hours to a wrong client. When Clockify
-  refuses this read, the stored client stays until the next event for an entry of the project or a reconciliation more than
-  15 minutes later.
-- A project that joins or leaves a client sends no event to this add-on. The client's hours follow at the next event
-  for an entry of the project, or at the first reconciliation more than 15 minutes after the last such event.
-- When Clockify says that it does not have the entry, the add-on marks the entry deleted. An old deletion that arrives
-  after the entry was restored finds the entry and changes nothing.
-- When Clockify does not show a new entry within a few seconds, the webhook answers 500 and Clockify sends the event
-  again. If the entry is still missing then, somebody deleted it.
-- When the read fails for any other reason, the webhook answers 500 too and Clockify sends the event again.
-- A repeated delivery reads the entry again and counts it once (`"mode": "reconcile"`). `"mode": "once"` would be wrong
-  here: an entry that returns to an earlier version can send an identical payload, and the add-on would ignore the
-  change.
+The job lists the entries of every user that Clockify lists, deactivated people included. If Clockify does not list a
+person who was removed from the workspace, a new installation does not count that person's entries. Entries that the
+add-on already has stay.
 
-**Reconciliation.** Every hour, and after each settings change, a job reads the detailed report of the current
-period, and of the previous period when unused hours carry over. It adds missed entries, corrects changed ones and
-removes those that the report no longer lists. It keeps what a webhook changed in the last 15 minutes, the client of a
-project included, because the report can lag behind a change. Running timers come from `timeEntries.listInProgress` and count until now.
+The copy holds the entries of the last 184 days: two of the longest periods, so that a carry has its previous period.
+Running timers count until now.
+
+**Clients.** A client retainer needs the client of each project. After each delivery for an entry, the add-on reads the
+project of the entry with `projects.get` and stores the client that Clockify returns, with the time the read started. An
+older read changes nothing. When Clockify refuses this read, the stored client stays. When Clockify fails, the webhook
+answers 500 and Clockify sends the event again. A project that joins or leaves a client sends no event to this add-on.
+The client's hours follow at the next event for an entry of the project, or at the first run of the job more than 15
+minutes after the last such event: the job keeps the client that a webhook read in the last 15 minutes, because a list
+can lag behind a change.
+
+**Amounts.** The job then reads the amount of each retainer's current period from the totals of the detailed report,
+which knows the rates.
+
+**Upgrade.** Migration 3 moves the entries that the earlier releases stored into the copy, so the totals are right
+before the first reconciliation.
+
+**Plan.** BASIC is the lowest plan of the add-on. A retainer period can last 92 days, and Clockify's documentation gives
+a report over more than 31 days from BASIC on. This was not measured on a FREE workspace.
 
 ## What the numbers mean
 

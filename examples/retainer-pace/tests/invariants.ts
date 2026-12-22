@@ -387,11 +387,6 @@ export const retainerInvariants = defineInvariants({
     { kind: "clockify-429", operation: "timeEntries.get", retryAfter: 0 },
     { kind: "server-error", operation: "reports.detailed" },
   ],
-  async settle(world) {
-    // The first hour ends the 15 minutes for which a webhook wins over the report; the job after it is the last word.
-    for (let hour = 0; hour < 2; hour++)
-      world.note(JSON.stringify(await world.runSchedules()));
-  },
   invariants: [{ name: "the page answers in every world", check: used }],
   settled: [
     {

@@ -719,13 +719,16 @@ const inputs = (slots, accepts) =>
  * empty list means that the condition does not hold. `words` is not here: it reads the request.
  */
 const conditions = {
-  uses: (operations, { slots }, { outsideWebhooks }) =>
+  // A projection lists people only to read the entries of each, as a webhook does to find the one of its event.
+  uses: (operations, { slots, kept }, { outsideWebhooks }) =>
     calls(
-      outsideWebhooks ? slots.filter(({ type }) => type !== "Webhook") : slots,
+      outsideWebhooks
+        ? slots.filter(({ type }) => type !== "Webhook")
+        : [...slots, ...kept],
       operations,
     ),
-  events: (wanted, { spec }) =>
-    Object.entries(spec.webhooks ?? {}).flatMap(([id, hook]) => {
+  events: (wanted, { spec, kept }) => [
+    ...Object.entries(spec.webhooks ?? {}).flatMap(([id, hook]) => {
       const events = [hook.events]
         .flat()
         .filter((event) => wanted.includes(event));
@@ -733,6 +736,10 @@ const conditions = {
         ? [`${quoted("webhooks." + id)} receives ${list(events)}`]
         : [];
     }),
+    ...(wanted.includes("TIME_ENTRY_UPDATED")
+      ? kept.map(({ id }) => `${quoted(id)} follows time entries`)
+      : []),
+  ],
   dates: (_, { slots }) =>
     inputs(slots, (_name, type) => /^date\??$/.test(type)),
   weeks: (_, { slots }) => [
@@ -741,14 +748,18 @@ const conditions = {
       .map(({ id }) => `the spec names ${quoted(id)}`),
     ...inputs(slots, (name) => /week/i.test(name)),
   ],
-  stores: (_, { spec }) =>
-    spec.migrations?.length ? ["the add-on has tables of its own"] : [],
+  stores: (_, { spec, kept }) => [
+    ...(spec.migrations?.length ? ["the add-on has tables of its own"] : []),
+    ...kept.map(({ id }) => `${quoted(id)} is a table of the add-on`),
+  ],
   pages: (_, { spec }) =>
     ["components", "links"]
       .filter((kind) => Object.keys(spec[kind] ?? {}).length)
       .map((kind) => `the add-on has ${kind === "links" ? "links" : "a page"}`),
-  jobs: (_, { spec }) =>
-    Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
+  jobs: (_, { spec, kept }) => [
+    ...Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
+    ...kept.map(({ id }) => `${quoted(id)} has an hourly job`),
+  ],
   numberFields: (_, { spec }) => {
     const fields =
       spec.settings?.kind === "managed" ? settingFields(spec.settings) : [];
@@ -786,13 +797,13 @@ function hintsIn(point, request) {
 }
 
 /**
- * Where each decision stands for a spec and its request. A point is `required` when one of its rules holds,
+ * Where each decision stands for a compiled spec and its request. A point is `required` when one of its rules holds,
  * and `open` when it is required and the spec's `decisions` block has no entry for it. It is `unasked` when
  * only the word in the request is missing: the spec has the part for it, or a rule needs nothing but the word.
  */
-export function decisionsOf(spec, slots, request = "") {
+export function decisionsOf(spec, { slots, kept }, request = "") {
   return decisionPoints.map((point) => {
-    const { raised, withWord } = reasons(point, { spec, slots });
+    const { raised, withWord } = reasons(point, { spec, slots, kept });
     const hints = hintsIn(point, request);
     const lacksWord =
       withWord.length > 0 ||
@@ -977,7 +988,8 @@ export function decisionRisks(states, spec) {
   const deleted = states.find(
     ({ point }) => point.id === "records.deletedEntries",
   );
-  if (deleted?.entry?.choice === "follow") {
+  // A projection removes a deleted entry and takes a restored one back.
+  if (deleted?.entry?.choice === "follow" && !spec.projections) {
     const events = new Set(
       Object.values(spec.webhooks ?? {}).flatMap((hook) =>
         [hook.events].flat(),

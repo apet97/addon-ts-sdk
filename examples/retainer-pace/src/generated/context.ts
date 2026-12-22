@@ -16,16 +16,19 @@ export interface Context {
     Uses<"components.retainers">,
     Settings
   >;
-  "webhooks.entries": SDK.WebhookContext<
-    | "NEW_TIME_ENTRY"
-    | "NEW_TIMER_STARTED"
-    | "TIMER_STOPPED"
-    | "TIME_ENTRY_UPDATED"
-    | "TIME_ENTRY_DELETED"
-    | "TIME_ENTRY_RESTORED",
-    Uses<"webhooks.entries">,
+  settings: SDK.ComponentContext<Uses<"settings">, Settings>;
+  "projections.time_entries.changed": SDK.WebhookContext<
+    SDK.ProjectionEvent,
+    Uses<"projections.time_entries.changed">,
     Settings
   >;
-  settings: SDK.ComponentContext<Uses<"settings">, Settings>;
-  "jobs.reconcile": SDK.AddonJobContext<Uses<"jobs.reconcile">, Settings>;
+  "projections.time_entries.reconciled": SDK.AddonJobContext<
+    Uses<"projections.time_entries.reconciled">,
+    Settings
+  >;
+}
+/** The second argument of each projection handler: what the delivery changed, or what the reconcile did. */
+export interface ProjectionInput {
+  "projections.time_entries.changed": SDK.ProjectionChange<"projectId">;
+  "projections.time_entries.reconciled": SDK.ProjectionReconciled;
 }

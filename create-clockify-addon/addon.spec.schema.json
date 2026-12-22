@@ -155,6 +155,17 @@
       },
       "description": "Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store."
     },
+    "projections": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(?!clockify_)[a-z][a-z0-9_]{0,47}$": {
+          "$ref": "#/definitions/projection"
+        }
+      },
+      "maxProperties": 1,
+      "description": "A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection."
+    },
     "migrations": {
       "type": "array",
       "items": { "$ref": "#/definitions/migration" },
@@ -343,7 +354,7 @@
             },
             "start": {
               "$ref": "#/definitions/name",
-              "description": "A job that the action starts. The action then has no handler file."
+              "description": "A job that the action starts, or `projection.<name>` for the hourly job of a projection. The action then has no handler file."
             },
             "calledBy": {
               "type": "string",
@@ -942,6 +953,66 @@
         "interrupted": {
           "$ref": "#/definitions/name",
           "description": "The state after the process stops during the run."
+        }
+      }
+    },
+    "projection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "running"],
+      "properties": {
+        "source": {
+          "const": "timeEntries",
+          "description": "The Clockify records to copy."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["projectId", "taskId", "billable", "description"]
+          },
+          "uniqueItems": true,
+          "description": "Columns to keep besides the entry's ID, user, start and end."
+        },
+        "running": {
+          "type": "boolean",
+          "description": "true keeps a running timer as a row without an end. false keeps finished entries only."
+        },
+        "since": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["days"],
+          "properties": {
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500,
+              "description": "Keep the entries that started in this many last days."
+            }
+          },
+          "description": "The window of the copy. Without it, the copy holds every entry."
+        },
+        "changed": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            }
+          },
+          "description": "Run your code after each delivery, with the row before and after. The generator adds src/handlers/projections.<name>.changed.ts."
+        },
+        "reconciled": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            }
+          },
+          "description": "Run your code in the hourly job after each complete reconcile. The generator adds src/handlers/projections.<name>.reconciled.ts."
         }
       }
     },

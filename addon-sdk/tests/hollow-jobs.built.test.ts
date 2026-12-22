@@ -88,6 +88,23 @@ it(
 );
 
 it(
+  "holds more people and entries than one page, so the hourly job of a projection shows that it reads them all",
+  async () => {
+    const { report, found } = await ready({
+      ...base,
+      projections: { entries: { source: "timeEntries", running: true } },
+    });
+    expect(found("jobs.work")?.status).toBe("pass");
+    expect(found("lists.complete")).toMatchObject({
+      status: "pass",
+      message: "The add-on read every list that it opened to the end.",
+    });
+    expect(report.ready).toBe(true);
+  },
+  readinessTimeoutMs,
+);
+
+it(
   "accepts a scheduled job that only the installation started",
   async () => {
     const { report, found } = await ready(

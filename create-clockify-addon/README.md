@@ -104,8 +104,8 @@ npm run studio
 
 A new project passes `npm run verify:fast`. It prints a `pending` line for each
 handler that is still the generated stub and has work to do: a handler that
-lists operations in `uses`, a webhook, job, action, view or link, and a page
-with nothing on it.
+lists operations in `uses`, a webhook, job, action, view or link, the handlers of
+a projection, and a page with nothing on it.
 `npm run verify` fails on those handlers until you write them.
 
 With no directory argument, `--spec` generates beside the input file. A spec
@@ -189,8 +189,8 @@ of the action in the spec. The proposal shows it. Nested actions and views use t
 
 An action with `start` has no handler file. The generated handler starts the
 named job and returns `{ status: "started", subjectId }` or the refusal.
-Declare the operations on the job. The signed test checks that the job
-starts and, on Node SQL stores, that it succeeds.
+Declare the operations on the job. `projection.<name>` names the hourly job of
+a projection. The signed test checks that the job starts and succeeds.
 
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
@@ -200,6 +200,29 @@ while the previous run is still running. Node checks for due jobs every five
 minutes, and so does the cron trigger in the generated `wrangler.toml` of a
 Worker. The signed test runs each scheduled job and checks
 that it succeeds.
+
+Declare a copy of the workspace's time entries in `projections` when the add-on
+needs many entries often:
+
+```json
+"projections": {
+  "entries": {
+    "source": "timeEntries",
+    "fields": ["projectId"],
+    "running": false,
+    "changed": { "uses": ["projects.get"] }
+  }
+}
+```
+
+The SDK owns the table, five time-entry webhooks, an hourly reconcile job, the
+deletes and the scopes of its own calls. A handler reads the copy with
+`projections.entries.rows(ctx, filter)` from `src/generated/projections.js`.
+`changed` runs after each delivery and `reconciled` after each complete
+reconcile. Their handler files are `src/handlers/projections.<name>.changed.ts`
+and `.reconciled.ts`. `tests/projections.test.ts` checks that the copy equals
+Clockify's entries after changes, lost webhooks and failed requests. The recipe
+is `projection.md` in the skill.
 
 Set `icon` to an SVG file in the project. The add-on serves it at `iconPath`,
 by default `/icon.svg`. Each component without its own `iconPath` uses the
@@ -220,7 +243,7 @@ Keep it in a secret store. Offline tests use a fresh key.
 
 | Runtime        | Store      | Configuration                                                                                                                               |
 | -------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Node or Worker | `memory`   | Local development only. Jobs and migrations require SQL.                                                                                    |
+| Node or Worker | `memory`   | Local development only. Jobs, migrations and projections require SQL.                                                                       |
 | Node           | `sqlite`   | Set `DATABASE_PATH` to a file. Tests use a temporary in-memory SQLite database.                                                             |
 | Node           | `postgres` | Set `DATABASE_URL` for the service. Export `CLOCKIFY_TEST_POSTGRES_URL` for tests to create and drop an isolated schema in a test database. |
 | Worker         | `d1`       | `npm run deploy` creates the database and writes its ID over the placeholder in `wrangler.toml`. Miniflare supplies a local `DB` in tests.  |
@@ -265,7 +288,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_ANSWER_UNREAD`                                  | Give the message to the Slack Web API `readAnswer`. Slack answers 200 for a failure too, and without the function the message counts as delivered.                                                                           |
 | `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                                                  |
 | `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not.                                                                                                        |
-| `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and no job with `every` sends or starts the job that does. A waiting message then never goes out.                                                                                         |
+| `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and neither a job with `every` nor `reconciled` of a projection sends or starts the job that does. A waiting message then never goes out.                                                 |
 | `E_RAW_SEND`                                       | A job, a webhook or a lifecycle hook sends data with `ctx.outside`, and nobody waits for the answer. Send it with `ctx.deliver` from a job. A `// raw-send: <reason>` comment accepts a call whose answer the handler needs. |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                                                        |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                                                             |

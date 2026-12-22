@@ -170,13 +170,21 @@ function worker(d1, local) {
   };
 }
 
-export function e2e({ runtime, store, outside, variables }) {
+export function e2e({ spec, kept }) {
+  const { runtime, store, outside, variables } = spec;
   const services = receiver({ outside, variables });
   const memory = store === "memory";
   const local =
     runtime === "worker"
       ? worker(store === "d1", services)
       : node(store === "postgres", memory, services);
+  /** What the SDK calls to keep a projection stands in no handler's uses. */
+  const own = kept.flatMap(({ uses }) =>
+    uses.map((use) => JSON.stringify(use)),
+  );
+  const uses = own.length
+    ? `[...Object.values(operations).flat(),${own.join(",")}]`
+    : "Object.values(operations).flat()";
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
@@ -195,12 +203,12 @@ export function e2e({ runtime, store, outside, variables }) {
       const manifest = validated.value;
       const parentOrigin="https://app.clockify.me";
       // The add-on runs on this machine's clock, so its workspace does too. The emulator's own clock stands still, so
-      // its limit of requests in one second is off. It holds more rows than one page of each list in uses.
+      // its limit of requests in one second is off. It holds more rows than one page of each list ${own.length ? "in uses or of the projection" : "in uses"}.
       const clock = emulateAddon({
         manifest,role:"owner",handler:req=>dispatch(req),now:new Date().toISOString(),rateLimit:false,decisions:"model",
       });
       t.after(()=>clock.close());
-      fillWorkspace(clock,Object.values(operations).flat());
+      fillWorkspace(clock,${uses});
       ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
       ${local.setup}
 
@@ -374,4 +382,71 @@ export function routeTests(routes) {
     // way Clockify's page does, with a signed token. Run them with npm test. A failing handler prints a
     // [clockify-addon] line with the cause.
     ${cases.join("\n\n")}`;
+}
+
+/**
+ * What checkInvariants needs to run the add-on on its own store: imports, and options that supply the token codec and
+ * a fresh database for each run. SQLite in memory is the harness's default.
+ */
+export function invariantHarness(store) {
+  if (store === "memory") return { imports: "", options: "" };
+  const database = {
+    sqlite: { imports: "", options: "" },
+    d1: {
+      imports: `import {createD1Database} from "@apet97/clockify-addon-sdk/stores/d1";
+        import {Miniflare, convertV4MiniflareOptions} from "miniflare";`,
+      options: `async database() {
+        const runtime = new Miniflare(convertV4MiniflareOptions({modules:true, script:"export default {}", d1Databases:["DB"]}));
+        return {db:createD1Database(await runtime.getD1Database("DB")), close:()=>runtime.dispose()};
+      },`,
+    },
+    postgres: {
+      imports: `import {Pool} from "pg";
+        import {createPostgresDatabase} from "@apet97/clockify-addon-sdk/stores/postgres";`,
+      options: `async database() {
+        const connectionString = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+        if (!connectionString) throw new Error("Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
+        const pool = new Pool({connectionString, connectionTimeoutMillis:5000});
+        const schema = "addon_" + crypto.randomUUID().replaceAll("-", "");
+        await pool.query("CREATE SCHEMA " + schema);
+        return {
+          db: createPostgresDatabase(pool, {schema}),
+          async close() {
+            await pool.query("DROP SCHEMA " + schema + " CASCADE");
+            await pool.end();
+          },
+        };
+      },`,
+    },
+  }[store];
+  return {
+    imports: `${database.imports}
+      import {tokenCodec} from "../src/generated/codec.js";`,
+    options: `env:{codec:tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"))},
+      ${database.options}`,
+  };
+}
+
+/** tests/projections.test.ts: the rule that checkInvariants has for each projection, after what people do with entries. */
+export function projectionTest({ store }) {
+  const { imports, options } = invariantHarness(store);
+  return `import assert from "node:assert/strict";
+    import {test} from "node:test";
+    import {checkInvariants, formatInvariantReport, timeEntryFaults, timeEntrySteps} from "@apet97/clockify-addon-sdk/testing";
+    ${imports}
+    import {addon} from "../src/generated/addon.js";
+
+    // The SDK checks that each projection equals Clockify's time entries once its hourly job has run. Add your own
+    // rules to invariants, for example that a stored total equals the rows.
+    test("the projection equals Clockify's time entries after changes, lost webhooks and failed requests", async () => {
+      const report = await checkInvariants({
+        addon,
+        ${options}
+        invariants:[],
+        steps:timeEntrySteps,
+        faults:timeEntryFaults,
+        ${store === "d1" ? "// Each run starts its own Miniflare, which takes seconds.\n        runs:5," : ""}
+      });
+      assert.ok(report.ok, formatInvariantReport(report));
+    });`;
 }

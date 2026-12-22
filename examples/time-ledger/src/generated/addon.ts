@@ -4,14 +4,12 @@ import { metadata, operations } from "./operations.js";
 import { startJob, handlers } from "./handlers.js";
 import { settings } from "./settings.js";
 import { assets } from "./pages.js";
+import { projections } from "./projections.js";
 import lifecycle$installed from "../handlers/lifecycle.installed.js";
 import lifecycle$statusChanged from "../handlers/lifecycle.statusChanged.js";
 import lifecycle$settingsUpdated from "../handlers/lifecycle.settingsUpdated.js";
 import lifecycle$deleted from "../handlers/lifecycle.deleted.js";
 import components$ledger from "../handlers/components.ledger.js";
-import webhooks$entries from "../handlers/webhooks.entries.js";
-import jobs$reconcile from "../handlers/jobs.reconcile.js";
-import jobs$backfill from "../handlers/jobs.backfill.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
@@ -37,7 +35,17 @@ export const addon = defineAddon({
         "CREATE TABLE ledger_backfilled (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id))",
       ],
     },
+    {
+      version: 4,
+      statements: [
+        "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, observed_at, gone) SELECT workspace_id, entry_id, user_id, 0, seconds * 1000, 0, 0 FROM ledger_entries",
+        "DROP TABLE ledger_entries",
+        "DROP TABLE ledger_totals",
+        "DROP TABLE ledger_backfilled",
+      ],
+    },
   ],
+  projections: [projections.entries],
   onInstalled: {
     uses: operations["lifecycle.installed"],
     handler: lifecycle$installed,
@@ -52,41 +60,11 @@ export const addon = defineAddon({
       actions: {
         backfill: handlers.action({
           accessLevel: "ADMINS",
-          handler: startJob("backfill"),
+          handler: startJob("projection.entries"),
         }),
       },
       handler: components$ledger,
     }),
   },
-  webhooks: {
-    entries: handlers.webhook({
-      events: [
-        "NEW_TIME_ENTRY",
-        "TIMER_STOPPED",
-        "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_SPLIT",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED",
-      ],
-      mode: "reconcile",
-      uses: operations["webhooks.entries"],
-      handler: webhooks$entries,
-    }),
-  },
   settings: settings,
-  jobs: {
-    reconcile: handlers.job({
-      id: "reconcile",
-      concurrency: "one-per-workspace",
-      every: "hour",
-      uses: operations["jobs.reconcile"],
-      run: jobs$reconcile,
-    }),
-    backfill: handlers.job({
-      id: "backfill",
-      concurrency: "one-per-workspace",
-      uses: operations["jobs.backfill"],
-      run: jobs$backfill,
-    }),
-  },
 });

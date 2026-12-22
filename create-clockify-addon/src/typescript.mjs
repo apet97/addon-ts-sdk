@@ -58,7 +58,10 @@ function context({ id, type, descriptor }) {
       .flat()
       .map((e) => quote(e))
       .join("|")}, ${args}>`;
-  if (type === "Job") return `SDK.AddonJobContext<${args}>`;
+  if (type === "Job" || type === "ProjectionReconciled")
+    return `SDK.AddonJobContext<${args}>`;
+  if (type === "ProjectionChanged")
+    return `SDK.WebhookContext<SDK.ProjectionEvent, ${args}>`;
   const inputs = [
     descriptor.path?.includes("/:") &&
       `readonly params: SDK.PathParams<${quote(descriptor.path)}>`,
@@ -73,7 +76,19 @@ function context({ id, type, descriptor }) {
   );
 }
 
-function contexts(slots, managed, { outside, variables }) {
+const projectionHook = /^projections\.(.+)\.(?:changed|reconciled)$/;
+
+/** What a projection's handler gets after its context. Undefined for another handler. */
+function projectionInput({ id, type }, spec) {
+  if (type === "ProjectionReconciled") return "SDK.ProjectionReconciled";
+  if (type !== "ProjectionChanged") return;
+  const { fields = [] } = spec.projections[projectionHook.exec(id)[1]];
+  return `SDK.ProjectionChange<${fields.map((field) => quote(field)).join("|") || "never"}>`;
+}
+
+function contexts(slots, managed, spec) {
+  const { outside, variables } = spec;
+  const inputs = slots.filter((slot) => projectionInput(slot, spec));
   const services = (text) =>
     outside ? `SDK.WithOutside<${text}, Outside>` : text;
   const typed = (text) =>
@@ -97,12 +112,21 @@ function contexts(slots, managed, { outside, variables }) {
   }
   export interface Context {
     ${slots.map((slot) => `${quote(slot.id)}:${typed(context(slot))};`).join("\n")}
+  }${
+    inputs.length
+      ? `
+  /** The second argument of each projection handler: what the delivery changed, or what the reconcile did. */
+  export interface ProjectionInput {
+    ${inputs.map((slot) => `${quote(slot.id)}:${projectionInput(slot, spec)};`).join("\n")}
+  }`
+      : ""
   }`;
 }
 
 const jsonReplies = ["Action", "View", "LinkSubmit"];
+const projectionTypes = ["ProjectionChanged", "ProjectionReconciled"];
 function resultType(type) {
-  if (type === "Job") return undefined;
+  if (type === "Job" || projectionTypes.includes(type)) return undefined;
   return jsonReplies.includes(type) ? "HandlerResult" : "HandlerResponse";
 }
 
@@ -111,7 +135,7 @@ function handlers(slots, managed, starts) {
   const once = slots.some((s) => s.descriptor.mode === "once");
   const results = new Set(slots.map((s) => resultType(s.type)).filter(Boolean));
   return `import {handlersFor${[...results].map((name) => ", type " + name).join("")}${starts ? ", type AddonJobs" : ""}} from "${define}";
-  ${slots.length ? 'import type { Context } from "./context.js";' : ""}
+  ${slots.length ? `import type { Context${groups.some(([type]) => projectionTypes.includes(type)) ? ", ProjectionInput" : ""} } from "./context.js";` : ""}
   ${managed ? 'import { settings } from "./settings.js";' : ""}
   ${
     once
@@ -137,7 +161,7 @@ function handlers(slots, managed, starts) {
       : ""
   }
   export const handlers = handlersFor(${managed ? "settings" : ""});
-  ${groups.map(([type, items]) => `export type ${type}Handler<K extends ${items.map((s) => quote(s.id)).join("|")}> = (ctx:Context[K]) => ${resultType(type) ? `${resultType(type)} | Promise<${resultType(type)}>` : "unknown"};`).join("\n")}`;
+  ${groups.map(([type, items]) => `export type ${type}Handler<K extends ${items.map((s) => quote(s.id)).join("|")}> = (ctx:Context[K]${projectionTypes.includes(type) ? ", input:ProjectionInput[K]" : ""}) => ${resultType(type) ? `${resultType(type)} | Promise<${resultType(type)}>` : "unknown"};`).join("\n")}`;
 }
 
 /** A comment that shows how the handler runs each operation in its `uses` list. */
@@ -201,6 +225,15 @@ function formsPage(id, forms) {
   };
 }
 
+const stubNotes = {
+  ProjectionChanged: `// The handler gets (ctx, change): change.before and change.after are the entry's rows before and after this
+    // delivery, undefined when the table has none. It also runs for a repeated delivery, so make it safe to run twice.
+    `,
+  ProjectionReconciled: `// The handler gets (ctx, result), in the hourly job after each complete reconcile: result.users, result.entries
+    // and result.corrected, the number of rows that the reconcile added, changed or removed.
+    `,
+};
+
 function stub({ id, type, descriptor, uses, forms }, calls) {
   const signature = type + "Handler";
   let extra = "";
@@ -223,7 +256,7 @@ function stub({ id, type, descriptor, uses, forms }, calls) {
   }
   return `import type {${signature}} from "../generated/handlers.js";
     ${extra}
-    ${callComment(uses, calls)}const handler: ${signature}<${quote(id)}> = ${body};
+    ${stubNotes[type] ?? ""}${callComment(uses, calls)}const handler: ${signature}<${quote(id)}> = ${body};
     export default handler;`;
 }
 
@@ -248,6 +281,16 @@ function pagesSource({ actions, icon, slots, spec }) {
     export function page(id: keyof typeof titles) {
       return { title: titles[id], scriptPath: ${quote(actionsScript)}, stylePath: ${quote(pageStyle)} } as const;
     }`;
+}
+
+function projectionsSource({ projections }) {
+  const declared = Object.entries(projections).map(
+    ([name, { changed: _changed, reconciled: _reconciled, ...options }]) =>
+      `${name}:defineProjection(${literal({ name, ...options })})`,
+  );
+  return `import {defineProjection} from "${define}";
+    /** The local copy of the workspace's time entries. A handler reads it with projections.<name>.rows(ctx, filter). */
+    export const projections = {${declared.join(",")}};`;
 }
 
 function addonSource({ bindings, spec, slots }, managed) {
@@ -286,7 +329,7 @@ function addonSource({ bindings, spec, slots }, managed) {
         : (type === "Job" ? "run" : "handler") + ":" + local(id),
     );
     const fields = "{" + args.join(",") + "}";
-    if (type === "Lifecycle") return fields;
+    if (type === "Lifecycle" || projectionTypes.includes(type)) return fields;
     if (id === "settings") return "hostedSettings(" + fields + ")";
     helpers.add("handlers");
     const build = kind
@@ -297,17 +340,23 @@ function addonSource({ bindings, spec, slots }, managed) {
     return `handlers.${build}(${fields})`;
   }
   const fields = members(bindings, render);
+  const projections = Object.keys(spec.projections ?? {}).map((name) => {
+    const hooks = slots
+      .filter(({ id }) => projectionHook.exec(id)?.[1] === name)
+      .map(({ id, descriptor }) => `${id.split(".")[2]}:${render(descriptor)}`);
+    return `projections.${name}${hooks.length ? `.with({${hooks.join(",")}})` : ""}`;
+  });
   const lostAnswer = spec.decisions?.["delivery.lostAnswer"];
   return `import {defineAddon${spec.settings?.kind === "hosted" ? ",hostedSettings" : ""}} from "${define}";
     import {${imports.join(",")}} from "./operations.js";
     ${helpers.size ? `import {${[...helpers].join(",")}} from "./handlers.js";` : ""}
     ${managed ? 'import {settings} from "./settings.js";' : ""}
-    import {assets} from "./pages.js";
+    import {assets} from "./pages.js";${projections.length ? '\nimport {projections} from "./projections.js";' : ""}
     ${slots
       .filter((s) => !s.start)
       .map(({ id }) => `import ${local(id)} from "../handlers/${id}.js";`)
       .join("\n")}
-    export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${lostAnswer ? `delivery:{lostAnswer:${quote(lostAnswer.choice)}},` : ""} ${fields} });`;
+    export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${projections.length ? `projections:[${projections.join(",")}],` : ""} ${lostAnswer ? `delivery:{lostAnswer:${quote(lostAnswer.choice)}},` : ""} ${fields} });`;
 }
 
 const sampleValues = {
@@ -390,6 +439,9 @@ export function sources(plan) {
     }),
     ...(plan.spec.decisions && {
       "decisions.ts": decisionsSource(plan.spec.decisions),
+    }),
+    ...(plan.spec.projections && {
+      "projections.ts": projectionsSource(plan.spec),
     }),
     ...(managed && {
       "settings.ts": `import {managedSettings} from "${define}";

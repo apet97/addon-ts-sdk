@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { capture, database, stopSignals } from "./probe.mjs";
-import { uses } from "./spec-rules.mjs";
+import { operationsOf } from "./compile.mjs";
 import {
   HOST_PLANS,
   HOST_ROLES,
@@ -63,7 +63,7 @@ export async function main(load, port) {
     read("manifest.json"),
     read("addon.spec.json"),
   ]);
-  const operations = [...new Set(uses(spec))].sort();
+  const operations = [...operationsOf(spec, directory)].sort();
   const pages = [
     ...(manifest.components ?? []),
     ...(typeof manifest.settings === "string"

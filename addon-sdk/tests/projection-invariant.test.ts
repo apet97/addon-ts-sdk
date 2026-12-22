@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { defineAddon, defineProjection } from "../src/define";
+import { sql, type SqlDatabase } from "../src/stores/sql";
 import {
   checkInvariants,
   formatInvariantReport,
   INVARIANT_PROJECTION,
+  timeEntryFaults,
+  timeEntrySteps,
   type CheckInvariantsOptions,
-  type InvariantWorld,
 } from "../src/testing";
 
 /** The bug that the rule of every write has in this test. The shipped rule has no such switch. */
@@ -27,7 +29,7 @@ vi.mock("../src/define/projection-rules", async (original) => {
 });
 
 /** An add-on that only declares a projection. It has no rule, no settle and no handler of its own. */
-const addon = defineAddon({
+const declaration = {
   key: "projection-fixture",
   name: "Projection fixture",
   baseUrl: "https://projection.example",
@@ -40,46 +42,14 @@ const addon = defineAddon({
       running: true,
     }),
   ],
-});
+} as const;
+const addon = defineAddon(declaration);
 
-interface TwinEntry {
-  readonly id: string;
-  readonly userId: string;
-  readonly billable?: boolean;
-  readonly timeInterval: { readonly start: string; readonly end?: string | null };
-}
-
+/** An entry that only the older table of the upgrade test has. */
+const OLD = "0000000000000000e1000000";
 const SEEDED = 205;
 const HOUR = 3_600_000;
 const seededStart = Date.UTC(2025, 10, 3, 9);
-
-/** The entries that the latest steps touched, so a later step changes an entry that the table can already hold. */
-const recent = (world: InvariantWorld) => (world.clock.state.entries as TwinEntry[]).slice(-8);
-const members = (world: InvariantWorld) =>
-  (world.clock.state.users as { id: string }[]).map(({ id }) => id);
-/** Clockify refuses a billable entry on the plan FREE. */
-const canBill = (world: InvariantWorld) => world.setting.plan !== "FREE";
-const twinNow = (world: InvariantWorld) => new Date(world.clock.now!()).toISOString();
-/** The deleted entries of each run that a later step can restore. */
-const deleted = new Map<number, string[]>();
-
-async function send(
-  world: InvariantWorld,
-  userId: string,
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<Response> {
-  const response = await world.userFetch(userId)(
-    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {
-      method,
-      headers: { "x-api-key": "local", "content-type": "application/json" },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    }),
-  );
-  if (!response.ok) throw new Error(`${method} ${path} returned ${response.status}.`);
-  return response;
-}
 
 const options: CheckInvariantsOptions = {
   addon,
@@ -97,106 +67,8 @@ const options: CheckInvariantsOptions = {
       })),
     },
   },
-  steps: [
-    {
-      name: "a user logs an entry",
-      weight: 3,
-      async run(world) {
-        const userId = world.random.pick(members(world))!;
-        const start = Date.UTC(2026, 0, 1 + world.random.int(28), world.random.int(20));
-        const response = await send(world, userId, "POST", "/time-entries", {
-          start: new Date(start).toISOString(),
-          end: new Date(start + (1 + world.random.int(14_400)) * 1000).toISOString(),
-          billable: world.random.chance(0.5) && canBill(world),
-          description: `Step ${world.random.int(1000)}`,
-        });
-        world.note(`${userId} logged ${((await response.json()) as TwinEntry).id}`);
-      },
-    },
-    {
-      name: "a user starts a timer",
-      async run(world) {
-        const userId = world.random.pick(members(world))!;
-        const running = (world.clock.state.entries as TwinEntry[]).some(
-          (entry) => entry.userId === userId && !entry.timeInterval.end,
-        );
-        if (running) return;
-        const response = await send(world, userId, "POST", "/time-entries", {
-          start: twinNow(world),
-          description: "Timer",
-        });
-        world.note(`${userId} started ${((await response.json()) as TwinEntry).id}`);
-      },
-    },
-    {
-      name: "a user stops the timer",
-      weight: 2,
-      async run(world) {
-        const timer = (world.clock.state.entries as TwinEntry[]).find(
-          (entry) => !entry.timeInterval.end,
-        );
-        if (!timer) return;
-        await send(world, timer.userId, "PATCH", `/user/${timer.userId}/time-entries`, {
-          end: twinNow(world),
-        });
-        world.note(`${timer.userId} stopped ${timer.id}`);
-      },
-    },
-    {
-      name: "a user changes an entry",
-      weight: 2,
-      async run(world) {
-        const entry = world.random.pick(recent(world).filter((item) => item.timeInterval.end));
-        if (!entry) return;
-        const start = Date.parse(entry.timeInterval.start);
-        await send(world, entry.userId, "PUT", `/time-entries/${entry.id}`, {
-          start: entry.timeInterval.start,
-          end: new Date(start + (1 + world.random.int(14_400)) * 1000).toISOString(),
-          billable: !entry.billable && canBill(world),
-          description: `Changed ${world.random.int(1000)}`,
-        });
-        world.note(`changed ${entry.id}`);
-      },
-    },
-    {
-      name: "a user deletes an entry",
-      weight: 2,
-      async run(world) {
-        const entry = world.random.pick(recent(world));
-        if (!entry) return;
-        await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
-        deleted.set(world.seed, [...(deleted.get(world.seed) ?? []), entry.id]);
-        world.note(`deleted ${entry.id}`);
-      },
-    },
-    {
-      name: "a user restores a deleted entry",
-      async run(world) {
-        const timeEntryId = deleted.get(world.seed)?.pop();
-        if (!timeEntryId) return;
-        const twin = world.clock as unknown as {
-          act(change: string, input: { timeEntryId: string }): Promise<unknown>;
-        };
-        await twin.act("timeEntries.restore", { timeEntryId });
-        world.note(`restored ${timeEntryId}`);
-      },
-    },
-    {
-      name: "an hour passes",
-      async run(world) {
-        world.note(`schedules: ${JSON.stringify(await world.runSchedules())}`);
-      },
-    },
-  ],
-  faults: [
-    { kind: "webhook-lost" },
-    { kind: "webhook-repeat" },
-    { kind: "clockify-429", operation: "timeEntries.listForUser", retryAfter: 0 },
-    { kind: "server-error", operation: "timeEntries.get" },
-    { kind: "server-error", operation: "timeEntries.listForUser" },
-    { kind: "partial-page", operation: "timeEntries.listForUser" },
-    { kind: "repeat-page", operation: "timeEntries.listForUser" },
-  ],
+  steps: timeEntrySteps,
+  faults: timeEntryFaults,
   faultRate: 0.5,
   runs: 8,
   length: 12,
@@ -204,7 +76,6 @@ const options: CheckInvariantsOptions = {
 
 async function check(bug: typeof planted.bug) {
   planted.bug = bug;
-  deleted.clear();
   try {
     return await checkInvariants(options);
   } finally {
@@ -238,6 +109,117 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
     expect(report.failures).toMatchObject([
       { phase: "settled", message: "no answer (during the check of the projections)" },
     ]);
+  });
+
+  it("reconciles before the add-on's settled rules, so a rule on the rows needs no settle of its own", async () => {
+    const entries = addon.definition.projections![0]!;
+    const report = await checkInvariants({
+      ...options,
+      steps: timeEntrySteps.filter(({ name }) => name === "a user logs an entry"),
+      faults: [{ kind: "webhook-lost" }],
+      faultRate: 1,
+      length: 2,
+      runs: 2,
+      settled: [
+        {
+          name: "the add-on's rows are complete",
+          async check(world) {
+            const rows = await entries.rows(world);
+            const held = (world.clock.state.entries as unknown[]).length;
+            return rows.length === held ? undefined : `${rows.length} rows for ${held} entries.`;
+          },
+        },
+      ],
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("drops a lost delivery that is still queued, so a settled rule can change an entry", async () => {
+    const entries = addon.definition.projections![0]!;
+    const log = timeEntrySteps.find(({ name }) => name === "a user logs an entry")!;
+    const report = await checkInvariants({
+      addon,
+      invariants: [],
+      // No step sends an event, so the fault is still queued after the last one.
+      steps: [{ name: "nothing happens", run: () => undefined }],
+      faults: [{ kind: "webhook-lost" }],
+      faultRate: 1,
+      settled: [
+        {
+          name: "a new entry is in the table at once",
+          async check(world) {
+            const before = (await entries.rows(world)).length;
+            await log.run(world);
+            const after = (await entries.rows(world)).length;
+            return after === before + 1
+              ? undefined
+              : `The table had ${before} rows and has ${after}.`;
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("waits for a reconcile that the add-on starts itself, before an hour passes", async () => {
+    const report = await checkInvariants({
+      ...options,
+      addon: defineAddon({
+        ...declaration,
+        onInstalled: {
+          async handler(ctx) {
+            const { job } = declaration.projections[0];
+            await ctx.jobs.start(job, { subjectId: job });
+          },
+        },
+      }),
+      setup: ({ clock }) =>
+        clock.inject({
+          kind: "server-error",
+          operation: "timeEntries.listForUser",
+          remaining: 1,
+        }),
+      runs: 3,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("upgrades an add-on whose migration moves an older table into the projection", async () => {
+    const ids = async (db: SqlDatabase) =>
+      (await db.run(sql("SELECT id FROM entries WHERE user_id = '' ORDER BY id"))).map(
+        ({ id }) => id,
+      );
+    const report = await checkInvariants({
+      ...options,
+      runs: 1,
+      addon: defineAddon({
+        ...declaration,
+        migrations: [
+          { version: 1, statements: ["CREATE TABLE old (workspace_id TEXT NOT NULL, id TEXT)"] },
+          {
+            version: 2,
+            statements: [
+              "INSERT INTO entries (workspace_id, id, user_id, started_at, billable, description, observed_at, gone) SELECT workspace_id, id, '', 1, 0, '', 0, 0 FROM old",
+              "DROP TABLE old",
+            ],
+          },
+        ],
+      }),
+      upgrade: {
+        from: 1,
+        before: ({ db, clock }) =>
+          db.run(sql("INSERT INTO old (workspace_id, id) VALUES (?, ?)", [clock.workspaceId, OLD])),
+        invariants: [
+          {
+            name: "the migration keeps the row",
+            check: async ({ db }) => expect(await ids(db)).toEqual([OLD]),
+          },
+        ],
+      },
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
   it("catches a kit that drops deletes", async () => {

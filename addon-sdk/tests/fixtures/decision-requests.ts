@@ -107,6 +107,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
     open: [types, viewers, inactive, zero],
     stated: [zone, week, running, covered],
   },
+  { task: "t33-team-hours-board", open: [viewers], stated: [running, types, deleted] },
   {
     request:
       "Find overlapping and duplicate time entries. One click trims, merges or deletes one of them.",

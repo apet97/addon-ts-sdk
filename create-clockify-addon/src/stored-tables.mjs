@@ -1,4 +1,4 @@
-/** The tables that the migrations of a spec leave, and whether each has the workspace_id column that uninstall deletes by. */
+/** The tables that an add-on stores, and whether each has the workspace_id column that uninstall deletes by. */
 
 /** The migrations in the order in which they run, with the statements of the spec's own store. */
 export function ownMigrations({ store, migrations = [] }) {
@@ -112,12 +112,27 @@ function readStatements(statements) {
   return tables;
 }
 
+/** Each table that a migration creates, also one that a later migration drops, with the first version that does. */
+export function createdTables(spec) {
+  const tables = new Map();
+  for (const { version, statements } of ownMigrations(spec))
+    for (const statement of statements) {
+      const [, , made] = create.exec(bare(statement)) ?? [];
+      if (made && !tables.has(plain(made))) tables.set(plain(made), version);
+    }
+  return tables;
+}
+
 /**
- * Each table that the migrations leave, with whether it has a workspace_id column. SQLite answers for sqlite and d1.
- * PostgreSQL needs a server, and a proposal must read the same on each machine, so its statements are read as text.
+ * Each table that the add-on stores, with whether it has a workspace_id column: those of its projections (`kept`),
+ * then those that the migrations leave. SQLite answers for sqlite and d1. PostgreSQL needs a server, and a proposal
+ * must read the same on each machine, so its statements are read as text.
  */
-export function storedTables(spec, installations) {
-  const statements = ownMigrations(spec).flatMap((item) => item.statements);
+export function storedTables(spec, installations, kept = []) {
+  const statements = [
+    ...kept.flatMap((projection) => projection.statements),
+    ...ownMigrations(spec).flatMap((item) => item.statements),
+  ];
   if (!statements.length) return new Map();
   return (
     (spec.store !== "postgres" && readDatabase(statements, installations)) ||

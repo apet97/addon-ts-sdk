@@ -14,6 +14,7 @@ import {
   defineInvariants,
   formatInvariantReport,
   INVARIANT_UNINSTALL_DATA,
+  type InvariantActor,
   type CheckInvariantsOptions,
   type InvariantWorld,
 } from "../src/testing";
@@ -134,6 +135,43 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
     expect(removed).toEqual([1, 2]);
     expect(calls.some((path) => path.endsWith("/tags"))).toBe(true);
     expect(instances.size).toBeGreaterThan(2);
+  });
+
+  it("signs an action of another person with the role that the workspace gives them", async () => {
+    const ADMIN = "0000000000000000000000c8";
+    const person = (id: string, roles: string[]) => ({
+      id,
+      name: id,
+      email: `${id}@example.com`,
+      status: "ACTIVE",
+      roles: roles.map((role) => ({ role })),
+    });
+    const report = await checkInvariants({
+      addon: defineAddon({
+        ...base,
+        actions: (action) => ({
+          close: action({ accessLevel: "ADMINS", handler: () => json({ closed: true }) }),
+        }),
+      }),
+      emulator: { seed: { users: [person(OTHER, []), person(ADMIN, ["WORKSPACE_ADMIN"])] } },
+      invariants: [],
+      steps: [
+        {
+          name: "a member and an admin close the week",
+          async run(world) {
+            const status = async (as: InvariantActor) =>
+              (await world.action("/actions/close", {}, as)).status;
+            expect(await status({ user: OTHER })).toBe(403);
+            expect(await status({ user: ADMIN })).toBe(200);
+            expect(await status({ role: "admin" })).toBe(200);
+            await expect(status({ user: OTHER, role: "admin" })).rejects.toThrow(/holds the role/);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
   it("reports a rule checked after removal by name", async () => {
@@ -366,9 +404,9 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
         {
           name: "Clockify has the entry",
           check(world) {
-            const entries = world.clock.state.entries.filter(
-              ({ timeInterval }) => timeInterval?.start === "2026-12-14T08:00:00Z",
-            );
+            const entries = (
+              world.clock.state.entries as { timeInterval?: { start?: string } }[]
+            ).filter(({ timeInterval }) => timeInterval?.start === "2026-12-14T08:00:00Z");
             saved.push(entries.length);
             return entries.length === statuses(world).length ? undefined : "The entry is missing.";
           },
@@ -665,6 +703,68 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(report.failures[0]?.trace).toContain(
       "Clockify gave up on NEW_TIME_ENTRY after 49 attempts",
     );
+  });
+});
+
+describe("checkInvariants and a run that a webhook started", { timeout: 60_000 }, () => {
+  it("lets the run end before virtual time passes to the redelivery", async () => {
+    const ended: string[] = [];
+    const attempts = new Set<string>();
+    const report = await checkInvariants({
+      addon: defineAddon({
+        key: "run-and-refuse",
+        name: "Run and refuse",
+        baseUrl: "https://run.example",
+        store: "sqlite",
+        webhooks: {
+          tags: webhook({
+            events: "NEW_TAG",
+            async handler(ctx) {
+              const { id } = ctx.payload as { id: string };
+              if (attempts.has(id)) return;
+              attempts.add(id);
+              await ctx.jobs.start("slow", { subjectId: id });
+              // Clockify sends the delivery again after a minute, longer than the lease of the run.
+              throw new Error("Later.");
+            },
+          }),
+        },
+        jobs: {
+          slow: job({
+            async run(ctx) {
+              await new Promise((resolve) => setTimeout(resolve, 100));
+              ended.push(
+                await ctx.fence().then(
+                  () => "owned",
+                  (error: Error) => error.message,
+                ),
+              );
+            },
+          }),
+        },
+      }),
+      invariants: [],
+      steps: [
+        {
+          name: "a user saves a tag",
+          async run(world) {
+            const response = await world.userFetch()(
+              `${world.clock.url}/workspaces/${world.workspaceId}/tags`,
+              {
+                method: "POST",
+                headers: { "x-api-key": "local", "content-type": "application/json" },
+                body: JSON.stringify({ name: `Tag ${crypto.randomUUID()}` }),
+              },
+            );
+            if (!response.ok) throw new Error(`POST /tags returned ${response.status}.`);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(ended).toEqual(["owned"]);
   });
 });
 

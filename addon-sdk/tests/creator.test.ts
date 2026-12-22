@@ -503,6 +503,16 @@ describe("add-on spec v2", () => {
       },
       webhooks: { changed: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] } },
       jobs: { run: { ...custom, oneOpenPerWorkspace: { job: "run" } } },
+      projections: {
+        entries: {
+          source: "timeEntries",
+          fields: ["projectId", "billable"],
+          running: true,
+          since: { days: 62 },
+          changed: { uses: ["projects.get"] },
+          reconciled: { uses: [] },
+        },
+      },
       lifecycle: { installed: {}, deleted: {}, statusChanged: {}, settingsUpdated: {} },
       migrations: [
         {
