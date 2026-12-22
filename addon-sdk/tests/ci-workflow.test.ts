@@ -6,7 +6,7 @@ import { ciSteps, expand, repoRoot, rootScripts } from "./ci-steps.js";
 
 interface Job {
   strategy: { matrix: { include: { "node-version": string; script: string }[] } };
-  steps: { run?: string; if?: string }[];
+  steps: { uses?: string; run?: string; if?: string; with?: Record<string, unknown> }[];
 }
 interface Workflow {
   permissions: Record<string, string>;
@@ -75,15 +75,26 @@ describe("the ci:verify gate and the CI jobs", () => {
     }
   });
 
-  it("makes each job run its script", () => {
-    for (const { steps } of Object.values(workflow.jobs)) {
-      const verify = steps.find(({ run }) => run === "npm run ${{ matrix.script }}");
+  it("lets no job skip its script or ignore a failure", () => {
+    for (const job of Object.values(workflow.jobs)) {
+      expect(job).not.toHaveProperty("if");
+      for (const part of [job, ...job.steps]) expect(part).not.toHaveProperty("continue-on-error");
+      const verify = job.steps.find(({ run }) => run === "npm run ${{ matrix.script }}");
       expect(Object.keys(verify ?? {})).toEqual(["name", "run"]);
     }
-    expect(jobs).toContainEqual(
-      expect.objectContaining({ "node-version": "22.13.0", script: "ci:minimum" }),
-    );
     expect(workflow.permissions).toEqual({ contents: "read" });
+  });
+
+  it("runs ci:minimum on Node 22.13.0 and every other script on Node 24", () => {
+    for (const { script, "node-version": version } of jobs)
+      expect(version, script).toBe(script === "ci:minimum" ? "22.13.0" : "24.x");
+    expect(jobs.map(({ script }) => script)).toContain("ci:minimum");
+    for (const { steps } of Object.values(workflow.jobs))
+      expect(
+        steps
+          .filter(({ uses }) => uses?.startsWith("actions/setup-node@"))
+          .map((step) => step.with?.["node-version"]),
+      ).toEqual(["${{ matrix.node-version }}"]);
   });
 
   it("verifies each example in exactly one shard", () => {
