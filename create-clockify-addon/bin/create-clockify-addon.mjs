@@ -12,6 +12,7 @@ if (notice?.stop) {
 }
 
 // Loaded after the version check, because an older Node cannot load the creator and names another reason.
+const { approvalFinding } = await import("../src/approval.mjs");
 const {
   AddonSpecError,
   approveAddon,
@@ -582,11 +583,14 @@ try {
       (await checkAddonScopes({ directory: result.directory, optional: true }));
     // An open question is counted in one line below. Only --ready and --deploy refuse it.
     const findings = scopes ? scopes.findings.filter(({ open }) => !open) : [];
+    const stale = values.check && (await approvalFinding(result.directory));
     // An unwritten handler is pending while the work goes on. The strict check, which npm run verify runs, fails on it.
     const pending = values.strict ? [] : findings.filter(({ stub }) => stub);
     const failed = findings.filter((finding) => !pending.includes(finding));
     for (const { code, message } of pending)
       console.log(`pending ${code} ${message}`);
+    // It waits for a person, so it does not fail the check. --ready and --deploy refuse it.
+    if (stale) console.log(`pending ${stale.code} ${stale.message}`);
     for (const { code, message } of scopes ? scopes.escapes : [])
       console.log(`accepted ${code} ${message}`);
     if (failed.length) {

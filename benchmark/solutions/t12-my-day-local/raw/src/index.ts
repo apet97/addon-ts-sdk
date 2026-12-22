@@ -38,7 +38,10 @@ start({
       const date = query.get("date");
       if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))
         return { status: 400, json: { message: "Send date as YYYY-MM-DD." } };
-      const timeZone = String(claims.timezone ?? "UTC");
+      // Only the viewer's Clockify profile names their time zone. No token does.
+      const users = await api.all("{ws}/users");
+      const me = users.find((user) => user.id === claims.user);
+      const timeZone = me?.settings?.timeZone ?? "UTC";
       const next = new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000)
         .toISOString()
         .slice(0, 10);

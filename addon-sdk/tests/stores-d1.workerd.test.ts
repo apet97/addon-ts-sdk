@@ -1,6 +1,7 @@
+import { migrationDigestTests } from "./migration-digests";
 import { stalledReconciliationTests } from "./reconcile-stalls";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished } from "vitest";
 import {
   createClockifyAesGcmTokenCodec,
   wrapClockifyInstallationStoreWithEncryption,
@@ -59,6 +60,14 @@ beforeEach(async () => {
 stalledReconciliationTests(async () => {
   await stores.installations.save(record);
   return stores.db;
+});
+
+migrationDigestTests(async () => {
+  const own = new Miniflare(
+    convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: ["DB"] }),
+  );
+  onTestFinished(() => own.dispose());
+  return createD1Database(await own.getD1Database("DB"));
 });
 
 it("retries foreign key setup after a failed first request and shares it between callers", async () => {

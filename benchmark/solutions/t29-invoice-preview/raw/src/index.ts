@@ -101,7 +101,10 @@ serve(async (req, res, url) => {
     const to = url.searchParams.get("to");
     if (!clientId || !isDay(from) || !isDay(to) || from > to)
       return send(res, 400, { error: "send clientId, from and to" });
-    const zone = claims.timezone || "UTC";
+    // Only the viewer's Clockify profile names their time zone. No token does.
+    const users = await all(install, "{ws}/users");
+    const viewer = users.find((user) => user.id === claims.user);
+    const zone = viewer?.settings?.timeZone || "UTC";
     const lower = startOfDay(from, zone);
     const next = new Date(Date.parse(to + "T00:00:00Z") + 86_400_000)
       .toISOString()
@@ -118,7 +121,7 @@ serve(async (req, res, url) => {
     const lines = new Map<string, { minutes: number; cents: number }>();
     let currency: string | undefined =
       workspace?.currencyCode ?? workspace?.hourlyRate?.currency;
-    for (const user of await all(install, "{ws}/users")) {
+    for (const user of users) {
       for (const entry of await all(
         install,
         `{ws}/user/${user.id}/time-entries`,

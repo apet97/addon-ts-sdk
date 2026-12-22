@@ -52,6 +52,23 @@ describe("type-aware lint rules", { timeout: projectTimeout }, () => {
   });
 });
 
+it.each(["create-clockify-addon/src/index.mjs", "scripts/verify-docs.mjs"])(
+  "reports a name in %s that no import and no global of Node gives",
+  { timeout: projectTimeout },
+  async (file) => {
+    const [result] = await lint.lintText("setTimeout(join, structuredClone(1), performance);\n", {
+      filePath: join(root, file),
+    });
+    expect(result.messages).toEqual([
+      expect.objectContaining({
+        ruleId: "no-undef",
+        severity: 2,
+        message: "'join' is not defined.",
+      }),
+    ]);
+  },
+);
+
 describe("afterUseEffect policy", { timeout: projectTimeout }, () => {
   it.each([
     "addon-sdk/src/index.ts",

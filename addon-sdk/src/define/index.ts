@@ -59,6 +59,7 @@ export {
 export {
   currentRecord,
   deliveredEntry,
+  recordOrGone,
   type EntryDelivery,
   type RecordDelivery,
 } from "./deliveries";

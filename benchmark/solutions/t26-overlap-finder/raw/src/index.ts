@@ -116,14 +116,17 @@ serve(async (req, res, url) => {
       return send(res, 400, {
         error: "from and to must be YYYY-MM-DD, from <= to",
       });
-    const zone = claims.timezone || "UTC";
+    // Only the viewer's Clockify profile names their time zone. No token does.
+    const users = await all(install, "{ws}/users");
+    const viewer = users.find((user) => user.id === claims.user);
+    const zone = viewer?.settings?.timeZone || "UTC";
     const lower = startOfDay(from, zone);
     const next = new Date(Date.parse(to + "T00:00:00Z") + 86_400_000)
       .toISOString()
       .slice(0, 10);
     const upper = startOfDay(next, zone);
     const people = isAdmin(claims)
-      ? (await all(install, "{ws}/users")).map((u) => u.id as string)
+      ? users.map((u) => u.id as string)
       : [claims.user as string];
     const overlaps = [];
     for (const userId of people) {

@@ -11,7 +11,7 @@
       "type": "sidebar",
       "label": "Exports",
       "accessLevel": "ADMINS",
-      "uses": ["users.getCurrentUser"]
+      "uses": ["users.getCurrentUser", "users.list"]
     }
   },
   "actions": {

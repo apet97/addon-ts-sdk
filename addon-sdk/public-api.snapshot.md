@@ -8727,7 +8727,8 @@ export interface InvariantSetting {
      */
     readonly processTimeZone: string;
 }
-export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
+/** Where in a run a failure happened. `setup` and `settle` are the options of that name; `settled` is the check of the rules after them. */
+export type InvariantPhase = "install" | "setup" | "step" | "settle" | "settled" | "upgrade" | "uninstall";
 export interface InvariantFailure {
     readonly invariant: string;
     readonly phase: InvariantPhase;
@@ -9309,6 +9310,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9334,6 +9340,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9457,6 +9468,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9482,6 +9498,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9610,6 +9631,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9635,6 +9661,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9766,6 +9797,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9791,6 +9827,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9887,6 +9928,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9912,6 +9958,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -10568,7 +10619,7 @@ export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
 export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
-export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
+export { currentRecord, deliveredEntry, recordOrGone, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
 export type { AddonSecrets } from "./secrets.js";
@@ -11105,7 +11156,8 @@ export declare const reportsNewRecord: (event: string) => boolean;
  */
 export declare function currentRecord<T>(delivery: RecordDelivery, read: () => PromiseLike<T>): Promise<T | undefined>;
 /**
- * The record as one read returns it, or undefined when Clockify no longer has it. Use it where the record is not new.
+ * The record as one read returns it, or undefined when Clockify no longer has it. Use it outside a delivery, for a record
+ * that is not new, such as an entry whose ID a job stored: `recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId }))`.
  * Each other failure is thrown, because it does not say that the record is gone.
  */
 export declare function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T | undefined>;
@@ -11297,7 +11349,10 @@ export interface ImportPlanInput<T> {
     readonly source: readonly ImportPiece<T>[];
     /** Every piece that the add-on stored, of all days. */
     readonly stored: readonly ImportedPiece[];
-    /** The entries that Clockify has now in the window, by entry ID. An ID that is missing was deleted in Clockify. */
+    /**
+     * The entries that Clockify has now, by entry ID: those in the window, and each stored one that a person moved out of
+     * it. Read a stored entry that the list of the window lacks by its ID: one that is missing here counts as deleted.
+     */
     readonly current: ReadonlyMap<string, T>;
     /** A text that is equal for two entries exactly when the fields that the add-on writes are equal. */
     fingerprint(entry: T): string;
@@ -12444,7 +12499,10 @@ export interface Projection<F extends ProjectionField = never> extends DeclaredP
     /** The same projection with add-on code that runs after a delivery or after a reconcile. */
     with<const C extends Uses = never, const R extends Uses = never>(hooks: ProjectionHooks<F, C, R>): Projection<F>;
 }
-/** Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. */
+/**
+ * Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. After a
+ * change of `fields` the statements differ, and a migration of the add-on adds the column.
+ */
 export declare function migrateProjections(db: SqlDatabase | undefined, key: string, projections?: readonly DeclaredProjection[], now?: () => number): Promise<void>;
 interface EntryReader {
     readonly timeEntries: {
