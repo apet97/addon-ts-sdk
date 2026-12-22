@@ -5,11 +5,13 @@ export function knownOptions(
   what: string,
   given: object | undefined,
   known: readonly string[],
+  /** Options that the caller takes apart before this check, for the message. */
+  more: readonly string[] = [],
 ): void {
   for (const name of Object.keys(given ?? {}))
     if (!known.includes(name))
       throw new TypeError(
-        `${what} has no option ${JSON.stringify(name)}. Use ${known.join(", ")}.`,
+        `${what} has no option ${JSON.stringify(name)}. Use ${[...known, ...more].join(", ")}.`,
       );
 }
 
@@ -49,6 +51,32 @@ export const EMULATOR_OPTIONS = [
   "tokenTtlSeconds",
 ] as const;
 
+/** The runtime options that a test may give the add-on. The harness sets the public key, the origin, `fetch` and `db`. */
+export const ENV_OPTIONS = [
+  "codec",
+  "now",
+  "store",
+  "stores",
+  "publicOrigin",
+  "baseUrl",
+  "operations",
+  "maxBodyBytes",
+  "developer",
+  "developerWorkspaceId",
+  "localEmulatorOrigin",
+  "parser",
+  "expectedWorkspaceId",
+  "expectedAddonId",
+  "decodeWebhookPayload",
+  "jobOptions",
+  "webhookLeaseMs",
+  "onError",
+  "trustIncomingRequestId",
+  "requestBudget",
+  "observe",
+  "verifySession",
+] as const;
+
 /** Refuse a misspelled option of the suite, of a rule or of a step before the first run. */
 export function checkSuite(options: CheckInvariantsOptions) {
   knownOptions("checkInvariants", options, [
@@ -71,6 +99,7 @@ export function checkSuite(options: CheckInvariantsOptions) {
     "emulator",
     "database",
   ]);
+  knownOptions("env", options.env, ENV_OPTIONS);
   knownOptions("upgrade", options.upgrade, ["from", "before", "invariants"]);
   for (const rule of [
     ...options.invariants,

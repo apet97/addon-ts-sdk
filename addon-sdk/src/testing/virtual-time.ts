@@ -49,6 +49,8 @@ const QUIET_TURNS = 3;
  */
 const LONG_WAIT_MS = 5_000;
 const LONG_WAIT_QUIET_MS = 50;
+/** How often to look at an open socket or child process: nothing tells when it stops keeping the process alive. */
+const HANDLE_POLL_MS = 10;
 const MAX_TIMER_MS = 2_147_483_647;
 
 /** The parts of Node that this module needs. The `testing` entry stays portable, so it never imports them. */
@@ -59,6 +61,15 @@ interface Hooks {
     exit<R>(work: () => R): R;
   };
   readonly AsyncResource: { bind(work: () => void): () => void };
+  createHook(hooks: {
+    init(id: number, type: string, trigger: number, resource: object): void;
+    before(id: number): void;
+    destroy(id: number): void;
+  }): { enable(): void; disable(): void };
+}
+/** What the runtime keeps open: a socket, a child process, a message port, or a timer of `node:timers`. */
+interface Handle {
+  hasRef(): boolean;
 }
 type TimersPromises = {
   setTimeout: (ms?: number, value?: unknown, options?: WaitOptions) => Promise<unknown>;
@@ -79,7 +90,8 @@ function builtin<T>(name: string): T {
 
 /** What `setTimeout` and `setInterval` return on the clock. It has the methods of a Node timer. */
 class VirtualTimer {
-  held = true;
+  /** Whether it moves the clock on its own. A deadline does that only while a call into `run` waits for its answer. */
+  held: boolean | "deadline" = true;
   /** When it started in real time. */
   since = 0;
   constructor(
@@ -100,10 +112,11 @@ class VirtualTimer {
   }
   unref() {
     this.held = false;
+    this.clock.news();
     return this;
   }
   hasRef() {
-    return this.held;
+    return this.held === true;
   }
   refresh() {
     if (this.clock.remove(this)) this.clock.add(this, this.clock.now() + this.delay);
@@ -167,10 +180,59 @@ function waitOn(clock: Clock, ms: unknown, value: unknown, options: WaitOptions 
   });
 }
 
+/** The runtime's names of work that ends with one callback: files, hashes, key derivation, name lookups, immediates. */
+const ONE_CALLBACK =
+  /^(?!HTTP).*REQ|^(?:TCPCONNECT|PIPECONNECT|WRITE|SHUTDOWN|UDPSEND|QUERY)WRAP$|^Immediate$/;
+
 /**
- * Replace the runtime's timers for code that runs on a clock. Other code gets the real ones through the same names.
- * WebCrypto runs outside the event loop, so its calls are counted as real work here.
+ * Count the work that code on a clock hands to the runtime, whichever module it uses. The runtime names each piece
+ * when it starts and calls back when it ends.
  */
+function watchWork(): () => void {
+  const { createHook } = builtin<Hooks>("node:async_hooks");
+  const pending = new Map<number, () => void>();
+  /** Requests of `node:http`. They have a callback for each part of the answer. */
+  const requests = new Set<number>();
+  const ended = (id: number) => {
+    pending.get(id)?.();
+    pending.delete(id);
+  };
+  const hook = createHook({
+    init(id, type, _trigger, resource) {
+      const clock = current();
+      if (!clock) return;
+      // A hash or a compressor is work from the call that starts it. A synchronous one returns an array.
+      const start = type === "ZLIB" ? "write" : "run" in resource ? "run" : undefined;
+      if (type === "HTTPCLIENTREQUEST") requests.add(id);
+      else if (type !== "ZLIB" && !ONE_CALLBACK.test(type)) {
+        if (type !== "TCPSERVERWRAP" && "hasRef" in resource) clock.open(resource as Handle);
+        return;
+      }
+      if (!start) return void pending.set(id, clock.busy());
+      const job = resource as Record<string, (...args: unknown[]) => unknown>;
+      const original = job[start]!;
+      job[start] = function (...args) {
+        const result = original.apply(this, args);
+        if (!Array.isArray(result)) pending.set(id, clock.busy());
+        return result;
+      };
+    },
+    before(id) {
+      if (!requests.has(id)) ended(id);
+    },
+    destroy(id) {
+      requests.delete(id);
+      ended(id);
+    },
+  });
+  hook.enable();
+  return () => {
+    hook.disable();
+    pending.clear();
+  };
+}
+
+/** Replace the runtime's timers for code that runs on a clock. Other code gets the real ones through the same names. */
 function install() {
   const { AsyncLocalStorage } = builtin<Hooks>("node:async_hooks");
   scope ??= new AsyncLocalStorage<unknown>();
@@ -182,7 +244,7 @@ function install() {
     clearInterval: globalThis.clearInterval,
     fetch: globalThis.fetch,
   };
-  const { performance, crypto } = globalThis;
+  const { performance } = globalThis;
   const performanceNow = performance.now.bind(performance);
   const ownPerformanceNow = Object.getOwnPropertyDescriptor(performance, "now");
   real = {
@@ -234,7 +296,7 @@ function install() {
     const clock = current();
     if (!clock) return timeout.call(AbortSignal, ms);
     const controller = new AbortController();
-    clock.timer(
+    const timer = clock.timer(
       () =>
         controller.abort(
           new DOMException("The operation was aborted due to timeout", "TimeoutError"),
@@ -242,23 +304,10 @@ function install() {
       ms,
       false,
     );
+    timer.held = "deadline";
     return controller.signal;
   };
-  const subtle = Object.getPrototypeOf(crypto.subtle) as Record<string, unknown>;
-  const ciphers = Object.entries(Object.getOwnPropertyDescriptors(subtle)).filter(
-    ([name, { value }]) => name !== "constructor" && typeof value === "function",
-  );
-  for (const [name, descriptor] of ciphers) {
-    const original = descriptor.value as (...args: unknown[]) => unknown;
-    Object.defineProperty(subtle, name, {
-      ...descriptor,
-      value(this: unknown, ...args: unknown[]) {
-        const result = original.apply(this, args);
-        if (result instanceof Promise) current()?.track(result);
-        return result;
-      },
-    });
-  }
+  const stopWatching = watchWork();
 
   return () => {
     Object.assign(target, kept);
@@ -267,7 +316,7 @@ function install() {
     if (ownPerformanceNow) Object.defineProperty(performance, "now", ownPerformanceNow);
     else delete (performance as { now?: unknown }).now;
     AbortSignal.timeout = timeout;
-    for (const [name, descriptor] of ciphers) Object.defineProperty(subtle, name, descriptor);
+    stopWatching();
   };
 }
 
@@ -279,6 +328,10 @@ class Clock implements VirtualTime {
   /** Real work in flight, and the real time from which a wait beside it counts. */
   private inFlight = 0;
   private busySince = 0;
+  /** Sockets, child processes and the like that this work opened. One that keeps a process alive is work. */
+  private readonly handles = new Set<Handle>();
+  /** Calls into `run` whose promise has not settled: somebody waits for them. */
+  private calls = 0;
   /** Counts what happened: a wait that starts or is dropped, real work that starts or ends. */
   private happened = 0;
   private wake: (() => void) | undefined;
@@ -314,7 +367,17 @@ class Clock implements VirtualTime {
   }
 
   run<T>(work: () => T): T {
-    return this.closed ? work() : scope!.run(this, work);
+    if (this.closed) return work();
+    const result = scope!.run(this, work);
+    if (result instanceof Promise) {
+      this.calls++;
+      const ended = () => {
+        this.calls--;
+        this.news();
+      };
+      result.then(ended, ended);
+    }
+    return result;
   }
 
   news() {
@@ -370,20 +433,34 @@ class Clock implements VirtualTime {
     if (failed) throw failed.error;
   }
 
-  track(work: Promise<unknown>) {
-    if (this.closed) return;
-    if (!this.inFlight++) this.busySince = real!.performanceNow();
+  /** Real work starts. Call the result when it ends. */
+  busy(): () => void {
+    if (!this.working()) this.busySince = real!.performanceNow();
+    this.inFlight++;
     this.news();
-    const ended = () => {
+    return () => {
       this.inFlight--;
       this.news();
     };
-    work.then(ended, ended);
+  }
+
+  open(handle: Handle) {
+    if (!this.working()) this.busySince = real!.performanceNow();
+    this.handles.add(handle);
+    this.news();
+  }
+
+  /** Whether real work is in flight. */
+  private working() {
+    if (this.inFlight) return true;
+    for (const handle of this.handles) if (handle.hasRef()) return true;
+    return false;
   }
 
   outside<T>(work: () => Promise<T>): Promise<T> {
     const result = scope!.exit(work);
-    this.track(result);
+    const ended = this.busy();
+    result.then(ended, ended);
     return result;
   }
 
@@ -391,6 +468,7 @@ class Clock implements VirtualTime {
     if (this.closed) return;
     this.closed = true;
     this.timers.length = 0;
+    this.handles.clear();
     this.wake?.();
     if (!--users) {
       restore!();
@@ -405,7 +483,8 @@ class Clock implements VirtualTime {
         const { timers, emulator } = this;
         // A delivery that waited for the add-on held the emulator's clock back.
         if (!this.delivering && emulator.now() < this.time) this.moveEmulator(this.time);
-        const next = timers.some((timer) => timer.held) ? timers[0]! : undefined;
+        const waited = timers.some(({ held }) => (held === "deadline" ? this.calls > 0 : held));
+        const next = waited ? timers[0]! : undefined;
         if (!next && !this.delivering) return;
         if (!next) await this.nextNews();
         else if (!(await this.quiet(next))) continue;
@@ -426,7 +505,7 @@ class Clock implements VirtualTime {
   private async quiet(next: VirtualTimer): Promise<boolean> {
     const seen = this.happened;
     const same = () => this.happened === seen && !this.closed;
-    if (this.inFlight) {
+    if (this.working()) {
       // Real work, such as a request to a local server, may take as long as on a real clock.
       const waited = real!.performanceNow() - Math.max(next.since, this.busySince);
       const left = next.at - this.now() - waited;
@@ -435,7 +514,10 @@ class Clock implements VirtualTime {
       await Promise.race([
         this.nextNews(),
         new Promise<void>((resolve) => {
-          timer = real!.setTimeout(resolve, Math.min(left, MAX_TIMER_MS));
+          timer = real!.setTimeout(
+            resolve,
+            Math.min(left, this.inFlight ? MAX_TIMER_MS : HANDLE_POLL_MS),
+          );
         }),
       ]);
       real!.clearTimeout(timer);

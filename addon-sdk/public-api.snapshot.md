@@ -8800,7 +8800,7 @@ export interface Twin<E extends TwinEmulator> {
     runSchedules(options?: {
         readonly at?: string | number;
     }): Promise<TwinRun[]>;
-    /** Wait for a job subject to end and return its final state. */
+    /** Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock. */
     finished(subjectId: string): Promise<string | undefined>;
     close(): Promise<void>;
 }
@@ -8832,17 +8832,21 @@ type Emulator = TwinEmulator & {
 type Send = (request: Request) => Promise<Response>;
 /** Why requests to the emulator got no usable answer, for the lines a test prints. */
 export declare function emulatorRefusals(clock: Emulator): {
-    /** Remember the reason of a refusal. Returns it once, for the trace. */
+    /**
+     * Remember the reason of a refusal that the add-on got. Returns it once, for the trace. An answer with the same
+     * status and another cause, such as an injected fault, takes the reason's place.
+     */
     read(response: Response): Promise<string | undefined>;
     /** The text of an error, with the emulator's reason when the error is about one of these refusals. */
     explain(text: string): string;
 };
 /**
- * Send a person's request. The emulator refuses more than 50 requests in one second of its clock. A person who prepares
- * data in a test is not that fast, so the request waits on the test's clock and goes out again. The emulator checks
- * its limit before it changes a record.
+ * The emulator refuses more than 50 requests in one second of its clock. A person who prepares data in a test is not
+ * that fast, so each request of a person waits on the test's clock and goes out again: `fetch`, and the `fetch` that
+ * `asUser` and `asRole` give. The emulator checks its limit before it changes a record. Returns the plain `fetch`, for
+ * the add-on.
  */
-export declare function sendAsPerson(clock: Emulator, time: VirtualTime, send: Send, request: Request): Promise<Response>;
+export declare function letPeopleWait(clock: Emulator, time: VirtualTime): Send;
 /** A fault hits the add-on's own requests unless it names a caller, so a person of a test never gets one. */
 export declare function aimFaults(clock: Pick<InvariantEmulator, "inject">): void;
 export {};

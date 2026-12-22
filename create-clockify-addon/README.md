@@ -213,6 +213,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
+| `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.              |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
@@ -257,7 +258,9 @@ that a tool can read. The checks are:
   process's own clock in the code a handler reaches (`Date.now()`, `new Date()`
   without an argument, `performance.timeOrigin`) fails with `E_RAW_CLOCK`,
   unless a `// raw-clock: <reason>` comment above it accepts it: a handler
-  reads the time from `ctx.now()`. It fails when it cannot run.
+  reads the time from `ctx.now()`. In a Worker project, code in `src` that uses
+  a global of Node that Workers do not have, such as `Buffer`, fails with
+  `E_WORKER_GLOBAL`. It fails when it cannot run.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its

@@ -9,13 +9,15 @@ A project with views or actions gets `tests/routes.test.ts`, one test per view a
 - `anonymous(path)`: calls without a token or page headers. Expect 401.
 - `runSchedules({ at })`: lets time pass until `at`, an ISO instant, then starts the scheduled jobs that are due and waits for each to end. It returns each job's `status`, `result` or `error`. Without `at`, one hour passes.
 - `advance(ms)` and `now()`: let time pass, and read the time that a handler gets from `ctx.now()`.
-- `finished(subjectId)`: waits for a job to end and returns its final state.
+- `finished(subjectId)`: waits for a job to end and returns its final state. It fails when the job takes more than 2 hours on the add-on's clock.
 - `app`, `db` and `errors`: the running add-on, its database and the errors that it reported.
 - `clock`: the emulator, with `clock.state` and the calls of `emulateAddon` below.
 
 `startTwin(t, options)` takes the options of `emulateAddon`, such as `now`, `timeZone`, `role`, `seed` or `decisions`, and `transport(request, next)`, which stands between the add-on and Clockify: count the requests, change an answer, or never call `next`. An option that it does not know is an error. The defaults are those of `checkInvariants`: `decisions` is `"model"`, a fault hits the add-on's own requests, and one clock serves the add-on and the emulator.
 
-That clock does not run by itself. When the add-on waits (`ctx.sleep`, a pause after a 429, `writeOnce`, `setTimeout`), the test does not: all other work runs first, then the clock goes to the end of the wait. So a test can check a pause of an hour. Do not wait in a test for time to pass on that clock; call `advance`.
+On every runtime the add-on runs in Node here. For a Worker, `tests/addon.e2e.test.ts` runs it in workerd, and `npm run verify` refuses a global of Node that Workers do not have, such as `Buffer` (`E_WORKER_GLOBAL`).
+
+That clock does not run by itself. When the add-on waits (`ctx.sleep`, a pause after a 429, `writeOnce`, `setTimeout`), the test does not: all other work runs first, then the clock goes to the end of the wait. A file, a hash, a compressor, a child process or a request to a local server keeps its real time, and a deadline next to it does not come early. So a test can check a pause of an hour. Do not wait in a test for time to pass on that clock; call `advance`.
 
 No Clockify account, API key or running server is needed, and `npm test` runs it. Fill in each test: seed, call, then check the exact reply, the workspace and the failure cases.
 

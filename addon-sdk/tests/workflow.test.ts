@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   AddonSpecError,
   approveAddon,
@@ -389,9 +389,8 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
         "The approved invariants in workflow/invariants.ts",
       );
-      // The generated tests/invariants.test.ts is unchanged, so its run in npm run verify is the only one.
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
-        "npm run verify ran them from the unchanged generated tests/invariants.test.ts",
+        "run by the workflow itself",
       );
 
       // A preview needs a passing audit after the last verify.
@@ -434,7 +433,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
   );
 
   it(
-    "runs the generated invariants test once in a passing verify, and again itself when the project changed it",
+    "runs the approved invariants once and itself, so a filtered test run cannot hide a broken rule",
     { timeout: 300_000 },
     async () => {
       const directory = await mkdtemp(join(tmpdir(), "workflow-once-"));
@@ -449,10 +448,16 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       const file = join(directory, "workflow/invariants.ts");
       const runs = directory + "-runs.log";
       onTestFinished(() => rm(runs, { force: true }));
+      // The test spreads the invariants when it runs, not when the file loads.
       await writeFile(
         file,
-        `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(runs)}, "run\\n");\n` +
-          (await readFile(file, "utf8")),
+        `import { appendFileSync } from "node:fs";\n${await readFile(file, "utf8")}
+const { steps } = invariants;
+Object.defineProperty(invariants, "steps", {
+  enumerable: true,
+  get: () => (appendFileSync(${JSON.stringify(runs)}, "run\\n"), steps),
+});
+`,
       );
       await proposeAddon({ directory });
       await approveAddon({ directory, by: "A test", unattended: true });
@@ -464,9 +469,29 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       };
       expect(await verified()).toBe(1);
 
+      // A test that the project changed runs too, and does not replace the workflow's run.
       const own = join(directory, "tests/invariants.test.ts");
-      await writeFile(own, (await readFile(own, "utf8")) + "// Changed by the project.\n");
+      const generated = await readFile(own, "utf8");
+      await writeFile(own, generated.replace("!== undefined", '=== "never"'));
       expect(await verified()).toBe(2);
+      await writeFile(own, generated);
+
+      // Every listed entry gets the wrong length, and the options of Node leave the tests out.
+      const code = join(directory, "src/lib/short.ts");
+      const seconds = "[workspaceId, entry.id, entry.userId, seconds]";
+      const right = await readFile(code, "utf8");
+      expect(right).toContain(seconds);
+      await writeFile(code, right.replace(seconds, seconds.replace("seconds", "seconds + 1")));
+      const filter = "--test-name-pattern=^zzz";
+      await writeFile(join(directory, ".npmrc"), `node-options=${filter}\n`);
+      vi.stubEnv("NODE_OPTIONS", filter);
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const { checks } = await verifyAddon({ directory, offline: false });
+      expect(checks.find(({ id }) => id === "verify")?.ok).toBe(true);
+      expect(checks.find(({ id }) => id === "invariants")).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/is listed with 241 s, but Clockify has 240 s/),
+      });
     },
   );
 
@@ -481,9 +506,6 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
       });
       await symlink(modules, join(directory, "node_modules"), "dir");
-      // The workflow runs the invariants itself when the project changed the generated test.
-      const own = join(directory, "tests/invariants.test.ts");
-      await writeFile(own, (await readFile(own, "utf8")) + "// Changed by the project.\n");
       const left = async () =>
         (await readdir(directory)).filter((name) => name.startsWith(".workflow-invariants-"));
 

@@ -216,6 +216,28 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
+  it("names the check of the projections when an error ends it", async () => {
+    const report = await checkInvariants({
+      addon,
+      invariants: [],
+      steps: [
+        {
+          name: "the check will fail",
+          run({ clock }) {
+            clock.clearFaults = () => {
+              throw new Error("no answer");
+            };
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures).toMatchObject([
+      { phase: "settled", message: "no answer (during the check of the projections)" },
+    ]);
+  });
+
   it("catches a kit that drops deletes", async () => {
     const report = await check("deletes dropped");
     expect(report.failures).toMatchObject([{ invariant: INVARIANT_PROJECTION, phase: "settled" }]);

@@ -91,7 +91,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `checkInvariants` runs the add-on on the emulator's clock alone. A pause of the add-on (`ctx.sleep`,
   the wait after a 429 or a 5xx, `writeOnce`, the job runner, `setTimeout`) lets all other work run
   first and then moves that clock, with no wait in real time. Two waits end in the order of their
-  times. The invariants of the examples run 4 to 9 times faster where they wait.
+  times. Work outside the event loop (files, `node:crypto`, `node:zlib`, WebCrypto, `node:http`, child
+  processes, the database) keeps its real time, so a deadline next to it does not come early. The
+  invariants of the examples run 3 to 5 times faster where they wait.
 - The generated `tests/twin.ts` starts the add-on in the test process on every target with `openTwin`
   of `@apet97/clockify-addon-sdk/testing`. `ctx.now()` is the emulator's clock, and `decisions` is
   `"model"` by default. `startTwin` takes `transport` for the requests to Clockify and returns
@@ -99,9 +101,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `twin.server.addon` with `twin.app`. An existing project keeps its own file.
 - `checkInvariants`, `world.action`, `world.restart` and `startTwin` refuse an option that they do
   not know.
-- `create-clockify-addon --workflow verify` runs the approved invariants once. It runs them a second
-  time itself only when `tests/invariants.test.ts` or a verify script is not the generated one, or
-  when `npm run verify` fails.
+- `create-clockify-addon --check` refuses a Worker project whose code in `src` uses a global that Node
+  has and Workers do not, such as `Buffer`, `process` or `setImmediate` (`E_WORKER_GLOBAL`). The tests
+  with `tests/twin.ts` run the handlers in Node, where such code passes. A project with
+  `nodejs_compat` in `wrangler.toml` may use them.
+- `create-clockify-addon --workflow verify` runs the approved invariants once, always with its own
+  runner. The generated `tests/invariants.test.ts` skips itself during that step. Node options in an
+  `.npmrc` or in `NODE_OPTIONS`, such as `--test-name-pattern`, do not reach the runner. A project
+  that keeps an older invariants test runs them twice.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in

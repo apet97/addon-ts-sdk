@@ -133,6 +133,11 @@ const SLOT_PAGE_SIZE = 64;
 
 /** The longest real wait between two fence checks of `ctx.sleep`. */
 export const JOB_SLEEP_TICK_MS = 250;
+/**
+ * How long the add-on's clock may show the same time before `ctx.sleep` gives up. Longer than the step of a clock that
+ * counts whole seconds, and shorter than the usual 5 s limit of a test.
+ */
+const STILL_CLOCK_MS = 3_000;
 
 /** How long after a lease expires a start that the lease refused tries once more. */
 export const JOB_LEASE_EXPIRY_MARGIN_MS = 1_000;
@@ -421,7 +426,7 @@ export async function startRunners(
                     const left = until - time;
                     if (left <= 0) return;
                     if (time !== seen) still = 0;
-                    if (still >= JOB_SLEEP_TICK_MS)
+                    if (still >= STILL_CLOCK_MS)
                       throw new AddonDefinitionError(
                         `ctx.sleep(${ms}) cannot end: the add-on's clock stands still at ${new Date(time).toISOString()}. ` +
                           "In a test, use a clock that a wait moves: startTwin and checkInvariants have one. " +

@@ -1,5 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { createServer } from "node:http";
+import { AsyncResource } from "node:async_hooks";
+import { execFile } from "node:child_process";
+import { randomBytes, scrypt } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createServer, get } from "node:http";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { defineAddon, job, json, writeOnce } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
@@ -7,6 +13,8 @@ import { sql } from "../src/stores/sql";
 import { checkInvariants, formatInvariantReport, type InvariantWorld } from "../src/testing";
 import { databaseOn, virtualTime, type DrivenClock } from "../src/testing/virtual-time";
 
+/** The real timer, also while a clock has replaced the global one. */
+const realTimeout = globalThis.setTimeout;
 const START = Date.parse("2026-12-14T09:00:00Z");
 
 /** The part of the emulator's clock that the harness drives, with deliveries that a test schedules. */
@@ -170,33 +178,123 @@ describe("virtual time", { timeout: 20_000 }, () => {
     server.close();
   });
 
-  it("does not let an unreferenced timer alone move the clock", async () => {
+  it("does not let a timer that nobody waits for move the clock", async () => {
     const time = await virtualTime(clockAt());
     let renewed = 0;
-    time.run(() => void setInterval(() => renewed++, 30_000).unref());
-    await delay(50);
+    time.run(() => {
+      setInterval(() => renewed++, 30_000).unref();
+      setTimeout(() => undefined, 1_000).unref();
+      // The deadline of a request that got its answer.
+      AbortSignal.timeout(2_000);
+    });
+    // Much longer than the pause before a long wait ends.
+    await delay(300);
     expect([renewed, time.now()]).toEqual([0, START]);
-    await time.advance(95_000);
+    // Somebody waits for this one.
+    const aborted = time.run(
+      () => new Promise((resolve) => AbortSignal.timeout(500).addEventListener("abort", resolve)),
+    );
+    await aborted;
+    expect(time.now()).toBe(START + 500);
+    await time.advance(94_500);
     expect(renewed).toBe(3);
     time.close();
   });
 
   it("counts a database call as work", async () => {
+    // Like a driver with an open connection: the answer comes from work that did not start on the clock.
+    const connection = AsyncResource.bind((answer: () => void) => void realTimeout(answer, 100));
     const time = await virtualTime(clockAt());
     const slow = databaseOn(time, {
       dialect: "sqlite",
-      run: async () => (await delay(60), [{ value: 1 }]),
+      run: async () => {
+        await new Promise<void>((resolve) => connection(resolve));
+        return [{ value: time.now() }];
+      },
       atomic: async () => [],
     });
     const order: string[] = [];
     await time.run(() =>
       Promise.all([
-        slow.run(sql("SELECT 1")).then(() => order.push("query")),
+        slow
+          .run(sql("SELECT 1"))
+          .then(([row]) => order.push(`query at ${Number(row!.value) - START}`)),
         new Promise<void>((resolve) => setTimeout(resolve, 1_000)).then(() => order.push("wait")),
       ]),
     );
     time.close();
-    expect(order).toEqual(["query", "wait"]);
+    expect(order).toEqual(["query at 0", "wait"]);
+  });
+
+  const answers = createServer((_, response) => void realTimeout(() => response.end("ok"), 60));
+  const large = randomBytes(2_000_000);
+  /** Work outside the event loop, none of which the clock knows by name. */
+  const work: Record<string, () => Promise<unknown>> = {
+    "a file": () => readFile("package.json"),
+    "node:crypto": () =>
+      new Promise((resolve) =>
+        scrypt("secret", "salt", 32, { N: 32_768, maxmem: 2 ** 26 }, resolve),
+      ),
+    "node:zlib": () => promisify(gzip)(large),
+    "a web stream": () =>
+      new Response(
+        new Blob([large]).stream().pipeThrough(new CompressionStream("gzip")),
+      ).arrayBuffer(),
+    async WebCrypto() {
+      const { subtle } = crypto;
+      const key = await subtle.importKey("raw", new Uint8Array(8), "PBKDF2", false, ["deriveBits"]);
+      const salt = new Uint8Array(8);
+      return subtle.deriveBits(
+        { name: "PBKDF2", hash: "SHA-256", salt, iterations: 200_000 },
+        key,
+        256,
+      );
+    },
+    "a child process": () => promisify(execFile)(process.execPath, ["-e", "0"]),
+    "node:http": () =>
+      new Promise((resolve, reject) => {
+        const { port } = answers.address() as { port: number };
+        get({ port }, (response) => response.resume().on("end", resolve)).on("error", reject);
+      }),
+    async "turns of the event loop"() {
+      for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+    },
+  };
+  it.each(Object.keys(work))("ends %s before a deadline, as a real clock does", async (name) => {
+    await new Promise<void>((resolve) => answers.listen(0, resolve));
+    const race = (deadline: number) =>
+      Promise.race([
+        work[name]!().then(() => "work"),
+        new Promise((resolve) => setTimeout(() => resolve("deadline"), deadline)),
+      ]);
+    try {
+      expect(await race(4_000)).toBe("work");
+      for (const deadline of [2_000, 4_000, 8_000]) {
+        const time = await virtualTime(clockAt());
+        const first = await time.run(() => race(deadline));
+        expect([first, time.now()]).toEqual(["work", START]);
+        // The work is over, so the next wait passes at once.
+        const began = performance.now();
+        await time.sleep(60_000);
+        expect(performance.now() - began).toBeLessThan(1_000);
+        time.close();
+      }
+    } finally {
+      answers.closeAllConnections();
+      await new Promise((resolve) => answers.close(resolve));
+    }
+  });
+
+  it("ends a short deadline before longer work", async () => {
+    const time = await virtualTime(clockAt());
+    const first = await time.run(() =>
+      Promise.race([
+        promisify(execFile)(process.execPath, ["-e", "setTimeout(() => {}, 1000)"]),
+        new Promise((resolve) => setTimeout(() => resolve("deadline"), 100)),
+      ]),
+    );
+    expect(first).toBe("deadline");
+    time.close();
   });
 });
 
@@ -388,9 +486,35 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
     });
   });
 
+  it("names the wait for redeliveries when a run fails in it", async () => {
+    const report = await checkInvariants({
+      addon: pausing,
+      invariants: [],
+      steps: [
+        {
+          name: "a delivery waits",
+          run({ clock }) {
+            Object.defineProperty(clock, "events", {
+              get() {
+                throw new Error("no deliveries");
+              },
+            });
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures[0]!.message).toBe(
+      "no deliveries (during the wait for Clockify's redeliveries after step 0: a delivery waits)",
+    );
+  });
+
   it.each([
     [{ faultrate: 1 }, /checkInvariants has no option "faultrate"\. Use .*faultRate/],
     [{ emulator: { timezone: "UTC" } }, /emulator has no option "timezone"\. Use .*timeZone/],
+    [{ env: { nwo: 1 } as object }, /env has no option "nwo"\. Use .*now/],
+    [{ upgrade: { from: 1, befor: 1 } }, /upgrade has no option "befor"\. Use from, before/],
     [
       { invariants: [{ name: "a rule", imediate: true, check: () => undefined }] },
       /The invariant "a rule" has no option "imediate"/,
@@ -412,22 +536,58 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
     ).rejects.toThrow(message);
   });
 
-  it("refuses an unknown option of a call in a step", async () => {
+  it.each([
+    [
+      (world: InvariantWorld) => world.restart({ later: 5 } as never),
+      'world.restart has no option "later". Use crash, laterMs.',
+    ],
+    [
+      (world: InvariantWorld) => world.action("/actions/tags", {}, { rolle: "admin" } as never),
+      'world.action has no option "rolle". Use user, role.',
+    ],
+  ])("refuses an unknown option of a call in a step", async (call, message) => {
     const report = await checkInvariants({
       addon: pausing,
       invariants: [],
       steps: [
         {
           name: "a typing error",
-          run: (world) => world.restart({ later: 5 } as never),
+          run: async (world) => void (await call(world)),
         },
       ],
       runs: 1,
       length: 1,
     });
     expect(report.failures[0]).toMatchObject({ phase: "step", step: 0 });
-    expect(report.failures[0]!.message).toBe(
-      'world.restart has no option "later". Use crash, laterMs. (during step 0: a typing error)',
-    );
+    expect(report.failures[0]!.message).toBe(`${message} (during step 0: a typing error)`);
+  });
+
+  it("keeps the request budget of a run out of the add-on's database", async () => {
+    // D1 and PostgreSQL share the budget through a table by default, and its slots follow the real clock.
+    let slots: unknown;
+    const report = await checkInvariants({
+      addon: defineAddon({ ...pausing.definition, store: "d1" } as never),
+      database: async () => {
+        const db = createSqliteDatabase(":memory:");
+        return {
+          db: { dialect: "d1", run: (one) => db.run(one), atomic: (all) => db.atomic(all) },
+          close: () => db.close(),
+        };
+      },
+      invariants: [],
+      steps: [
+        {
+          name: "a page reads tags",
+          async run(world) {
+            expect((await world.action("/actions/tags")).status).toBe(200);
+            slots = await world.db.run(sql("SELECT * FROM clockify_addon_request_budget"));
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(slots).toEqual([]);
   });
 });

@@ -436,9 +436,10 @@ export interface ScopeFinding {
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
     | "E_RAW_CLOCK"
+    | "E_WORKER_GLOBAL"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
-  /** The handler slot, or the scope for a scope finding. */
+  /** The handler slot, the scope for a scope finding, or the file for E_WORKER_GLOBAL. */
   readonly item: string;
   readonly operation?: string;
   /** The decision ID, for E_DECISION_CONTRADICTED. */
@@ -494,6 +495,7 @@ export interface ScopeReport {
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`.
+ * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */
 export function checkAddonScopes(
   options: ScopeCheckOptions & { readonly optional: true },

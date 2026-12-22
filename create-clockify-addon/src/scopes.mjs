@@ -15,6 +15,7 @@ import {
 import { decisionPoints } from "./decisions.mjs";
 import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
+import { workerGlobals } from "./worker-globals.mjs";
 
 const handlers = "src/handlers/";
 
@@ -470,6 +471,8 @@ function analyse(ts, directory, catalog, library = false) {
   return {
     program,
     checker,
+    own,
+    where,
     walk,
     /** The helper manifests that name a helper for an operation: the kit's, then the client's. */
     manifests: [!library && manifestOf(sdk), sdkManifest],
@@ -692,6 +695,8 @@ export async function checkAddonScopes(options = {}) {
       calls: [...called.keys()].sort(),
     };
   }
+  if (plan.spec.runtime === "worker")
+    findings.push(...(await workerGlobals(ts, analysis, directory)));
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {

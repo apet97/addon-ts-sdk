@@ -2,9 +2,9 @@ import type { CompiledAddon, RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import { logAddonError } from "../clockify/clockify-observability";
 import type { SqlDatabase } from "../stores/sql";
-import { aimFaults, emulatorRefusals, sendAsPerson, type TwinEmulator } from "./emulator";
+import { aimFaults, emulatorRefusals, letPeopleWait, type TwinEmulator } from "./emulator";
 import { finishedJob } from "./finished-job";
-import { EMULATOR_OPTIONS, knownOptions } from "./known-options";
+import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
 import { databaseOn, virtualTime, type VirtualTime } from "./virtual-time";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
@@ -81,7 +81,7 @@ export interface Twin<E extends TwinEmulator> {
    * milliseconds, not before `now()`. Without it, one hour passes first.
    */
   runSchedules(options?: { readonly at?: string | number }): Promise<TwinRun[]>;
-  /** Wait for a job subject to end and return its final state. */
+  /** Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock. */
   finished(subjectId: string): Promise<string | undefined>;
   close(): Promise<void>;
 }
@@ -114,7 +114,6 @@ function runOn(time: VirtualTime, target: object, names: readonly string[], befo
 
 /** Calls of the emulator and of the add-on that make the add-on work. */
 const EMULATOR_CALLS = [
-  "fetch",
   "sendLifecycle",
   "sendComponent",
   "sendFromComponent",
@@ -139,7 +138,9 @@ export async function openTwin<E extends TwinEmulator>(
     "database",
     "transport",
   ]);
-  knownOptions("startTwin", options.emulator, EMULATOR_OPTIONS);
+  // The generated startTwin takes transport and env from its options and passes the others here.
+  knownOptions("startTwin", options.emulator, EMULATOR_OPTIONS, ["transport", "env"]);
+  knownOptions("env", options.env, ENV_OPTIONS);
   const { manifest } = await options.addon.compile();
   let app: AddonInstance | undefined;
   const emulate = options.emulate as (options: Record<string, unknown>) => E;
@@ -154,12 +155,7 @@ export async function openTwin<E extends TwinEmulator>(
   aimFaults(clock);
   const time = await virtualTime(clock);
   runOn(time, clock, EMULATOR_CALLS);
-  const asUser = clock.asUser.bind(clock);
-  clock.asUser = (...args) => {
-    const person = { ...asUser(...args) };
-    runOn(time, person, ["fetch"]);
-    return person;
-  };
+  const next = letPeopleWait(clock, time);
   const refusals = emulatorRefusals(clock);
   const errors: string[] = [];
   const opened = await options.database?.();
@@ -170,11 +166,6 @@ export async function openTwin<E extends TwinEmulator>(
     time.close();
     await opened?.close?.();
   };
-  const next = async (request: Request) => {
-    const response = await clock.fetch(request);
-    await refusals.read(response);
-    return response;
-  };
   const { env, transport } = options;
   try {
     app = await time.run(() =>
@@ -184,9 +175,11 @@ export async function openTwin<E extends TwinEmulator>(
         parentOrigin: PARENT_ORIGIN,
         publicKey: clock.publicKeyPem,
         requestBudget: { shared: false, ...env?.requestBudget },
-        fetch: (input, init) => {
+        fetch: async (input, init) => {
           const request = new Request(input, init);
-          return transport ? transport(request, next) : next(request);
+          const response = await (transport ? transport(request, next) : next(request));
+          await refusals.read(response);
+          return response;
         },
         db,
         onError: (error, context) => {
@@ -250,7 +243,7 @@ export async function openTwin<E extends TwinEmulator>(
         headers: { "content-type": "application/json" },
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
-      return reply(await sendAsPerson(clock, time, (sent) => clock.fetch(sent), request));
+      return reply(await clock.fetch(request));
     },
     advance: (ms) => time.advance(ms),
     async runSchedules(given) {

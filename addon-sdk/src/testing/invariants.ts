@@ -2,7 +2,7 @@ import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
-import { aimFaults, emulatorRefusals, sendAsPerson } from "./emulator";
+import { aimFaults, emulatorRefusals, letPeopleWait } from "./emulator";
 import { finishedJob } from "./finished-job";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
@@ -539,15 +539,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     let later = 0;
     const now = options.env?.now ?? (() => time.addonNow() + later);
     const transport = options.transport;
-    const reach = async (request: Request) => {
-      const response = await clock.fetch(request);
+    const reach = letPeopleWait(clock, time);
+    const outbound: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const response = await (transport ? transport(request, reach, world) : reach(request));
       const reason = await refusals.read(response);
       if (reason) trace.push(reason);
       return response;
-    };
-    const outbound: typeof globalThis.fetch = (input, init) => {
-      const request = new Request(input, init);
-      return transport ? transport(request, reach, world) : reach(request);
     };
     const observe = options.env?.observe;
     const start = (addon: CompiledAddon) =>
@@ -582,11 +580,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       errors,
       events,
       note: (line) => trace.push(line),
-      userFetch: (userId = clock.userId) => {
-        const person = clock.asUser(userId, { settings: clock.settings, scope: clock.scope });
-        return (input, init) =>
-          sendAsPerson(clock, time, (request) => person.fetch(request), new Request(input, init));
-      },
+      userFetch: (userId = clock.userId) =>
+        clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
       async runSchedules() {
         await clock.advance(HOUR_MS);
         time.event();
@@ -685,7 +680,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
     /** Let virtual time pass, for every clock, until Clockify has no delivery attempt left to make. */
     const redeliver = async () => {
-      doing = { ...doing, what: `the wait for Clockify's redeliveries after ${doing.what}` };
+      const before = doing;
+      doing = { ...before, what: `the wait for Clockify's redeliveries after ${before.what}` };
       for (let round = 0; round < MAX_REDELIVERY_ROUNDS; round++) {
         let due: number | undefined;
         for (const event of clock.events ?? [])
@@ -695,7 +691,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             (due === undefined || event.dueAt < due)
           )
             due = event.dueAt;
-        if (due === undefined) return describeDeliveries();
+        if (due === undefined) {
+          doing = before;
+          return describeDeliveries();
+        }
         const elapsed = Math.max(0, due - clock.now());
         // A rate limit lasts its quota window or its Retry-After, not the half minute before Clockify redelivers.
         const lifted =
@@ -795,6 +794,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       // Each projection the add-on declares gets its rule, with no rule or settle of the add-on's own.
       const projections = options.addon.definition.projections ?? [];
       if (projections.length) {
+        doing = { phase: "settled", what: "the check of the projections" };
         await builtIn(INVARIANT_PROJECTION, "settled", () =>
           reconcileProjections(world, projections),
         );

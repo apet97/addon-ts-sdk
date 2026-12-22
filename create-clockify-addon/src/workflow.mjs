@@ -56,6 +56,8 @@ export const workflowSteps = Object.freeze([
 ]);
 
 const invariantsTest = "tests/invariants.test.ts";
+/** Set while the workflow runs the project's tests: it runs the approved invariants itself, so their test skips. */
+const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
 /** Handler kinds whose generated stub does nothing useful, so the request cannot be met by it. */
 const logicSlots = new Set(["Webhook", "Job", "Action", "LinkSubmit"]);
@@ -806,7 +808,10 @@ import { checkInvariants, formatInvariantReport } from "@apet97/clockify-addon-s
 ${d1 ? 'import { createD1Database } from "@apet97/clockify-addon-sdk/stores/d1";\nimport { Miniflare, convertV4MiniflareOptions } from "miniflare";\n' : ""}import { addon } from "../src/generated/addon.js";
 ${sql ? 'import { tokenCodec } from "../src/generated/codec.js";\n' : ""}import { invariants } from "../workflow/invariants.js";
 
-test("the approved invariants hold across seeded runs with faults and removal", async () => {
+// --workflow verify runs these invariants itself, from the approved file, so they do not run twice.
+const skip = process.env.${workflowRunsInvariants} !== undefined;
+
+test("the approved invariants hold across seeded runs with faults and removal", { skip }, async () => {
   const report = await checkInvariants({
     addon,
 ${sql ? '    env: { codec: tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")) },\n' : ""}${d1 ? '    async database() {\n      const runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: ["DB"] }));\n      return { db: createD1Database(await runtime.getD1Database("DB")), close: () => runtime.dispose() };\n    },\n' : ""}    ...invariants,
@@ -953,18 +958,13 @@ async function pinnedScripts(directory, spec) {
   };
 }
 
-/** Whether tests/invariants.test.ts is still the generated runner, which runs the approved file as it is. */
-const generatedInvariantsTest = async (directory, spec) =>
-  (await read(directory, invariantsTest)) ===
-  (await formatted(invariantsTest, invariantsTestSource(spec.store)));
-
 /**
  * Run the approved invariants from the workflow, not from the project's tests: the runner is
  * written fresh from the generator's template and imports the approved workflow/invariants.ts,
- * whose hash must still match the approval. With `tested`, a passing `npm run verify` just ran
- * that same runner as tests/invariants.test.ts, and a second run would repeat its seeds.
+ * whose hash must still match the approval. It takes no Node options from outside, because an .npmrc
+ * or the environment could filter the test away.
  */
-async function approvedInvariants(directory, state, tested) {
+async function approvedInvariants(directory, state) {
   const name = workflowFiles.invariants;
   const text = await read(directory, name);
   if (text === undefined || sha256(text) !== state.approval.files?.[name])
@@ -972,12 +972,6 @@ async function approvedInvariants(directory, state, tested) {
       id: "invariants",
       ok: false,
       message: `${name} changed since the approval. Restore the approved file, or propose again and get a new approval.`,
-    };
-  if (tested)
-    return {
-      id: "invariants",
-      ok: true,
-      message: `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold: npm run verify ran them from the unchanged generated ${invariantsTest}, across seeded runs with faults and removal.`,
     };
   // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
   const folder = await mkdtemp(join(directory, ".workflow-invariants-"));
@@ -995,6 +989,7 @@ async function approvedInvariants(directory, state, tested) {
       process.execPath,
       ["--import", "tsx", file],
       directory,
+      { NODE_OPTIONS: undefined, [workflowRunsInvariants]: undefined },
     );
     return {
       id: "invariants",
@@ -1013,17 +1008,16 @@ async function approvedInvariants(directory, state, tested) {
 /**
  * Run the project's checks and tests, the approved invariants and the offline local host.
  * The invariants run from the approved file, so an edited tests/invariants.test.ts or verify
- * script cannot hide a broken rule. While both are as generated, the tests' run is that run.
+ * script cannot hide a broken rule. The generated test skips itself here, so they run once.
  */
 export async function verifyAddon({ directory = ".", offline } = {}) {
   const target = resolve(directory);
   const state = await requireApproval(target);
   const code = await codeDigest(target);
-  const scripts = await pinnedScripts(target, state.current.spec);
-  const checks = [scripts];
-  const generated =
-    scripts.ok && (await generatedInvariantsTest(target, state.current.spec));
-  const verify = await run("npm", ["run", "--silent", "verify"], target);
+  const checks = [await pinnedScripts(target, state.current.spec)];
+  const verify = await run("npm", ["run", "--silent", "verify"], target, {
+    [workflowRunsInvariants]: "1",
+  });
   checks.push({
     id: "verify",
     ok: verify.code === 0,
@@ -1044,7 +1038,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
   const after = await approvalState(target);
   checks.push(
     after.approved && after.current.digest === state.current.digest
-      ? await approvedInvariants(target, after, generated && verify.code === 0)
+      ? await approvedInvariants(target, after)
       : {
           id: "invariants",
           ok: false,

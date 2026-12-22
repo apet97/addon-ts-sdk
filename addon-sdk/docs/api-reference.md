@@ -413,7 +413,7 @@ and, from any handler, `ctx.jobs.rows(subjectId, { after, limit })` list up to `
 
 `ctx.sleep(ms)` waits on the add-on's clock, the `now` given to `instantiate`, and checks the fence
 at least every quarter second, so a run that loses its job stops waiting. On a clock that stands
-still, as in a test with a fixed `now`, it fails and says so. Pass it as `sleep` to the
+still for three seconds, as in a test with a fixed `now`, it fails and says so. Pass it as `sleep` to the
 peer's `createClockifyLag` so read-backs and `resolveUncertainWrite` wait on the same clock in
 production and under a test's virtual time.
 
