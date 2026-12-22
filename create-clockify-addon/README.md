@@ -37,14 +37,15 @@ the handler stubs, `tests/twin.ts`, `tests/addon.e2e.test.ts`,
 `tests/routes.test.ts`, `AGENTS.md`, `CLAUDE.md`, `llms.txt`, `tsconfig.json`,
 `eslint.config.mjs` and `wrangler.toml`. It treats the scripts, dependencies and engines that it
 writes to `package.json` in the same way. `clockifyAddon.generated` in
-`package.json` records a digest of each one as the last generation would write
-it. So a newer generator knows what you edited:
+`package.json` records a digest of the generator's text in each one. So a newer
+generator knows what you edited, and it knows its own old text again when you undo
+an edit:
 
-| The file or entry                                 | `npm run spec:check`           | `npm run regenerate`                                           |
-| ------------------------------------------------- | ------------------------------ | -------------------------------------------------------------- |
-| still holds what an older generator wrote         | fails with `E_GENERATED_DRIFT` | replaces it                                                    |
-| was edited by you, or removed from `package.json` | passes                         | keeps it, and prints a `kept` line for each newer version once |
-| differs and has no record                         | fails with `E_GENERATED_DRIFT` | keeps it, prints a `kept` line and records it                  |
+| The file or entry                                 | `npm run spec:check`                                       | `npm run regenerate`                                           |
+| ------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
+| still holds what an older generator wrote         | fails with `E_GENERATED_DRIFT`                             | replaces it                                                    |
+| was edited by you, or removed from `package.json` | passes                                                     | keeps it, and prints a `kept` line for each newer version once |
+| differs and has no record                         | fails with `E_GENERATED_DRIFT` until the next regeneration | keeps it, and prints a `kept` line each time                   |
 
 A change that Prettier can make, or a change of line endings, is not an edit. A
 handler that you wrote gets no `kept` line. To take the newer version of an

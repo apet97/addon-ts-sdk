@@ -140,6 +140,10 @@ const recordName = "package.json clockifyAddon.generated";
  * The digests of what the generator writes for a plan: each file that it leaves to the project afterwards, and
  * each generated entry of package.json. package.json keeps them in `clockifyAddon.generated`. A later run then
  * knows an old text of the generator from an edited one.
+ *
+ * For a text that the project keeps, the record holds on to the digest of the generator's text that the project
+ * started from. It has none when nobody knows who wrote the text. `kept` in the record holds, by item, the digest
+ * of the newer version that a `kept` line named.
  */
 async function digests(plan) {
   const output = project(plan, {});
@@ -172,7 +176,8 @@ function author(recorded, current) {
 /**
  * Each generated package.json entry that differs from what the generator writes now, who wrote it, and whether
  * the project has not heard of the new value. An entry that the project lacks is new in the generator, unless
- * the record has it: then a person removed it, and it stays removed.
+ * the record has it: then a person removed it, and it stays removed. `told` says that a `kept` line named the
+ * value that the generator writes now.
  */
 function packageChanges(pkg, next, record, forced = new Set()) {
   const pinned = new Set(pinnedScripts(next.scripts));
@@ -186,23 +191,25 @@ function packageChanges(pkg, next, record, forced = new Set()) {
       const value = next[field]?.[key];
       const current = pkg[field]?.[key];
       if (current === value) continue;
+      const item = `package.json ${packageFields[field]} ${key}`;
+      const base = recorded[key];
+      const latest = value === undefined ? undefined : digest(value);
       let by = "generator";
       if (!forced.has(key) && !(field === "scripts" && pinned.has(key))) {
-        if (current !== undefined) by = author(recorded[key], digest(current));
-        else if (!record) by = "unknown";
-        else if (Object.hasOwn(recorded, key)) by = "person";
+        if (current !== undefined) by = author(base, digest(current));
+        else if (base !== undefined) by = "person";
+        else if (!record || record.kept?.[item]) by = "unknown";
       }
       changes.push({
-        item: `package.json ${packageFields[field]} ${key}`,
+        item,
         field,
         key,
         value,
         by,
+        base,
+        latest,
         missing: current === undefined,
-        news:
-          value !== undefined &&
-          (by === "unknown" ||
-            (current !== undefined && recorded[key] !== digest(value))),
+        told: latest !== undefined && record?.kept?.[item] === latest,
       });
     }
   }
@@ -258,7 +265,9 @@ export async function checkGeneratedAddon(options = {}) {
       const by = author(record?.files[name], found);
       if (
         by === "generator" ||
-        (by === "unknown" && !name.startsWith(handlers))
+        (by === "unknown" &&
+          !name.startsWith(handlers) &&
+          record?.kept?.[name] !== now.files[name])
       )
         changed.push(name);
     }
@@ -266,12 +275,12 @@ export async function checkGeneratedAddon(options = {}) {
   // The project owns the rest of package.json and of the Claude settings. The generator owns these parts.
   if (pkg) {
     if (!record) changed.push(recordName);
-    for (const { item, by } of packageChanges(
+    for (const { item, by, told } of packageChanges(
       pkg,
       JSON.parse(expected["package.json"]),
       record,
     ))
-      if (by !== "person") changed.push(item);
+      if (by === "generator" || (by === "unknown" && !told)) changed.push(item);
   }
   if (
     !changed.includes(settingsFile) &&
@@ -466,29 +475,39 @@ export async function generateFromSpec(options = {}) {
   );
   const pending = [];
   const kept = [];
+  const nextRecord = { ...structuredClone(now), kept: {} };
+  /** Records a text that the project keeps: what it started from, and the newer version that it knows of. */
+  const keep = (field, key, item, base, latest) => {
+    if (base === undefined) delete nextRecord[field][key];
+    else nextRecord[field][key] = base;
+    if (latest !== undefined && latest !== base) nextRecord.kept[item] = latest;
+  };
+  const pkg = JSON.parse(output["package.json"]);
+  const changes = current ? packageChanges(current, pkg, record, forced) : [];
+  for (const change of changes) {
+    const { item, field, key, value, by, base, latest, missing, told } = change;
+    if (by === "generator") continue;
+    const removed = by === "person" && missing;
+    keep(field, key, item, base, removed ? undefined : latest);
+    if (
+      value !== undefined &&
+      (by === "unknown" || !(removed || told || base === latest))
+    )
+      kept.push(
+        keptNotice(
+          item,
+          by,
+          `The generator writes ${JSON.stringify(value)}.`,
+          missing,
+        ),
+      );
+  }
   for (const [name, source] of Object.entries(output)) {
+    if (name === "package.json") continue;
     const present = await exists(at(name));
     const text = present && (await readFile(at(name), "utf8"));
     let next = source;
-    if (name === "package.json") {
-      const pkg = JSON.parse(source);
-      pkg.clockifyAddon.generated = now;
-      next = JSON.stringify(pkg);
-      if (present) {
-        const changes = packageChanges(current, pkg, record, forced);
-        next = mergePackage(current, pkg, before.name, changes);
-        for (const { item, value, by, missing, news } of changes)
-          if (by !== "generator" && news)
-            kept.push(
-              keptNotice(
-                item,
-                by,
-                `The generator writes ${JSON.stringify(value)}.`,
-                missing,
-              ),
-            );
-      }
-    } else if (present && name === settingsFile) {
+    if (present && name === settingsFile) {
       const settings = await readJson(at(name));
       const { Stop } = JSON.parse(source).hooks;
       next = JSON.stringify({
@@ -499,13 +518,18 @@ export async function generateFromSpec(options = {}) {
       next = mergeLines(text, source);
     } else if (present && now.files[name]) {
       const found = await fingerprint(name, text);
-      if (found === now.files[name]) continue;
-      const known = record?.files[name];
-      const by = author(known, found);
+      const latest = now.files[name];
+      if (found === latest) continue;
+      const base = record?.files[name];
+      const by = author(base, found);
       if (by !== "generator") {
-        // A written handler replaces its stub for good, and an equal record means that this text was told before.
-        if (name.startsWith(handlers) || known === now.files[name]) continue;
-        if (switched)
+        // A written handler replaces its stub for good, so no newer stub is of use.
+        const handler = name.startsWith(handlers);
+        keep("files", name, name, base, handler ? undefined : latest);
+        if (handler) continue;
+        const told = base === latest || record?.kept?.[name] === latest;
+        if (told && by === "person") continue;
+        if (switched && !told)
           refuse(
             "E_SPEC_TARGET",
             name,
@@ -541,12 +565,21 @@ export async function generateFromSpec(options = {}) {
         name,
         "Keep your Worker configuration before switching targets.",
       );
-  const ordered = [
-    ...pending.filter(({ name }) => name !== "package.json"),
-    ...remove,
-    ...pending.filter(({ name }) => name === "package.json"),
-  ];
-  for (const item of ordered)
+  // package.json is last: its marker says that the switch to a target is complete.
+  if (!Object.keys(nextRecord.kept).length) delete nextRecord.kept;
+  pkg.clockifyAddon.generated = nextRecord;
+  const content = await formatted(
+    "package.json",
+    current
+      ? mergePackage(current, pkg, before.name, changes)
+      : JSON.stringify(pkg),
+  );
+  const present = Boolean(current);
+  const last =
+    present && content === (await readFile(at("package.json"), "utf8"))
+      ? []
+      : [{ name: "package.json", content, present }];
+  for (const item of [...pending, ...remove, ...last])
     if (typeof item !== "string")
       await write(at(item.name), item.content, item.present);
     else

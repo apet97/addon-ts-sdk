@@ -1252,7 +1252,36 @@ describe("spec project ownership", () => {
       "studio",
     );
     await checkGeneratedAddon({ directory });
+    // Nobody knows who wrote these, so each regeneration says it again.
+    expect((await generateFromSpec({ directory })).kept).toEqual(kept);
+  });
+
+  it("knows the text of an older generator again after the edit is undone", async () => {
+    const { directory, at } = await fixture();
+    const generator = await otherGenerator(olderFiles);
+    await generator.generateFromSpec({ directory, spec: project });
+    const older = await contents(at, ["tests/twin.ts", "package.json"]);
+    const pkg = async () => JSON.parse(await readFile(at("package.json"), "utf8"));
+    const edited = await pkg();
+    edited.scripts.dev = "node my-dev.js";
+    await writeFile(at("package.json"), JSON.stringify(edited));
+    await writeFile(at("tests/twin.ts"), `// my note\n${older["tests/twin.ts"]}`);
+    const { kept } = await generateFromSpec({ directory });
+    expect(kept.map(({ item }) => item)).toEqual(["package.json script dev", "tests/twin.ts"]);
     expect((await generateFromSpec({ directory })).kept).toEqual([]);
+
+    const undone = await pkg();
+    undone.scripts.dev = JSON.parse(older["package.json"]!).scripts.dev;
+    await writeFile(at("package.json"), JSON.stringify(undone));
+    await writeFile(at("tests/twin.ts"), older["tests/twin.ts"]!);
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: "tests/twin.ts, package.json script dev",
+    });
+    expect((await generateFromSpec({ directory })).kept).toEqual([]);
+    expect(await readFile(at("tests/twin.ts"), "utf8")).not.toContain("older");
+    expect((await pkg()).scripts.dev).toContain("node --import tsx");
+    await checkGeneratedAddon({ directory });
   });
 
   it("keeps user dependencies and only installs a hash implementation for once mode", async () => {
