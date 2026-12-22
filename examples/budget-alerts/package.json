@@ -15,7 +15,7 @@
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
         "tests/addon.e2e.test.ts": "3617fe114fb6c492",
-        "tests/twin.ts": "23d47e1cbba5c0a7",
+        "tests/twin.ts": "b25e89758ac1c946",
         "tests/projections.test.ts": "96b8a787c72a5498",
         "tests/routes.test.ts": "1636e9381f18c1e3",
         "src/handlers/lifecycle.deleted.ts": "a689e4c89a219888",
@@ -76,6 +76,9 @@
           ".workflow-invariants-*/",
           ".planted-*/"
         ]
+      },
+      "kept": {
+        "tests/addon.e2e.test.ts": "49ba7062fec50374"
       }
     }
   },

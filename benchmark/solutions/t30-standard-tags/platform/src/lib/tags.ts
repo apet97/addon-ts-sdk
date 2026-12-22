@@ -57,9 +57,12 @@ export function ensureTags(
               }),
             {
               read: async () =>
-                (await clockify.tags.list({ name: tag.name })).find(
-                  ({ id, archived }) => id === tag.id && archived,
-                ),
+                (
+                  await clockify.tags.list({
+                    name: tag.name,
+                    "strict-name-search": true,
+                  })
+                ).find(({ id, archived }) => id === tag.id && archived),
             },
           );
         else await writeOnce(() => clockify.tags.create({ name }));

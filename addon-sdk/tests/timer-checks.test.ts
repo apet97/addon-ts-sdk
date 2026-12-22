@@ -89,7 +89,7 @@ describe("an add-on that counts running timers", { timeout: timeoutMs }, () => {
   const report = `await ctx.clockify.reports.detailed({
     dateRangeStart: "2026-11-02T00:00:00.000Z",
     dateRangeEnd: "2026-11-08T23:59:59.999Z",
-    detailedFilter: { page: 1, pageSize: 200 },
+    detailedFilter: { page: 1, pageSize: 1 },
   });`;
   const jobs = {
     finished: total(finished),
@@ -98,7 +98,8 @@ describe("an add-on that counts running timers", { timeout: timeoutMs }, () => {
     // These read the timers too, or the code decides it later.
     running: total('{ userId, types: ["REGULAR"], running: true }'),
     beside: total(finished, listed),
-    direct: "return { entries: await ctx.clockify.timeEntries.listForUser({ userId }) };",
+    direct:
+      "return { entries: await ctx.clockify.timeEntries.listForUser({ userId, 'page-size': 1 }) };",
     chosen: total('{ userId, types: ["REGULAR"], running: ctx.now() > 0 }'),
     // Another job of this add-on has the timers.
     reported: report,
