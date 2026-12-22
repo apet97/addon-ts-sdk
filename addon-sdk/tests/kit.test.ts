@@ -773,6 +773,22 @@ describe("request budget", () => {
     });
   }
 
+  it("does not wait for a slot of a clock that runs far ahead", async () => {
+    const db = createSqliteDatabase(":memory:");
+    onTestFinished(() => db.close());
+    await db.run(sql(REQUEST_BUDGET_TABLE_SQL));
+    let clock = 100_000;
+    const budget = sqlRequestBudget(db, () => clock);
+    expect(await budget.take("w", 50)).toBe(0);
+    // The clocks of two servers differ by a few milliseconds: the slot counts.
+    clock -= 5;
+    expect(await budget.take("w", 50)).toBe(55);
+    // A server is a minute behind the others, or its clock was set back.
+    clock -= 60_000;
+    expect(await budget.take("w", 50)).toBe(0);
+    expect(await budget.take("w", 50)).toBe(50);
+  });
+
   it("shares the budget by default on D1 and PostgreSQL only, and needs a database to share", () => {
     const db = (dialect: SqlDatabase["dialect"]) => ({ dialect }) as SqlDatabase;
     expect(sharedRequestBudget(db("postgres"), undefined)).toBeDefined();

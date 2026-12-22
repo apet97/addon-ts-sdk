@@ -43,6 +43,8 @@ it(
       "components.headers": "pass",
       "components.access": "pass",
       "routes.success": "pass",
+      // Only admins can call its one action.
+      "actions.access": "skip",
       "pages.buttons": "pass",
       "tests.routes": "warn",
       webhooks: "pass",

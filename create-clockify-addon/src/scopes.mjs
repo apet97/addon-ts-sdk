@@ -1261,9 +1261,19 @@ export async function checkAddonScopes(options = {}) {
   const stubs = await handlerStubs(directory, plan);
   const written = plan.slots.filter(({ start }) => !start);
   let due;
-  /** The handlers that run on a schedule. Few add-ons need the list, so it is made once and only when asked for. */
-  const scheduled = () =>
-    (due ??= onSchedule({ ...analysis, ts, jobs: spec.jobs, slots: written }));
+  /** What a finding in the code of one handler can need of the whole add-on. */
+  const addon = {
+    spec,
+    slots: plan.slots,
+    /** The handlers that run on a schedule. Few findings need the list, so it is made when one asks for it. */
+    scheduled: () =>
+      (due ??= onSchedule({
+        ...analysis,
+        ts,
+        jobs: spec.jobs,
+        slots: written,
+      })),
+  };
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
     const stub = group.files.every((file) => stubs.untouched.has(file));
@@ -1323,7 +1333,7 @@ export async function checkAddonScopes(options = {}) {
         (finding.reason ? escapes : findings).push(finding);
       }
       for (const item of found?.timing ?? []) {
-        if (item.applies && !item.applies(id, spec, scheduled())) continue;
+        if (item.applies && !item.applies(id, addon)) continue;
         const place = `${item.code} ${item.at} ${item.what ?? ""}`;
         if (reported.has(place)) continue;
         reported.add(place);

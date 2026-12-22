@@ -49,6 +49,16 @@ jobs:
           - node-version: 24.x
             script: verify:examples:2
           - node-version: 24.x
+            script: verify:planted:1
+          - node-version: 24.x
+            script: verify:planted:2
+          - node-version: 24.x
+            script: verify:planted:3
+          - node-version: 24.x
+            script: verify:planted:4
+          - node-version: 24.x
+            script: verify:planted:5
+          - node-version: 24.x
             script: verify:formal
     services:
       postgres:

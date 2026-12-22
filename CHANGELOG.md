@@ -95,9 +95,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait, also when `writeOnce` has
   a `read` and the write does not use its record. It also reports another Clockify call between the last read of the
   record and the update, because that call can wait as long as a resend. `E_HOURS_FRACTION`: a number of hours times 3600
-  or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. `E_RECORD_UNNAMED`: a direct
-  `timeEntries.updateForUser`. Migration: use `writeOnce` with a `read` that reads the record last, `hoursToMilliseconds`
-  and `stopTimer`.
+  or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. A value with the name of an
+  `INTEGER` column passes. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`. Migration: use `writeOnce` with a
+  `read` that reads the record last, `hoursToMilliseconds` and `stopTimer`.
 - `create-clockify-addon --check` reports `E_OTHER_STOPPED` for a `stopTimer` in a project that never looks for the answer
   `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
   the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
@@ -526,7 +526,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
   left out of the total without a word.
 - The request budget that processes share through the database counts on the add-on's clock, the `now` given to
-  `instantiate`, as the rest of the kit does.
+  `instantiate`, as the rest of the kit does. A process whose clock is more than a second behind the others, or was set
+  back, no longer waits for their slots. Before, all its requests waited until its clock had caught up.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
@@ -1023,8 +1024,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `workedDays` and `workShifts` in `/define`: the time worked on each local day, split at midnight, and the shifts of a
   person with the rest before each. Overlapping entries count once, and a clock change counts the hours that passed.
 - `hoursToMilliseconds` in `/define` converts a limit in hours, such as 8.2, to whole milliseconds.
-- `viewerCalendar` in `/define` gives the viewer's time zone and week start. The page still opens when Clockify does not
-  answer the profile, and `assumed` names what stood in.
+- `viewerCalendar` in `/define` gives the viewer's time zone and week start. It throws when Clockify does not give the
+  profile, so that an action never writes for the wrong days. A page that shows something rather than nothing passes
+  `{ assumeUtc: true }`: UTC and Monday then stand in, and `assumed` says so.
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
   with the code. The proposal and the handler stub say that the stop of a timer names no entry.
 - The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
