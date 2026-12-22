@@ -7,6 +7,7 @@ import { divide } from "../../scripts/by-time.mjs";
  * without an entry counts as `usual`, so a new test file needs none. A wrong number only makes the parts uneven.
  */
 export const seconds: Readonly<Record<string, number>> = {
+  planted: 270,
   "creator-helpers": 173,
   decisions: 117,
   workflow: 114,

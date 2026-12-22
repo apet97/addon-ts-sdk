@@ -96,6 +96,7 @@ describe("a new add-on from a shape", { timeout: 180_000 }, () => {
       directory,
       audit: false,
       invariants: false,
+      planted: false,
     });
     expect(ready).toBe(false);
     const failed = checks.filter(({ status }) => status === "fail");

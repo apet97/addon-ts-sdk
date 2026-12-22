@@ -160,7 +160,7 @@ for (const status of [404, 400] as const)
       );
       await passes(directory);
       // The audit's example deliveries name a record that the emulator holds, so the handler finds it.
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(checks.find(({ id }) => id === "webhooks")).toMatchObject({ status: "pass" });
     },
     timeoutMs,

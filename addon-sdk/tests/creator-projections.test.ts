@@ -233,7 +233,7 @@ export default handler;`,
       );
       const verified = script(directory, "verify");
       expect(verified.status, verified.output).toBe(0);
-      const ready = await checkAddonReadiness({ directory, audit: false });
+      const ready = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({ status: "pass" });
 
       await write(
@@ -316,7 +316,7 @@ export default handler;`,
           .replace(/0{8}-0{4}-0{4}-0{4}-0{12}/, crypto.randomUUID())
           .replace(/^crons = .*$/m, ""),
       );
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(checks.find(({ id }) => id === "deployment")?.message).toBe(
         "Before deployment, add the cron trigger to wrangler.toml.",
       );
@@ -351,7 +351,7 @@ export default handler;`,
         join(own, scope, sdk, "refusing.cjs"),
         `exports.canPerform = (operation) => operation === "users.list" ? { reason: "plan_feature_unavailable", requiredPlan: "PRO", requiredFeatures: ["listing"] } : {};`,
       );
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(checks.find(({ id }) => id === "plan")).toMatchObject({
         status: "fail",
         message: expect.stringContaining("users.list needs PRO (listing)") as string,

@@ -331,7 +331,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     const check = () =>
       spawnSync(process.execPath, [creatorBin, directory, "--check"], { encoding: "utf8" });
     const approval = async () =>
-      (await checkAddonReadiness({ directory, audit: false })).checks.find(
+      (await checkAddonReadiness({ directory, audit: false, planted: false })).checks.find(
         ({ id }) => id === "approval",
       );
     expect(lint()).toMatchObject({ status: 0 });

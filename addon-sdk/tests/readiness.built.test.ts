@@ -110,7 +110,7 @@ test("the rules hold", async () => {
 });
 `,
     );
-    const report = await checkAddonReadiness({ directory, audit: false });
+    const report = await checkAddonReadiness({ directory, audit: false, planted: false });
     const found = (id: string) => report.checks.find((check) => check.id === id);
     expect(found("components.render")).toMatchObject({ status: "pass" });
     expect(found("twin.refusals")).toMatchObject({
@@ -178,7 +178,7 @@ test("the rules hold", ${options}async () => {
 `;
     const outcome = async (test: string) => {
       await writeFile(at("tests/invariants.test.ts"), test);
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       return (id: string) => checks.find((check) => check.id === id);
     };
     for (const empty of [suite("{ skip: true }, ", true), "export {};\n"])

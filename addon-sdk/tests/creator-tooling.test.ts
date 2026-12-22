@@ -170,7 +170,7 @@ async function auditSays(directory: string, answer: object) {
   const path = process.env.PATH;
   process.env.PATH = bin + delimiter + path;
   try {
-    const report = await checkAddonReadiness({ directory });
+    const report = await checkAddonReadiness({ directory, planted: false });
     return report.checks.find(({ id }) => id === "dependencies");
   } finally {
     process.env.PATH = path;
@@ -254,7 +254,7 @@ describe("the cron trigger of a Worker", () => {
           .replace(/0{8}-0{4}-0{4}-0{4}-0{12}/, crypto.randomUUID()),
       );
       await writeFile(at("src/generated/fixtures.ts"), "export {};\n");
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(checks.find(({ id }) => id === "deployment")?.message).toBe(
         unkept
           ? `Before deployment, set crons = ["*/5 * * * *"] in wrangler.toml, because the trigger there does not keep the period of ${unkept}.`
