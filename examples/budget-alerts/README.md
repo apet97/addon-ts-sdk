@@ -23,6 +23,11 @@ After it stores the entry, the add-on evaluates the time budgets of the projects
 It decides each crossing from the stored entries, never from a payload, so a late delivery of an older version
 raises no alert.
 
+**What counts.** A time budget counts a whole entry in the period that it starts in, also when the entry ends in the
+next one. A running timer counts the time it has run when the add-on evaluates the budget: at each webhook for the
+project and at each recompute, not each minute. An entry in the future counts after it has started. A money budget
+changes only at a recompute, and it does not count expenses. Periods start in the time zone of the add-on's settings.
+
 **Recompute.** Every hour, and after each settings save, a job reads the detailed report of each budget period,
 brings the entries and the money totals to it, and evaluates every budget. It keeps what a webhook changed in the
 last 15 minutes, because the report can lag behind a change.
@@ -31,9 +36,11 @@ last 15 minutes, because the report can lag behind a change.
 arms again when use falls below it, and a new budget period arms every threshold.
 
 **Setup.** The first time the add-on knows the use of a budget, at the first settings save or after a new estimate
-or threshold, it raises no alert for the thresholds that use has already reached. The tab shows the highest of them,
-for example "already over 80 % at setup", and only a later crossing raises an alert. So saving the settings never
-posts a burst of alerts for budgets that were over before the add-on saw them.
+or threshold, it raises no alert for the thresholds that use has already reached. The same holds when the time zone
+or the reset of a budget changes. The tab shows the highest of them, for example "already over 80 % at setup", and
+only a later crossing raises an alert. So saving the settings never posts a burst of alerts for budgets that were
+over before the add-on saw them. When the amount of an estimate that the add-on already knows is cut, each threshold
+that use now reaches is a crossing and raises an alert.
 
 **Delivery.** A job posts each alert as JSON to the webhook URL, with an `x-budget-alerts-id` header and an
 `x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. A 2xx answer
