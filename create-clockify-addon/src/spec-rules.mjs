@@ -162,12 +162,13 @@ export function storageRule(store) {
       };
 }
 
-export function keyRule(key) {
+/** `next` is what a project that exists does after the key is set. */
+export function keyRule(key, next = "") {
   return key === placeholderKey
     ? {
         id: "key",
         status: "fail",
-        message: `The manifest key is the placeholder ${placeholderKey}. Set key in addon.spec.json to the key of the add-on in the Developer Portal, then run npm run regenerate.`,
+        message: `The manifest key is the placeholder ${placeholderKey}. Set key in addon.spec.json to the key of the add-on in the Developer Portal${next}.`,
       }
     : { id: "key", status: "pass", message: `The manifest key is ${key}.` };
 }

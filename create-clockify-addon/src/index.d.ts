@@ -952,7 +952,8 @@ export function proposeAddon(options?: {
 /**
  * Record a person's approval of the current proposal in workflow/approval.json. It refuses with
  * E_WORKFLOW_UNDECIDED while a question has no entry in `decisions`; the reason
- * lists each open question, its options and the spec edit that answers it. It shows the
+ * lists each open question, its options and the spec edit that answers it. It refuses with
+ * E_WORKFLOW_FINDINGS what proposeAddon refuses, since the files can change after it. It shows the
  * proposal digest and asks for a one-time code at an interactive terminal, and refuses with
  * E_WORKFLOW_APPROVAL without a TTY or when an agent or CI variable (such as CLAUDECODE,
  * CODEX_SANDBOX or CI) is set. `unattended: true` skips the confirmation and records

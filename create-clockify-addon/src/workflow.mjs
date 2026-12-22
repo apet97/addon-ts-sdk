@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { format } from "prettier";
-import { compileSpec, peer } from "./compile.mjs";
+import { compileSpec, locate, peer, sdk } from "./compile.mjs";
 import {
   decisionRisks,
   decisionsOf,
@@ -24,9 +24,11 @@ import {
   summarizeDecisions,
 } from "./decisions.mjs";
 import { project, reachedScripts } from "./project.mjs";
+import { installAdvice } from "./install-advice.mjs";
 import { invariantFindings } from "./invariants-check.mjs";
 import {
   addonLines,
+  overwriteRisks,
   planRisks,
   settingLines,
   tableRisks,
@@ -42,6 +44,7 @@ import {
   planRule,
   storageRule,
 } from "./spec-rules.mjs";
+import { storedTables } from "./stored-tables.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -260,19 +263,14 @@ export async function startAddonRequest({ directory, request, key, name }) {
   return { directory: target, files: Object.values(workflowFiles).slice(0, 3) };
 }
 
-/** TypeScript, from the project or beside the creator. */
+/** TypeScript, from the project, beside the creator or from the current folder. */
 function typescriptFor(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("typescript");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
+  const found = locate("typescript", directory);
+  if (found) return found.load(found.file);
   refuse(
     "E_WORKFLOW",
     workflowFiles.invariants,
-    "Install typescript to read the invariants.",
+    installAdvice("typescript", directory),
   );
 }
 
@@ -403,9 +401,14 @@ function effectRows(plan, { operations, behavior }) {
   });
 }
 
-function risks({ spec, plan, effects, outline, decisions, directory }) {
+function risks(parts) {
+  const { spec, plan, effects, outline, decisions, directory, tables } = parts;
   const found = decisionRisks(decisions, spec);
-  found.push(...planRisks(directory, plan, effects), ...tableRisks(spec));
+  found.push(
+    ...overwriteRisks(spec, plan, effects),
+    ...planRisks(directory, plan, effects),
+    ...tableRisks(spec, tables),
+  );
   for (const row of effects) {
     if (row.write && row.repeat !== "safe")
       found.push(
@@ -438,7 +441,7 @@ function section(title, lines) {
 }
 
 function renderProposal(parts) {
-  const { request, spec, plan, effects, outline, decisions } = parts;
+  const { request, spec, plan, effects, outline, decisions, tables } = parts;
   const { manifest } = plan;
   const reads = effects.filter((row) => !row.write);
   const writes = effects.filter((row) => row.write);
@@ -451,7 +454,7 @@ function renderProposal(parts) {
     `Review the request, the spec, the plan of API effects and the invariants below. To approve exactly this proposal, run ${code('create-clockify-addon . --workflow approve --by "<your name>"')} in the project directory. Any later change to these files needs a new proposal and a new approval before code is generated or verified.`,
     section("Request", [request]),
     section("Decisions", renderDecisions(decisions)),
-    section("Add-on", addonLines(spec, plan)),
+    section("Add-on", addonLines(spec, plan, tables)),
     section("Settings", settingLines(spec.settings, plan.bindings.settings)),
     section("Plan of API effects", [
       effects.length
@@ -539,6 +542,10 @@ async function draft(directory) {
       "Declare at least one step that exercises the add-on.",
     );
   const effects = effectRows(plan, catalog);
+  const tables = storedTables(
+    spec,
+    peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+  );
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan.slots, asked);
   const proposal = await formatted(
@@ -551,6 +558,7 @@ async function draft(directory) {
       outline,
       decisions,
       directory,
+      tables,
     }),
   );
   const inputs = {
@@ -598,16 +606,17 @@ async function findingsOf(directory, { spec, plan }) {
   ];
 }
 
-/** Refuse a proposal with findings, before a person reads it. */
-function requireNoFindings(findings, decisions) {
+/** Refuse files with findings, before a person reads the proposal and again before the approval is recorded. */
+async function requireNoFindings(directory, result) {
+  const findings = await findingsOf(directory, result);
   if (!findings.length) return;
-  const open = decisions
+  const open = result.decisions
     .filter((state) => state.open)
     .map(({ point }) => point.id);
   refuse(
     "E_WORKFLOW_FINDINGS",
     `${findings.length} finding${findings.length === 1 ? "" : "s"}`,
-    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. No proposal was written.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${open.length ? `\n\nThe proposal will also ask: ${open.join(", ")}.` : ""}`,
+    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. ${workflowFiles.proposal} was not updated.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${open.length ? `\n\nThe proposal will also ask: ${open.join(", ")}.` : ""}`,
   );
 }
 
@@ -639,7 +648,7 @@ export async function proposeAddon({ directory = "." } = {}) {
       result.missing.join(", "),
       "Write these files first. Start with --workflow start.",
     );
-  requireNoFindings(await findingsOf(target, result), result.decisions);
+  await requireNoFindings(target, result);
   await writeFile(join(target, workflowFiles.proposal), result.proposal);
   return {
     directory: target,
@@ -769,6 +778,8 @@ export async function approveAddon({
       workflowFiles.proposal,
       `The proposal is missing or out of date. Run ${command(target, "propose")} and review it again.`,
     );
+  // The text of the proposal does not show every change to the invariants or to a migration.
+  await requireNoFindings(target, state.current);
   if (unattended !== true)
     await confirmAtTerminal({
       by: by.trim(),
@@ -1401,7 +1412,8 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
         `Write ${state.current.missing.join(", ")}.`,
         command(target, "propose"),
       );
-    if (!state.proposalCurrent && !state.approved) {
+    const proposed = !state.proposalCurrent && !state.approved;
+    if (proposed) {
       await proposeAddon({ directory: target });
       state = await approvalState(target);
     }
@@ -1412,6 +1424,8 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
         command(target, "propose"),
       );
     requireDecisions(state.current.decisions);
+    if (!state.approved && !proposed)
+      await requireNoFindings(target, state.current);
     done("proposal", `${workflowFiles.proposal} is current.`, {
       digest: state.current.digest,
     });

@@ -644,13 +644,17 @@ export function compileSpec(
   } catch (error) {
     refuse("E_SPEC_SCHEMA", key, error.message);
   }
-  const { manifest, pages, subscriptions } = plan;
+  const { manifest, pages, links, subscriptions } = plan;
   const byHandler = new Map(slots.map((item) => [item.handler, item]));
   const owners = new Map();
   for (const { spec: page, path, method, admin, subroute } of pages) {
     const item = byHandler.get(page.handler);
     if (subroute) item.route = { path, method, admin };
     else owners.set(item.id, path);
+  }
+  for (const { path, spec: link } of links) {
+    byHandler.get(link.handler).link = { path, method: "GET" };
+    if (link.submit) byHandler.get(link.submit).link = { path, method: "POST" };
   }
   const actions = {};
   for (const { id, route } of slots) {
