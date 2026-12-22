@@ -1,5 +1,6 @@
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { ActionHandler } from "../generated/handlers.js";
+import { choices } from "../lib/choices.js";
 import {
   FEEDS,
   FeedInputError,
@@ -11,9 +12,10 @@ import {
 import { definitionFields } from "../lib/forms.js";
 
 const handler: ActionHandler<"actions.create"> = async (ctx) => {
+  const fields = definitionFields(await choices(ctx.clockify));
   let parsed;
   try {
-    parsed = parseDefinition(parseForm(definitionFields, ctx.body));
+    parsed = parseDefinition(parseForm(fields, ctx.body));
   } catch (error) {
     if (error instanceof FeedInputError) throw new FormError(error.errors);
     throw error;

@@ -158,6 +158,28 @@ test("A night with a clock change keeps the wall-clock end and the real duration
   assert.deepEqual(saved(run, "Skipped"), []);
 });
 
+test("The seconds of a start, an end and a duration count.", async () => {
+  await using run = await start(NEW_YORK);
+  const status = await importFile(
+    run,
+    file(
+      // 45 seconds after 23:59:30, the next day is 15 seconds old. New York is at UTC-5.
+      `${OWNER.email},,,,Over midnight,2026-11-30 23:59:30,,0:00:45,no`,
+      // From 22:14:45 to 00:00:15 it is 1:45:30. In the last row, the end is one second later.
+      `${OWNER.email},,,,Both,2026-12-02 22:14:45,2026-12-03 00:00:15,1:45:30,no`,
+      `${OWNER.email},,,,A second off,2026-12-03 22:14:45,2026-12-04 00:00:16,1:45:30,no`,
+    ),
+  );
+  assert.equal(status, "completed");
+  assert.deepEqual(interval(run, "Over midnight"), [
+    ["2026-12-01T04:59:30Z", "2026-12-01T05:00:15Z"],
+  ]);
+  assert.deepEqual(interval(run, "Both"), [
+    ["2026-12-03T03:14:45Z", "2026-12-03T05:00:15Z"],
+  ]);
+  assert.deepEqual(saved(run, "A second off"), []);
+});
+
 test("A preview changes nothing in Clockify, and a cancelled preview cannot start.", async () => {
   await using run = await start();
   const before = structuredClone(run.clock.state.entries);
