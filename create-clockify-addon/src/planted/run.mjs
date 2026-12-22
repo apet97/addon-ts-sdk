@@ -10,12 +10,12 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { workflowRunsInvariants } from "../approval.mjs";
 import { compilerHost } from "../compiler-host.mjs";
 import { signalGroup } from "../process-group.mjs";
+import { loadTypeScript, onStop } from "../project-tools.mjs";
 import { refuse } from "../schema.mjs";
 import { nothingNoticed } from "./report.mjs";
 import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
@@ -800,18 +800,10 @@ function excerpts(was, is) {
   return { was: was.slice(from, at + 40), is: is.slice(from, at + 40) };
 }
 
-function loadTypeScript(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url])
-    try {
-      return createRequire(base)("typescript");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  refuse("E_PLANTED", "typescript", "Run npm install first.");
-}
-
 async function load(directory) {
-  const ts = loadTypeScript(directory);
+  const ts =
+    loadTypeScript(directory) ??
+    refuse("E_PLANTED", "typescript", "Run npm install first.");
   const json = async (name) =>
     JSON.parse(await readFile(join(directory, name), "utf8"));
   const [pkg, spec] = await Promise.all(
@@ -915,12 +907,7 @@ export async function checkPlantedBugs({
       rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
   };
   // A signal ends the process before the finally block runs, so clean up when one arrives.
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
-  const interrupted = (name) => {
-    clean();
-    if (!process.listenerCount(name)) process.kill(process.pid, name);
-  };
-  for (const name of signals) process.once(name, interrupted);
+  const watched = onStop(clean);
   const aborted = () => trials.close();
   signal?.addEventListener("abort", aborted, { once: true });
   const timer =
@@ -1173,7 +1160,7 @@ export async function checkPlantedBugs({
   } finally {
     clearTimeout(timer);
     clearTimeout(halfTime);
-    for (const name of signals) process.off(name, interrupted);
+    watched();
     signal?.removeEventListener("abort", aborted);
     clean();
   }

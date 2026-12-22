@@ -199,15 +199,6 @@ export async function assertVersionsUnpublished(packages, options = {}) {
   return results;
 }
 
-export async function assertVersionsPublished(packages, options = {}) {
-  const results = await inspectExactVersions(packages, options);
-  const missing = results.filter((result) => !result.published);
-  if (missing.length > 0) {
-    throw missingVersionsError(missing);
-  }
-  return results;
-}
-
 export async function waitForVersionsPublished(packages, options = {}) {
   const maxAttempts = options.maxAttempts ?? 7;
   const retryDelayMs = options.retryDelayMs ?? 5_000;

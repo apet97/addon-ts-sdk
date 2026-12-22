@@ -5,6 +5,7 @@ import { checkDecisions, checkPlatform, checkQuestions } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
 import { expenseNote } from "./expense-units.mjs";
 import { replacingOperations, updateNote } from "./partial-updates.mjs";
+import { locate } from "./project-tools.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { createdTables } from "./stored-tables.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
@@ -18,27 +19,6 @@ export const targets = {
   node: ["memory", "sqlite", "postgres"],
   worker: ["memory", "d1"],
 };
-
-/** Where a module of a peer package is, seen from the project, the creator or the current folder. */
-export function locate(name, directory) {
-  for (const base of [
-    resolve(directory, "package.json"),
-    import.meta.url,
-    resolve("package.json"),
-  ]) {
-    const load = createRequire(base);
-    try {
-      return { load, file: load.resolve(name) };
-    } catch (error) {
-      if (
-        !["MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"].includes(
-          error.code,
-        )
-      )
-        throw error;
-    }
-  }
-}
 
 export function peer(name, directory) {
   const found = locate(name, directory);

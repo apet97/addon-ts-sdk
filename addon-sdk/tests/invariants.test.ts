@@ -10,6 +10,7 @@ import {
   webhook,
 } from "../src/define";
 import { sql } from "../src/stores/sql";
+import { html } from "../src/ui/blocks";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import {
   checkInvariants,
@@ -85,6 +86,63 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
       ],
     });
     expect(report.failures).toEqual([]);
+  });
+
+  it("fails the run at once when a step calls an action, a view or a page that the add-on does not declare", async () => {
+    const routed = defineAddon({
+      ...base,
+      actions: (action) => ({
+        save: action({ handler: () => json({ saved: true }) }),
+        item: action({ path: "/api/items/:id/close", handler: () => json({ closed: true }) }),
+      }),
+      views: (view) => ({ list: view({ handler: () => json([]) }) }),
+      components: (component) => ({
+        board: component.sidebar({ label: "Board", handler: () => html`<p>Board</p>` }),
+      }),
+    });
+    const played = (run: (world: InvariantWorld) => unknown) =>
+      checkInvariants({
+        ...bareWorld,
+        addon: routed,
+        runs: 1,
+        length: 1,
+        steps: [{ name: "a call", run: async (world) => void (await run(world)) }],
+        invariants: [{ name: "a rule", check: (world) => void world.compared(1, "nothing") }],
+      });
+    const message = async (run: (world: InvariantWorld) => unknown) =>
+      (await played(run)).failures.map((failure) => failure.message).join();
+
+    const actions = "Its actions: /actions/save, /api/items/:id/close.";
+    expect(await message((world) => world.action("/actions/sav"))).toContain(
+      `POST /actions/sav is no action of the add-on. ${actions}`,
+    );
+    expect(await message((world) => world.action("/views/list"))).toContain(actions);
+    expect(await message((world) => world.action("/api/items/7"))).toContain(actions);
+    expect(
+      await message((world) => world.clock.sendFromComponent("/actions/sav", { method: "POST" })),
+    ).toContain(actions);
+    const views = "is no page or view of the add-on. Its pages and views: ";
+    expect(await message((world) => world.clock.sendFromComponent("/views/lst?page=2"))).toContain(
+      `GET /views/lst ${views}`,
+    );
+    const page = await message((world) => world.clock.sendComponent("/components/bord"));
+    expect(page).toContain(`GET /components/bord ${views}`);
+    expect(page).toContain("/components/board");
+    expect(page).toContain("/views/list");
+
+    const statuses: number[] = [];
+    const report = await played(async (world) => {
+      for (const answer of [
+        world.action("/actions/save"),
+        world.action("/api/items/7/close?again=1"),
+        world.clock.sendFromComponent("/views/list?page=2"),
+        world.clock.sendComponent("/components/board"),
+        world.clock.sendFromComponent("/manifest"),
+      ])
+        statuses.push((await answer).status);
+    });
+    expect(report.failures).toEqual([]);
+    expect(statuses).toEqual([200, 200, 200, 200, 200]);
   });
 
   it("acts as roster members, restarts on the same database, lets time pass and stands between the add-on and Clockify", async () => {

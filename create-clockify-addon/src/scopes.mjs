@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { writeChecks } from "./bare-writes.mjs";
 import { bodyFindings } from "./body-fields.mjs";
-import { loadTypeScript } from "./code.mjs";
+import { loadTypeScript } from "./project-tools.mjs";
 import {
   client,
   compileSpec,

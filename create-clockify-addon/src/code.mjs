@@ -1,17 +1,3 @@
-import { createRequire } from "node:module";
-import { join } from "node:path";
-
-/** The project's own TypeScript, or the one next to the creator. */
-export function loadTypeScript(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("typescript");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
-}
-
 export const parse = (ts, text) =>
   ts.createSourceFile("code.ts", text, ts.ScriptTarget.Latest, true);
 

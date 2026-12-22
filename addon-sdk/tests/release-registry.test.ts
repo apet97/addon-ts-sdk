@@ -271,7 +271,6 @@ describe("release registry verification", () => {
     expect(ciSteps("ci:verify")).not.toContain("npm run verify:registry");
     expect(rootPackageJson.scripts["release:verify"]).not.toContain("verify:registry");
     expect(registryVerifierSource).toContain("waitForVersionsPublished");
-    expect(registryVerifierSource).not.toContain("assertVersionsPublished");
     expect(registryVerifierSource).toContain("Registry propagation pending");
   });
 

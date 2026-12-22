@@ -7,15 +7,10 @@ import { peer } from "./compile.mjs";
 import { hideSecrets } from "./host.mjs";
 import { openQuestions } from "./open-questions.mjs";
 import { workerVariables } from "./outside.mjs";
+import { run } from "./project-tools.mjs";
 import { placeholderKey } from "./spec-rules.mjs";
 import { refuse } from "./schema.mjs";
-import {
-  bundleAddon,
-  placeholderD1,
-  run,
-  tail,
-  workerConfig,
-} from "./workflow.mjs";
+import { bundleAddon, placeholderD1, tail, workerConfig } from "./workflow.mjs";
 
 const deployFolder = "dist/deploy";
 const developerOrigin = "https://developer.clockify.me";
@@ -140,7 +135,7 @@ export async function deployAddon({
     PATH: [join(target, "node_modules/.bin"), process.env.PATH].join(delimiter),
   };
   const wranglerRun = async (args, what) => {
-    const result = await run("wrangler", args, target, env);
+    const result = await run("wrangler", args, target, { env });
     if (result.code === -1)
       fail(
         "wrangler is not installed. Run npm install in the project, then wrangler login.",

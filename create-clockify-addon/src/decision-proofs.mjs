@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { loadTypeScript, parse, tokens } from "./code.mjs";
+import { parse, tokens } from "./code.mjs";
+import { loadTypeScript } from "./project-tools.mjs";
 import { settingFields } from "./setting-advice.mjs";
 
 /**

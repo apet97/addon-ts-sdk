@@ -9,7 +9,6 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -22,7 +21,7 @@ import {
   workflowFiles,
   workflowRunsInvariants,
 } from "./approval.mjs";
-import { compileSpec, locate, peer, sdk } from "./compile.mjs";
+import { compileSpec, peer, sdk } from "./compile.mjs";
 import {
   decisionRisks,
   decisionsOf,
@@ -58,12 +57,8 @@ import {
   settingLines,
   tableRisks,
 } from "./proposal-parts.mjs";
-import {
-  blocked,
-  checkAddonReadiness,
-  checkEnvironment,
-  twinAnswers,
-} from "./ready.mjs";
+import { blocked, checkAddonReadiness, twinAnswers } from "./ready.mjs";
+import { load, loadTypeScript, onStop, run } from "./project-tools.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse, validateSpec } from "./schema.mjs";
 import { changeLines, reviewChanges } from "./spec-diff.mjs";
@@ -274,12 +269,13 @@ export async function startAddonRequest({ directory, request, key, name }) {
 
 /** TypeScript, from the project, beside the creator or from the current folder. */
 function typescriptFor(directory) {
-  const found = locate("typescript", directory);
-  if (found) return found.load(found.file);
-  refuse(
-    "E_WORKFLOW",
-    workflowFiles.invariants,
-    installAdvice("typescript", directory),
+  return (
+    loadTypeScript(directory) ??
+    refuse(
+      "E_WORKFLOW",
+      workflowFiles.invariants,
+      installAdvice("typescript", directory),
+    )
   );
 }
 
@@ -1055,21 +1051,6 @@ export async function stubHandlers(directory) {
   return hollow.map(({ file }) => file);
 }
 
-export function run(cmd, args, cwd, env = {}) {
-  return new Promise((done) => {
-    const child = spawn(cmd, args, {
-      cwd,
-      env: checkEnvironment(env),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-    child.stdout.on("data", (chunk) => (output += chunk));
-    child.stderr.on("data", (chunk) => (output += chunk));
-    child.on("error", (error) => done({ code: -1, output: error.message }));
-    child.on("close", (status) => done({ code: status, output }));
-  });
-}
-
 export const tail = (text) =>
   text.trim().split("\n").slice(-outputTail).join("\n");
 
@@ -1159,12 +1140,9 @@ async function approvedInvariants(directory, state) {
   // A signal ends the process before the finally block runs, so remove the folder when one arrives. The listeners come
   // first and the folder appears at once: a signal between the two would leave it behind.
   let folder;
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
-  const interrupted = (signal) => {
+  const watched = onStop(() => {
     if (folder) rmSync(folder, { recursive: true, force: true });
-    if (!process.listenerCount(signal)) process.kill(process.pid, signal);
-  };
-  for (const signal of signals) process.once(signal, interrupted);
+  });
   try {
     // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
     folder = mkdtempSync(join(directory, ".workflow-invariants-"));
@@ -1174,7 +1152,7 @@ async function approvedInvariants(directory, state) {
       process.execPath,
       ["--import", "tsx", file],
       directory,
-      { NODE_OPTIONS: undefined, [workflowRunsInvariants]: undefined },
+      { env: { NODE_OPTIONS: undefined, [workflowRunsInvariants]: undefined } },
     );
     return {
       id: "invariants",
@@ -1187,7 +1165,7 @@ async function approvedInvariants(directory, state) {
     };
   } finally {
     if (folder) await rm(folder, { recursive: true, force: true });
-    for (const signal of signals) process.off(signal, interrupted);
+    watched();
   }
 }
 
@@ -1211,7 +1189,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
   const code = await codeDigest(target);
   const checks = [await pinnedScripts(target, state.current.spec)];
   const verify = await run("npm", ["run", "--silent", "verify"], target, {
-    [workflowRunsInvariants]: "1",
+    env: { [workflowRunsInvariants]: "1" },
   });
   checks.push({
     id: "verify",
@@ -1339,21 +1317,6 @@ export async function auditAddon({ directory = ".", signal } = {}) {
   return { ...report, checks };
 }
 
-function loadEsbuild(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("esbuild");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
-  refuse(
-    "E_WORKFLOW",
-    "esbuild",
-    "Install esbuild in the project (npm install -D esbuild) to build the preview bundle.",
-  );
-}
-
 function freePort() {
   return new Promise((done, fail) => {
     const server = createServer();
@@ -1443,7 +1406,13 @@ async function tryNodeBundle(bundle, manifest, { store, outside, variables }) {
  * The preview and `--deploy` both deploy this bundle.
  */
 export async function bundleAddon(target, out, spec) {
-  const esbuild = loadEsbuild(target);
+  const esbuild =
+    load("esbuild", target) ??
+    refuse(
+      "E_WORKFLOW",
+      "esbuild",
+      "Install esbuild in the project (npm install -D esbuild) to build the preview bundle.",
+    );
   const worker = spec.runtime === "worker";
   const entry = worker ? "worker.js" : "server.mjs";
   await esbuild.build({
