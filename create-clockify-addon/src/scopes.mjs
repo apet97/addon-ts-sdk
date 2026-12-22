@@ -1265,6 +1265,327 @@ export async function analyseAddon(directory) {
 }
 
 /**
+ * Adds a finding that a comment in the code can accept: with a reason it goes to the escapes. `fact` says what the code
+ * does, for the list of the accepted ones. `escape` is the name of the comment, for one that gives no reason.
+ */
+const reporter =
+  ({ findings, escapes }) =>
+  (finding, { fact, reason, escape }) => {
+    if (reason)
+      escapes.push({
+        ...finding,
+        reason,
+        message: `${fact} Reason given: ${reason}`,
+      });
+    else
+      findings.push(
+        reason === "" && escape
+          ? { ...finding, message: finding.message + noReason(escape) }
+          : finding,
+      );
+  };
+
+/**
+ * What to do about an operation that a stub lists. A page and a lifecycle hook may stay a stub when they list none. The
+ * work of a page is often in a view or an action, its own or one of no page. Then only the list of the page is wrong.
+ */
+function repairOf(id, operation, { analysis, written }) {
+  const { type } = written.find((slot) => slot.id === id);
+  if (logicSlots.has(type)) return "Implement it.";
+  const caller =
+    type === "Component" &&
+    written.find(
+      (slot) =>
+        ["Action", "View"].includes(slot.type) &&
+        (slot.id.startsWith(id + ".") ||
+          /^(?:actions|views)\./.test(slot.id)) &&
+        analysis
+          .reach(handlerFile(slot))
+          ?.calls.some((call) => call.operation === operation),
+    );
+  return caller
+    ? `${caller.id} calls it already. Remove it from the uses of ${id}.`
+    : "Implement it, or remove the operation from uses.";
+}
+
+/**
+ * What the code of one handler does, and what its spec declares. The outside services, the messages and the packages that
+ * it uses go to the lists of the whole add-on. Handlers share code, so `reported` holds the places that one before it had.
+ */
+function readHandler(
+  id,
+  { files, declared },
+  {
+    analysis,
+    spec,
+    addon,
+    stubs,
+    reported,
+    services,
+    messages,
+    external,
+    findings,
+    escapes,
+  },
+) {
+  const operations = [...declared].sort();
+  const called = new Map();
+  /** Operations that a called helper uses only for some arguments. */
+  const optional = new Map();
+  const dynamic = new Set();
+  /** What the code does with a resource that the check cannot name, by its place. */
+  const unfollowed = new Map();
+  /** The first place where each resource goes out of the check's sight. */
+  const left = new Map();
+  const raw = [];
+  const shown = [];
+  const timing = [];
+  const hook = Object.hasOwn(clientless, id) ? clientless[id] : undefined;
+  const timersToo = files.some((file) =>
+    analysis
+      .reach(file)
+      ?.calls.some(
+        ({ operation, via }) =>
+          timerReads.includes(operation) && !withoutTimers.includes(via),
+      ),
+  );
+  for (const file of files) {
+    const reached = analysis.reach(file);
+    const clients = hook ? new Set(reached?.clients) : new Set();
+    for (const at of clients)
+      findings.push({
+        code: hook.code,
+        item: id,
+        at,
+        message: `${id} uses the Clockify client at ${at}, but it has none. ${hook.reason} ${hook.callAdvice}`,
+      });
+    // The hook has no uses to add an operation to, so these findings would give the wrong advice.
+    const found = clients.size
+      ? { ...reached, calls: [], dynamic: [], unfollowed: [], left: [] }
+      : reached;
+    for (const { operation, at, may } of found?.calls ?? []) {
+      const calls = may ? optional : called;
+      if (!calls.has(operation)) calls.set(operation, at);
+    }
+    for (const at of found?.dynamic ?? []) dynamic.add(at);
+    for (const { what, at } of found?.unfollowed ?? [])
+      unfollowed.set(at, what);
+    for (const { name, at } of found?.left ?? [])
+      if (!left.has(name)) left.set(name, at);
+    for (const call of found?.raw ?? []) {
+      if (reported.has(call.at)) continue;
+      reported.add(call.at);
+      raw.push(call);
+    }
+    for (const call of found?.shown ?? []) {
+      const choice = spec.decisions?.[call.decision]?.choice;
+      if (call.against && call.against !== choice) continue;
+      if (timersToo && call.reading === "skipped") continue;
+      const place = `${call.decision} ${call.at}`;
+      if (reported.has(place)) continue;
+      reported.add(place);
+      shown.push(call);
+    }
+    for (const seen of found?.outside ?? []) {
+      for (const service of seen.services ?? []) {
+        services.add(service);
+        if (seen.kind === "message" && id.startsWith("jobs.")) {
+          const job = id.slice("jobs.".length);
+          messages.set(`${job} ${service}`, { job, service });
+        }
+      }
+      if (seen.kind === "package") external.add(seen.name);
+      const finding = outsideFinding(id, seen, spec.outside);
+      const place = finding && `${finding.code} ${seen.at} ${seen.name ?? ""}`;
+      if (!finding || reported.has(place)) continue;
+      reported.add(place);
+      (finding.reason ? escapes : findings).push(finding);
+    }
+    for (const item of found?.timing ?? []) {
+      if (item.applies && !item.applies(id, addon)) continue;
+      const place = `${item.code} ${item.at} ${item.what ?? ""}`;
+      if (reported.has(place)) continue;
+      reported.add(place);
+      timing.push(item);
+    }
+  }
+  // Such an operation counts as called when the spec lists it, and is not asked for when it does not.
+  for (const [operation, at] of optional)
+    if (operations.includes(operation) && !called.has(operation))
+      called.set(operation, at);
+  return {
+    declared: operations,
+    stub: files.every((file) => stubs.untouched.has(file)),
+    called,
+    dynamic,
+    unfollowed,
+    left,
+    raw,
+    shown,
+    timing,
+  };
+}
+
+/**
+ * Adds the findings about the calls of one handler: against its `uses`, about time, and against the recorded decisions.
+ * `unproven` gets each operation that a call which the check cannot follow can be.
+ */
+function callFindings(
+  id,
+  { declared, stub, called, dynamic, unfollowed, left, raw, shown, timing },
+  { analysis, spec, written, unproven, findings, escapes },
+) {
+  const report = reporter({ findings, escapes });
+  for (const [operation, at] of called)
+    if (!declared.includes(operation))
+      findings.push({
+        code: "E_CALL_UNDECLARED",
+        item: id,
+        operation,
+        at,
+        message: `${id} calls ${operation} at ${at}, but its uses in addon.spec.json do not list it.`,
+      });
+  const way =
+    "Write the resource by its name in a direct call of the function, as in budgetsOf(project, ctx.clockify.tasks), or pass ctx.clockify and call ctx.clockify.<resource>.<operation>.";
+  // A call that the check cannot name can be the operation that looks unused, so the advice is to name it.
+  for (const [at, what] of unfollowed)
+    findings.push({
+      code: "E_CALL_UNFOLLOWED",
+      item: id,
+      at,
+      message: `${id} ${what} a Clockify resource at ${at}, and the check cannot see which resource it is. ${way}`,
+    });
+  for (const operation of declared) {
+    // The stub of a webhook already calls its read, so a stub is unfinished whether or not it calls the operation.
+    if (called.has(operation) && !stub) continue;
+    const at = left.get(operation.split(".")[0]);
+    if (unfollowed.size || dynamic.size || at) unproven.add(operation);
+    if (unfollowed.size || dynamic.size) continue;
+    if (at)
+      findings.push({
+        code: "E_CALL_UNFOLLOWED",
+        item: id,
+        operation,
+        at,
+        message: `${id} hands on ctx.clockify.${operation.split(".")[0]} at ${at} where the check cannot follow it, so it cannot see whether the code calls ${operation}. ${way} If nothing calls ${operation}, remove it from uses.`,
+      });
+    else
+      findings.push({
+        code: "E_OPERATION_UNUSED",
+        item: id,
+        operation,
+        ...(stub && { stub }),
+        message: stub
+          ? `${id} lists ${operation} in uses, but its handler is still the generated stub. ${repairOf(id, operation, { analysis, written })}`
+          : `${id} lists ${operation} in uses, but the check finds no call of it. Remove it from uses. If the code does call it, write the call as ctx.clockify.${operation}(...) so that the check can see it.`,
+      });
+  }
+  for (const at of dynamic)
+    findings.push({
+      code: "E_CALL_DYNAMIC",
+      item: id,
+      at,
+      message: `${id} picks a Clockify operation by a computed name at ${at}. Call each operation by name so the scope check can prove it.`,
+    });
+  for (const { operation, at, window, reason } of raw) {
+    const names = helpersFor(operation, analysis.manifests).map(
+      ({ name }) => name,
+    );
+    const list = (type, of) =>
+      new Intl.ListFormat("en-GB", { type }).format(of);
+    const others = names.filter((name) => name !== kitEntryReader);
+    // The kit's helper and the client's differ on one point, which changes a total without an error.
+    const timers =
+      others.length && names.includes(kitEntryReader)
+        ? ` They differ on running timers: ${kitEntryReader} skips them unless you pass running: true, and ${list("conjunction", others)} ${others.length > 1 ? "yield" : "yields"} them with end null.`
+        : "";
+    report(
+      {
+        code: "E_RAW_TIME_WINDOW",
+        item: id,
+        operation,
+        at,
+        message:
+          `${id} calls ${operation} directly at ${at}. Clockify reads its start and end as wall-clock time in the caller's time zone, so a UTC window is shifted by the installing user's offset. Use ${list("disjunction", names)} instead.${timers}` +
+          (reason === ""
+            ? " The raw-time-window comment above the call gives no reason. Write one after the colon."
+            : window
+              ? ""
+              : " If the call sends no start or end, write its argument as an object literal without them."),
+      },
+      { fact: `${id} calls ${operation} directly at ${at}.`, reason },
+    );
+  }
+  for (const { decision, reading, how, at, wide, reason } of shown) {
+    const choice = spec.decisions?.[decision]?.choice;
+    // A list of types can also be sorted out in the code, after a read of all. A rule of the add-on's own is in words.
+    if (!choice || [reading, "chosen", "custom"].includes(choice)) continue;
+    // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
+    if (reading === "viewer" && choice === "user") continue;
+    const finding = contradicted(id, decision, reading, how, choice, at);
+    if (wide) finding.message += ` ${wideWindow.advice}`;
+    report(finding, {
+      fact: `${shows(id, decision, reading, how, at)}.`,
+      reason,
+      escape: wideWindow.escape,
+    });
+  }
+  for (const item of timing) {
+    const { code, operation, at, reason, escape } = item;
+    const advice =
+      typeof item.advice === "function" ? item.advice(id) : item.advice;
+    const fact = item.says(id, at);
+    report(
+      {
+        code,
+        item: id,
+        ...(operation && { operation }),
+        at,
+        message: fact + (advice ? ` ${advice}` : ""),
+      },
+      { fact, reason, escape },
+    );
+  }
+}
+
+/**
+ * Adds the scopes that the manifest lacks or requests for nothing, and gives both lists. `used` has the first place of each
+ * operation that the add-on calls, `pending` what only stubs declare, and `unproven` what the check could not follow.
+ */
+function scopeFindings(
+  { manifest },
+  { catalog, used, pending, unproven, findings },
+) {
+  const rows = new Map(catalog.map((row) => [row.operation, row]));
+  const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
+  const required = new Map();
+  for (const [operation, at] of used) {
+    const scope = scopeOf(operation);
+    if (scope && !required.has(scope))
+      required.set(scope, `${operation} at ${at}`);
+  }
+  const declaredScopes = [...(manifest.scopes ?? [])].sort();
+  for (const [scope, reason] of required)
+    if (!declaredScopes.includes(scope))
+      findings.push({
+        code: "E_SCOPE_MISSING",
+        item: scope,
+        message: `The manifest does not request ${scope}, which ${reason} needs.`,
+      });
+  const stubbed = new Set([...pending].map(scopeOf));
+  const open = new Set([...unproven].map(scopeOf));
+  for (const scope of declaredScopes)
+    if (!required.has(scope) && !open.has(scope))
+      findings.push({
+        code: "E_SCOPE_UNUSED",
+        item: scope,
+        ...(stubbed.has(scope) && { stub: true }),
+        message: `The manifest requests ${scope}, but no handler calls an operation that needs it.`,
+      });
+  return { declared: declaredScopes, required: [...required.keys()].sort() };
+}
+
+/**
  * Compare the Clockify calls that the code makes with the operations and scopes that the spec declares.
  * The result proves the scopes minimal and complete, or lists each finding with a code and a location.
  * A direct call of an operation whose time window Clockify reads on the caller's clock is a finding too,
@@ -1278,11 +1599,12 @@ export async function analyseAddon(directory) {
  * timer ended (`// other-stopped: <reason>`), a start of a job whose answer
  * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
  * leaves out (`// partial-update: <reason>`), a list of which the code reads only the first page
- * (`// first-page: <reason>`), a write of a job that Clockify applies again each time that it comes
+ * (`// first-page: <reason>`), a write of a job or a webhook that Clockify applies again each time that it comes
  * (`// bare-write: <reason>`), and a write that a helper sends again and that the code does not show
  * (`// stale-resend: <reason>`). The result lists the accepted ones as escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
- * A call that shows another reading than the spec's `decisions` block records is a finding as well.
+ * A call that shows another reading than the spec's `decisions` block records is a finding as well. A window that only
+ * has to hold every entry can be in another zone (`// wide-window: <reason>`).
  */
 export async function checkAddonScopes(options = {}) {
   const directory = resolve(options.directory ?? ".");
@@ -1294,7 +1616,6 @@ export async function checkAddonScopes(options = {}) {
     throw error;
   }
   const { ts, spec, catalog, plan, analysis } = analysed;
-  const rows = new Map(catalog.map((row) => [row.operation, row]));
   const findings = [];
   const escapes = [];
   const slots = {};
@@ -1341,117 +1662,27 @@ export async function checkAddonScopes(options = {}) {
         slots: written,
       })),
   };
-  /**
-   * What to do about an operation that a stub lists. A page and a lifecycle hook may stay a stub when they list none. The
-   * work of a page is often in a view or an action, its own or one of no page. Then only the list of the page is wrong.
-   */
-  const repairOf = (id, operation) => {
-    const { type } = written.find((slot) => slot.id === id);
-    if (logicSlots.has(type)) return "Implement it.";
-    const caller =
-      type === "Component" &&
-      written.find(
-        (slot) =>
-          ["Action", "View"].includes(slot.type) &&
-          (slot.id.startsWith(id + ".") ||
-            /^(?:actions|views)\./.test(slot.id)) &&
-          analysis
-            .reach(handlerFile(slot))
-            ?.calls.some((call) => call.operation === operation),
-      );
-    return caller
-      ? `${caller.id} calls it already. Remove it from the uses of ${id}.`
-      : "Implement it, or remove the operation from uses.";
+  /** What the parts of the check share. */
+  const check = {
+    analysis,
+    spec,
+    addon,
+    stubs,
+    written,
+    reported,
+    services,
+    messages,
+    external,
+    unproven,
+    findings,
+    escapes,
   };
   for (const [id, group] of groups) {
-    const declared = [...group.declared].sort();
-    const stub = group.files.every((file) => stubs.untouched.has(file));
+    const handler = readHandler(id, group, check);
+    const { declared, stub, called } = handler;
     unwritten ||= stub;
-    const called = new Map();
-    /** Operations that a called helper uses only for some arguments. */
-    const optional = new Map();
-    const dynamic = new Set();
-    /** What the code does with a resource that the check cannot name, by its place. */
-    const unfollowed = new Map();
-    /** The first place where each resource goes out of the check's sight. */
-    const left = new Map();
-    const raw = [];
-    const shown = [];
-    const timing = [];
-    const hook = Object.hasOwn(clientless, id) ? clientless[id] : undefined;
-    const timersToo = group.files.some((file) =>
-      analysis
-        .reach(file)
-        ?.calls.some(
-          ({ operation, via }) =>
-            timerReads.includes(operation) && !withoutTimers.includes(via),
-        ),
-    );
-    for (const file of group.files) {
-      const reached = analysis.reach(file);
-      const clients = hook ? new Set(reached?.clients) : new Set();
-      for (const at of clients)
-        findings.push({
-          code: hook.code,
-          item: id,
-          at,
-          message: `${id} uses the Clockify client at ${at}, but it has none. ${hook.reason} ${hook.callAdvice}`,
-        });
-      // The hook has no uses to add an operation to, so these findings would give the wrong advice.
-      const found = clients.size
-        ? { ...reached, calls: [], dynamic: [], unfollowed: [], left: [] }
-        : reached;
-      for (const { operation, at, may } of found?.calls ?? []) {
-        const calls = may ? optional : called;
-        if (!calls.has(operation)) calls.set(operation, at);
-      }
-      for (const at of found?.dynamic ?? []) dynamic.add(at);
-      for (const { what, at } of found?.unfollowed ?? [])
-        unfollowed.set(at, what);
-      for (const { name, at } of found?.left ?? [])
-        if (!left.has(name)) left.set(name, at);
-      for (const call of found?.raw ?? []) {
-        if (reported.has(call.at)) continue;
-        reported.add(call.at);
-        raw.push(call);
-      }
-      for (const call of found?.shown ?? []) {
-        const choice = spec.decisions?.[call.decision]?.choice;
-        if (call.against && call.against !== choice) continue;
-        if (timersToo && call.reading === "skipped") continue;
-        const place = `${call.decision} ${call.at}`;
-        if (reported.has(place)) continue;
-        reported.add(place);
-        shown.push(call);
-      }
-      for (const seen of found?.outside ?? []) {
-        for (const service of seen.services ?? []) {
-          services.add(service);
-          if (seen.kind === "message" && id.startsWith("jobs.")) {
-            const job = id.slice("jobs.".length);
-            messages.set(`${job} ${service}`, { job, service });
-          }
-        }
-        if (seen.kind === "package") external.add(seen.name);
-        const finding = outsideFinding(id, seen, spec.outside);
-        const place =
-          finding && `${finding.code} ${seen.at} ${seen.name ?? ""}`;
-        if (!finding || reported.has(place)) continue;
-        reported.add(place);
-        (finding.reason ? escapes : findings).push(finding);
-      }
-      for (const item of found?.timing ?? []) {
-        if (item.applies && !item.applies(id, addon)) continue;
-        const place = `${item.code} ${item.at} ${item.what ?? ""}`;
-        if (reported.has(place)) continue;
-        reported.add(place);
-        timing.push(item);
-      }
-    }
-    // Such an operation counts as called when the spec lists it, and is not asked for when it does not.
-    for (const [operation, at] of optional)
-      if (declared.includes(operation) && !called.has(operation))
-        called.set(operation, at);
+    for (const [operation, at] of called)
+      if (!used.has(operation)) used.set(operation, at);
     const report = timeReports.find((operation) => called.has(operation));
     if (report)
       reportReads.push({
@@ -1459,139 +1690,7 @@ export async function checkAddonScopes(options = {}) {
         how: `${report}, which lists no running timer`,
         at: called.get(report),
       });
-    for (const [operation, at] of called) {
-      if (!used.has(operation)) used.set(operation, at);
-      if (!declared.includes(operation))
-        findings.push({
-          code: "E_CALL_UNDECLARED",
-          item: id,
-          operation,
-          at,
-          message: `${id} calls ${operation} at ${at}, but its uses in addon.spec.json do not list it.`,
-        });
-    }
-    const way =
-      "Write the resource by its name in a direct call of the function, as in budgetsOf(project, ctx.clockify.tasks), or pass ctx.clockify and call ctx.clockify.<resource>.<operation>.";
-    // A call that the check cannot name can be the operation that looks unused, so the advice is to name it.
-    for (const [at, what] of unfollowed)
-      findings.push({
-        code: "E_CALL_UNFOLLOWED",
-        item: id,
-        at,
-        message: `${id} ${what} a Clockify resource at ${at}, and the check cannot see which resource it is. ${way}`,
-      });
-    for (const operation of declared) {
-      // The stub of a webhook already calls its read, so a stub is unfinished whether or not it calls the operation.
-      if (called.has(operation) && !stub) continue;
-      const at = left.get(operation.split(".")[0]);
-      if (unfollowed.size || dynamic.size || at) unproven.add(operation);
-      if (unfollowed.size || dynamic.size) continue;
-      if (at)
-        findings.push({
-          code: "E_CALL_UNFOLLOWED",
-          item: id,
-          operation,
-          at,
-          message: `${id} hands on ctx.clockify.${operation.split(".")[0]} at ${at} where the check cannot follow it, so it cannot see whether the code calls ${operation}. ${way} If nothing calls ${operation}, remove it from uses.`,
-        });
-      else
-        findings.push({
-          code: "E_OPERATION_UNUSED",
-          item: id,
-          operation,
-          ...(stub && { stub }),
-          message: stub
-            ? `${id} lists ${operation} in uses, but its handler is still the generated stub. ${repairOf(id, operation)}`
-            : `${id} lists ${operation} in uses, but the check finds no call of it. Remove it from uses. If the code does call it, write the call as ctx.clockify.${operation}(...) so that the check can see it.`,
-        });
-    }
-    for (const at of dynamic)
-      findings.push({
-        code: "E_CALL_DYNAMIC",
-        item: id,
-        at,
-        message: `${id} picks a Clockify operation by a computed name at ${at}. Call each operation by name so the scope check can prove it.`,
-      });
-    for (const { operation, at, window, reason } of raw) {
-      if (reason) {
-        escapes.push({
-          code: "E_RAW_TIME_WINDOW",
-          item: id,
-          operation,
-          at,
-          reason,
-          message: `${id} calls ${operation} directly at ${at}. Reason given: ${reason}`,
-        });
-        continue;
-      }
-      const names = helpersFor(operation, analysis.manifests).map(
-        ({ name }) => name,
-      );
-      const list = (type, of) =>
-        new Intl.ListFormat("en-GB", { type }).format(of);
-      const others = names.filter((name) => name !== kitEntryReader);
-      // The kit's helper and the client's differ on one point, which changes a total without an error.
-      const timers =
-        others.length && names.includes(kitEntryReader)
-          ? ` They differ on running timers: ${kitEntryReader} skips them unless you pass running: true, and ${list("conjunction", others)} ${others.length > 1 ? "yield" : "yields"} them with end null.`
-          : "";
-      findings.push({
-        code: "E_RAW_TIME_WINDOW",
-        item: id,
-        operation,
-        at,
-        message:
-          `${id} calls ${operation} directly at ${at}. Clockify reads its start and end as wall-clock time in the caller's time zone, so a UTC window is shifted by the installing user's offset. Use ${list("disjunction", names)} instead.${timers}` +
-          (reason === ""
-            ? " The raw-time-window comment above the call gives no reason. Write one after the colon."
-            : window
-              ? ""
-              : " If the call sends no start or end, write its argument as an object literal without them."),
-      });
-    }
-    for (const { decision, reading, how, at, wide, reason } of shown) {
-      const choice = spec.decisions?.[decision]?.choice;
-      // A list of types can also be sorted out in the code, after a read of all. A rule of the add-on's own is in words.
-      if (!choice || [reading, "chosen", "custom"].includes(choice)) continue;
-      // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
-      if (reading === "viewer" && choice === "user") continue;
-      const finding = contradicted(id, decision, reading, how, choice, at);
-      if (reason)
-        escapes.push({
-          ...finding,
-          reason,
-          message: `${shows(id, decision, reading, how, at)}. Reason given: ${reason}`,
-        });
-      else
-        findings.push({
-          ...finding,
-          message:
-            finding.message +
-            (wide ? ` ${wideWindow.advice}` : "") +
-            (reason === "" ? noReason(wideWindow.escape) : ""),
-        });
-    }
-    for (const item of timing) {
-      const { code, operation, at, says, escape, reason } = item;
-      const advice =
-        typeof item.advice === "function" ? item.advice(id) : item.advice;
-      const about = { code, item: id, ...(operation && { operation }), at };
-      const message = says(id, at);
-      if (reason)
-        escapes.push({
-          ...about,
-          reason,
-          message: `${message} Reason given: ${reason}`,
-        });
-      else
-        findings.push({
-          ...about,
-          message:
-            message +
-            (advice ? ` ${advice}` : "") +
-            (reason === "" ? noReason(escape) : ""),
-        });
-    }
+    callFindings(id, handler, check);
     if (stub) for (const operation of declared) pending.add(operation);
     slots[id] = {
       files: group.files,
@@ -1681,35 +1780,17 @@ export async function checkAddonScopes(options = {}) {
       message: `${id} is still the generated stub in ${file}, so it does nothing. Implement it, or remove it from addon.spec.json.`,
     });
   }
-  const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
-  const required = new Map();
-  for (const [operation, at] of used) {
-    const scope = scopeOf(operation);
-    if (scope && !required.has(scope))
-      required.set(scope, `${operation} at ${at}`);
-  }
-  const declaredScopes = [...(plan.manifest.scopes ?? [])].sort();
-  for (const [scope, reason] of required)
-    if (!declaredScopes.includes(scope))
-      findings.push({
-        code: "E_SCOPE_MISSING",
-        item: scope,
-        message: `The manifest does not request ${scope}, which ${reason} needs.`,
-      });
-  const stubbed = new Set([...pending].map(scopeOf));
-  const open = new Set([...unproven].map(scopeOf));
-  for (const scope of declaredScopes)
-    if (!required.has(scope) && !open.has(scope))
-      findings.push({
-        code: "E_SCOPE_UNUSED",
-        item: scope,
-        ...(stubbed.has(scope) && { stub: true }),
-        message: `The manifest requests ${scope}, but no handler calls an operation that needs it.`,
-      });
+  const scopes = scopeFindings(plan, {
+    catalog,
+    used,
+    pending,
+    unproven,
+    findings,
+  });
   return {
     directory,
     ok: findings.length === 0,
-    scopes: { declared: declaredScopes, required: [...required.keys()].sort() },
+    scopes,
     slots,
     findings,
     escapes,
