@@ -8548,7 +8548,7 @@ export interface InvariantWorld {
     loseWebhooks(count?: number): void;
     /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
     repeatWebhooks(count?: number): void;
-    /** Send a page action as the owner, or as another roster member with `user` and `role`, and return its response. */
+    /** Send a page action as the installing user, or as another person of the workspace, and return its response. */
     action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
     /**
      * Stop the add-on and start a new instance on the same database, as a process restart.
@@ -8565,11 +8565,12 @@ export interface InvariantWorld {
     /** Wait for a started job subject to end and return its final state. */
     finished(subjectId: string): Promise<string | undefined>;
 }
-/** A roster member who sends a page action. */
+/** A person of the workspace who sends a page action: one with this ID, one with this role, or both. */
 export interface InvariantActor {
+    /** The ID of an active member of the emulator's workspace. The token names the role that the workspace gives them. */
     readonly user?: string;
-    /** The role in the viewer token. The default is the emulator's role for its own user and `member` for another. */
-    readonly role?: string;
+    /** Someone who holds this role. The emulator adds a person when nobody has it. With `user`, that person must hold it. */
+    readonly role?: "owner" | "admin" | "team_manager" | "project_manager" | "member";
 }
 /**
  * A business rule that must hold. Throw, or return false or a message, to report a violation.

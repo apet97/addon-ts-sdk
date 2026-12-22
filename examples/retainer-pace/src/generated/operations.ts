@@ -5,7 +5,7 @@ export const metadata = {
   description: "Shows how fast each client or project retainer uses its hours.",
   iconPath: "/icon.svg",
   schemaVersion: "1.6",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: [

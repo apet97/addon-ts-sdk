@@ -6,7 +6,7 @@ export const metadata = {
     "Admins define data sets and get revocable JSON or CSV pull URLs for Excel and Power BI.",
   iconPath: "/icon.svg",
   schemaVersion: "1.6",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["REPORTS_READ", "USER_READ"],

@@ -39,6 +39,9 @@ brings the entries and the money totals to it, and evaluates every budget. It ke
 last 15 minutes, because the report can lag behind a change. So a lost event and a wrong read right after a change
 can stay for more than an hour.
 
+**Plan.** BASIC is the lowest plan of the add-on. A budget period can be longer than 31 days, and Clockify's
+documentation gives a report over more than 31 days from BASIC on. This was not measured on a FREE workspace.
+
 **Alerts.** Each crossing of a threshold in a budget period raises one alert, numbered in the workspace. A threshold
 arms again when use falls below it, and a new budget period arms every threshold.
 

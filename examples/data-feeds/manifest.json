@@ -2,7 +2,7 @@
   "key": "data-feeds",
   "name": "Data feeds",
   "schemaVersion": "1.6",
-  "minimalSubscriptionPlan": "FREE",
+  "minimalSubscriptionPlan": "BASIC",
   "baseUrl": "https://addon.invalid",
   "scopes": ["REPORTS_READ", "USER_READ"],
   "lifecycle": [

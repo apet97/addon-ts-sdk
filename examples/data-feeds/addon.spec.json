@@ -4,6 +4,7 @@
   "name": "Data feeds",
   "description": "Admins define data sets and get revocable JSON or CSV pull URLs for Excel and Power BI.",
   "icon": "icon.svg",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "components": {
