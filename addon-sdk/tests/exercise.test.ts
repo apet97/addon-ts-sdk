@@ -79,6 +79,7 @@ async function exercise({
     storage: {},
     plan: {
       slots,
+      kept: [],
       ...(buttons.length && {
         actions: { "/components/panel": buttons.map((path) => ["Example", path]) },
       }),
