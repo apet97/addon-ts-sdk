@@ -6,7 +6,13 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "allowJs": true,
     "declaration": false,
-    "declarationMap": false
+    "declarationMap": false,
+    // A test can import a project of this repository, which imports the kit by its package name. Take the source, so that
+    // the check needs no build.
+    "paths": {
+      "@apet97/clockify-addon-sdk": ["./src/index.ts"],
+      "@apet97/clockify-addon-sdk/*": ["./src/*"]
+    }
   },
   "include": ["tests/**/*.ts"]
 }
