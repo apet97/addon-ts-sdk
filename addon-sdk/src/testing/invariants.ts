@@ -615,7 +615,8 @@ function unrecorded(clock: InvariantEmulator): string[] {
  * the steps.
  * The first failure ends the runs. Its seed then runs again in simpler worlds, and the report gives the simplest one
  * that still fails.
- * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning.
+ * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning, also when
+ * `transport` answers in place of the twin. When every rule held, one line on stdout says how many rules and runs.
  */
 export async function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport> {
   checkSuite(options);
@@ -679,6 +680,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       },
     });
     aimFaults(clock);
+    // Watch at the twin itself, so that a transport that calls the twin past `next` hides no refusal of the add-on.
+    Object.assign(clock, { fetch: watch(clock.fetch) });
     const reasons = emulatorRefusals(clock);
     // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
     const time = await virtualTime(clock);
@@ -715,8 +718,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     let direct = false;
     const now = options.env?.now ?? (() => time.addonNow() + later);
     const transport = options.transport;
-    // The log sees what the add-on gets: a refusal that the suite answers in its transport is none.
-    const outbound = watch(async (input, init) => {
+    const outbound: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       const response = await (transport && !direct
         ? transport(request, reach, world)
@@ -724,7 +726,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
       return response;
-    });
+    };
     const observe = options.env?.observe;
     const start = (addon: CompiledAddon) =>
       addon.instantiate({
@@ -1111,6 +1113,16 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     checks++;
     if (message) return report([{ ...run, message }]);
   }
+  const rules =
+    options.invariants.length +
+    (options.settled?.length ?? 0) +
+    (options.removed?.length ?? 0) +
+    (options.addon.definition.projections?.length ?? 0);
+  // `create-clockify-addon --ready` looks for this line: a test that ends well without it checked no rule.
+  if (rules && runs > 0)
+    console.log(
+      `checkInvariants: ${rules} ${rules === 1 ? "rule" : "rules"} held in ${runs} ${runs === 1 ? "run" : "runs"}.`,
+    );
   return report([]);
 }
 

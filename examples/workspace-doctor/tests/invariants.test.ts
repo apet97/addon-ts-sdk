@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   checkInvariants,
   formatInvariantReport,
+  type InvariantSetting,
 } from "@apet97/clockify-addon-sdk/testing";
 import { addon as shipped } from "../src/generated/addon.js";
 import {
@@ -24,6 +25,33 @@ test("the shipped doctor keeps every invariant across seeded runs with faults", 
     runs: RUNS,
   });
   assert.ok(report.ok, formatInvariantReport(report));
+});
+
+test("the runs meet each currency, rate, rounding and cause of the world", () => {
+  const { emulator } = doctorInvariants(shipped);
+  assert.ok(typeof emulator === "function");
+  const made = Array.from({ length: RUNS }, (_, index) =>
+    emulator(index + 1, { currency: "JPY" } as InvariantSetting),
+  ) as {
+    currency: string;
+    settings: { timeRoundingInReports: boolean; round: { minutes: string } };
+    seed: {
+      projects: { memberships: { hourlyRate: unknown }[] }[];
+      entries: { description: string }[];
+    };
+  }[];
+  assert.ok(made.every(({ currency }) => currency === "JPY"));
+  const parts: readonly unknown[][] = [
+    made.map(({ settings }) => settings.timeRoundingInReports),
+    made.map(({ settings }) => settings.round.minutes),
+    made.map(
+      ({ seed }) => seed.projects[0]!.memberships[0]!.hourlyRate === null,
+    ),
+    made.map(({ seed }) =>
+      seed.entries.some(({ description }) => description === "Night shift"),
+    ),
+  ];
+  for (const drawn of parts) assert.equal(new Set(drawn).size, 2);
 });
 
 test("every planted cause is named when asked about anything", async () => {
@@ -69,7 +97,11 @@ for (const [bug, invariant] of Object.entries(BUGS) as [Bug, string][]) {
     const variant = planted(bug);
     const report = await checkInvariants({
       addon: variant,
-      ...doctorInvariants(variant),
+      // Every cause is planted, so that the first answer already has what the bug spoils.
+      ...doctorInvariants(variant, {
+        plant: () => new Set(PLANTABLE),
+        symptoms: ["any"],
+      }),
       runs: 40,
     });
     assert.equal(report.ok, false, `${bug} passed every invariant`);

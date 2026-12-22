@@ -6,6 +6,7 @@ import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { Pool } from "pg";
 import expected from "../manifest.json" with { type: "json" };
@@ -166,6 +167,8 @@ export async function lab(
       fetch(server.url + request.url.slice(manifest.baseUrl.length), request),
   });
   t.after(() => clock.close());
+  // Every request of the add-on passes here, also one of a transport: a request that the twin refuses gets a warning.
+  Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   const standIn = approvalsStandIn(clock);
   const server = await serve(
     store === "sqlite"

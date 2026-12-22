@@ -126,6 +126,75 @@ test("the rules hold", async () => {
 );
 
 it(
+  "runs the project's rules itself: a test without a rule fails, and a refusal that only the rules reach counts",
+  async () => {
+    const { directory, at } = await generated({
+      ...project,
+      components: { audit: { type: "sidebar", uses: ["workspaces.get"] } },
+      actions: { peek: { accessLevel: "ADMINS", uses: ["users.list"] } },
+    });
+    await writeFile(at(auditPage), auditHandler());
+    // The runtime checks open pages and send events. Only the step below sends this action.
+    await writeFile(
+      at("src/handlers/actions.peek.ts"),
+      `import type { ActionHandler } from "../generated/handlers.js";
+const handler: ActionHandler<"actions.peek"> = async (ctx) => {
+  await ctx.clockify.users.list({ "page-size": 0 }).catch(() => undefined);
+  return { message: "Done." };
+};
+export default handler;
+`,
+    );
+    const suite = (options: string, holds: boolean) => `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkInvariants, formatInvariantReport } from "@apet97/clockify-addon-sdk/testing";
+import { addon } from "../src/generated/addon.js";
+import { tokenCodec } from "../src/generated/codec.js";
+
+test("the rules hold", ${options}async () => {
+  const report = await checkInvariants({
+    addon,
+    env: { codec: tokenCodec(Buffer.alloc(32, 1).toString("base64")) },
+    invariants: [{ name: "a planted rule", check: () => ${String(holds)} }],
+    steps: [{ name: "an admin peeks", run: (world) => world.action("/actions/peek") }],
+    runs: 1,
+    length: 1,
+  });
+  assert.ok(report.ok, formatInvariantReport(report));
+});
+`;
+    const outcome = async (test: string) => {
+      await writeFile(at("tests/invariants.test.ts"), test);
+      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      return (id: string) => checks.find((check) => check.id === id);
+    };
+    for (const empty of [suite("{ skip: true }, ", true), "export {};\n"])
+      expect((await outcome(empty))("invariants")).toMatchObject({
+        status: "fail",
+        message: expect.stringContaining("ran no rule"),
+      });
+
+    // Under node --test this variable would make the project's own node --test skip its files.
+    vi.stubEnv("NODE_TEST_CONTEXT", "child-v8");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    expect((await outcome(suite("", false)))("invariants")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining('"a planted rule" failed'),
+    });
+
+    const held = await outcome(suite("", true));
+    expect(held("invariants")).toMatchObject({ status: "pass" });
+    expect(held("twin.refusals")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("E_TWIN_REFUSAL users.list "),
+    });
+  },
+  readinessTimeoutMs,
+);
+
+it(
   "says how the add-on process stopped and shows its first error lines without Node warnings",
   async () => {
     const stop = async (code: string) => {

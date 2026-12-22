@@ -1,4 +1,5 @@
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { tokenCodec } from "../src/generated/codec.js";
 import {
   addons,
@@ -33,6 +34,7 @@ function report(message: ServerMessage) {
 
 const config = JSON.parse(process.env.LAB_SERVER ?? "") as ServerConfig;
 let writes = 0;
+const twinFetch = refusalLog().watch(fetch);
 const server = await serve(addons[config.store], {
   env: {},
   port: 0,
@@ -50,11 +52,11 @@ const server = await serve(addons[config.store], {
       const { description } = (await request.clone().json()) as {
         readonly description: string;
       };
-      await fetch(request);
+      await twinFetch(request);
       report({ lab: "held", description });
       return new Promise<Response>(() => undefined);
     }
-    return fetch(request);
+    return twinFetch(request);
   },
 });
 report({ lab: "listening", url: server.url });

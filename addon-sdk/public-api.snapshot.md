@@ -8761,7 +8761,8 @@ export declare function migrationTables(migrations?: readonly SqlMigration[]): s
  * the steps.
  * The first failure ends the runs. Its seed then runs again in simpler worlds, and the report gives the simplest one
  * that still fails.
- * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning.
+ * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning, also when
+ * `transport` answers in place of the twin. When every rule held, one line on stdout says how many rules and runs.
  */
 export declare function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport>;
 /**
@@ -8850,7 +8851,7 @@ export interface RefusalLog {
     readonly refusals: readonly TwinRefusal[];
     /**
      * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
-     * log is added and written as a warning.
+     * log is added and written as a warning. A request without an add-on token is a person's and is not logged.
      */
     watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch;
 }

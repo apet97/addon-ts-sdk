@@ -1171,7 +1171,7 @@ export function verifyAddon(options?: {
   readonly directory: string;
   readonly ok: boolean;
   readonly checks: readonly {
-    readonly id: "scripts" | "verify" | "invariants" | "host" | "code";
+    readonly id: "scripts" | "verify" | "invariants" | "host" | "twin" | "code";
     readonly ok: boolean;
     readonly message: string;
     readonly report?: LocalHostReport;

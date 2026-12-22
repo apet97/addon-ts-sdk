@@ -160,6 +160,8 @@ export async function openTwin<E extends TwinEmulator>(
       app?.fetchHandler(request) ?? new Response(null, { status: 503 }),
   });
   aimFaults(clock);
+  // Watch at the emulator itself, so that a transport hides no refusal of the add-on.
+  Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   const time = await virtualTime(clock);
   runOn(time, clock, EMULATOR_CALLS);
   const next = letPeopleWait(clock, time);
@@ -188,13 +190,12 @@ export async function openTwin<E extends TwinEmulator>(
         parentOrigin: PARENT_ORIGIN,
         publicKey: clock.publicKeyPem,
         requestBudget: { shared: false, ...env?.requestBudget },
-        // The log sees what the add-on gets: a refusal that the test answers in its transport is none.
-        fetch: refusalLog().watch(async (input, init) => {
+        fetch: async (input, init) => {
           const request = new Request(input, init);
           const response = await (transport ? transport(request, next) : next(request));
           await refusals.read(response);
           return response;
-        }),
+        },
         db,
         onError: (error, context) => {
           const message = refusals.explain(text(error));

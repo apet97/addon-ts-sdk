@@ -43,9 +43,9 @@ async function planted(
       ...doctorInvariants(addon, {
         plant: () => new Set(PLANTABLE),
         symptoms: ["any"],
-        currency: () => "USD",
         ...options,
       }),
+      setting: { currency: "USD" },
       faults: [],
       runs: 1,
     });

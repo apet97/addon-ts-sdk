@@ -507,6 +507,20 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
       );
       expect(formatInvariantReport(report)).toContain(lines[0]);
 
+      // A transport that calls the twin past `next` and answers in its place hides nothing.
+      warn.mockClear();
+      const covered = await checkInvariants({
+        addon: careless,
+        ...suite,
+        async transport(request, _next, world) {
+          const answer = await world.clock.fetch(request);
+          return answer.status === 501 ? Response.json({ id: ENTRY }) : answer;
+        },
+      });
+      expect(covered.ok, formatInvariantReport(covered)).toBe(true);
+      expect(covered.refusals).toEqual(report.refusals);
+      expect(warn).toHaveBeenCalledTimes(1);
+
       // A request that a step sends as a person is not the add-on's.
       warn.mockClear();
       const person = await checkInvariants({

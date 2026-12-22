@@ -60,16 +60,22 @@ async function stored(world: InvariantWorld, column: string) {
   return Number(row?.value ?? 0);
 }
 
-async function minimumSeconds(world: InvariantWorld) {
-  const row = await firstRow(
-    world.db,
-    sql(
-      "SELECT minimum_minutes FROM ledger_workspaces WHERE workspace_id = ?",
-      [world.workspaceId],
-    ),
-  );
-  return Number(row?.minimum_minutes ?? 0) * 60;
-}
+/**
+ * The minimums that an admin sets, in minutes, and the length in seconds of the shortest entry that counts. The lengths
+ * are written out, because the product of 8.3 and 60 is not 498 in floating point.
+ */
+const MINIMUMS = [
+  { minutes: 0, seconds: 0 },
+  { minutes: 0, seconds: 0 },
+  { minutes: 5, seconds: 300 },
+  { minutes: 8.3, seconds: 498 },
+  { minutes: 15.5, seconds: 930 },
+  { minutes: 30, seconds: 1800 },
+] as const;
+/** The minimum that the steps of one run sent last, in seconds. The rules never read it from the add-on's own tables. */
+const minimums = new WeakMap<object, number>();
+const minimumSeconds = (world: InvariantWorld) =>
+  minimums.get(world.clock) ?? 0;
 
 async function send(
   world: InvariantWorld,
@@ -101,7 +107,12 @@ async function createEntry(world: InvariantWorld, notify: boolean) {
     world.random.int(20),
   );
   // Whole seconds, not whole minutes, so rounding the minutes any way but up is caught.
-  const seconds = 1 + world.random.int(240 * 60);
+  // Some are exactly as long as the minimum, or a second shorter.
+  const minimum = minimumSeconds(world);
+  const seconds =
+    minimum && world.random.chance(0.5)
+      ? minimum - world.random.int(2)
+      : 1 + world.random.int(240 * 60);
   const response = await send(world, userId, "POST", "/time-entries", {
     start: new Date(start).toISOString(),
     end: new Date(start + seconds * 1000).toISOString(),
@@ -210,7 +221,7 @@ export const ledgerInvariants = defineInvariants({
     {
       name: "after a reconcile the ledger matches Clockify",
       async check(world) {
-        const minimum = await minimumSeconds(world);
+        const minimum = minimumSeconds(world);
         const expected = new Map(
           twinEntries(world)
             .filter((entry) => secondsOf(entry) >= minimum)
@@ -236,7 +247,7 @@ export const ledgerInvariants = defineInvariants({
       description:
         "The sidebar's count and hours equal the finished entries Clockify holds at or above the minimum.",
       async check(world) {
-        const minimum = await minimumSeconds(world);
+        const minimum = minimumSeconds(world);
         const counted = twinEntries(world).filter(
           (entry) => secondsOf(entry) >= minimum,
         );
@@ -310,12 +321,13 @@ export const ledgerInvariants = defineInvariants({
     {
       name: "an admin changes the minimum",
       async run(world) {
-        const value = world.random.pick([0, 0, 5, 15.5, 30])!;
+        const { minutes: value, seconds } = world.random.pick(MINIMUMS)!;
         const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
           settings: [{ id: "minimumMinutes", name: "Minimum", value }],
         });
         if (!response.ok)
           throw new Error(`SETTINGS_UPDATED returned ${response.status}.`);
+        minimums.set(world.clock, seconds);
         world.note(`minimum ${value} min`);
       },
     },

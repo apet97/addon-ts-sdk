@@ -224,8 +224,12 @@ export const reportInvariants = defineInvariants({
             hours(billable(held)),
             money(held, currency),
           ];
-          // Clockify gives a plan without billable rates no amount, and reports no billable time beside it.
-          if (amount === "Hidden from the add-on" || amount === "Unknown") {
+          // Clockify gives a plan without billable rates no amount, and reports no billable time beside it. An owner
+          // and an admin get the amounts on each other plan.
+          if (
+            amount === "Hidden from the add-on" &&
+            world.setting.plan === "FREE"
+          ) {
             if (time !== expected[0])
               return `${week} shows ${time}, but Clockify holds ${expected[0]}.`;
             continue;

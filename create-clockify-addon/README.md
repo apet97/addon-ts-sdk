@@ -349,7 +349,8 @@ that a tool can read. The checks are:
   budget is local.
 - `logs.redacted` and `errors`: no token or key appears in the output or in an
   error report during the run.
-- `invariants`: `tests/invariants.test.ts` passes. The check warns when the
+- `invariants`: `tests/invariants.test.ts` passes, and `checkInvariants` ran at
+  least one rule in it. The check warns when the
   project has no such file.
 - `twin.refusals`: the emulator had a measured answer for each request of the
   add-on. When it answers 501, the offline result says nothing about that

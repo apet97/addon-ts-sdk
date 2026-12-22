@@ -17,7 +17,8 @@ account. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spe
 6. The audit trail on the tab records each step.
 
 The add-on reads clients and approval requests, and changes the status of approval requests. Only workspace admins
-see the tab and the settings.
+see the tab and the settings. Clockify has approvals from the STANDARD plan, so that is the lowest plan of the
+manifest.
 
 ## Decisions in Clockify
 
@@ -123,5 +124,7 @@ CLOCKIFY_TEST_POSTGRES_URL=postgres://localhost:5432/test npm run verify -w clie
 The tests in `approval.test.ts` run each case on SQLite and on PostgreSQL. The Clockify emulator does not answer the approval request
 list or the status change for add-on tokens. [`tests/approvals-stand-in.ts`](tests/approvals-stand-in.ts) sends
 each of these requests to the emulator first, for its token and scope checks, and then answers from the emulator
-state. [`tests/independent.test.ts`](tests/independent.test.ts) runs on SQLite only. It has its own answers for these
-two requests, which check the token but not the scopes. A check against live Clockify is pending.
+state. `npm run verify` therefore prints `warning E_TWIN_REFUSAL` for `approvals.list` and `approvals.updateStatus`,
+and `npm run ready` fails its check `twin.refusals`. [`tests/independent.test.ts`](tests/independent.test.ts) runs on
+SQLite only. It has its own answers for these two requests, which check the token but not the scopes. A check against
+live Clockify is pending.

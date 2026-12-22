@@ -1,3 +1,4 @@
+import { hoursToMilliseconds } from "@apet97/clockify-addon-sdk/define";
 import {
   firstRow,
   sql,
@@ -84,9 +85,9 @@ async function minimumSeconds(
       [workspaceId],
     ),
   );
-  // The setting is any number, such as 2.5, and SQLite keeps the fraction. 8.3 * 60 is 498.00000000000006, so cut off
-  // what lies behind the sixth decimal.
-  return Number((Number(row?.minimum_minutes ?? 0) * 60).toFixed(6));
+  // The setting is any number, such as 2.5, and SQLite keeps the fraction. 8.3 * 60 is 498.00000000000006, so an entry
+  // of exactly 8 min 18 s would look too short.
+  return hoursToMilliseconds(Number(row?.minimum_minutes ?? 0) / 60) / 1000;
 }
 
 /** The seconds and count that a stored entry already adds to the total, as SQL bound to workspace and entry. */

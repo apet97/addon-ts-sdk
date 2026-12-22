@@ -45,6 +45,7 @@ import {
 import {
   blocked,
   checkAddonReadiness,
+  checkEnvironment,
   refusalLines,
   refusalMessage,
 } from "./ready.mjs";
@@ -1073,7 +1074,7 @@ export function run(cmd, args, cwd, env = {}) {
   return new Promise((done) => {
     const child = spawn(cmd, args, {
       cwd,
-      env: { ...process.env, NO_COLOR: "1", ...env },
+      env: checkEnvironment(env),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";

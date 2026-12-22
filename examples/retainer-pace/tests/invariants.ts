@@ -6,8 +6,11 @@
  */
 import {
   defineInvariants,
+  type InvariantSetting,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
+import { createClockifyClient } from "@apet97/clockify115-sdk";
+import { reportQuery } from "@apet97/clockify115-sdk/report-query";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -18,6 +21,9 @@ const APP = "00000000000000000000a002";
 const OTHER = "00000000000000000000a003";
 const ZONES = ["UTC", "Asia/Tokyo", "America/New_York"] as const;
 const HOURS = 40;
+/** What an hour on the project Site earns, and the amount of its retainer, in minor units. */
+const RATE = 5_000;
+const AMOUNT = 100_000;
 
 interface TwinEntry {
   readonly id: string;
@@ -105,7 +111,13 @@ function length({ random }: InvariantWorld, start: number) {
 async function save(world: InvariantWorld) {
   const { zone } = runOf(world);
   for (const retainer of [
-    { target: "project", id: SITE, period: "month" },
+    {
+      target: "project",
+      id: SITE,
+      period: "month",
+      amount: (AMOUNT / 100).toFixed(2),
+      currency: world.setting.currency,
+    },
     { target: "client", id: CLIENT, period: "week" },
   ]) {
     const saved = await world.action("/actions/save", {
@@ -158,58 +170,94 @@ function periodStart(
   }
 }
 
-/** The hours that Clockify holds on these projects since the start of the period, as the page writes them. */
-function held(
+/** The finished entries that Clockify holds on these projects since the start of the period. */
+const entriesIn = (
   world: InvariantWorld,
   projects: readonly string[],
   since: number,
-) {
-  const seconds = finished(world)
-    .filter(
-      ({ projectId, timeInterval: { start } }) =>
-        projectId &&
-        projects.includes(projectId) &&
-        Date.parse(start) >= since &&
-        Date.parse(start) <= world.now(),
-    )
-    .reduce(
-      (sum, { timeInterval: { start, end } }) =>
-        sum + (Date.parse(end!) - Date.parse(start)) / 1000,
-      0,
-    );
+) =>
+  finished(world).filter(
+    ({ projectId, timeInterval: { start } }) =>
+      projectId &&
+      projects.includes(projectId) &&
+      Date.parse(start) >= since &&
+      Date.parse(start) <= world.now(),
+  );
+
+/** Their hours, as the page writes them. */
+function held(...period: Parameters<typeof entriesIn>) {
+  const seconds = entriesIn(...period).reduce(
+    (sum, { timeInterval: { start, end } }) =>
+      sum + (Date.parse(end!) - Date.parse(start)) / 1000,
+    0,
+  );
   return `${(seconds / 3600).toFixed(1)} h of ${HOURS.toFixed(1)} h`;
 }
 
-/** The used hours that the page shows for each retainer, by its name. */
-async function used(world: InvariantWorld) {
-  const response = await world.clock.sendComponent("/components/overview");
+/** What the page shows in one column for each retainer, by its name. */
+async function shownIn(world: InvariantWorld, path: string, label: string) {
+  const response = await world.clock.sendComponent(path);
   const html = await response.text();
   if (response.status !== 200)
     throw new Error(`The page returned ${response.status}: ${html}`);
-  return new Map(
-    [...html.matchAll(/<tr>([^]*?)<\/tr>/g)].map(([, row]) => {
-      const cells = [...row!.matchAll(/<t[hd][^>]*>([^<]*)<\/t[hd]>/g)].map(
-        ([, cell]) => cell!,
-      );
-      return [cells[0]!, cells[1]!] as const;
-    }),
+  const rows = [...html.matchAll(/<tr>([^]*?)<\/tr>/g)].map(([, row]) =>
+    [...row!.matchAll(/<t[hd][^>]*>([^<]*)<\/t[hd]>/g)].map(
+      ([, cell]) => cell!,
+    ),
   );
+  const column = rows[0]?.indexOf(label) ?? -1;
+  return new Map(rows.map((cells) => [cells[0]!, cells[column]!]));
+}
+const used = (world: InvariantWorld) =>
+  shownIn(world, "/components/overview", "Used");
+
+const monthStart = (world: InvariantWorld) =>
+  periodStart(world, ({ day }) => day === "1");
+
+/** What Clockify itself reports as earned on Site since the start of the month, or undefined when the plan refuses it. */
+async function earned(world: InvariantWorld) {
+  const { zone } = runOf(world);
+  const day = (at: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(at);
+  const workspace = createClockifyClient({
+    apiKey: "local",
+    fetch: world.userFetch(),
+    maxRetries: 0,
+  }).workspace(world.workspaceId);
+  try {
+    const report = await reportQuery(workspace, {
+      from: day(monthStart(world)),
+      through: day(world.now()),
+      timeZone: zone,
+    })
+      .where({ projects: [SITE] })
+      .groupBy("PROJECT")
+      .summary();
+    if (report.amountsHidden) return;
+    return Math.round(report.amounts.byCurrency[0]?.amounts.EARNED ?? 0);
+  } catch (error) {
+    if ((error as { statusCode?: unknown }).statusCode === 403) return;
+    throw error;
+  }
 }
 
 export const retainerInvariants = defineInvariants({
   // Twelve seeds have each plan, zone, currency and role at least once.
   runs: 12,
-  emulator: {
+  emulator: (_seed: number, { currency }: InvariantSetting) => ({
     seed: {
       clients: [{ id: CLIENT, name: "Acme" }],
       projects: [
-        project(SITE, "Site", CLIENT),
+        {
+          ...project(SITE, "Site", CLIENT),
+          hourlyRate: { amount: RATE, currency },
+        },
         project(APP, "App", CLIENT),
         project(OTHER, "Other", ""),
       ],
       entries: [],
     },
-  },
+  }),
   async setup(world) {
     // The twin has entries of its own, without rates.
     (world.clock.state.entries as unknown[]).splice(0);
@@ -228,6 +276,8 @@ export const retainerInvariants = defineInvariants({
         return send(world, "POST", "/time-entries", {
           start: iso(start),
           end: iso(start + length(world, start)),
+          // Clockify refuses a billable entry on a plan without billable rates.
+          billable: world.setting.plan !== "FREE" && world.random.chance(0.7),
           description: "Work",
           projectId: pickProject(world),
         });
@@ -352,14 +402,7 @@ export const retainerInvariants = defineInvariants({
           .filter(({ clientId }) => clientId === CLIENT)
           .map(({ id }) => id);
         for (const [name, expected] of [
-          [
-            "Site (project)",
-            held(
-              world,
-              [SITE],
-              periodStart(world, ({ day }) => day === "1"),
-            ),
-          ],
+          ["Site (project)", held(world, [SITE], monthStart(world))],
           [
             "Acme (client)",
             held(
@@ -374,6 +417,29 @@ export const retainerInvariants = defineInvariants({
         ] as const)
           if (shown.get(name) !== expected)
             return `${name} shows "${shown.get(name)}", but Clockify holds ${expected}.`;
+      },
+    },
+    {
+      name: "the amount of a retainer is what Clockify reports, or the page says that Clockify hides it",
+      async check(world) {
+        const shown = (
+          await shownIn(world, "/components/retainers", "Amount")
+        ).get("Site (project)");
+        const { currency } = world.setting;
+        const money = (minor: number) =>
+          new Intl.NumberFormat("en", { style: "currency", currency }).format(
+            minor / 100,
+          );
+        const minor = await earned(world);
+        // Without an entry in the month there is nothing to hide.
+        const hidden =
+          minor === undefined &&
+          entriesIn(world, [SITE], monthStart(world)).length > 0;
+        const expected = hidden
+          ? `${money(AMOUNT)} budget. Clockify hides rates from this add-on.`
+          : `${money(minor ?? 0)} of ${money(AMOUNT)}`;
+        if (shown !== expected)
+          return `The amount of Site is "${shown}", but it should be "${expected}".`;
       },
     },
   ],

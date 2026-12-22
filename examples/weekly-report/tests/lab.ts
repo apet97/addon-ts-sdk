@@ -17,6 +17,7 @@ import {
   type SqlRow,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import {
   emulateAddon,
   type AddonEmulator,
@@ -331,6 +332,8 @@ export async function lab(options: LabOptions): Promise<Lab> {
     },
   });
   stack.defer(() => clock.close());
+  // Every request of the add-on passes here, also one of a transport: a request that the twin refuses gets a warning.
+  Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
     "base64",
   );

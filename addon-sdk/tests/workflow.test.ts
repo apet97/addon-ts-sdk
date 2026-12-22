@@ -611,11 +611,12 @@ Object.defineProperty(invariants, "steps", {
         "[workspaceId, entry.id, entry.userId, userName, seconds]",
         "[workspaceId, entry.id, entry.userId, userName, seconds + 1]",
       );
-      // A request without a measured answer, whose refusal the add-on hides.
+      // A request without a measured answer, whose refusal the add-on hides. Only the local host's process has a
+      // channel to its parent (process.send), so here only the approved invariants reach the request.
       await edit(
         "src/handlers/webhooks.entries.ts",
         "  const entry = await deliveredEntry(",
-        "  await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id, hydrated: true }).catch(() => undefined);\n  const entry = await deliveredEntry(",
+        "  if (!process.send) await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id, hydrated: true }).catch(() => undefined);\n  const entry = await deliveredEntry(",
       );
       for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
         await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");
@@ -623,7 +624,8 @@ Object.defineProperty(invariants, "steps", {
       // The whole verify script is replaced. A script that still reaches the spec check fails there, because the
       // check compares the verify scripts with the generated ones.
       const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
-      pkg.scripts.verify = "true";
+      // Its output names a refusal, as the project's own tests do.
+      pkg.scripts.verify = "echo 'warning E_TWIN_REFUSAL tags.list (GET /tags): from the tests'";
       await writeFile(join(directory, "package.json"), JSON.stringify(pkg));
 
       const result = await verifyAddon({ directory, offline: false });
@@ -636,7 +638,17 @@ Object.defineProperty(invariants, "steps", {
       expect(check("invariants")?.message).toMatch(/is listed with 241 s, but Clockify has 240 s/);
       expect(check("twin")?.ok).toBe(false);
       expect(check("twin")?.message).toMatch(/E_TWIN_REFUSAL timeEntries\.get \(GET /);
+      expect(check("twin")?.message).toContain("E_TWIN_REFUSAL tags.list (GET /tags)");
       await expect(readFile(join(directory, "workflow/verified.json"), "utf8")).rejects.toThrow();
+
+      // The same request, now sent under the local host alone.
+      await edit("src/handlers/webhooks.entries.ts", "if (!process.send)", "if (process.send)");
+      await edit("package.json", JSON.stringify(pkg.scripts.verify), JSON.stringify("true"));
+      const hosted = await verifyAddon({ directory, offline: false });
+      expect(hosted.checks.find(({ id }) => id === "twin")).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/E_TWIN_REFUSAL timeEntries\.get \(GET /),
+      });
 
       // An approved invariants file edited after approval is refused before anything runs.
       await edit("workflow/invariants.ts", "export const invariants", "export const invariants ");

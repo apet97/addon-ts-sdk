@@ -1,4 +1,5 @@
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { openDatabase, projects, type Store } from "./harness.js";
 
 /** What the test passes to a child add-on process. */
@@ -26,6 +27,7 @@ function report(message: ServerMessage) {
 
 const config = JSON.parse(process.env.LAB_SERVER ?? "") as ServerConfig;
 const { addon, codec, manifest } = projects[config.store];
+const twinFetch = refusalLog().watch(fetch);
 const server = await serve(addon, {
   env: {},
   port: 0,
@@ -47,7 +49,7 @@ const server = await serve(addon, {
       report({ lab: "held", page });
       return new Promise<Response>(() => undefined);
     }
-    return fetch(input, init);
+    return twinFetch(input, init);
   },
 });
 report({ lab: "listening", url: server.url });

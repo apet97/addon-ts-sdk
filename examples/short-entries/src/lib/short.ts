@@ -1,3 +1,4 @@
+import { hoursToMilliseconds } from "@apet97/clockify-addon-sdk/define";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 
 /** The time entry fields that the add-on reads from Clockify. */
@@ -69,8 +70,8 @@ export async function shortEntries(
   minimumMinutes: number,
   limit: number,
 ): Promise<{ entries: ShortEntry[]; total: number }> {
-  // 8.3 * 60 is 498.00000000000006, so cut off what lies behind the sixth decimal.
-  const minimumSeconds = Number((minimumMinutes * 60).toFixed(6));
+  // 8.3 * 60 is 498.00000000000006, so an entry of exactly 8 min 18 s would look too short.
+  const minimumSeconds = hoursToMilliseconds(minimumMinutes / 60) / 1000;
   const rows = await db.run(
     sql(
       "SELECT entry_id, user_id, user_name, seconds, COUNT(*) OVER () AS total FROM entry_lengths WHERE workspace_id = ? AND seconds < ? ORDER BY seconds, entry_id LIMIT ?",

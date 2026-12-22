@@ -306,10 +306,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `InvariantReport.refusals` lists each one, and `checkInvariants` writes one line
   `warning E_TWIN_REFUSAL <operation> …`: the offline result says nothing about that operation.
   `refusalLog` (`@apet97/clockify-addon-sdk/testing`) does the same for a test's own twin. `openTwin`
-  and the generated `tests/addon.e2e.test.ts` use it.
+  and the generated `tests/addon.e2e.test.ts` use it. Each watches the twin itself, so a `transport`
+  that answers in its place hides no refusal, and leaves out requests without an add-on token, which
+  are a person's.
 - `create-clockify-addon --ready` has two new checks. `invariants` runs the project's
   `tests/invariants.test.ts`, and warns when the project has none. `twin.refusals` fails when the
   Clockify twin refused a request of the add-on with 501, in the runtime checks or in the invariants.
+  `invariants` also fails when the test ran no rule, for example because it is skipped: when every rule
+  held, `checkInvariants` writes `checkInvariants: <n> rules held in <n> runs.`, and the check looks for it.
   `--workflow verify` has the same check under the name `twin`, for its whole run. Before, an add-on that
   caught the error passed both. `checkAddonReadiness({ invariants: false })` leaves the invariants out.
   The local host's report and `state()` list the refused requests in `refusals`. The runtime checks now
@@ -353,11 +357,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--ready`, `--workflow verify` and `--deploy` run the project's tests also when a `node --test` process calls
+  them. Before, the tests inherited `NODE_TEST_CONTEXT`, skipped every file and passed.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
   waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
   random and at most 64 ms long.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
-  STANDARD.
+  STANDARD. On a lower plan its page said that no timesheet waits.
 - A person who sends a file that is too large now sees the reason. The Node adapter, the local host, the Studio and the
   tunnel read the rest of a refused request before they close the connection. Before, the connection was reset while the
   browser still sent the file, and the page could only say that the add-on did not answer. A refused request may go on

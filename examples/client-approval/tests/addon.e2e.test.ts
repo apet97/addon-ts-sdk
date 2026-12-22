@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import {
   routes,
@@ -30,6 +31,8 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     handler: (req) => dispatch(req),
   });
   t.after(() => clock.close());
+  // The stand-in sends each request to the twin first, so a request that the twin refuses gets a warning.
+  Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(32)),
   ).toString("base64");

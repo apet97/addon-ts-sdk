@@ -14,6 +14,7 @@ import {
   type SqlDatabase,
 } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import {
   emulateAddon,
   type AddonEmulator,
@@ -278,6 +279,8 @@ export async function lab(options: LabOptions): Promise<Lab> {
     },
   });
   stack.defer(() => clock.close());
+  // Every request of the add-on passes here: a request that the twin refuses gets a warning.
+  Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   const latencyMs = options.latencyMs ?? 0;
   const running = await serve(addon, {
     env: {},

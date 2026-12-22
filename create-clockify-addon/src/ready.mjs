@@ -167,6 +167,17 @@ function deployment(target, files, jobs) {
   ];
 }
 
+/**
+ * The environment for a command that checks a project. `node --test` marks its own processes with NODE_TEST_CONTEXT,
+ * and a `node --test` that inherits the mark skips every file and exits with 0.
+ */
+export const checkEnvironment = (extra = {}) => ({
+  ...process.env,
+  NODE_TEST_CONTEXT: undefined,
+  NO_COLOR: "1",
+  ...extra,
+});
+
 function run(command, args, cwd, timeout, signal) {
   return new Promise((done) => {
     const started = Date.now();
@@ -174,7 +185,7 @@ function run(command, args, cwd, timeout, signal) {
       cwd,
       timeout,
       signal,
-      env: { ...process.env, NO_COLOR: "1" },
+      env: checkEnvironment(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -282,6 +293,9 @@ export const refusalLines = (output) => [
 export const refusalMessage = (lines) =>
   `The Clockify emulator has no measured answer for some requests of the add-on. Compare each with a real workspace, or have its answer recorded (CLOCKIFY_TWIN_PROBE_QUEUE=<file> collects them). ${lines.join(" ")}`;
 
+/** The line that checkInvariants writes when at least one rule held in at least one run. */
+const rulesHeld = /\bcheckInvariants: [1-9]\d* rules? held in [1-9]\d* runs?\./;
+
 /** Run the project's own rules in random workspaces, from its invariant test. */
 async function invariants(directory, signal) {
   if (!existsSync(join(directory, invariantsTest)))
@@ -301,14 +315,18 @@ async function invariants(directory, signal) {
     signal,
   );
   const output = child.stdout + child.stderr;
-  const passed = child.status === "exited with code 0";
+  const ended = child.status === "exited with code 0";
+  // A skipped or empty test also exits with 0.
+  const passed = ended && rulesHeld.test(output);
   return {
     check: {
       id: "invariants",
       status: passed ? "pass" : "fail",
       message: passed
         ? `The rules in ${invariantsTest} hold.`
-        : `${invariantsTest} ${child.status}. ${failureText(output)}`,
+        : ended
+          ? `${invariantsTest} ran no rule. Check the rules of the add-on there with checkInvariants, and skip no test.`
+          : `${invariantsTest} ${child.status}. ${failureText(output)}`,
     },
     refusals: refusalLines(output),
   };

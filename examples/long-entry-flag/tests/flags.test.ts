@@ -34,6 +34,8 @@ test("an entry is long only when finished and longer than the threshold", () => 
     ),
     false,
   );
+  // 4.1 hours are 14,760 s, but the product of 4.1 and 3600 is slightly less in floating point.
+  assert.equal(isLong(entry("a", "2026-12-14T08:00:00Z", 4.1), 4.1), false);
 });
 
 test("the page lists the flagged entries that start this week, Monday to Sunday in UTC", async () => {

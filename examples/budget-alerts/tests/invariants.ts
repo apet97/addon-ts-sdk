@@ -6,6 +6,7 @@
  */
 import {
   defineInvariants,
+  type InvariantSetting,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
 import { reportQuery } from "@apet97/clockify115-sdk/report-query";
@@ -20,6 +21,8 @@ const APP = "00000000000000000000a003";
 const OTHER = "00000000000000000000a004";
 const HOURS = 10;
 const CENTS = 100_000;
+/** What an hour on the project with the money budget earns, in minor units. */
+const RATE = 5_000;
 const ZONES = ["UTC", "Asia/Tokyo", "America/New_York"] as const;
 const THRESHOLDS = [50, 80, 100] as const;
 
@@ -228,7 +231,7 @@ async function earned(world: InvariantWorld) {
 export const budgetInvariants = defineInvariants({
   // Twelve seeds have each plan, zone, currency and role at least once.
   runs: 12,
-  emulator: {
+  emulator: (_seed: number, { currency }: InvariantSetting) => ({
     seed: {
       projects: [
         project(SITE, "Site", { timeEstimate: estimate(HOURS) }),
@@ -236,6 +239,7 @@ export const budgetInvariants = defineInvariants({
           timeEstimate: { ...estimate(HOURS), resetOption: "WEEKLY" },
         }),
         project(APP, "App", {
+          hourlyRate: { amount: RATE, currency },
           budgetEstimate: {
             active: true,
             estimate: CENTS,
@@ -247,7 +251,7 @@ export const budgetInvariants = defineInvariants({
       ],
       entries: [],
     },
-  },
+  }),
   async setup(world) {
     // The twin has entries of its own, without rates.
     (world.clock.state.entries as unknown[]).splice(0);
@@ -400,8 +404,9 @@ export const budgetInvariants = defineInvariants({
         if (!amounts)
           return (
             used === "Clockify hides rates from this add-on." ||
-            // Without a billable entry there is nothing to hide.
-            used === "0.00 (0 %)" ||
+            // Without an entry there is nothing to hide.
+            (used === "0.00 (0 %)" &&
+              !finished(world).some(({ projectId }) => projectId === APP)) ||
             `Clockify refuses the amounts, but the page shows "${used}".`
           );
         const { currency, minor } = amounts[0] ?? {

@@ -338,7 +338,7 @@ describe("openTwin", { timeout: 60_000 }, () => {
     ]);
   });
 
-  it("does not report a refusal that the test answers itself", async () => {
+  it("reports a refusal also when the test answers in its place", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     onTestFinished(() => warn.mockRestore());
     const twin = await twinOf({
@@ -349,7 +349,9 @@ describe("openTwin", { timeout: 60_000 }, () => {
       },
     });
     expect((await twin.call("/actions/move", { method: "POST" })).status).toBe(200);
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([
+      [expect.stringMatching(/^warning E_TWIN_REFUSAL timeEntries\.update \(PUT /)],
+    ]);
   });
 
   it("refuses an option that it does not know", async () => {

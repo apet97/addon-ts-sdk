@@ -140,7 +140,8 @@ test("a money feed whose amounts Clockify refuses still names its rows", async (
   const l = await lab(addon, { entries: entries(random(4), "2026-11-01", 3) });
   try {
     const { url } = await l.create({
-      metrics: "earned",
+      // A feed with cost alone has no other report to fall back to.
+      metrics: "cost",
       from: "2026-11-01",
       through: "2026-11-03",
     });

@@ -6,6 +6,7 @@ import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import type { AddonInstance } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import expected from "../manifest.json" with { type: "json" };
 import { addon } from "../src/generated/addon.js";
@@ -220,6 +221,8 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
         : app.fetchHandler(request),
   });
   t.after(() => clock.close());
+  // Every request of the add-on to the twin passes here: one that the twin refuses gets a warning.
+  Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   const db = createSqliteDatabase(":memory:");
   const app: AddonInstance = await addon.instantiate({
     parentOrigin: "https://app.clockify.me",

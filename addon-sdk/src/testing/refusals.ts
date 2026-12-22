@@ -3,6 +3,8 @@ export const TWIN_HEADER = "X-Clockify-Emulator";
 /** The twin refused the request, because it has no measured answer. */
 export const isRefusal = (response: Response) =>
   response.status === 501 && response.headers.get(TWIN_HEADER) === "unknown";
+/** The header that an add-on's requests carry, and a person's do not. */
+const TOKEN = "X-Addon-Token";
 /** An ID in a path: 24 hexadecimal digits, as Clockify writes them. */
 const ID = /\b[0-9a-f]{24}\b/gi;
 
@@ -25,7 +27,7 @@ export interface RefusalLog {
   readonly refusals: readonly TwinRefusal[];
   /**
    * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
-   * log is added and written as a warning.
+   * log is added and written as a warning. A request without an add-on token is a person's and is not logged.
    */
   watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch;
 }
@@ -39,6 +41,7 @@ export function refusalLog(): RefusalLog {
     },
     watch: (fetch) => async (input, init) => {
       const request = new Request(input, init);
+      if (!request.headers.has(TOKEN)) return fetch(request);
       const { method } = request;
       const path = new URL(request.url).pathname.replace(ID, "{id}");
       const response = await fetch(request);

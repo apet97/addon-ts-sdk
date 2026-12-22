@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import {
   defineInvariants,
+  seededRandom,
+  type InvariantSetting,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
 import type { emulateAddon } from "@apet97/clockify115-testkit/addon";
@@ -41,25 +43,6 @@ const FAULTS = [
     operation: "timeEntries.listForUser",
   },
 ] as const;
-
-/** A small seeded random source, so a failing seed replays. */
-function random(seed: number) {
-  let state = seed >>> 0 || 1;
-  const next = () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 2 ** 32;
-  };
-  return {
-    chance: (p: number) => next() < p,
-    pick: <T>(items: readonly T[]): T =>
-      items[Math.floor(next() * items.length)] as T,
-  };
-}
-
-/** The workspace currencies a run may use, so an add-on that names one currency for every amount is caught. */
-const CURRENCIES = ["EUR", "USD"] as const;
 
 /**
  * One twin with the chosen causes planted for one member, and nothing else that would explain a symptom. Amounts
@@ -207,7 +190,7 @@ const SYMPTOMS: readonly Symptom[] = [
 
 /** The causes planted for a seed: each with even chance. */
 function causesOf(seed: number): ReadonlySet<Plantable> {
-  const pick = random(seed);
+  const pick = seededRandom(seed);
   return new Set(PLANTABLE.filter(() => pick.chance(0.5)));
 }
 
@@ -395,8 +378,6 @@ export interface DoctorOptions {
   readonly plant?: (seed: number) => ReadonlySet<Plantable>;
   /** The symptoms an admin may ask about. */
   readonly symptoms?: readonly Symptom[];
-  /** The workspace currency for a run's seed. The default picks EUR or USD. */
-  readonly currency?: (seed: number) => string;
   /** Whether the member has their own rate on the project for a run's seed. The default picks either. */
   readonly memberRate?: (seed: number) => boolean;
   /** The workspace's timeRoundingInReports for a run's seed. The default picks either. */
@@ -431,18 +412,17 @@ export function doctorInvariants(
   {
     plant = causesOf,
     symptoms = SYMPTOMS,
-    currency = (seed) => random(seed ^ 0x5eed).pick(CURRENCIES),
-    memberRate = (seed) => random(seed ^ 0x4a7e).chance(0.5),
-    roundingInReports = (seed) => random(seed ^ 0x7177).chance(0.5),
-    roundMinutes = (seed) => random(seed ^ 0x3010).pick(["15", "10"]),
+    memberRate = (seed) => seededRandom(seed ^ 0x4a7e).chance(0.5),
+    roundingInReports = (seed) => seededRandom(seed ^ 0x7177).chance(0.5),
+    roundMinutes = (seed) => seededRandom(seed ^ 0x3010).pick(["15", "10"])!,
     period = (seed) => seed % PERIODS.length,
   }: DoctorOptions = {},
 ) {
   return defineInvariants({
-    emulator: (seed: number) => {
+    emulator: (seed: number, { currency }: InvariantSetting) => {
       const made = scenario(
         plant(seed),
-        currency(seed),
+        currency,
         memberRate(seed),
         roundMinutes(seed),
       );
