@@ -150,12 +150,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The page script sends `false` for a clear checkbox, and shows the answer of each action when several
   run at the same time. After an action that ends its link page, the page shows only the result.
 - The generated page of a spec project draws a form for each action that gets no button, a top-level
-  action with `start` included.
+  action with `start` included. It draws none for an action with a required `query` field, because a
+  form sends no query.
 - The description of `ctx.clockify` names the token of each kind of handler: the viewer's for a
   component, a view and an action, and the installation's for a webhook, a lifecycle hook, a job and
   a link page.
-  action with `start` included. It draws none for an action with a required `query` field, because a
-  form sends no query.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
