@@ -41,6 +41,7 @@ export const addon = defineAddon({
     reviews: handlers.component.approvalsTab({
       label: "Client approval",
       accessLevel: "ADMINS",
+      uses: operations["components.reviews"],
       handler: components$reviews,
     }),
   },

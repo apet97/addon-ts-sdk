@@ -14,7 +14,7 @@
       "uses": []
     }
   },
-  "settings": { "kind": "hosted", "uses": [] },
+  "settings": { "kind": "hosted", "uses": ["users.getCurrentUser"] },
   "actions": {
     "save": {
       "accessLevel": "ADMINS",

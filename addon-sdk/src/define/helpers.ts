@@ -66,8 +66,8 @@ export interface ViewerCalendar {
 /**
  * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
  * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
- * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only in the profile. When Clockify does not answer the
- * profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only
+ * in the profile. When Clockify does not answer the profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
  */
 export async function viewerCalendar(
   clockify: { readonly users: { getCurrentUser(): PromiseLike<unknown> } },

@@ -10,7 +10,7 @@ const PASSES = 4;
 
 const handler: ActionHandler<"components.fill.actions.fill"> = async (ctx) => {
   const { start, end, text } = ctx.body;
-  const window = ctx.days(start, end);
+  const window = ctx.days(start, end, "UTC");
   const blank = async () => {
     const found = [];
     for await (const entry of timeEntriesIn(ctx.clockify, window, {

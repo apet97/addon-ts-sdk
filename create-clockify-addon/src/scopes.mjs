@@ -19,6 +19,7 @@ import { isChoice, resourceFlow } from "./resource-flow.mjs";
 import { refuse } from "./schema.mjs";
 import { formatted, sameText } from "./text.mjs";
 import { timeChecks } from "./time-checks.mjs";
+import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
 
 const handlers = "src/handlers/";
 
@@ -28,6 +29,8 @@ const zoneArgument = { days: 2, dayWindow: 2, startOfDayIn: 1, localPeriod: 1 };
 const readings = {
   "period.timeZone": {
     viewer: "reads a period in the viewer's time zone",
+    token:
+      "takes the time zone from the viewer's token, which names none for a workspace owner, so that the owner gets UTC,",
     fixed: "reads a period in a time zone written in the code",
   },
   "period.entryTypes": {
@@ -369,6 +372,7 @@ function analyse(ts, directory, catalog, library = false) {
     }
     return false;
   }
+  const zones = zoneSources({ ts, checker, packageOf, bare });
   /** The keys that a spread adds: those of its type, or `undefined` when the type can hold any key. */
   function spreadKeys(expression) {
     const type = checker.getTypeAtLocation(expression);
@@ -451,8 +455,8 @@ function analyse(ts, directory, catalog, library = false) {
 
   /**
    * The reading of a decision that a call of a kit or client helper shows, or undefined when the call shows
-   * none. `ctx.days` without a zone and `ctx.timeZone` are the viewer's zone. A zone written as text, and
-   * `dayWindow` without a zone (UTC), are a fixed zone.
+   * none. `ctx.days` without a zone and `ctx.timeZone` are the zone of the viewer's token. A zone written as text,
+   * and `dayWindow` without a zone (UTC), are a fixed zone.
    */
   function readingOf(call, declaration) {
     const name =
@@ -473,23 +477,26 @@ function analyse(ts, directory, catalog, library = false) {
         : undefined;
     };
     if (name === "timeEntriesIn") {
-      const types = property(call.arguments[2], "types");
-      const listed = types && bare(ts, types);
-      if (!listed) return;
-      const text = listed.getText();
-      const reading = ts.isStringLiteralLike(listed)
-        ? "all"
-        : !ts.isArrayLiteralExpression(listed)
-          ? undefined
-          : listed.elements.length === 1 &&
-              listed.elements[0].text === "REGULAR"
-            ? "work"
-            : "chosen";
+      const options = call.arguments[2];
+      const types =
+        options && member(checker.getTypeAtLocation(options), "types", options);
+      const element =
+        types && checker.getIndexTypeOfType(types, ts.IndexKind.Number);
+      const reading =
+        types?.isStringLiteral() && types.value === "all"
+          ? "all"
+          : !element ||
+              types.flags & ts.TypeFlags.StringLike ||
+              element.flags & ts.TypeFlags.Never
+            ? undefined
+            : element.isStringLiteral() && element.value === "REGULAR"
+              ? "work"
+              : "chosen";
       return (
         reading && {
           decision: "period.entryTypes",
           reading,
-          how: `timeEntriesIn with types: ${text}`,
+          how: `timeEntriesIn with types: ${property(options, "types")?.getText() ?? checker.typeToString(types)}`,
         }
       );
     }
@@ -502,7 +509,7 @@ function analyse(ts, directory, catalog, library = false) {
       if (name === "days")
         return {
           decision,
-          reading: "viewer",
+          reading: "token",
           how: "ctx.days without a time zone",
         };
       if (name === "dayWindow")
@@ -513,17 +520,14 @@ function analyse(ts, directory, catalog, library = false) {
         };
       return;
     }
-    const zone = bare(ts, given);
-    if (ts.isStringLiteralLike(zone))
-      return { decision, reading: "fixed", how: `${name} with "${zone.text}"` };
-    if (
-      ts.isPropertyAccessExpression(zone) &&
-      zone.name.text === "timeZone" &&
-      (checker.getSymbolAtLocation(zone.name)?.declarations ?? []).some(
-        (item) => packageOf(item.getSourceFile().fileName) === sdk,
-      )
-    )
-      return { decision, reading: "viewer", how: `${name} with ctx.timeZone` };
+    const source = zones.zoneSource(given);
+    return (
+      source && {
+        decision,
+        reading: source.reading,
+        how: `${name} with ${source.how}`,
+      }
+    );
   }
 
   const readOutside = outsideReader({
@@ -598,6 +602,8 @@ function analyse(ts, directory, catalog, library = false) {
       directory,
       catalog,
       packageOf,
+      program,
+      own,
       callsOf(node) {
         if (listing.has(node)) return [];
         listing.add(node);
@@ -628,7 +634,12 @@ function analyse(ts, directory, catalog, library = false) {
     const outside = [];
     const timing = [];
     const note = (finding, node) =>
-      finding && timing.push({ ...finding, at: where(node) });
+      finding &&
+      timing.push({
+        ...finding,
+        at: where(node),
+        reason: finding.escape && escapeReason(node, finding.escape),
+      });
     /** Each walked declaration, and whether it was reached only inside a branch. */
     const visited = new Map();
     const queue = [[root, false]];
@@ -732,6 +743,8 @@ function analyse(ts, directory, catalog, library = false) {
       // An import runs none of the functions that it names. The code that uses the name does.
       if (ts.isImportDeclaration(node)) return;
       if (time) note(time.hoursProduct(node), node);
+      const zone = zones.contextZone(node);
+      if (zone) shown.push({ ...zone, at: where(node) });
       const read = clockRead(node);
       if (read)
         clocks.push({
@@ -892,7 +905,8 @@ export async function analyseAddon(directory) {
  * A direct call of an operation whose time window Clockify reads on the caller's clock is a finding too,
  * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
- * `// raw-clock: <reason>` comment above it accepts it. The result lists the accepted ones as escapes.
+ * `// raw-clock: <reason>` comment above it accepts it, and a number of hours times the length of an hour, unless a
+ * `// hours-fraction: <reason>` comment does. The result lists the accepted ones as escapes.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
 export async function checkAddonScopes(options = {}) {
@@ -968,6 +982,8 @@ export async function checkAddonScopes(options = {}) {
         raw.push(call);
       }
       for (const call of found?.shown ?? []) {
+        const choice = spec.decisions?.[call.decision]?.choice;
+        if (call.against && call.against !== choice) continue;
         const place = `${call.decision} ${call.at}`;
         if (reported.has(place)) continue;
         reported.add(place);
@@ -1093,17 +1109,28 @@ export async function checkAddonScopes(options = {}) {
         item: id,
         decision,
         at,
-        message: `${id} ${readings[decision][reading]} at ${at} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${option.label} Change the code. If the decision is wrong, change it and have the new proposal approved.`,
+        message: `${id} ${readings[decision][reading]} at ${at} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${option.label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
       });
     }
-    for (const { code, operation, at, says } of timing)
-      findings.push({
-        code,
-        item: id,
-        ...(operation && { operation }),
-        at,
-        message: says(id, at),
-      });
+    for (const { code, operation, at, says, escape, reason } of timing) {
+      const about = { code, item: id, ...(operation && { operation }), at };
+      const message = says(id, at);
+      if (reason)
+        escapes.push({
+          ...about,
+          reason,
+          message: `${id} has a ${escape} comment at ${at}. Reason given: ${reason}`,
+        });
+      else
+        findings.push({
+          ...about,
+          message:
+            message +
+            (reason === ""
+              ? ` The ${escape} comment above gives no reason. Write one after the colon.`
+              : ""),
+        });
+    }
     for (const { read, at, reason } of clocks) {
       const message = `${id} reads the process's clock with ${read} at ${at}.`;
       if (reason)

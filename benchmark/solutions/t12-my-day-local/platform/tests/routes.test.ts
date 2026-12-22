@@ -65,12 +65,8 @@ test("GET /api/my-day", async (t) => {
     seconds: 3600,
     entries: 1,
   });
-  // A token without a time zone gives the UTC day.
-  assert.deepEqual((await myDay("2026-11-10")).body, {
-    date: "2026-11-10",
-    seconds: 12600,
-    entries: 3,
-  });
+  // The token of a workspace owner names no time zone. The profile gives New York.
+  assert.deepEqual((await myDay("2026-11-10")).body, day.body);
   assert.equal((await myDay("2026-11-31", NEW_YORK)).status, 400);
   assert.equal(
     (await twin.anonymous("/api/my-day?date=2026-11-10")).status,

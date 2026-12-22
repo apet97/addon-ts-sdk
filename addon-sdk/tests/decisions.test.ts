@@ -712,12 +712,45 @@ export default handler;
       return (await checkAddonScopes({ directory })).findings;
     };
 
-    // ctx.days without a zone reads the days in the viewer's time zone.
-    const viewerDays = handler("ctx.days(ctx.query.from, ctx.query.to)");
-    expect(await findings(viewerDays, zone("viewer"))).toEqual([]);
+    const uses = ({ code }: { code: string }) =>
+      !["E_CALL_UNDECLARED", "E_SCOPE_MISSING"].includes(code);
+    /** The page of a viewer, whose zone the handler gets from `viewerCalendar`. */
+    const calendar = (
+      window: string,
+      setup = "const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);",
+    ) =>
+      handler(window)
+        .replace("timeEntriesIn }", "timeEntriesIn, viewerCalendar }")
+        .replace("  const week", `  ${setup}\n  const week`);
+    const right = calendar("ctx.days(ctx.query.from, ctx.query.to, timeZone)");
+    expect((await findings(right, zone("viewer"))).filter(uses)).toEqual([]);
+    expect((await findings(right, zone("fixed"))).filter(uses)).toEqual([
+      expect.objectContaining({ code: "E_DECISION_CONTRADICTED", decision: "period.timeZone" }),
+    ]);
+
+    // The token of a workspace owner names no zone, so ctx.days without one gives the owner UTC days.
+    const tokenDays = handler("ctx.days(ctx.query.from, ctx.query.to)");
     // Without a recorded decision there is nothing to contradict.
-    expect(await findings(viewerDays, {})).toEqual([]);
-    const contradicted = await findings(viewerDays, zone("fixed"));
+    expect(await findings(tokenDays, {})).toEqual([]);
+    for (const wrong of [
+      tokenDays,
+      handler("dayWindow(ctx.query.from, ctx.query.to, ctx.timeZone)"),
+      handler('dayWindow(ctx.query.from, ctx.query.to, String(ctx.timeZone || "UTC"))'),
+      calendar(
+        "ctx.days(ctx.query.from, ctx.query.to, zone)",
+        'const zone = typeof ctx.claims.timezone === "string" ? ctx.claims.timezone : "UTC";',
+      ),
+      calendar("dayWindow(ctx.query.from, ctx.query.to, timeZone)", "const { timeZone } = ctx;"),
+    ]) {
+      const [finding] = await findings(wrong, zone("viewer"));
+      expect(finding, wrong).toMatchObject({
+        code: "E_DECISION_CONTRADICTED",
+        decision: "period.timeZone",
+      });
+      expect(finding!.message).toContain("so that the owner gets UTC");
+      expect(finding!.message).toContain("viewerCalendar(ctx.clockify, ctx.claims)");
+    }
+    const contradicted = await findings(tokenDays, zone("fixed"));
     expect(contradicted).toEqual([
       expect.objectContaining({
         code: "E_DECISION_CONTRADICTED",
@@ -726,10 +759,10 @@ export default handler;
         at: `src/handlers/${view}.ts:5`,
       }),
     ]);
-    expect(contradicted[0]?.message).toContain("the viewer's time zone");
+    expect(contradicted[0]?.message).toContain("the viewer's token");
     expect(contradicted[0]?.message).toContain("`fixed`");
-    expect(await findings(viewerDays, zone("workspace"))).toHaveLength(1);
-    expect(await findings(viewerDays, zone("instants"))).toHaveLength(1);
+    expect(await findings(tokenDays, zone("workspace"))).toHaveLength(1);
+    expect(await findings(tokenDays, zone("instants"))).toHaveLength(1);
 
     // A zone written in the code is the fixed reading, and so is dayWindow's own default, UTC.
     for (const window of [
@@ -743,9 +776,8 @@ export default handler;
         window,
       ).toEqual(["E_DECISION_CONTRADICTED"]);
     }
-    // The viewer's zone passed by name is the viewer reading. A zone from elsewhere proves nothing.
+    // The token's zone passed by name is no other zone. A zone from elsewhere proves nothing.
     const named = handler("dayWindow(ctx.query.from, ctx.query.to, ctx.timeZone)");
-    expect(await findings(named, zone("viewer"))).toEqual([]);
     // The two helpers of the client package that take a time zone.
     const dates = (name: string, window: string) =>
       `import { ${name} } from "@apet97/clockify115-sdk/dates";\n${handler(window)}`;
@@ -756,46 +788,49 @@ export default handler;
       );
     const period = (zoneText: string) =>
       dates("localPeriod", `localPeriod(ctx.query.from, { timeZone: ${zoneText} })`);
-    const contradiction = ["E_DECISION_CONTRADICTED"];
     const codes = (found: readonly { code: string }[]) => [
       ...new Set(found.map(({ code }) => code)),
     ];
     for (const source of [single, period]) {
       expect(await findings(source('"UTC"'), zone("fixed"))).toEqual([]);
-      expect(codes(await findings(source('"UTC"'), zone("viewer")))).toEqual(contradiction);
-      expect(await findings(source("ctx.timeZone"), zone("viewer"))).toEqual([]);
-      expect(codes(await findings(source("ctx.timeZone"), zone("fixed")))).toEqual(contradiction);
+      for (const [zoneText, choice] of [
+        ['"UTC"', "viewer"],
+        ["ctx.timeZone", "viewer"],
+        ["ctx.timeZone", "fixed"],
+      ] as const)
+        expect(
+          codes(await findings(source(zoneText), zone(choice))),
+          `${zoneText} ${choice}`,
+        ).toEqual(["E_DECISION_CONTRADICTED"]);
     }
-    // This handler reads the viewer's own entries, so the viewer is the person who logged the time.
-    expect(await findings(named, zone("user"))).toEqual([]);
-    expect(await findings(viewerDays, zone("user"))).toEqual([]);
-    expect(await findings(named, zone("fixed"))).toHaveLength(1);
+    // This page shows the viewer's own entries, so the viewer's zone is the one of the person who logged the time.
+    expect((await findings(right, zone("user"))).filter(uses)).toEqual([]);
+    const [notLogger, ...more] = await findings(named, zone("user"));
+    expect(more).toEqual([]);
+    expect(notLogger?.message).toContain("viewerCalendar(ctx.clockify, ctx.claims)");
     const stored = handler("dayWindow(ctx.query.from, ctx.query.to, String(ctx.query.zone))");
     for (const choice of ["viewer", "user", "workspace", "fixed"])
       expect(await findings(stored, zone(choice)), choice).toEqual([]);
 
     // Listing running timers does not show whether the handler counts them: a handler may list them and count
     // each as zero seconds. So no reading of period.runningTimers comes from the code, and none is contradicted.
-    const running = handler(
-      "ctx.days(ctx.query.from, ctx.query.to)",
-      `{ userId: ctx.userId, running: true, types: ["REGULAR"] }`,
-    );
+    const utcDays = 'ctx.days(ctx.query.from, ctx.query.to, "UTC")';
+    const running = handler(utcDays, `{ userId: ctx.userId, running: true, types: ["REGULAR"] }`);
     const timers = (choice: string) => ({
-      ...zone("viewer"),
+      ...zone("fixed"),
       "period.runningTimers": { choice, by: "answered" },
     });
     for (const choice of ["counted", "skipped"]) {
       expect(await findings(running, timers(choice)), choice).toEqual([]);
-      expect(await findings(viewerDays, timers(choice)), choice).toEqual([]);
+      expect(await findings(handler(utcDays), timers(choice)), choice).toEqual([]);
     }
 
     // The types of entries that the code reads against the answer about breaks, holidays and time off.
     const types = (choice: string) => ({
-      ...zone("viewer"),
+      ...zone("fixed"),
       "period.entryTypes": { choice, by: "answered" },
     });
-    const reads = (value: string) =>
-      handler("ctx.days(ctx.query.from, ctx.query.to)", `{ userId: ctx.userId, types: ${value} }`);
+    const reads = (value: string) => handler(utcDays, `{ userId: ctx.userId, types: ${value} }`);
     for (const [value, choice, others] of [
       ['["REGULAR"]', "work", ["all"]],
       ['"all"', "all", ["work"]],
@@ -812,8 +847,32 @@ export default handler;
           }),
         ]);
     }
+    // The types count where the code gives them by name too.
+    for (const [declared, options, reading] of [
+      ['const types = "all";', "{ userId: ctx.userId, types }", "all"],
+      ['const T = "all";', "{ userId: ctx.userId, types: T }", "all"],
+      ['const options = { types: "all" } as const;', "options", "all"],
+      ['const T = ["REGULAR"] as const;', "{ types: T }", "work"],
+      ['const T = ["REGULAR", "BREAK"] as const;', "{ types: T }", "chosen"],
+    ] as const) {
+      const source = handler(utcDays, options).replace(
+        "\nconst handler",
+        `\n${declared}\nconst handler`,
+      );
+      expect((await findings(source, types(reading))).filter(uses), declared).toEqual([]);
+      const other = reading === "all" ? "work" : "all";
+      const [finding] = (await findings(source, types(other))).filter(uses);
+      expect(finding, declared).toMatchObject({
+        code: "E_DECISION_CONTRADICTED",
+        decision: "period.entryTypes",
+      });
+      if (other === "work")
+        expect(finding!.message).toContain(
+          'timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] })',
+        );
+    }
     // The Clockify SDK's own helper gives every type.
-    const peer = viewerDays
+    const peer = handler(utcDays)
       .replace("json, timeEntriesIn }", "json }")
       .replace(
         /timeEntriesIn\(.*\}\)/,

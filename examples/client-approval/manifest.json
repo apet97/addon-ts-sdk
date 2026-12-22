@@ -4,7 +4,7 @@
   "schemaVersion": "1.6",
   "minimalSubscriptionPlan": "STANDARD",
   "baseUrl": "https://addon.invalid",
-  "scopes": ["APPROVAL_READ", "APPROVAL_WRITE", "CLIENT_READ"],
+  "scopes": ["APPROVAL_READ", "APPROVAL_WRITE", "CLIENT_READ", "USER_READ"],
   "lifecycle": [
     { "type": "INSTALLED", "path": "/lifecycle/installed" },
     { "type": "DELETED", "path": "/lifecycle/deleted" },

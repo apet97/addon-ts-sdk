@@ -1,13 +1,15 @@
 import {
   entryMilliseconds,
   timeEntriesIn,
+  viewerCalendar,
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
 const handler: ViewHandler<"components.day.views.myDay"> = async (ctx) => {
   const { date } = ctx.query;
-  // The day in the viewer's time zone, which the token names.
-  const day = ctx.days(date);
+  // The token of a workspace owner names no time zone. The profile then does.
+  const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
+  const day = ctx.days(date, date, timeZone);
   let milliseconds = 0;
   let entries = 0;
   for await (const entry of timeEntriesIn(ctx.clockify, day, {

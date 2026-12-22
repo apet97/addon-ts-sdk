@@ -1,3 +1,4 @@
+import { viewerCalendar } from "@apet97/clockify-addon-sdk/define";
 import { form, html } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
@@ -26,8 +27,7 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
         secret: saved.secret,
       }
     : {
-        timeZone:
-          typeof ctx.claims.timezone === "string" ? ctx.claims.timezone : "UTC",
+        timeZone: (await viewerCalendar(ctx.clockify, ctx.claims)).timeZone,
       };
   return defineComponent({
     ...page("settings"),

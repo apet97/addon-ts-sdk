@@ -34,7 +34,7 @@ export const addon = defineAddon({
       handler: components$reports,
     }),
   },
-  settings: hostedSettings({ handler: settings }),
+  settings: hostedSettings({ uses: operations["settings"], handler: settings }),
   jobs: {
     report: handlers.job({
       id: "report",

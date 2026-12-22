@@ -2,6 +2,7 @@ import {
   isAdmin,
   json,
   timeEntriesIn,
+  viewerCalendar,
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
@@ -10,7 +11,8 @@ type Span = { id: string; start: number; end: number };
 const handler: ViewHandler<"components.overlaps.views.overlaps"> = async (
   ctx,
 ) => {
-  const window = ctx.days(ctx.query.from, ctx.query.to);
+  const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
+  const window = ctx.days(ctx.query.from, ctx.query.to, timeZone);
   const people = isAdmin(ctx) ? {} : { userId: ctx.userId };
   const spans = new Map<string, Span[]>();
   for await (const entry of timeEntriesIn(ctx.clockify, window, {

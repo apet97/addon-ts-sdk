@@ -8,9 +8,12 @@ export const metadata = {
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
-  scopes: ["TIME_ENTRY_READ"],
+  scopes: ["TIME_ENTRY_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "components.day.views.myDay": ["timeEntries.listForUser"],
+  "components.day.views.myDay": [
+    "users.getCurrentUser",
+    "timeEntries.listForUser",
+  ],
   "components.day": [],
 } as const;

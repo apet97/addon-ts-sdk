@@ -12,6 +12,7 @@ export const metadata = {
 } as const;
 export const operations = {
   "components.overlaps.views.overlaps": [
+    "users.getCurrentUser",
     "users.list",
     "timeEntries.listForUser",
   ],

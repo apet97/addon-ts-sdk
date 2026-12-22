@@ -16,7 +16,8 @@
         "start": {
           "path": "/api/billable-sweep",
           "accessLevel": "ADMINS",
-          "body": { "from": "date", "to": "date", "userIds": "string[]" }
+          "body": { "from": "date", "to": "date", "userIds": "string[]" },
+          "uses": ["users.getCurrentUser"]
         }
       },
       "views": {

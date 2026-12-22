@@ -1,4 +1,4 @@
-import { text } from "@apet97/clockify-addon-sdk/define";
+import { text, viewerCalendar } from "@apet97/clockify-addon-sdk/define";
 import {
   form,
   list,
@@ -45,9 +45,8 @@ const SAID: Readonly<
 
 const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
   const db = database(ctx.db);
-  const zone =
-    typeof ctx.claims.timezone === "string" ? ctx.claims.timezone : "UTC";
-  const when = (at: number) => moment(at, zone);
+  const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
+  const when = (at: number) => moment(at, timeZone);
   const now = ctx.now();
   const part = rowPart(ctx.request.query, { name: "events" });
   const [reviews, events, total] = await Promise.all([

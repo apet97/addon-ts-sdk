@@ -89,9 +89,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   holidays and time off are time entries too, and a total counted them as work. Migration: pass `types: "all"` to keep
   what the code reads today.
 - `create-clockify-addon --check` reports three mistakes with time. `E_STALE_RESEND`: an update that `writeOnce`,
-  `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait. `E_HOURS_FRACTION`: a
-  number of hours times 3600 or 3600000 without rounding. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`.
+  `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait, also when `writeOnce` has a `read` and the write does not use its record. `E_HOURS_FRACTION`: a
+  number of hours times 3600 or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`.
   Migration: use `writeOnce` with `read`, `hoursToMilliseconds` and `stopTimer`.
+- `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
+  workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
+  `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
+  `users.getCurrentUser` in `uses`.
 
 - `form()` of `/ui/blocks` does not type-check without `values` when it has fields to fill in, and
   needs the present value of each field when it also has a `hidden` field. A form that changes a saved

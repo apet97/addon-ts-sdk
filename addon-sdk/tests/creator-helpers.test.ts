@@ -100,7 +100,7 @@ const handler = (imports: string, body: string) => `${imports}
 import type { ViewHandler } from "../generated/handlers.js";
 
 const handler: ViewHandler<"${view}"> = async (ctx) => {
-  const week = dayWindow("2026-01-05", "2026-01-11", ctx.timeZone);
+  const week = dayWindow("2026-01-05", "2026-01-11", "UTC");
   let hours = 0;
 ${body}
   return json({ hours });
@@ -483,7 +483,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           // The questions that a list of time entries raises, each with an answer, as an approval needs.
           decisions: Object.fromEntries(
             Object.entries({
-              "period.timeZone": "viewer",
+              "period.timeZone": "fixed",
               "people.viewers": "own",
               "period.weekStart": "monday",
               "period.runningTimers": "counted",

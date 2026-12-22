@@ -190,6 +190,7 @@ function instantOf(
 function durationOf(text: string): number | undefined {
   const clock = CLOCK_DURATION.exec(text);
   const [, hours = 0, minutes = 0, rest = 0] = clock ?? [];
+  // hours-fraction: the pattern of a clock duration takes only digits before the colon
   const seconds = clock
     ? Number(hours) * 3_600 + Number(minutes) * 60 + Number(rest)
     : HOURS_DURATION.test(text)

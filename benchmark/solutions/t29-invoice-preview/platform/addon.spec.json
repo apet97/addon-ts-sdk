@@ -18,6 +18,7 @@
           "accessLevel": "ADMINS",
           "query": { "clientId": "string", "from": "date", "to": "date" },
           "uses": [
+            "users.getCurrentUser",
             "workspaces.get",
             "projects.list",
             "users.list",

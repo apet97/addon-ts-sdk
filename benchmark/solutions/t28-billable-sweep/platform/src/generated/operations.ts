@@ -8,10 +8,10 @@ export const metadata = {
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
-  scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],
+  scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE", "USER_READ"],
 } as const;
 export const operations = {
-  "components.sweep.actions.start": [],
+  "components.sweep.actions.start": ["users.getCurrentUser"],
   "components.sweep.views.progress": [],
   "components.sweep": [],
   "jobs.sweep": [
