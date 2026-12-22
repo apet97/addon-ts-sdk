@@ -92,7 +92,7 @@
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",
-      "reason": "On a delete event the stored entry leaves the list and the counts. On a restore event it is checked again and returns if it lacks a field. The backfill does not remove an entry that Clockify no longer lists."
+      "reason": "On a delete event the stored entry leaves the list and the counts. On a restore event it is checked again and returns if it lacks a field. The backfill also removes an entry that Clockify no longer has."
     }
   }
 }
