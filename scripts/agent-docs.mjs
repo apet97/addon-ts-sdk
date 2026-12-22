@@ -1552,7 +1552,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
       ].join("\n"),
     ]),
     "import-job.md": recipe("The job that keeps an import in step", [
-      "Read `import-in-step.md` first: it has the spec and the rules. This job keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read of the source there.",
+      "`import-in-step.md` has its spec and rules. It keeps the next two weeks of one person in step. Read your source where it reads `ctx.storage`.",
       stub("sync", "jobs.sync"),
     ]),
     "people.md": recipe("Find people: who works here, who left, who manages", [
