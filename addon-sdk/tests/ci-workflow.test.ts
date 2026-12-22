@@ -104,7 +104,7 @@ describe("the ci:verify gate and the CI jobs", () => {
       .map((file) => (JSON.parse(readFileSync(file, "utf8")) as { name: string }).name);
     const sharded = shards.flatMap((shard) => {
       const [command, ...names] = rootScripts[shard.replace("npm run ", "")]!.split(" -w ");
-      expect(command).toBe("npm run verify");
+      expect(command).toBe("node scripts/verify-examples.mjs");
       return names;
     });
     expect(

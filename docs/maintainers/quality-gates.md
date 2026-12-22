@@ -216,8 +216,10 @@ The full `npm run ci:verify` sequence runs in this order.
     `curl $PUBLIC_BASE_URL/manifest` step needs a public HTTPS URL, so the gate leaves it out.
 22. **`npm run verify:examples:1`** — runs `npm run verify` in the examples of the first shard. Each
     example type-checks, checks that its spec, handlers and generated files agree
-    (`spec:check`, except `examples/e2e`, which has no spec), lints, checks formatting and runs its
-    tests. `npm run verify:examples` runs both shards.
+    (`spec:check`, except `examples/e2e`, which has no spec), lints, checks formatting, runs its
+    tests and tries the [planted bugs](../../create-clockify-addon/README.md#planted-bugs). In a
+    project a bug that no test notices is a warning; `scripts/verify-examples.mjs` fails on it.
+    `npm run verify:examples` runs both shards.
 23. **`npm run verify:examples:2`** — runs the same checks in the examples of the second shard. Add
     a new example to the shard that takes less time in CI.
 24. **`npm run verify:formal`** — checks the bounded models. See [Independent checks](#independent-checks).
