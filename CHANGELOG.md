@@ -357,6 +357,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The generated end-to-end test and `--ready` send an example of `TIME_ENTRY_SPLIT` with `taskId` and `tagIds`, as
+  Clockify does. The paired SDK refuses the event without them, so an add-on that follows splits answered 400.
 - The local host sends its time-off request as Clockify accepts it, with plain dates and the number of days. Before,
   `--trigger` with a time-off event or `BALANCE_UPDATED` failed with "Value for number of days is not allowed".
 - `--ready`, `--workflow verify` and `--deploy` run the project's tests also when a `node --test` process calls

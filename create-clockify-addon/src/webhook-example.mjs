@@ -20,6 +20,8 @@ export function webhookExample(event, workspaceId) {
       hourlyRate: null,
       costRate: null,
       customFieldValues: [],
+      // Only a split names its task and tags by ID too.
+      ...(event === "TIME_ENTRY_SPLIT" && { taskId: null, tagIds: null }),
     };
   if (event.includes("INVOICE"))
     return {

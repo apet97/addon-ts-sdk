@@ -95,6 +95,8 @@ export const webhookExamples: readonly {
       hourlyRate: null,
       costRate: null,
       customFieldValues: [],
+      taskId: null,
+      tagIds: null,
     },
   },
   {
