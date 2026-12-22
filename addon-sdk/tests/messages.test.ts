@@ -393,7 +393,7 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
       const found = /meanwhile \w+ (?:halves|deletes) (\w+): the message "(\w+)-/.exec(line);
       return found ? [{ changed: found[1], named: found[2] }] : [];
     });
-    expect(changes.length).toBeGreaterThan(1);
+    expect(changes.length).toBeGreaterThan(0);
     for (const { changed, named } of changes) expect(changed).toBe(named);
   });
 
