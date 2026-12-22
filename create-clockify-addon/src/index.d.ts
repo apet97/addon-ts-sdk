@@ -331,6 +331,8 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** The settings form in Clockify has a number field that a person can change. */
+  readonly numberFields?: true;
   /** The request has one of the point's words. */
   readonly words?: true;
 }
@@ -342,11 +344,11 @@ export interface DecisionRule {
  */
 export interface DecisionPoint {
   readonly id: string;
-  readonly group: "periods" | "people" | "money" | "records";
+  readonly group: "periods" | "people" | "money" | "settings" | "records";
   readonly question: string;
   readonly raisedBy: readonly DecisionRule[];
-  /** The English words of a request that touch the point. */
-  readonly words: RegExp;
+  /** The English words of a request that touch the point. Without them it depends on the spec alone. */
+  readonly words?: RegExp;
   /** Fixed example data that each option's `example` refers to. */
   readonly scene: string;
   readonly options: readonly {

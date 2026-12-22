@@ -37,7 +37,7 @@ Steps act as users and Clockify do:
 | Call                                                          | Does                                                                                                    |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `world.userFetch(userId)`                                     | Calls the twin as a person. The twin delivers the matching webhooks.                                    |
-| `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting.                                                                                      |
+| `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting. Draw 0 for a number too: an emptied field arrives as 0.                              |
 | `world.runSchedules()`                                        | Moves the twin clock, which is also `ctx.now()`, an hour ahead and runs the jobs that are due.          |
 | `world.now()`                                                 | The time a handler reads from `ctx.now()`. Date the records of a step and a rule about "today" from it. |
 | `world.action(path)`                                          | Presses a page button.                                                                                  |
@@ -167,10 +167,10 @@ async function resize(world: InvariantWorld, entry: TwinEntry) {
 
 /**
  * A length, most often at the minimum in force. An entry of exactly the minimum is not short, and one that is a second
- * shorter is, so a minimum that is rounded shows.
+ * shorter is, so a minimum that is rounded shows. Every entry has a length, also with a minimum of 0.
  */
 function seconds(world: InvariantWorld) {
-  const at = limit(world);
+  const at = Math.max(limit(world), 2);
   return world.random.pick([at - 1, at, 5400])!;
 }
 
@@ -351,8 +351,8 @@ export const invariants = defineInvariants({
     {
       name: "an admin changes the minimum",
       async run(world) {
-        // The setting takes fractions.
-        const value = world.random.pick([1, 2.5, 8.3, 60])!;
+        // The setting takes fractions. Clockify stores an emptied field as 0.
+        const value = world.random.pick([0, 2.5, 8.3, 60])!;
         const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
           settings: [
             {

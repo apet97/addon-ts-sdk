@@ -47,6 +47,9 @@ gets no question about money. No word answers or removes a question. The words a
 proposal lists the questions that only lack the word under "Not asked", and `propose` and `approve`
 print them.
 
+A number field of the settings form raises `settings.zero`. Clockify stores a field that an admin
+empties as 0, so the proposal asks what 0 does.
+
 Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
 it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.
 `approve` refuses with `E_WORKFLOW_UNDECIDED` until each question has an entry. The project's code

@@ -583,6 +583,37 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     );
   });
 
+  it("asks what 0 does when a person can empty a number field in Clockify's form", async () => {
+    const field = { id: "limit", name: "Daily hours", type: "NUMBER", value: 8 };
+    const form = (tab: object) => ({
+      ...base,
+      settings: { kind: "managed", tabs: [{ id: "general", name: "General", ...tab }] },
+    });
+    const request = "Flag days that are longer than a limit.";
+    const { directory, asked, proposal } = await proposed(request, form({ settings: [field] }));
+    expect(asked).toEqual(["settings.zero"]);
+    expect(proposal).toContain(
+      "### `settings.zero`: Clockify stores an emptied number field as 0. What does 0 do?",
+    );
+    expect(proposal).toContain("Asked because the setting `limit` takes a number.");
+    const refused = await refusal(approveAddon({ directory, by: "Reviewer", unattended: true }));
+    expect(refused).toMatchObject({ code: "E_WORKFLOW_UNDECIDED", item: "settings.zero" });
+
+    const group = { id: "limits", title: "Limits", settings: [field, { ...field, id: "week" }] };
+    const states = decisionsOf(form({ groups: [group] }), [], request);
+    expect(summarizeDecisions(states)).toMatchObject([
+      { id: "settings.zero", triggers: ["the settings `limit` and `week` take a number"] },
+    ]);
+    // Nobody can empty a read-only field, and the form on a page of the add-on refuses an empty number.
+    expect(asks(request, form({ settings: [{ ...field, readOnly: true }] }))).toEqual([]);
+    expect(asks(request, { ...base, settings: { kind: "hosted" } })).toEqual([]);
+    // Two fields can need two rules, so `custom` states them.
+    const custom = { "settings.zero": { choice: "custom", by: "answered" } };
+    expect(() => compileSpec({ ...form({ settings: [field] }), decisions: custom })).toThrow(
+      /settings\.zero.*needs a reason that states the rule/,
+    );
+  });
+
   it("lists a word that no question covers, and an answer that no webhook can keep, as risks", async () => {
     const risks = async (entries: object) => {
       const { proposal } = await proposed("Tag entries of archived projects.", {

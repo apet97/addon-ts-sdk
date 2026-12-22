@@ -1,11 +1,12 @@
 import { givesReason, refuse } from "./schema.mjs";
+import { settingFields } from "./setting-advice.mjs";
 
 /**
  * The decision points of a request: questions with more than one valid reading, which no test of the
  * add-on can answer. A point applies when one of its `raisedBy` rules holds. Every condition of a rule
  * reads the spec, except `words`, which needs a word of the point in the request. A word can so raise a
  * question, and no word answers or removes one. A rule that lacks only the word puts the point in the
- * proposal's list of questions that were not asked.
+ * proposal's list of questions that were not asked. A point without `words` depends on the spec alone.
  */
 
 /** Operations that read records of a period, so the period's bounds need a time zone. */
@@ -538,6 +539,36 @@ export const decisionPoints = Object.freeze([
     ],
   },
   {
+    id: "settings.zero",
+    group: "settings",
+    question: "Clockify stores an emptied number field as 0. What does 0 do?",
+    raisedBy: [{ numberFields: true }],
+    scene:
+      "An admin sets from how many hours the add-on flags an entry. The admin empties the field, and Clockify stores 0. Then Ana logs 2 hours.",
+    options: [
+      {
+        id: "off",
+        label: "0 switches the rule off, and the add-on says so.",
+        example:
+          "The add-on does not flag Ana's entry. Its page says that no limit is set.",
+      },
+      {
+        id: "value",
+        label: "0 is a number like any other.",
+        example:
+          "Every entry has at least 0 hours, so the add-on flags Ana's entry and all others.",
+      },
+      {
+        id: "custom",
+        needsReason: true,
+        label:
+          "Another rule, or one rule for each field. The reason states it.",
+        example:
+          "With the rule that 0 stands for the default of 8 hours, the add-on does not flag Ana's entry.",
+      },
+    ],
+  },
+  {
     id: "records.archivedProjects",
     group: "records",
     question: "Do archived projects count?",
@@ -718,6 +749,18 @@ const conditions = {
       .map((kind) => `the add-on has ${kind === "links" ? "links" : "a page"}`),
   jobs: (_, { spec }) =>
     Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
+  numberFields: (_, { spec }) => {
+    const fields =
+      spec.settings?.kind === "managed" ? settingFields(spec.settings) : [];
+    const ids = fields
+      .filter(({ field }) => field.type === "NUMBER" && !field.readOnly)
+      .map(({ field }) => quoted(field.id));
+    return ids.length
+      ? [
+          `the setting${ids.length > 1 ? "s" : ""} ${list(ids)} ${ids.length > 1 ? "take" : "takes"} a number`,
+        ]
+      : [];
+  },
 };
 
 /** What the spec says about a point: the reasons that it applies, and those that need a word of the request. */
@@ -737,7 +780,7 @@ function reasons(point, facts) {
 /** The words of the request that touch a point, each once, as the request spells it first. */
 function hintsIn(point, request) {
   const seen = new Map();
-  for (const [word] of request.matchAll(point.words))
+  for (const [word] of point.words ? request.matchAll(point.words) : [])
     if (!seen.has(word.toLowerCase())) seen.set(word.toLowerCase(), word);
   return [...seen.values()];
 }

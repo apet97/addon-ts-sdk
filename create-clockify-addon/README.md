@@ -520,7 +520,8 @@ npx create-clockify-addon ./short-entries --workflow run
 The proposal starts with the decisions: the questions that the request leaves open, such as the
 time zone in which a week starts, who may see the result, which amount and currency a total has,
 and what happens to archived projects and deleted entries. The spec raises most of them: an
-operation in a `uses` list, a webhook event, a `date` input, a page or a table. Some need a word of
+operation in a `uses` list, a webhook event, a `date` input, a page, a table or a number field of the
+settings form, which Clockify stores as 0 when an admin empties it. Some need a word of
 the request as well, such as "managers" or "budget". No word answers or removes a question. The
 words are English. "Not asked" in the proposal lists the questions that only lack the word, and
 `propose` and the prompt of `approve` print them too. Each

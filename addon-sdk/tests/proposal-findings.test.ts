@@ -408,6 +408,7 @@ const queue = ["/none"];`,
         "people.viewers": answer("admins"),
         "people.inactiveUsers": answer("active-only"),
         "records.archivedProjects": answer("active-only"),
+        "settings.zero": answer("value"),
       },
     };
     const { directory } = await project(decided);

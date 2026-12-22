@@ -93,6 +93,11 @@
       "by": "answered",
       "reason": "The request asks to show the list to admins."
     },
+    "settings.zero": {
+      "choice": "off",
+      "by": "defaulted",
+      "reason": "An emptied field must not flag every entry. With 0, the page says that no threshold is set."
+    },
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",

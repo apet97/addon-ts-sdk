@@ -235,6 +235,18 @@ export const invariants = defineInvariants({
         world.note(\`\${userId} saved \${created.id}\`);
       },
     },
+    // A step for each setting. Clockify stores an emptied number field as 0, so draw 0 for a number too:
+    // {
+    //   name: "an admin changes the threshold",
+    //   async run(world) {
+    //     const value = world.random.pick([0, 8, 12])!;
+    //     const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
+    //       settings: [{ id: "threshold", name: "Threshold, in hours", value }],
+    //     });
+    //     if (!response.ok) throw new Error(\`SETTINGS_UPDATED returned \${response.status}.\`);
+    //     world.note(\`threshold \${value}\`);
+    //   },
+    // },
     {
       name: "a delivery arrives twice",
       async run(world) {

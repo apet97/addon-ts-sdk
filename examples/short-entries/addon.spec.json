@@ -76,6 +76,11 @@
       "by": "answered",
       "reason": "The request asks for an admin-only page."
     },
+    "settings.zero": {
+      "choice": "value",
+      "by": "defaulted",
+      "reason": "No entry is shorter than 0 minutes, so with 0 the page lists none."
+    },
     "records.deletedEntries": {
       "choice": "follow",
       "by": "answered",

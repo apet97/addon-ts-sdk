@@ -125,6 +125,11 @@
       "by": "defaulted",
       "reason": "The jobs list users with status ALL, so a deactivated user's finished entries stay in the ledger and the total."
     },
+    "settings.zero": {
+      "choice": "value",
+      "by": "defaulted",
+      "reason": "0 is the default. Every entry is at least 0 minutes long, so the ledger keeps them all."
+    },
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",

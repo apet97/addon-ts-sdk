@@ -11,6 +11,8 @@ export const decisions = {
   "period.entryTypes": "all",
   /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? The owner and the admins, for all records. Nobody else. */
   "people.viewers": "admins",
+  /** Clockify stores an emptied number field as 0. What does 0 do? 0 switches the rule off, and the add-on says so. */
+  "settings.zero": "off",
   /** What happens to the add-on's own record of a time entry that is deleted or restored in Clockify? The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. */
   "records.deletedEntries": "follow",
 } as const;
