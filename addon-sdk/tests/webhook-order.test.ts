@@ -583,6 +583,56 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await lab.kept()).toBe(0);
   });
 
+  it("reports the error of its own handler when the turn is lost before the next stored delivery", async () => {
+    const entered = gate();
+    const resume = gate();
+    const taken = gate();
+    const release = gate();
+    let updates = 0;
+    let next: Promise<number> | undefined;
+    const lab: Lab = await open(
+      store,
+      () =>
+        defineAddon({
+          ...base,
+          webhooks: {
+            entries: webhook({
+              events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIMER_STOPPED"],
+              async handler({ event }) {
+                if (event === "TIME_ENTRY_DELETED") return;
+                if (event === "TIMER_STOPPED") {
+                  taken.open();
+                  return void (await release.opened);
+                }
+                if (++updates === 1) {
+                  entered.open();
+                  await resume.opened;
+                } else {
+                  // The handler outlives its lease of 1 second, and another delivery takes the turn.
+                  lab.clock.now += 1500;
+                  next = lab.send("TIMER_STOPPED");
+                  await taken.opened;
+                }
+                throw new Error("Attempt " + updates);
+              },
+            }),
+          },
+        }),
+      { now: 1_000_000_000_000 },
+      1000,
+    );
+    const update = lab.send("TIME_ENTRY_UPDATED");
+    await entered.opened;
+    lab.clock.now++;
+    expect(await lab.send("TIME_ENTRY_DELETED")).toBe(202);
+    resume.open();
+    // The second pass runs the update again, and its turn is lost before the deletion.
+    expect(await update).toBe(503);
+    expect(lab.errors.map(String)).toEqual(["Error: Attempt 1", "Error: Attempt 2"]);
+    release.open();
+    expect(await next).toBe(204);
+  });
+
   it("accepts nothing on the word of a replay, because Clockify does not send that one again", async () => {
     const entered = gate();
     const resume = gate();
