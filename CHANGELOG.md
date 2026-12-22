@@ -959,7 +959,7 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   manages a project or a person. Each reads the list of people once, for any number of projects or
   people. The owner and the admins stand in when nobody does, and `standIn` says so. `projectManagers`
   throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
-  shows both.
+  shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
   follows a source outside it, such as a calendar. An event that moves away from an entry that a person
   changed or deleted, or from a past day, is `held` and not booked twice. The recipe
