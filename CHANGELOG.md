@@ -478,12 +478,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
   `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
   answer is lost, the audit trail says that the decision is applied.
+- `client-approval`: the link page says when Clockify did not take the decision. Before, the approver always read "You
+  approved the timesheet." or "You rejected the timesheet.", for example also when a manager had decided a second
+  earlier. Only the managers saw on the tab that the decision was not applied.
 - `client-approval`: a list that Clockify sends in part closes no review. Before, a request that was missing from such a
   list counted as withdrawn, its link ended, and the approver could not decide. The settings page fails instead of
   showing only some of the clients.
 - `approval-payroll`: the settings page lists every active person, and people with a duty who are no longer active. Before,
   it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
   such a person. Two people with the same name now show their email address.
+- `data-feeds`: the page names the admin who defined a feed. Before, it showed the ID of their Clockify user.
+- `approval-payroll`: the page names the person who prepared, approved or confirmed a week. Before, it showed the ID of
+  their Clockify user. After the update, an admin saves the settings once, so that the add-on knows the names.
 - `migration-kit`: Start, Close and Save mapping act on the source whose rows the page shows. Before, Start imported the
   newest preview, also when another admin had made it from another file after the page was opened.
 - `migration-kit`: the page shows how many rows of the running import are done. Before, it asked for the progress under
@@ -562,6 +568,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The budget-alerts example changes the estimate, the reset and the time zone of a budget together with its use, when a
   recompute has read the report. Before, a webhook during a recompute, or after one that failed, could compare the use
   of the old period with the new estimate and post false alerts.
+- The budget-alerts example lets an admin acknowledge every alert. Before, the form offered only those of the newest 100
+  alerts, so an older one stayed open for good.
 - The budget-alerts example raises the alerts of a budget period also after its end. Before, it looked only at the
   period that runs: an entry for last week that someone added on Monday, a timer that ran over the end of the week and
   money that was earned after the last hourly run of the week raised no alert. The hourly run now evaluates each ended

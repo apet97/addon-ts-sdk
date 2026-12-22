@@ -14,7 +14,7 @@ test("the approver sees the answer, and the link that worked once shows no form"
     t.skip("Chrome or Chromium is not installed; set CHROME_PATH.");
     return;
   }
-  const it = await lab(t, "sqlite");
+  const it = await lab(t, "sqlite", { without: ["beta", "internal"] });
   await it.deliver();
   const [link = ""] = (await it.links()).values();
   // Chrome reaches only this machine, so this server stands at the public address of the add-on.

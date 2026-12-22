@@ -6,15 +6,18 @@ import { acknowledgeField, alertLabel } from "../lib/views.js";
 
 const handler: ActionHandler<"actions.acknowledge"> = async (ctx) => {
   const db = database(ctx.db);
-  const recent = await alerts(db, ctx.workspaceId);
-  if (!recent.length)
+  // What the form offered, and the newest ones that another admin has acknowledged since.
+  const offered = await alerts(db, ctx.workspaceId, { unacknowledged: true });
+  for (const alert of await alerts(db, ctx.workspaceId))
+    if (alert.acknowledgedAt !== null) offered.push(alert);
+  if (!offered.length)
     return { message: "There are no alerts to acknowledge.", acknowledged: 0 };
   const chosen = new Set(
-    parseForm([acknowledgeField(recent)], ctx.body).alerts,
+    parseForm([acknowledgeField(offered)], ctx.body).alerts,
   );
   const now = ctx.now();
   const changed = await db.atomic(
-    recent
+    offered
       .filter((alert) => chosen.has(alertLabel(alert)))
       .map(({ id }) =>
         sql(

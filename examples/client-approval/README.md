@@ -55,6 +55,9 @@ with the reason:
 - Clockify refused it
 - Clockify did not confirm it
 
+The approver then reads on the link page that the decision is recorded but not applied, without the reason. An approval
+that waits for other clients is no such case: the page does not say that the timesheet has other clients.
+
 ## When a link stops working
 
 A link works once. It stops working when:

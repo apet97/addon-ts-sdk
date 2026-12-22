@@ -263,7 +263,10 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
           },
         }),
       );
-      await writeFile(at("workflow/invariants.ts"), invariants);
+      await writeFile(
+        at("workflow/invariants.ts"),
+        invariants.replace(', operation: "tags.create"', ""),
+      );
       await proposeAddon({ directory });
       await approveAddon({ directory, by: "Reviewer", unattended: true });
       const generated = await generateApprovedAddon({ directory });

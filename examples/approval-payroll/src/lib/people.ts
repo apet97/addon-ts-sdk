@@ -6,6 +6,16 @@ export interface People {
   readonly managers: readonly string[];
   readonly payroll: readonly string[];
   readonly destination: string;
+  /**
+   * The names of everyone who has or had a duty, by user ID, from the last save that found them. Everyone may open the
+   * page, and not everyone may list the people of the workspace. Settings of an older version have no names.
+   */
+  readonly names?: Readonly<Record<string, string>>;
+}
+
+/** The name of a person with a duty, or the ID when no save found one. */
+export function nameOf({ names }: People, userId: string): string {
+  return names?.[userId] ?? userId;
 }
 
 const NOBODY: People = { managers: [], payroll: [], destination: "" };
