@@ -8381,6 +8381,7 @@ export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
+export { limitedSettings, type LimitedSettings } from "./limited-writes.js";
 export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
@@ -9133,6 +9134,29 @@ export declare function refusalLog(): RefusalLog;
  */
 export declare function formatRefusal({ operation, method, path, reason }: TwinRefusal): string;
 export {};
+```
+
+### testing/limited-writes.d.ts
+
+```ts
+import type { TwinEmulator } from "./emulator.js";
+/** A write of the add-on to Clockify. A report is read with POST. */
+export declare const isWrite: ({ method, url }: Request) => boolean;
+export interface LimitedSettings {
+    /** Whether Clockify refused a write. Otherwise `lost` says nothing about the add-on. */
+    readonly refused: boolean;
+    /**
+     * Save the managed settings as an admin who changes each field, once as usual and once while Clockify refuses the
+     * first write of each kind. Then save the declared values again. Returns each refused write that never came through.
+     * `settled` waits for the jobs that the event started, and `later` runs the scheduled jobs, which may repair it.
+     */
+    lost(options?: {
+        settled?(): Promise<unknown>;
+        later?(): Promise<unknown>;
+    }): Promise<string[]>;
+}
+/** Stand between the add-on and the emulator. Call it before the add-on starts. */
+export declare function limitedSettings(clock: TwinEmulator, settings: unknown): LimitedSettings;
 ```
 
 ### testing/updates.d.ts
@@ -11993,9 +12017,9 @@ import type { PossiblyCommittedCause } from "@apet97/clockify115-sdk/write-outco
 export interface WriteOnceOptions<T> {
     /**
      * Look for the write's effect after an answer that does not settle it: a 429 with another body than Clockify's own
-     * rate-limit message, a 5xx, another error reply, a
-     * timeout or a lost answer. Return the record when Clockify has it (for an update: when the record shows the new
-     * value), or `undefined`. It only decides whether the write is known to be applied; it never starts a resend.
+     * rate-limit message, a 5xx, a timeout or a lost answer. Return the record when Clockify has it (for an update: when
+     * the record shows the new value), or `undefined`. It only decides whether the write is known to be applied; it never
+     * starts a resend. After a refusal it looks once, at once, because somebody else can have made the same change.
      */
     readonly readBack?: () => Promise<T | undefined>;
     /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
@@ -12040,12 +12064,14 @@ export type WriteOnceResult<T> =
     readonly readBack: boolean;
 }
 /**
- * Clockify is known to refuse this input, so it was not sent. `message` is Clockify's own text, such as "Tag name
- * cannot be longer than 100." Show it to the person. The same input is refused again.
+ * Clockify said no, so nothing was applied. `message` is its own text, such as "Tag name cannot be longer than 100."
+ * Show it to the person. The same write is refused again until something changes in Clockify.
  */
  | {
     readonly status: "refused";
     readonly message: string;
+    /** The HTTP status of the answer. Without it, Clockify is known to refuse this input, so it was not sent. */
+    readonly statusCode?: number;
     readonly error: unknown;
 }
 /**
@@ -12092,7 +12118,8 @@ export type WriteOnceResult<T> =
  * write again after the refusal's `Retry-After` or a pause of 1 s doubling up to 10 s, plus jitter, at most 10 times, checking
  * `beforeResend` (and, through a job's `ctx.clockify`, the job's fence) before each resend; refused every time, the
  * outcome is `rate-limited`. A request that provably never left the add-on is sent again at most `attempts` times with
- * a growing pause. Any other answer that does not settle the write, a 429 with another body included, runs
+ * a growing pause. When Clockify says no (a 4xx with its message, but no timeout and no rate limit), the outcome is
+ * `refused` at once. Any other answer that does not settle the write, a 429 with another body included, runs
  * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
  *
  * A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After a pause

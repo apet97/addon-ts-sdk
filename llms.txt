@@ -85,8 +85,9 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   Send writes with `writeOnce` (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a
   write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:
   after `Retry-After` or 1000 ms doubling to 10000 ms with jitter, at most 10 times, with the job's fence (or
-  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. After any other
-  429, a timeout or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.
+  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. When Clockify
+  says no (a 4xx with its message), it returns `refused` with that `message` at once: show it. After any other 429, a timeout
+  or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.
 - A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause
   of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends
   them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without

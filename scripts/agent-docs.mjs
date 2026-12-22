@@ -1232,7 +1232,7 @@ function references(types, scripts, projects) {
     "setting.md": recipe("Add a setting", [
       "Pick the kind. With `managed`, Clockify shows a form from the manifest. Each setting ID is a key of `ctx.settings` in every handler, with a type from the setting type. See the [setting fields](spec-parts.md#setting).",
       json("managed"),
-      "`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest. Clockify waits for its answer, so the handler has 7 s, and nobody saw Clockify send the event again. Let it start a job with `ctx.jobs.start` for work on many records, and send each write there with `writeOnce`. When the handler fails after a rate limit, or takes longer, the kit reports it with this advice.",
+      "`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest. Clockify waits for its answer, so the handler has 7 s, and nobody saw Clockify send the event again. Clockify can also refuse a write for its rate limit. For work on many records, let the handler start a job with `ctx.jobs.start`, and send each write there with `writeOnce`, which waits and sends it again. See `background-job.md`. When the handler fails after a rate limit, or takes longer, the kit reports it with this advice.",
       "A `NUMBER` setting takes whole numbers only. Clockify's form accepts any number, so the add-on refuses 15.5 with HTTP 400 and a message that names the field, and `ctx.settings` keeps the earlier value. When a fraction makes sense, such as 7.5 hours, set `\"fractions\": true`. Then check each column and calculation that gets the value: an `INTEGER` column cannot hold 7.5 in PostgreSQL. The proposal shows which numbers the setting takes. The `number` field of a form on the add-on's own page works the same way. Clockify's form saves when a changed field loses focus, and each save sends one `SETTINGS_UPDATED`. A field that an admin empties arrives as 0, and -3 arrives as 3, so decide what 0 does. The proposal asks it as `settings.zero`.",
       'A `TXT` or `LINK` setting may leave out `value`, or give `""`, for an empty default. Clockify needs at least one character, so the manifest carries a single space, and `ctx.settings` reads a value of exactly one space as `""`.',
       'A dropdown of people (`USER_DROPDOWN_SINGLE` or `USER_DROPDOWN_MULTIPLE`) cannot start empty. The manifest needs a `value`, and at installation Clockify sets it to the person who installs the add-on. So "nobody chosen yet" is not possible with `managed`. When the request needs it, use `hosted`: the add-on draws the form and can offer "nobody". With `managed`, give any text as the `value`, such as `"installer"`, or `["installer"]` for `USER_DROPDOWN_MULTIPLE`, and treat an ID that `users.list` does not know as the installer.',
@@ -1632,6 +1632,7 @@ return {
       [
         '- sends a write again after the rate-limit refusal of Clockify (a 429 whose `message` is "Too many requests!" or "Too many requests"), which comes before the write is applied: after the wait that it names, or 1 s doubling up to 10 s, at most 10 times, with a fence check before each send; then it returns `rate-limited`, safe to send in a later pass',
         "- sends a request again that never left the add-on",
+        "- when Clockify says no (a 4xx with its message), returns `refused` with that `message` at once: store it for the person",
         "- reads back after a 429 with another body, a 5xx or a lost answer, and returns `applied` or `unresolved`",
       ].join("\n"),
       "While writes stay `unresolved`, work in bounded passes: list the records, send each missing change with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update that is missing is safe to send again. Before a create, search for its marker.",
@@ -2205,8 +2206,9 @@ export async function renderLlms(
     "  Send writes with `writeOnce` (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a",
     '  write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:',
     `  after \`Retry-After\` or ${value("retry.refusedWritePause")} ms doubling to ${value("retry.refusedWritePause") * value("retry.refusedWriteCap")} ms with jitter, at most ${value("retry.refusedWrites")} times, with the job's fence (or`,
-    "  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. After any other",
-    "  429, a timeout or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.",
+    "  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. When Clockify",
+    "  says no (a 4xx with its message), it returns `refused` with that `message` at once: show it. After any other 429, a timeout",
+    "  or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.",
     "- A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause",
     "  of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends",
     "  them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without",

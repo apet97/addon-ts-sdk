@@ -18,7 +18,9 @@ import { helperBugs, helpersWithoutBug } from "../../create-clockify-addon/src/p
 import { plantedCheck, plantedVerdict } from "../../create-clockify-addon/src/planted/report.mjs";
 import {
   commonIds,
+  effectOf,
   hiddenDifference,
+  quickFirst,
   visibleDifference,
   withoutRandomIds,
 } from "../../create-clockify-addon/src/planted/run.mjs";
@@ -72,12 +74,13 @@ describe("bugs in the add-on's own code", () => {
     const text = `
       export const inside = (at: number, from: number, to: number) => at >= from && at < to;
       export const hours = (start: number, end: number) => (end - start) / 3_600_000;
+      export const total = (seconds: number, more: number, rest: number) => seconds + more + rest;
     `;
     const sites = codeSites(ts, "src/a.ts", text);
     const runtime =
       "data:text/javascript," +
       encodeURIComponent(`export const seen = {};
-        const run = { "<": (a, b) => a < b, ">=": (a, b) => a >= b, "-": (a, b) => a - b };
+        const run = { "<": (a, b) => a < b, ">=": (a, b) => a >= b, "-": (a, b) => a - b, "+": (a, b) => a + b };
         export const either = (id, a, op, b) => { seen[id] = [a, op, b]; return run[op](a, b); };
         export const zero = (id, value) => { seen[id] = [value]; return value; };`);
     const { outputText } = ts.transpileModule(probeSites(text, sites, runtime), {
@@ -88,6 +91,7 @@ describe("bugs in the add-on's own code", () => {
     )) as {
       inside(at: number, from: number, to: number): boolean;
       hours(start: number, end: number): number;
+      total(seconds: number, more: number, rest: number): number;
     };
     expect([probed.inside(5, 5, 7), probed.inside(7, 5, 7), probed.inside(4, 5, 7)]).toEqual([
       true,
@@ -95,10 +99,14 @@ describe("bugs in the add-on's own code", () => {
       false,
     ]);
     expect(probed.hours(0, 7_200_000)).toBe(2);
+    expect(probed.total(60, 30, 0)).toBe(90);
     const { seen } = (await import(/* @vite-ignore */ runtime)) as {
       seen: Record<string, unknown[]>;
     };
-    expect(Object.values(seen)).toEqual([[4, ">=", 5], [7, "<", 7], [7_200_000, "-", 0], [2]]);
+    // Both sums of the last line begin at the same column, and each is a place of its own.
+    expect(Object.values(seen).toSorted()).toEqual(
+      [[4, ">=", 5], [7, "<", 7], [7_200_000, "-", 0], [2], [60, "+", 30], [90, "+", 0]].toSorted(),
+    );
   });
 
   it("tries at most the given number of places and takes them from every file", () => {
@@ -148,6 +156,41 @@ describe("whether a bug has an effect", () => {
     expect(hiddenDifference(polled, [states("wait"), saw({ page: ["<p>done</p>"] })])).toBe(
       undefined,
     );
+  });
+
+  it("names a wrong value that is another one in each run, and nothing that one run with the bug lacks", () => {
+    const [right, wrong, again] = ["1", "2", "3"].map((value) => saw({ page: [value] }));
+    expect(effectOf([right!, right!], [wrong!, wrong!])).toEqual({
+      difference: { what: "page", was: "1", is: "2" },
+    });
+    expect(effectOf([right!, right!], [wrong!, again!])).toEqual({
+      undecided: { what: "page", was: "1", is: "2" },
+    });
+    const more = (value: string) => saw({ page: ["1"], "PUT /entries": [value] });
+    expect(effectOf([right!, right!], [more("2"), more("3")])).toEqual({
+      undecided: { what: "PUT /entries", was: undefined, is: "2" },
+    });
+    expect(effectOf([right!, right!], [wrong!, again!, right!])).toBe(undefined);
+    expect(effectOf([right!, right!], [more("2"), more("2"), right!])).toBe(undefined);
+  });
+
+  it("needs no more runs once the runs so far show no effect", () => {
+    // A run shows one of these answers. So this tries each combination of three runs without the bug and two with it.
+    const runs = [undefined, ["1"], ["2"], ["1", "2"], ["3"]].map((page) =>
+      saw(page ? { page } : {}),
+    );
+    const settled = [];
+    for (const right of runs)
+      for (const second of runs)
+        for (const wrong of runs)
+          if (!effectOf([right, second], [wrong])) settled.push([right, second, wrong] as const);
+    for (const [right, second, wrong] of settled)
+      for (const third of runs)
+        for (const again of runs)
+          expect(effectOf([right, second, third], [wrong, again])).toBe(undefined);
+    // A page that differs without the bug too is enough for that.
+    const [, one, two, both] = runs;
+    expect(settled).toContainEqual([both, one, two]);
   });
 
   it("does not count an ID that the emulator draws at random, and counts another wrong ID", () => {
@@ -756,19 +799,83 @@ test("each limit", () => {
     expect(plantedLines(report).join("\n")).toMatch(/^note No bug was tried here.*src\/a\.ts:21/m);
   });
 
-  it("ends at the time limit without a failure, and says how many bugs it tried", async () => {
+  it("goes on without a test file that is too slow for the time limit, and calls nothing missed that it could notice", async () => {
     const directory = await project({
-      ...quiet,
+      "src/a.ts": `export const over = (now: number, end: number) => now > end;
+export const early = (now: number, start: number) => now < start;
+export const due = (now: number, end: number) => now >= end;
+`,
+      // It notices the first bug, and it meets the third one without a word.
+      "tests/quick.test.ts": testFile(`import { due, over } from "../src/a.js";
+test("quick", () => assert.equal(over(due(5, 5) ? 5 : 4, 5), false));`),
+      "tests/slow.test.ts": testFile(`import { early } from "../src/a.js";
+test("slow", async () => {
+  await new Promise((done) => setTimeout(done, 60_000));
+  assert.equal(early(5, 5), false);
+});`),
+    });
+    const report = await checkPlantedBugs({ directory, within: 10 });
+    expect(report).toMatchObject({
+      ok: true,
+      planned: 3,
+      tried: 1,
+      noticed: 1,
+      missed: [],
+      undecided: [],
+      unseen: [],
+      untested: [],
+      unreached: [],
+      skipped: [],
+      slow: ["tests/slow.test.ts"],
+      onlySlow: ["src/a.ts:2", "src/a.ts:3"],
+    });
+    const lines = plantedLines(report);
+    expect(lines.join("\n")).not.toContain("warning");
+    expect(lines).toContain(
+      "note Not tried, because only a file that is too slow could notice a bug there: src/a.ts:2, src/a.ts:3.",
+    );
+    expect(lines.at(-1)).toMatch(/^Planted bugs: 1 of 3 tried, 1 noticed, 0 missed/);
+  });
+
+  it("starts the test files last that play many records or start a Worker, when there is a time limit", async () => {
+    const directory = await project({
+      "tests/builds.test.ts": 'import { build } from "esbuild";\n',
+      "tests/days.test.ts": 'import { day } from "./data.js";\n',
+      "tests/invariants.test.ts":
+        'import { checkInvariants } from "@apet97/clockify-addon-sdk/testing";\n',
+      "tests/stores.test.ts": 'import { startTwin } from "./twin.js";\n',
+      "tests/totals.test.ts": "",
+      "tests/data.ts": "export const day = 1;\n",
+      "tests/twin.ts": 'import { Miniflare } from "miniflare";\n',
+    });
+    const [builds, days, invariants, stores, totals] = [
+      "builds",
+      "days",
+      "invariants",
+      "stores",
+      "totals",
+    ].map((name) => `tests/${name}.test.ts`);
+    expect(
+      await quickFirst({ directory, tests: [builds, days, invariants, stores, totals] }),
+    ).toEqual([days, totals, builds, invariants, stores]);
+  });
+
+  it("ends at the time limit without a failure, and says so when it tried no bug", async () => {
+    const directory = await project({
+      "src/a.ts": quiet["src/a.ts"],
       "tests/slow.test.ts": testFile(
         'test("slow", () => new Promise((done) => setTimeout(done, 20_000)));',
       ),
     });
     const report = await checkPlantedBugs({ directory, within: 5 });
     expect(report).toMatchObject({ ok: true, planned: 1, tried: 0, missed: [], skipped: [] });
+    expect(report.slow).toEqual(["tests/slow.test.ts"]);
     expect(report.ms).toBeLessThan(15_000);
     const lines = plantedLines(report);
-    expect(lines.join("\n")).not.toContain("warning");
-    expect(lines.at(-1)).toMatch(/^Planted bugs: 0 of 1 tried, 0 noticed/);
+    expect(lines.at(-2)).toMatch(/^Planted bugs: 0 of 1 tried, 0 noticed/);
+    expect(lines.at(-1)).toMatch(
+      /^warning E_PLANTED_TIME 0 of 1 bugs tried in \d+ s: this run proves nothing about the tests\. Run npm run planted\.$/,
+    );
     // The workflow does not take such a run as an answer.
     expect(plantedVerdict(lines.join("\n"))).toBe(undefined);
     expect((await readdir(directory)).filter((name) => name.startsWith(".planted"))).toEqual([]);
@@ -777,16 +884,22 @@ test("each limit", () => {
   it("has no time limit in the workflow's verify, which would try every bug again after it", async () => {
     const directory = await project(quiet);
     const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
-    const summary = (inWorkflow?: string) =>
-      spawnSync(process.execPath, [creator, directory, "--planted", "--within", "0.001"], {
-        encoding: "utf8",
-        env: { ...process.env, CLOCKIFY_WORKFLOW_RUNS_INVARIANTS: inWorkflow },
-      })
-        .stdout.trim()
-        .split("\n")
-        .at(-1);
-    expect(summary()).toMatch(/^Planted bugs: 0 of 1 tried/);
-    expect(summary("1")).toMatch(/^Planted bugs: 1 tried/);
+    const run = (inWorkflow?: string) => {
+      const { status, stdout } = spawnSync(
+        process.execPath,
+        [creator, directory, "--planted", "--within", "0.001"],
+        {
+          encoding: "utf8",
+          env: { ...process.env, CLOCKIFY_WORKFLOW_RUNS_INVARIANTS: inWorkflow },
+        },
+      );
+      return { status, last: stdout.trim().split("\n").at(-1) };
+    };
+    expect(run()).toEqual({
+      status: 0,
+      last: expect.stringMatching(/^warning E_PLANTED_TIME 0 of 1 bugs tried in \d+ s: /),
+    });
+    expect(run("1").last).toMatch(/^Planted bugs: 1 tried/);
   });
 
   it("names each test that took no part when a bug was missed, because that test may notice it", async () => {
@@ -813,6 +926,100 @@ test("two", () => {
     expect(plantedVerdict(plantedLines(noticed).join("\n"))?.ok).toBe(true);
   });
 
+  it("does not try a sum whose last part is always 0, also when the sum inside it is tested", async () => {
+    const directory = await project({
+      "src/a.ts":
+        "export const total = (seconds: number, more: number, rest: number) => seconds + more + rest;\n",
+      "tests/a.test.ts": testFile(`import { total } from "../src/a.js";
+test("adds", () => assert.equal(total(60, 30, 0), 90));`),
+    });
+    const report = await checkPlantedBugs({ directory });
+    expect([report.tried, report.noticed]).toEqual([1, 1]);
+    expect(report.untested).toEqual([{ place: "src/a.ts:1", code: "seconds + more + rest" }]);
+  });
+
+  it.each<
+    [
+      string,
+      { shows: string; counts: "missed" | "undecided" | "unseen"; pairs: number; line?: RegExp },
+    ]
+  >([
+    [
+      "does not count one more state of a page that slow runs see until a job ends",
+      {
+        shows: "wrong && turn <= 2 ? ['Checking', 'Done'] : ['Done']",
+        counts: "unseen",
+        pairs: 2,
+      },
+    ],
+    [
+      "does not count an order that a random ID decides",
+      {
+        shows: "[(wrong ? turn <= 2 : turn > 3) ? 'Bo, Ana' : 'Ana, Bo']",
+        counts: "unseen",
+        pairs: 2,
+      },
+    ],
+    [
+      "counts what all runs with the bug show in the same way",
+      {
+        shows: "[wrong ? 'Bo, Ana' : 'Ana, Bo']",
+        counts: "missed",
+        pairs: 3,
+        line: /^warning E_PLANTED_BUG src\/a\.ts:2: .* With it, GET \/manifest answered 200: .*Bo, Ana.* instead of .*Ana, Bo/,
+      },
+    ],
+    [
+      "names a bug with another wrong value in each run",
+      {
+        shows: "[wrong ? 'Bo ' + turn : 'Ana']",
+        counts: "undecided",
+        pairs: 3,
+        line: /^warning E_PLANTED_UNSTABLE src\/a\.ts:2: .* the answers differ from run to run: GET \/manifest answered 200 gives .*Bo 1.* or .*Ana/,
+      },
+    ],
+  ])("%s", async (_, { shows, counts, pairs, line }) => {
+    // Each run writes R (without the bug) or W (with it) when it starts, and a dot when it ends. By its turn it knows
+    // what to show, so nothing here depends on chance.
+    const log = join(await mkdtemp(join(tmpdir(), "planted-turns-")), "log");
+    onTestFinished(() => rm(dirname(log), { recursive: true, force: true }));
+    const directory = await project({
+      "src/a.ts": `import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+export const left = (seconds: number, worked: number) => seconds - worked;
+/** An add-on that shows a text in its manifest, which anybody can read. */
+export const addon = (description: string) =>
+  defineAddon({ key: "texts", name: "Texts", description, baseUrl: "https://texts.example", store: "memory" });
+`,
+      "tests/a.test.ts": testFile(`import { appendFileSync, readFileSync } from "node:fs";
+import { addon, left } from "../src/a.js";
+const log = ${JSON.stringify(log)};
+test("answers", async () => {
+  const wrong = left(60, 60) !== 0;
+  const side = wrong ? "W" : "R";
+  appendFileSync(log, side);
+  const turn = readFileSync(log, "utf8").split(side).length - 1;
+  for (const text of ${shows}) {
+    const app = await addon(text).instantiate({ parentOrigin: "https://app.clockify.me" });
+    const answer = await app.handle({ method: "GET", path: "/manifest", headers: {} });
+    await app.shutdown();
+    assert.equal(answer.status, 200);
+  }
+  appendFileSync(log, ".");
+});`),
+    });
+    const report = await checkPlantedBugs({ directory });
+    expect(report.skipped).toEqual([]);
+    const { missed, undecided, unseen } = report;
+    const count = Object.entries({ missed, undecided, unseen }).map(([kind, bugs]) => [
+      kind,
+      bugs.length,
+    ]);
+    expect(Object.fromEntries(count)).toEqual({ missed: 0, undecided: 0, unseen: 0, [counts]: 1 });
+    if (line) expect(plantedLines(report)[0]).toMatch(line);
+    // After two runs side by side and the first one with the bug, the pairs run in turn.
+    expect((await readFile(log, "utf8")).slice("RR..".length)).toBe(`W.${"R.W.".repeat(pairs)}`);
+  });
+
   it("says when changing test data hides the effect of a bug", () => {
     const report: PlantedReport = {
       directory: ".",
@@ -834,6 +1041,8 @@ test("two", () => {
       untested: [],
       unreached: [],
       untried: [],
+      slow: [],
+      onlySlow: [],
       skipped: [],
       worker: false,
       ms: 0,

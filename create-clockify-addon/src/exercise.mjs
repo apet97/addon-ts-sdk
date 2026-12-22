@@ -783,6 +783,43 @@ export function createExercise(options) {
     );
   }
 
+  /** An admin saves other settings while Clockify limits the rate. */
+  async function savedSettings() {
+    const { limited } = options;
+    const { value: lost = [] } = limited
+      ? await expecting(() =>
+          traffic.withoutTime(() =>
+            limited.lost({
+              settled: runs.settle,
+              async later() {
+                await clock.advance(nextScheduleMs);
+                await runSchedules();
+                await runs.settle();
+              },
+            }),
+          ),
+        )
+      : {};
+    checks.push(
+      lost.length
+        ? { id: "settings.limited", status: "fail", message: lost.join(" ") }
+        : limited?.refused
+          ? {
+              id: "settings.limited",
+              status: "pass",
+              message:
+                "Each write that Clockify refused once for its rate limit during the settings event came again.",
+            }
+          : {
+              id: "settings.limited",
+              status: "skip",
+              message: limited
+                ? "The settings event wrote nothing to Clockify."
+                : "The add-on does nothing when an admin saves the settings.",
+            },
+    );
+  }
+
   async function access() {
     // The settings of an add-on can give people rights of their own, and this check gives them to everybody whom that
     // page lists. So the person who asks is in the workspace only while the add-on answers.
@@ -965,6 +1002,7 @@ export function createExercise(options) {
       if (stored) checks.push(stored);
       await messages();
       await runs.settle();
+      await savedSettings();
       await access();
       if (options.addPeople && jobs.length) await manyPeople();
       return checks;

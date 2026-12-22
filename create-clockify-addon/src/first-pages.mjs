@@ -71,6 +71,9 @@ export function pageChecks({ ts, checker, directory, values }) {
       has(checker.getTypeOfSymbolAtLocation(property, node), rest, node)
     );
   }
+  /** The client takes the fields of a body directly or inside `body`, as the stub of a handler shows them. */
+  const sent = (request, name) =>
+    held(request, name) ?? held(request, `body.${name}`);
   const isFirst = (page) => page === undefined || page === 1;
   /** Whether the same file asks this list for another page, as a loop over the pages does. */
   function goesOn(call, pageParam) {
@@ -81,7 +84,7 @@ export function pageChecks({ ts, checker, directory, values }) {
         node !== call &&
         checker.getResolvedSignature(node)?.declaration === declaration
       ) {
-        const page = held(node.arguments[0], pageParam);
+        const page = sent(node.arguments[0], pageParam);
         if (!isFirst(page) && page !== possible) return true;
       }
       return ts.forEachChild(node, asks) ?? false;
@@ -97,9 +100,9 @@ export function pageChecks({ ts, checker, directory, values }) {
     if (!call) return; // It has no pages, or a list helper gets the method and reads every page.
     const { pageParam, sizeParam } = pages;
     const [request] = call.arguments;
-    if (!isFirst(held(request, pageParam)) || goesOn(call, pageParam)) return;
+    if (!isFirst(sent(request, pageParam)) || goesOn(call, pageParam)) return;
     // One row is a look for the newest record or for any record. An exact name has few records, and a person one timer.
-    if (held(request, sizeParam) === 1) return;
+    if (sent(request, sizeParam) === 1) return;
     for (const narrow of ["strict-name-search", "in-progress"])
       if (held(request, narrow) === true) return;
     // listAll takes a list whose answer is the rows. That of the expenses holds them inside an object.

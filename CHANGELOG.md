@@ -126,8 +126,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `projectUpdate.body(current, …)`, or give the reason in a `// partial-update: <reason>` comment above the call.
 - `create-clockify-addon --check` reports `E_FIRST_PAGE` for a direct call that reads the first page of a list when no code
   asks for the next one. Clockify's rows do not say that there are more, so such an add-on missed every row after the
-  first 50. Migration: read the list with `listAll`, ask for the next pages, or give the reason in a
-  `// first-page: <reason>` comment above the call.
+  first 50. The page of a report counts in both forms of its request, with its fields inside `body` or beside it.
+  Migration: read the list with `listAll`, ask for the next pages, or give the reason in a `// first-page: <reason>`
+  comment above the call.
 - `create-clockify-addon --check` reports `E_BARE_WRITE` for a write of a job that Clockify applies again each time that it
   comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or `resendRefusedWrite` sends it.
   A job runs again after an error, so a lost answer gave a person the same days twice. The check follows the write through
@@ -590,9 +591,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the new generated scripts `posttypecheck` and `posttest`. `npm run verify` and `npm run verify:fast` call both commands
   with `--ignore-scripts`, so that the line does not appear in the middle of them. A `pretest` or `posttest` of your own
   does not run there any more: put such a check into `test`. Run `npm run regenerate` in an existing project.
+- `E_OPERATION_UNUSED` says how to end for a page or a lifecycle hook that is still the generated stub: "Implement it, or
+  remove the operation from uses." When a view or an action does the work of the page, the finding names it:
+  "components.hours.views.week calls it already. Remove it from the uses of components.hours." Before, it said only
+  "Implement it.", also when the list was the whole fault.
 
 ### Fixed
 
+- `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
+  Clockify's `message` and the `statusCode`. Before, it waited 35 s for a change that could not come, and then returned
+  `unresolved` without the message, as if Clockify could have applied the write. `stopTimer` does the same.
 - `workflow/PROPOSAL.md` lists each rule, step and fault of the loaded invariants. It read them from the text of the file,
   so the person who approves did not see one that code makes, such as `...kinds.map((kind) => ({ name: … }))`.
 - A request to the add-on that gets no answer in time names its path, the time and the Clockify request that it waited for.
@@ -1152,6 +1160,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `npm run ready` (`settings.limited`) and the generated end-to-end test save other values of the managed settings while
+  Clockify refuses the first write of each kind for its rate limit, and name each write that never comes again. A loop of
+  the add-on's own often looks right and never waits, for example because it reads `status` of an error that has
+  `statusCode`. `limitedSettings` from `@apet97/clockify-addon-sdk/testing` does this in a test of your own.
 - An installation can start a job: `"lifecycle": { "installed": { "start": "<job>" } }` in the spec, or
   `onInstalled: { start: "<job>" }` in `defineAddon`. It needs no handler file. One run is open at a time when Clockify
   sends `INSTALLED` again. The generated signed test and `checkInvariants` wait for the job. A set-up without a free
@@ -1434,7 +1446,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
   run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.
   `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
-  many bugs it tried. `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
+  many bugs it tried. After 30 s it goes on with the test files that have passed and names the others.
+  When it tried no bug, its last line says so (`E_PLANTED_TIME`).
+  `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
   `checkAddonReadiness({ planted: false })` leaves it out. The verify script of a project changes: run
   `npm run regenerate` once.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
