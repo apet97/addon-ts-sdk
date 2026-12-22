@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { format } from "prettier";
 import ts from "typescript";
 import schema from "../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
+import { decisionPoints } from "../create-clockify-addon/src/decisions.mjs";
 import { shapeRows, shapes } from "../create-clockify-addon/src/shapes.mjs";
 import { compileSpec } from "../create-clockify-addon/src/compile.mjs";
 import { project, skillFiles } from "../create-clockify-addon/src/project.mjs";
@@ -1209,7 +1210,7 @@ function references(types, scripts, projects) {
       "The add-on refuses to start while a variable is missing or malformed, and the message names it. `.env.example` lists the variables with their meaning. The kit encrypts each value in `ctx.secrets` with the key that protects the installation token, and uninstall deletes it. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Never log a value of either kind.",
       "## Send a message from a job",
       "`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final.",
-      "One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `E_DELIVERY_UNSCHEDULED` when neither a job with `every` nor `reconciled` of a projection sends or starts the job that does.",
+      "One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `npm run ready` also while it is `open`. The check reports `E_DELIVERY_UNSCHEDULED` when neither a job with `every` nor `reconciled` of a projection sends or starts the job that does.",
       stub("outside", "jobs.summary"),
       [
         "| Result | What it means | What to do |",
@@ -1438,7 +1439,7 @@ assert.equal(entry.description, "General work");`,
       'The emulator answers from responses recorded on a trial workspace. It answers an operation without a recording with HTTP 501 and the header `X-Clockify-Emulator: unknown`. A test prints `warning E_TWIN_REFUSAL <operation>` for such a request of the add-on, and `--ready` and `--workflow verify` fail: the offline result says nothing about that operation, so compare it with a real workspace. Under `startTwin` and `checkInvariants`, the error of the add-on names the operation and the reason too. The exception is `decisions: "model"`, the default of both. Then the observed outcomes in the behaviour model for the role and plan decide the request, and the reply has `X-Clockify-Emulator-Decision: model`. For recorded answers only, pass `emulator: { decisions: "recorded" }` to `checkInvariants`, or `decisions: "recorded"` to `startTwin`. The rate limit, retry timing and 429 bodies of the emulator are local choices. A successful simulation does not prove a permission on a real account.',
     ]),
     "readiness.md": recipe("Run the readiness check", [
-      "Run `npm run ready` before you submit a version. It checks the spec and generated files, the source for fixed hosts, secrets, IDs and token logs, the plan of each operation, storage and deployment settings, the manifest key, the listing fields, and then runs the add-on in the emulator. It exits with code 1 if a check fails. Add `--json` for a report that a tool can read. Fix each `fail` line, then run it again.",
+      "Run `npm run ready` before you submit a version. It checks the spec and generated files, that each question of the spec has an answer, the source for fixed hosts, secrets, IDs and token logs, the plan of each operation, storage and deployment settings, the manifest key, the listing fields, and then runs the add-on in the emulator. It exits with code 1 if a check fails. Add `--json` for a report that a tool can read. Fix each `fail` line, then run it again.",
       "It also checks that each handler calls exactly the operations in its `uses` list and that each manifest scope is needed, that no table holds the installation token in plain text, that removal leaves no row holding the workspace's ID in any table of the database, and that each request answers within 2 seconds. Each failed check names the Marketplace guidance that it enforces.",
       "It uses the add-on in a workspace that has records. It calls each view and action, as the generated buttons do too, sends each webhook event about a record that exists and, unless the event reports a new record, about one that is gone, runs the scheduled jobs, sends wrong input, and opens each page while Clockify fails. The pauses of the add-on pass on the emulator's clock. A `warn` line names what this run could not show: an action that refused the example values or got no real ID, a job that failed or returned before its first call to Clockify, a list that was read to its first page only, an answer of an outside service that the add-on needed, a table without a row. Write a test for each, or make sure that the add-on is meant to do so.",
       "The list of checks is in the Readiness section of `node_modules/create-clockify-addon/README.md`. `npm run studio` shows the same checks after each change.",
@@ -1521,7 +1522,7 @@ assert.equal(entry.description, "General work");`,
 A request such as "Show managers who logged under their expected hours last week" has more than one valid reading. Whose time zone? Which day starts the week? Do running timers count? Who is a manager? Whose hours? An add-on built on the wrong reading passes its own tests. Run \`--workflow propose\` as soon as the spec names its operations. It prints the open questions, and the proposal shows each one with example data and with what each option does to it.
 
 1. Look for the answer in the request. If the request states it, record it as \`answered\` and give the words of the request as the \`reason\`.
-2. Ask the person every other question, in one message. Copy the example and the options from the proposal.
+2. The proposal offers a usual value for ${usualDecisions}. When the request says nothing about one of them, you may take that value: record it as \`defaulted\` with its \`reason\`. Ask the person every other question, in one message. Copy the example and the options from the proposal.
 3. Record what they say as \`answered\`. The choice \`custom\` needs a \`reason\` that states the rule. When they tell you to choose, or nobody can answer, record your choice as \`defaulted\` with a \`reason\`. The proposal shows the reviewer which answers are yours. Never record a guess as \`answered\`.
 4. Read "Not asked" in the proposal. Only a word in the request is missing for those questions. \`propose\` prints them too. The words are English, so read this list with care for a request in another language. Record an answer when the add-on does one of those things.
 
@@ -1592,7 +1593,13 @@ Five kinds of add-ons have a working start. \`create-clockify-addon <directory> 
 
 ${shapeTable}
 
-The spec holds each question that a request must answer with \`"by": "open"\`, its options and what the code does now. Ask the requester. Change the code where the answer differs, then set \`by\` to \`answered\`. The approval is refused while a question is open.
+The spec holds each question that a request must answer, with \`"by": "open"\`, its options and what the code does now. \`npm run verify\` only counts them. \`npm run ready\`, \`npm run deploy\` and the approval refuse until each one has an answer. Answer them before you call the work done:
+
+1. When the request gives the answer, set \`by\` to \`answered\` and write the words of the request as the \`reason\`.
+2. When it does not, you may decide ${usualDecisions} yourself: take the usual value, set \`by\` to \`defaulted\` and write a \`reason\`.
+3. Ask the person who made the request every other question, in one message. The answers decide whose time counts, who sees it and what is sent, and only that person knows them. When they tell you to choose, or nobody can answer, record your choice as \`defaulted\` with a \`reason\`. Never record a guess as \`answered\`.
+
+Where an answer is not what the code does now, change the code and \`workflow/invariants.ts\` too. \`npm run ready\` lists the open questions, each with its field and values.
 
 ## Workflow
 
@@ -1627,6 +1634,12 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 }
 
 const creatorReadme = "create-clockify-addon/README.md";
+/** The decisions with a usual value, which the author may take without asking. */
+const usualDecisions = new Intl.ListFormat("en-GB").format(
+  decisionPoints
+    .filter(({ suggestion }) => suggestion)
+    .map(({ id }) => `\`${id}\``),
+);
 /** The one table of the shapes, for the skill and the creator's README. */
 const shapeTable = [
   "| Shape | Take it for | Do not take it |",

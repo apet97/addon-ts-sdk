@@ -32,6 +32,7 @@ it(
       deployment: "pass",
       key: "pass",
       listing: "warn",
+      decisions: "pass",
       manifest: "pass",
       hsts: "pass",
       "auth.unsigned": "pass",

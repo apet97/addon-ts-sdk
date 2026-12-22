@@ -29,8 +29,8 @@
 - `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
 - `outside` (map of ID to [outside](#outside-service)): Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(), and a job sends it messages with ctx.deliver. The proposal shows each one, and a call to any other host is refused.
 - `variables` (map of ID to [variable](#operator-variable)): The variables that the operator sets for the add-on itself, by name, such as a license key. Declare a variable of an outside service there instead. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.variables.
-- `decisions` (map of ID to [decision](#decision)): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open.
-- `questions` (map of ID to [question](#question)): The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options, and the approval is refused while one is open.
+- `decisions` (map of ID to [decision](#decision)): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open. --ready and --deploy refuse an open one too.
+- `questions` (map of ID to [question](#question)): The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options. The approval, --ready and --deploy are refused while one is open.
 
 ## Component
 
