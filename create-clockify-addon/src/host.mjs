@@ -515,6 +515,12 @@ function invoicesAndApprovals() {
     };
     return { body, invoice: await api.call("POST", "/invoices", body) };
   };
+  // Clockify refuses a week without time.
+  const submit = async (api) => {
+    const start = api.freeWeek();
+    await api.entry({ start, end: second(Date.parse(start) + 3_600_000) });
+    return api.act("approvals.submit", { start });
+  };
   return {
     NEW_INVOICE: invoice,
     INVOICE_UPDATED: async (api) => {
@@ -524,9 +530,9 @@ function invoicesAndApprovals() {
         note: "Updated by the local host",
       });
     },
-    NEW_APPROVAL_REQUEST: (api) => api.act("approvals.submit"),
+    NEW_APPROVAL_REQUEST: submit,
     APPROVAL_REQUEST_STATUS_UPDATED: async (api) => {
-      const { record } = await api.act("approvals.submit");
+      const { record } = await submit(api);
       await api.act("approvals.updateStatus", {
         approvalRequestId: record.id,
         state: "APPROVED",
@@ -699,6 +705,20 @@ function twinUser(emulator, currency) {
           return day;
       }
     },
+    /** This moment in the last week before the present one for which the user has no approval request. */
+    freeWeek() {
+      const taken = emulator.state.approvals
+        .filter(({ owner }) => owner.userId === emulator.userId)
+        .map(({ dateRange }) => dateRange);
+      for (let at = emulator.now() - 7 * 86_400_000; ; at -= 7 * 86_400_000)
+        if (
+          !taken.some(
+            ({ start, end }) =>
+              Date.parse(start) <= at && at <= Date.parse(end),
+          )
+        )
+          return second(at);
+    },
     // Assignments are planned ahead of the twin's clock.
     future: { start: "2099-06-15T00:00:00Z", end: "2099-06-17T00:00:00Z" },
     /** Make a change as the user does in Clockify's app, which the REST API does not offer. */
@@ -764,9 +784,9 @@ function twinUser(emulator, currency) {
         );
       return result;
     },
-    entry: () =>
+    entry: (interval = api.interval()) =>
       api.call("POST", "/time-entries", {
-        ...api.interval(),
+        ...interval,
         description: "Created by the local host",
       }),
     stopTimer: () =>

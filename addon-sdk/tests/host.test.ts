@@ -335,6 +335,37 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     },
   );
 
+  it.each([
+    [["NEW_APPROVAL_REQUEST", "APPROVAL_REQUEST_STATUS_UPDATED"] as const],
+    [["APPROVAL_REQUEST_STATUS_UPDATED", "NEW_APPROVAL_REQUEST"] as const],
+  ])("submits another week with an hour in it for each of %j", async (events) => {
+    const received: { id: string; dateRange: { start: string }; timeEntries: object[] }[] = [];
+    const host = await started({
+      addon: defineAddon({
+        key: "host-approvals",
+        name: "Host approvals",
+        store: "sqlite",
+        webhooks: {
+          all: webhook({
+            events: [...events],
+            handler(ctx) {
+              received.push(ctx.payload as never);
+              return "ok";
+            },
+          }),
+        },
+      }),
+    });
+    await host.install();
+    for (const event of events)
+      expect(await host.trigger(event)).toMatchObject({ event, status: "delivered" });
+    // Clockify refuses a week without time, and a week that is approved takes no second request.
+    const weeks = new Map(received.map(({ id, dateRange }) => [id, dateRange.start]));
+    expect(weeks.size).toBe(2);
+    expect(new Set(weeks.values()).size).toBe(2);
+    for (const { timeEntries } of received) expect(timeEntries).toHaveLength(1);
+  });
+
   it("has a trigger recipe for every webhook event Clockify sends", () => {
     expect([...HOST_TRIGGERS].sort()).toEqual([...CLOCKIFY_WEBHOOK_EVENT_NAMES].sort());
   });

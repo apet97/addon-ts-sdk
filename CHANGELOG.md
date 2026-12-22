@@ -480,8 +480,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 ### Fixed
 
 - `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
-  a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, so all of them
-  arrive in one run.
+  a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, and each approval
+  event submits a week of its own with an hour in it, so all of them arrive in one run, in any order.
 - The generated end-to-end test and `--ready` send an example of `TIME_ENTRY_SPLIT` with `taskId` and `tagIds`, as
   Clockify does. The paired SDK refuses the event without them, so an add-on that follows splits answered 400.
 - The local host sends its time-off request as Clockify accepts it, with plain dates and the number of days. Before,
