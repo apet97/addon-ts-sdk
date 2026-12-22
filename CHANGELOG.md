@@ -1330,6 +1330,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The page about offline tests says how the tests of a Worker with D1 run on SQLite, in about half the time:
+  `redefineAddon(addon, { runtime: "node", store: "sqlite" })`.
 - `distinctNames(people)` gives each person of a list a name that no other one has. A page that had read the list of people
   had to read it again through `userNames`.
 - The example `client-rates` keeps a value in step in a field that people edit too: the hourly rates of a client on all

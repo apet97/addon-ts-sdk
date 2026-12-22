@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   component,
@@ -304,6 +305,23 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
     const text = formatInvariantReport(report);
     expect(text.split("\n").length).toBeLessThan(6);
     expect(text).toMatch(/^Left out, with the reasons in report\.leftOut: .*a year passes/m);
+  });
+
+  it("runs a Worker with D1 on SQLite, with the line of the page about offline tests", async () => {
+    const page = new URL(
+      "../../create-clockify-addon/skill/references/offline-test.md",
+      import.meta.url,
+    );
+    expect(await readFile(page, "utf8")).toContain(
+      'const onSqlite = redefineAddon(addon, { runtime: "node", store: "sqlite" });',
+    );
+    const { definition } = counter();
+    const addon = redefineAddon(counter(), { runtime: "worker", store: "d1" });
+    expect(addon.definition).toMatchObject({ runtime: "worker", store: "d1" });
+    const onSqlite = redefineAddon(addon, { runtime: "node", store: "sqlite" });
+    expect(onSqlite.definition.jobs).toEqual(definition.jobs);
+    const report = await checkInvariants({ addon: onSqlite, ...counted, runs: 1 });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
   it("names a default step that the emulator cannot answer, and does not blame the add-on", async () => {

@@ -39,6 +39,14 @@ A project with pages, views, actions, webhooks or jobs gets `tests/twin.ts`, on 
 
 `startTwin(t, options)` takes the options of `emulateAddon` (`now`, `timeZone`, `role`, `seed`, `decisions`) and `transport(request, next)`, which stands between the add-on and Clockify: count the requests, change an answer, or never call `next`. A write that it answers itself never reaches the emulator, so `npm run ready` names that write in `twin.refusals`. An unknown option is an error. The defaults are those of `checkInvariants`: `decisions` is `"model"`, a fault hits the requests of the add-on, and one clock serves the add-on and the emulator.
 
+A test of a Worker with D1 starts a local D1 each time and takes about twice as long as one on SQLite. `redefineAddon` from `@apet97/clockify-addon-sdk/define` gives the same add-on on SQLite. Give it to `checkInvariants`, or to `openTwin` in a test of your own:
+
+```ts
+const onSqlite = redefineAddon(addon, { runtime: "node", store: "sqlite" });
+```
+
+Give both options: a Worker cannot use SQLite. Keep some runs on D1 too, because the add-on runs there. Do not write `defineAddon({ ...addon.definition })`, which adds the webhooks and the job of a projection twice.
+
 ```ts
 test("the nightly job waits out a rate limit", async (t) => {
   let requests = 0;
