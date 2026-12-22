@@ -500,8 +500,9 @@ that a tool can read. The checks are:
 - `workspaces.apart`: the check installs the add-on in a second workspace too, with
   the same database, and people do the same there. A page, a view or a message for
   one workspace that holds a record of the other fails, and so does a removal that
-  deletes rows of the other. `--check` finds such a query in the code
-  (`E_ROWS_UNSCOPED`).
+  deletes rows of the other. Something that works in the first workspace only fails
+  too, for example because the key of a table lacks `workspace_id`. `--check` finds
+  a query that takes the rows of every workspace in the code (`E_ROWS_UNSCOPED`).
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
