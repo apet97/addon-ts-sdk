@@ -58,6 +58,7 @@ function user(id: string) {
     name,
     email: `${name.split(" ")[0]?.toLowerCase()}@example.com`,
     status: "ACTIVE",
+    roles: [],
     memberships: [],
     settings: { timeZone: "UTC", weekStart: "MONDAY" },
   };
