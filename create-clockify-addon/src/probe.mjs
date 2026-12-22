@@ -12,7 +12,7 @@ import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
 import { cloneOf } from "./planted/clone.mjs";
 import { otherWorkspace, secondWorkspace } from "./second-workspace.mjs";
-import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
+import { currencyOf, keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 import { addPeople, countedDatabase } from "./worker-load.mjs";
 
 const parentOrigin = "https://app.clockify.me";
@@ -299,7 +299,11 @@ export async function main(load, output, again) {
     ({ fetch: unlogged } = emulator);
     return timedEmulator(emulator, timed);
   };
-  const traffic = watchTraffic(() => emulator.requests, isPaged);
+  const traffic = watchTraffic(
+    () => emulator.requests,
+    isPaged,
+    () => currencyOf(emulator),
+  );
   const counted =
     target.store === "d1"
       ? countedDatabase(storage.db, traffic.query)
@@ -544,7 +548,7 @@ export async function main(load, output, again) {
       "Removal left these in place:",
     );
     const after = await scan();
-    checks.push(cleanupCheck(before, after, tables));
+    checks.push(cleanupCheck({ before, after, tables }));
   }
 
   const logs = capture();

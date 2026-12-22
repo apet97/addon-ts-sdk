@@ -1,6 +1,7 @@
 import { actionsScript } from "./compile.mjs";
 import { openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
+import { hiddenFailure, withHidden } from "./outage-pages.mjs";
 import { asks } from "./page-forms.mjs";
 import { pagesCheck } from "./page-load.mjs";
 import { pageUse, personIn, recordNames } from "./page-use.mjs";
@@ -8,11 +9,11 @@ import { cloneOf } from "./planted/clone.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { untouchedRoutes } from "./stubs.mjs";
 import { fits, routesCheck } from "./tested-routes.mjs";
-import { unmet } from "./traffic.mjs";
+import { listsCheck, unmet } from "./traffic.mjs";
 import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
 import { peopleCheck, workDone } from "./worker-load.mjs";
-import { workSeen } from "./work-seen.mjs";
+import { jobsCheck, workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
 const settleMs = 15_000;
@@ -637,9 +638,10 @@ export function createExercise(options) {
 
   function work() {
     const failures = [];
-    const warnings = [];
+    const open = [];
     const worked = [];
     for (const { job, uses } of jobs) {
+      const unseen = (why) => open.push({ job, uses, text: `${job} (${why})` });
       const started = runs.of(job);
       const calledOne = ({ calls }) =>
         !uses.length || calls.some(({ operation }) => uses.includes(operation));
@@ -654,37 +656,25 @@ export function createExercise(options) {
         );
         if (plain && !missing) failures.push(`${job} after ${startedBy}`);
         else
-          warnings.push(
-            `${job} (it ${status === "failed" ? "failed" : "did not end"} after ${startedBy}${missing && `: ${missing}`})`,
+          unseen(
+            `it ${status === "failed" ? "failed" : "did not end"} after ${startedBy}${missing && `: ${missing}`}`,
           );
       }
-      if (!started.length) warnings.push(`${job} (nothing started it)`);
+      if (!started.length) unseen("nothing started it");
       else if (!started.some(calledOne))
-        warnings.push(`${job} (it called none of ${uses.join(", ")})`);
+        unseen(`it called none of ${uses.join(", ")}`);
     }
     const declared = unique(
       [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
     ).filter((operation) => options.isWrite?.(operation));
-    const taken = new Set(
-      (clock.requests ?? [])
-        .filter(({ status }) => status < 300)
-        .map(({ action }) => action),
-    );
     checks.push(
-      verdict("jobs.work", {
-        none: jobs.length ? undefined : "The add-on has no job.",
-        failures,
-        failed: "These jobs did not succeed:",
-        warnings,
-        warned:
-          "This run did not show the work of these jobs. A job that fails, or that returns before its first call, proves nothing, so test each with the settings and records it needs:",
-        passed:
-          "Every job ran without an error and called Clockify where its uses say so.",
-      }),
+      jobsCheck({ jobs: jobs.length, failures, open }),
       workSeen({
         declared,
-        written: declared.filter((operation) => taken.has(operation)),
-        jobs: jobs.map(({ job }) => job),
+        written: traffic.writes.filter(({ operation }) =>
+          declared.includes(operation),
+        ),
+        jobs: jobs.map(({ job, uses }) => ({ job, uses })),
         worked,
       }),
     );
@@ -702,24 +692,11 @@ export function createExercise(options) {
       plan.slots.flatMap(({ uses = [] }) => uses),
     );
     checks.push(
-      verdict("lists.complete", {
-        none:
-          traffic.openedLists.size || unopened.length
-            ? undefined
-            : "The add-on uses no list that comes in pages.",
-        warnings: open,
-        warned:
-          "These lists go on after the last page that the add-on read. If it needs every row, read the pages until the list ends:",
-        passed: "The add-on read every list that it opened to the end.",
-        unseen:
-          [
-            short.length &&
-              `The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: ${join(short)}.`,
-            unopened.length &&
-              `This run never called these lists of \`uses\`, so nothing shows that the add-on reads them to the end: ${join(unopened)}. Test each with the settings and records that make the add-on read it.`,
-          ]
-            .filter(Boolean)
-            .join(" ") || undefined,
+      listsCheck({
+        used: traffic.openedLists.size > 0 || unopened.length > 0,
+        open,
+        short,
+        unopened,
       }),
     );
   }
@@ -774,18 +751,37 @@ export function createExercise(options) {
 
   async function outage() {
     const failures = [];
+    const hidden = [];
     let reading = 0;
+    const quietly = async (act) =>
+      (await expecting(() => traffic.withoutTime(act))).value;
     for (const { path } of pages) {
+      const silent = { path, statuses: [], emptied: [] };
       const { response, calls } = usual.get(`GET ${path}`);
       if (broke(response) || !calls.some(({ operation }) => operation))
         continue;
       reading++;
       for (const status of [500, 429]) {
-        const { value: page, caused } = await expecting(() =>
+        const { value: opened, caused } = await expecting(() =>
           traffic.withoutTime(() =>
-            traffic.withOutage(status, () => visit(path)),
+            traffic.withOutage(status, () =>
+              traffic.during(`GET ${path}`, () => visit(path)),
+            ),
           ),
         );
+        const page = opened.value;
+        // A page that kept what it read before sent nothing that Clockify could refuse.
+        const emptied =
+          opened.calls.length &&
+          (await hiddenFailure(page, {
+            empty: () =>
+              quietly(() => traffic.withoutRecords(() => visit(path))),
+            usual: () => quietly(() => visit(path)),
+          }));
+        if (emptied) {
+          silent.statuses.push(status);
+          silent.emptied = emptied;
+        }
         // The kit answers for a page that did not catch Clockify's error, with a document that says what to do.
         if (!broke(page) || isDocument(page)) continue;
         const why = late.has(page) ? "no answer in time" : caused[0]?.summary;
@@ -793,16 +789,17 @@ export function createExercise(options) {
           `${path} while Clockify answers ${status}${why ? ` (${why})` : ""}`,
         );
       }
+      if (silent.statuses.length) hidden.push(silent);
     }
-    checks.push(
-      verdict("pages.outage", {
-        none: reading ? undefined : "No page calls Clockify while it opens.",
-        failures,
-        failed:
-          "These pages break when a call to Clockify fails. Show the rest of the page, or do not catch Clockify's error: the kit then answers with a page that says what happened. Pages:",
-        passed: "Every page answers while Clockify fails.",
-      }),
-    );
+    const check = verdict("pages.outage", {
+      none: reading ? undefined : "No page calls Clockify while it opens.",
+      failures,
+      failed:
+        "These pages break when a call to Clockify fails. Show the rest of the page, or do not catch Clockify's error: the kit then answers with a page that says what happened. Pages:",
+      passed:
+        "Every page answers while Clockify fails, and none reads as if the workspace had no records.",
+    });
+    checks.push(withHidden(check, hidden));
   }
 
   /** An admin saves other settings while Clockify limits the rate. */

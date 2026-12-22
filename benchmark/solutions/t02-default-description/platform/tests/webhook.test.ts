@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startTwin } from "./harness.js";
+import { startTwin } from "./twin.js";
 
 test("a placeholder description becomes the default text", async (t) => {
   const twin = await startTwin(t);
@@ -24,6 +24,11 @@ test("a placeholder description becomes the default text", async (t) => {
   const kept = await create("10", "Coding - todo list");
   assert.equal(await description(kept), "Coding - todo list");
 
-  await twin.settings({ defaultDescription: "Admin tasks" });
+  const saved = await twin.clock.sendLifecycle("SETTINGS_UPDATED", {
+    settings: [
+      { id: "defaultDescription", name: "Default", value: "Admin tasks" },
+    ],
+  });
+  assert.ok(saved.ok);
   assert.equal(await description(await create("11", "todo")), "Admin tasks");
 });

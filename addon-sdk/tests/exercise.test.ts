@@ -42,6 +42,7 @@ async function exercise({
   event = "TAG_UPDATED",
   files = {},
   addPeople,
+  rows = [],
 }: {
   slots?: { id: string }[];
   answer?: Answer;
@@ -51,6 +52,8 @@ async function exercise({
   event?: string;
   files?: Record<string, string>;
   addPeople?: () => void;
+  /** What Clockify answers to every call. */
+  rows?: object[];
 }) {
   const directory = await mkdtemp(join(tmpdir(), "exercise-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -85,7 +88,7 @@ async function exercise({
     () => true,
   );
   const clockify: Fetch = (input, init) =>
-    traffic.transport(new Request(input, init), () => Promise.resolve(Response.json([])));
+    traffic.transport(new Request(input, init), () => Promise.resolve(Response.json(rows)));
   const checks: { id: string; status: string; message: string }[] = await createExercise({
     app: {},
     clock,
@@ -252,6 +255,40 @@ it("fails a page that breaks while Clockify answers 500 or 429, and accepts the 
     new Response("<p>Try again.</p>", { status, headers: { "content-type": "text/html" } });
   // After a write that Clockify can have applied, the kit's page has the status 500.
   for (const status of [503, 500]) expect((await outage(document(status))).status).toBe("pass");
+});
+
+it("fails a page that shows no records while Clockify does not answer, unless it says so", async () => {
+  const outage = async (
+    show: (tags: { name: string }[] | undefined) => string,
+    { reads = true, rows = [{ name: "Urgent" }] } = {},
+  ) => {
+    const page: Answer = async (_, clockify) => {
+      const answer = reads ? await clockify("https://api.example/v1/tags") : undefined;
+      const tags = answer?.ok ? ((await answer.json()) as { name: string }[]) : undefined;
+      return new Response(
+        `<script>const at = ${Math.random()};</script><h1>Tags</h1>${show(tags)}`,
+        {
+          headers: { "content-type": "text/html" },
+        },
+      );
+    };
+    return (await exercise({ page, rows })).found("pages.outage");
+  };
+  const list = (tags: { name: string }[] = []) =>
+    tags.length ? tags.map(({ name }) => `<li>${name}</li>`).join("") : "<p>Keine Tags</p>";
+
+  const hidden = await outage(list);
+  expect(hidden.status).toBe("fail");
+  expect(hidden.message).toContain(
+    "/components/panel shows no rows of unknown, though Clockify answered 500 and 429",
+  );
+  // The page says it in its own language, or shows what it stored before.
+  for (const text of ["<p>Clockify antwortet nicht</p>", "<li>Urgent</li> Stand: 9:00"])
+    expect((await outage((tags) => (tags ? list(tags) : text))).status).toBe("pass");
+  // These pages say nothing wrong: one reads nothing, one never shows the rows, and one workspace has none.
+  expect((await outage(() => list(), { reads: false })).status).toBe("skip");
+  expect((await outage(() => "<p>Hello</p>")).status).toBe("pass");
+  expect((await outage(list, { rows: [] })).status).toBe("pass");
 });
 
 it("fails a page that opens with a few people and breaks with many", async () => {

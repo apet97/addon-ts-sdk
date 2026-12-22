@@ -7,6 +7,7 @@ import type { Operation } from "@apet97/clockify115-sdk/operations";
 import type { TwinEmulator } from "./emulator";
 import { loadOperations, pathOf } from "./operations";
 import { TOKEN } from "./refusals";
+import { watchTwin } from "./watcher";
 import { cloneOf } from "../shared/clone";
 import { once } from "../shared/once";
 
@@ -201,6 +202,8 @@ async function bodiesOf(request: Request, ids: Json) {
  * although the body did not name it is lost. The emulator's `fetch` answers as before.
  */
 export function watchUpdates(clock: TwinEmulator): UpdateLog {
+  // The generated end-to-end test starts the add-on without openTwin, and calls this one.
+  watchTwin(clock);
   const send = clock.fetch;
   const lost: string[] = [];
   const reported = new Set<string>();

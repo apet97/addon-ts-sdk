@@ -12,13 +12,13 @@ import { older } from "./node-version.mjs";
 import { testedRule } from "./decision-proofs.mjs";
 import { decisionsRule } from "./open-questions.mjs";
 import { againCheck, outsideCheck, packageCheck } from "./outside.mjs";
+import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
 import { keyRule, listingRule, planRule, storageRule } from "./spec-rules.mjs";
-import { watchRoutes } from "./tested-routes.mjs";
 
 const sdkPackage = "@apet97/clockify-addon-sdk";
 /** Also enough for a job of a Worker that takes all the runs of `jobs.people`. */
@@ -645,12 +645,12 @@ export async function checkAddonReadiness(options = {}) {
     checks.push(...probe.checks);
     if (probe.refusals) {
       const own = options.invariants !== false;
-      const watch = await watchRoutes();
+      const watch = await watchTests(checks);
       const rules = own
         ? await invariants(directory, options.signal, watch.env)
         : undefined;
       if (rules) checks.push(rules.check);
-      await watch.judge(checks, directory, own && projectTests, options.signal);
+      await watch.judge(directory, own && projectTests, options.signal);
       const { now, senders } = probe.messages;
       checks.push(
         await messages(

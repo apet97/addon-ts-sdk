@@ -55,6 +55,7 @@ import {
 } from "./refusals";
 import { watchUpdates } from "./updates";
 import { databaseOn, followed, virtualTime } from "./virtual-time";
+import { watchTwin, watchUntried } from "./watcher";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
@@ -931,6 +932,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const writeCounts = names(writes.map((name) => ({ name })));
   const untriedWrites = options.untriedWrites ?? {};
   knownOptions("untriedWrites", untriedWrites, writes);
+  watchUntried(untriedWrites);
   /** The default steps of the run that plays now in which the twin refused the add-on, by their number. */
   const refusedSlots = new Set<number>();
 
@@ -1053,6 +1055,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         });
     const dropAll = clock.clearFaults;
     // After the line that takes the twin's fetch, so that it sees the add-on in the default steps too.
+    const watched = watchTwin(clock);
     const updates = watchUpdates(clock);
     const reasons = emulatorRefusals(clock);
     // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
@@ -1151,7 +1154,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
     const observe = options.env?.observe;
     const start = (addon: CompiledAddon) =>
-      addon.instantiate({
+      watched(addon).instantiate({
         ...options.env,
         variables: { ...outside.variables, ...options.env?.variables },
         now,

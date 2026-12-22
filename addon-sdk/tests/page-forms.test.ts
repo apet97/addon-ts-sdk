@@ -8,7 +8,6 @@ import {
 } from "../../create-clockify-addon/src/page-forms.mjs";
 import { pageUse } from "../../create-clockify-addon/src/page-use.mjs";
 import { watchSecrets } from "../../create-clockify-addon/src/typed-secrets.mjs";
-import { workSeen } from "../../create-clockify-addon/src/work-seen.mjs";
 import {
   action,
   checkbox,
@@ -303,23 +302,4 @@ it("types the secret into both of two forms that share an action and a field, an
     status: "warn",
     message: expect.stringContaining("did not accept an example secret in token of /actions/save."),
   });
-});
-
-it("says when a run saw no write and no job at work", () => {
-  const all = { declared: ["tags.create"], written: [], jobs: ["sync"], worked: [] };
-  expect(workSeen(all)).toMatchObject({
-    status: "warn",
-    message: expect.stringContaining(
-      "no write to Clockify (tags.create) and no work of a job (sync).",
-    ),
-  });
-  expect(workSeen({ ...all, worked: ["sync"] })).toMatchObject({
-    status: "pass",
-    message: expect.stringContaining("It did not see tags.create:"),
-  });
-  expect(workSeen({ ...all, written: ["tags.create"], worked: ["sync"] })).toMatchObject({
-    status: "pass",
-    message: "This run saw writes to Clockify (tags.create) and work of jobs (sync).",
-  });
-  expect(workSeen({ declared: [], written: [], jobs: [], worked: [] }).status).toBe("skip");
 });

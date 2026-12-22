@@ -448,8 +448,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
   date that the action needs.
-- `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
-  other checks then say only that nothing broke.
+- `--ready` has the check `work.seen`. It fails when the add-on declares writes to Clockify and neither the run nor a
+  test of the project showed one, because the other checks then say only that nothing broke. An answer that a test gives
+  in the place of the emulator does not count. The check names each write with its number and its money, such as
+  `expenses.create: 1 expense of 2,500.00 USD`, so that an amount in the wrong unit shows. An add-on that only reads and
+  whose jobs did no work gets a warning.
+- A test of the project ends the warnings of `--ready` that ask for one: `jobs.work` when the job works there, `work.seen`,
+  `lists.complete` when a list of more than one page is read to its end, and `lifecycle.cleanup` when a removal deletes
+  the rows of the table. Before, only `routes.success` looked at the project's tests.
+- `pages.outage` of `--ready` also fails a page that catches Clockify's error and then reads like the page of a workspace
+  without records. A person believes such a page. One that says that Clockify did not answer passes, in any language, and
+  so does one that shows what it stored before.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the
   same workspace. Clockify signs the tokens of all add-ons with one key, so an add-on that checks the signature only
   accepts them. The check now calls the views and the actions too, not only the installation, the pages and the webhooks.

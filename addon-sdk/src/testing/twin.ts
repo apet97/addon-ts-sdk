@@ -19,6 +19,7 @@ import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { refusalLog } from "./refusals";
 import { watchUpdates, type UpdateLog } from "./updates";
 import { databaseOn, virtualTime, type VirtualTime } from "./virtual-time";
+import { watchTwin } from "./watcher";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
@@ -188,6 +189,7 @@ export async function openTwin<E extends TwinEmulator>(
   // Watch at the emulator itself, so that a transport hides no refusal of the add-on.
   const log = refusalLog();
   Object.assign(clock, { fetch: log.watch(clock.fetch) });
+  const watched = watchTwin(clock);
   const updates = watchUpdates(clock);
   const time = await virtualTime(clock);
   const follow = explainTimeouts(clock);
@@ -212,7 +214,7 @@ export async function openTwin<E extends TwinEmulator>(
   const transport = options.transport && log.standIns(options.transport);
   try {
     app = await time.run(() =>
-      options.addon.instantiate({
+      watched(options.addon).instantiate({
         ...env,
         variables: { ...outside.variables, ...env?.variables },
         now: env?.now ?? (() => time.addonNow()),

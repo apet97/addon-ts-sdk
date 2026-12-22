@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { withoutRows } from "./outage-pages.mjs";
 import { cloneOf } from "./planted/clone.mjs";
+import { verdict } from "./verdict.mjs";
+import { moneyOf } from "./work-seen.mjs";
 
 /** The rows on the default page of a list that names no size, where the list has another one than 50. */
 const defaultRows = new Map([["timeEntries.listInProgress", 10]]);
@@ -74,22 +77,27 @@ function rowsOf(answer) {
  * `during(label, act)` runs `act` and returns the calls that it made, also after it answered. Each call names its
  * operation, the text of its request, whether it succeeded, and the person `by` whose rights Clockify judged it.
  * `job(name, act)` does so for one run of a job, whose calls are its own. `jobs` lists these runs with their
- * workspace. `withOutage` makes every call fail. `counts("refusals")` and `counts("time")` are false during
+ * workspace. `withOutage` makes every call fail. `withoutRecords` empties the answer of each list and report, and names
+ * the operations that had rows. `counts("refusals")` and `counts("time")` are false during
  * `withoutRefusals` and `withoutTime`: what the emulator cannot answer, or the time that the add-on takes, then says
  * nothing about the add-on. `workMs()` is how long this machine has worked on everything but the answers of the
  * emulator. `openLists()` names the lists of which the add-on read a page and not the next one, and `shortLists()` the
  * operations that never had a second page. `openedLists` holds the operations of which it read a page, and
- * `unopenedLists(uses)` gives those of `uses` of which it read none. `requests()` is the emulator's log, and `isPaged`
- * tells whether an operation answers page by page.
+ * `unopenedLists(uses)` gives those of `uses` of which it read none. `writes` holds each request that Clockify took and
+ * that is no GET, with its operation and the money that it left there. `wholeLists()` names the lists that the add-on
+ * read to the end over more than one page. `requests()` is the emulator's log, `isPaged` tells whether an operation
+ * answers page by page, and `home()` gives the currency of the workspace.
  */
-export function watchTraffic(requests, isPaged) {
+export function watchTraffic(requests, isPaged, home) {
   const lists = new Map();
   const opened = new Set();
   const jobs = [];
+  const writes = [];
   const left = { refusals: 0, time: 0 };
   /** The emulator's work. Requests that it answers at the same time count once. */
   const answers = { open: 0, since: 0, ms: 0 };
   let outage;
+  let emptied;
 
   const without = (what) => async (act) => {
     left[what]++;
@@ -131,6 +139,21 @@ export function watchTraffic(requests, isPaged) {
     lists.set(key, seen);
   }
 
+  /** The answer without its rows. Another answer than that of a list or a report stays as it is. */
+  async function emptyOf(response, operation) {
+    const answer = await cloneOf(response)
+      .json()
+      .catch(() => undefined);
+    const isList =
+      Array.isArray(answer) ||
+      isPaged(operation) ||
+      operation.startsWith("reports.");
+    const empty = isList ? withoutRows(answer) : answer;
+    if (JSON.stringify(empty) === JSON.stringify(answer)) return response;
+    emptied.add(operation);
+    return Response.json(empty, { headers: { "last-page": "true" } });
+  }
+
   async function transport(request, next) {
     if (!answers.open++) answers.since = elapsedMs();
     try {
@@ -164,14 +187,21 @@ export function watchTraffic(requests, isPaged) {
       request: request.url + text,
       ...(unanswered && { unanswered }),
     });
+    if (emptied && response.ok) return emptyOf(response, operation);
     if (response.ok)
       await follow(request, text, response, operation, run?.label);
+    if (response.ok && request.method !== "GET") {
+      const answer = await cloneOf(response).text();
+      const money = moneyOf(operation, text, answer, home);
+      writes.push({ operation, money });
+    }
     return response;
   }
 
   return {
     transport,
     jobs,
+    writes,
     counts: (what) => !left[what],
     withoutRefusals: without("refusals"),
     withoutTime: without("time"),
@@ -217,10 +247,20 @@ export function watchTraffic(requests, isPaged) {
         outage = undefined;
       }
     },
-    openLists: () =>
-      [...lists.values()].filter(({ pages }) =>
-        [...pages].some(([page, more]) => more && !pages.has(page + 1)),
-      ),
+    async withoutRecords(act) {
+      const operations = new Set();
+      emptied = operations;
+      try {
+        return { page: await act(), emptied: [...operations] };
+      } finally {
+        emptied = undefined;
+      }
+    },
+    openLists: () => [...lists.values()].filter(goesOn),
+    wholeLists: () =>
+      [...lists.values()]
+        .filter((list) => list.long && !goesOn(list))
+        .map(({ operation }) => operation),
     openedLists: opened,
     unopenedLists: (uses) =>
       [...new Set(uses)].filter(
@@ -235,6 +275,51 @@ export function watchTraffic(requests, isPaged) {
         .filter((list) => list.everything && !long.has(list.operation))
         .map(({ operation }) => operation);
     },
+  };
+}
+
+/** Whether a list has a page after one that the add-on read, and the add-on did not read it. */
+const goesOn = ({ pages }) =>
+  [...pages].some(([page, more]) => more && !pages.has(page + 1));
+
+/** The currency of an emulator's workspace. */
+export const currencyOf = (clock) =>
+  clock.environment().currencies.find(({ isDefault }) => isDefault)?.code;
+
+/**
+ * The verdict about the lists that the add-on reads. `open` tells of each that goes on after the last page that the
+ * add-on read. `short` holds the operations whose lists had one page or less in the run, and `unopened` those that the
+ * run never called. A test of the project that reads such a list to the end over more than one page settles it.
+ */
+export function listsCheck(found, tests) {
+  const { used, open, short, unopened } = found;
+  const whole = (tests?.list ?? []).map(({ operation }) => operation);
+  const left = (operations) =>
+    operations.filter((operation) => !whole.includes(operation));
+  const own = [...new Set([...short, ...unopened])].filter((operation) =>
+    whole.includes(operation),
+  );
+  const [few, never] = [left(short), left(unopened)];
+  return {
+    ...verdict("lists.complete", {
+      none: used ? undefined : "The add-on uses no list that comes in pages.",
+      warnings: open,
+      warned:
+        "These lists go on after the last page that the add-on read. If it needs every row, read the pages until the list ends:",
+      passed: `The add-on read every list that it opened to the end${own.length ? `. For these only the project's own tests show it, each in at least one place: ${own.join(", ")}` : ""}.`,
+      unseen:
+        [
+          few.length &&
+            `The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: ${few.join(", ")}.`,
+          never.length &&
+            `This run never called these lists of \`uses\`, so nothing shows that the add-on reads them to the end: ${never.join(", ")}.`,
+          (few.length || never.length) &&
+            "Test each with records for more than one page, and with the settings that make the add-on read it.",
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined,
+    }),
+    ...((few.length || never.length) && { found }),
   };
 }
 

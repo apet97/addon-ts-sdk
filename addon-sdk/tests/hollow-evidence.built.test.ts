@@ -314,8 +314,9 @@ it(
       expect(message).toContain(`${operation} (page 1, in job nightly)`);
     expect(all.found("lists.complete")).toMatchObject({
       status: "warn",
-      message:
-        "The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: expenseCategories.list.",
+      message: expect.stringContaining(
+        "so nothing shows that the add-on reads them to the end: expenseCategories.list. Test each",
+      ),
     });
   },
   readinessTimeoutMs,

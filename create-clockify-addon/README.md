@@ -634,7 +634,8 @@ that a tool can read. The checks are:
 - `jobs.schedules` and `jobs.work`: the scheduled jobs succeed, also when the
   installation, an action or a webhook started them first. Jobs with one open run
   per workspace take turns. A job that never started, that called none of its
-  `uses`, or that failed after a webhook or an action is a warning. A job that
+  `uses`, or that failed after a webhook or an action is a warning, unless a test
+  of the project shows it at work. A job that
   fails after an action with `start` fails the check.
 - `jobs.messages`: a job goes on when a service in `outside` refuses one of its
   messages. `checkInvariants` shows it in `tests/invariants.test.ts`. Otherwise
@@ -659,11 +660,22 @@ that a tool can read. The checks are:
   database or in Clockify. A job that only does the same again fails, and so does
   one that has not ended after 20 runs. A job that worked with a few people and
   breaks with 300 fails too: D1 takes at most 100 parameters in one query.
-- `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
-  job that did its work. The other checks then say only that nothing broke.
+- `work.seen`: names each write to Clockify that the run saw, with its number and
+  its money as Clockify shows it, such as `1 expense of 2,500.00 USD`. Compare the
+  amount with the one that you meant. When the run saw none of
+  the writes in `uses`, the project's own tests run, and the check fails when no
+  test showed one either. An answer that a test gives in the place of the emulator
+  does not count. An add-on that only reads gets a warning when no job did its
+  work. This check asks for one write of the whole add-on, and `checkInvariants`
+  asks for each write of each handler. When the project gives `checkInvariants` a
+  reason for every write in `untriedWrites`, this check prints the reasons as a
+  warning.
 - `lists.complete`: a warning names each list of which the add-on read a page
   and not the next one, each list that has one page or less in the emulator, and
-  each list of `uses` that the run never called. A detailed report is a list too.
+  each list of `uses` that the run never called. A test of the project that reads
+  such a list to its end, over more than one page, ends the last two warnings. It
+  shows this for one place in the add-on, not for each. A detailed report is a list
+  too.
   An add-on that uses no list with pages skips it.
 - `updates.kept`: no update of the add-on changed a field that its body does not
   name. Clockify resets such a field, and its answer does not say so. The check
@@ -674,7 +686,10 @@ that a tool can read. The checks are:
 - `pages.outage`: each page opens while every call to Clockify answers 500, and
   while it answers 429. The kit answers for a page that lets Clockify's error
   through, with a page that says what happened. A page that answers HTTP 500
-  without a document, or nothing, fails.
+  without a document, or nothing, fails. A page also fails when it catches the
+  error and shows no records: its text is then the same as in a workspace without
+  them, and a person believes that there are none. A page that says that Clockify
+  did not answer passes, and so does one that shows what it stored before.
 - `settings.limited`: an admin saves other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and each
   refused write comes again. The generated end-to-end test checks it too, unless
@@ -690,7 +705,8 @@ that a tool can read. The checks are:
   catalogue, not from the spec, so a table keyed by another column name fails
   too. A catalogue that cannot be read fails the check. A warning names each
   table that held no row of the workspace before removal, because nothing shows
-  that its rows go. An add-on without a table of its own skips it.
+  that its rows go. A removal in a test of the project, with a row in the table,
+  shows it. An add-on without a table of its own skips it.
 - `performance`: each page, lifecycle and webhook request answers within
   2000 ms. The Marketplace asks for fast responses without a number, so this
   budget is local.

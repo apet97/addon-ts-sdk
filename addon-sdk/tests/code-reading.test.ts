@@ -30,28 +30,35 @@ it.each([
 it("counts the routes that answered a test with success, but not a test that accepts every answer", () => {
   const route = (path: string, generated = false) => ({ method: "POST", path, generated });
   const routes = [route("/api/:id"), route("/api/total"), route("/actions/save", true)];
-  const lines = (...calls: string[][]) => calls.map((call) => JSON.stringify(call) + "\n").join("");
   const [own, stub] = ["/project/tests/own.test.ts", "/project/tests/routes.test.ts"];
-  const shown = (...calls: string[][]) => [...routesShown(lines(...calls), routes)];
+  const shown = (...calls: string[][]) => [
+    ...routesShown(
+      calls.map(([test, method, path]) => ({ test, method, path })),
+      routes,
+    ),
+  ];
   expect(shown([own, "POST", "/api/total"])).toEqual(["POST /api/total"]);
   expect(shown([stub, "POST", "/api/7"])).toEqual(["POST /api/:id"]);
   expect(shown([stub, "POST", "/actions/save"], [own, "GET", "/api/7"])).toEqual([]);
   expect(shown([own, "POST", "/actions/save"])).toEqual(["POST /actions/save"]);
-  // A line that a test process has not ended yet.
-  expect([...routesShown(lines([own, "POST", "/api/7"]) + '["/pro', routes)]).toEqual([
-    "POST /api/:id",
-  ]);
 });
 
 it("fails a route without a success, and only warns about one that it could not judge", () => {
   const open = (name: string, excused: boolean) => ({ name, text: `${name} (400 No.)`, excused });
   const found = {
+    routes: ["save", "sync"].map((name) => ({ method: "POST", path: `/actions/${name}` })),
     failures: [],
     warnings: [],
     open: [open("POST /actions/save", false), open("POST /actions/sync", true)],
     passed: "Every route.",
   };
-  const judge = (...shown: string[]) => routesCheck(found, new Set(shown));
+  const judge = (...shown: string[]) =>
+    routesCheck(found, {
+      route: shown.map((name) => {
+        const [method, path] = name.split(" ");
+        return { test: "tests/own.test.ts", method, path };
+      }),
+    });
   expect(judge()).toMatchObject({
     status: "fail",
     message: expect.stringMatching(

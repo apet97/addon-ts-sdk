@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startTwin } from "./harness.js";
+import { startTwin } from "./twin.js";
 
 test("ticket keys in a new description become upper case", async (t) => {
   const twin = await startTwin(t);

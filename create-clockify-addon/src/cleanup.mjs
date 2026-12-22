@@ -36,10 +36,11 @@ export async function tableTexts(db) {
 }
 
 /**
- * Judge the removal by the rows of the workspace before and after it. A table that held none proves
- * nothing, so the check names it.
+ * Judge the removal by the rows of the workspace before and after it. A table that held none proves nothing, so the
+ * check names it, unless a removal in a test of the project deleted rows from it.
  */
-export function cleanupCheck(before, after, tables) {
+export function cleanupCheck(found, tests) {
+  const { before, after, tables } = found;
   const id = "lifecycle.cleanup";
   if (after.error)
     return {
@@ -59,19 +60,21 @@ export function cleanupCheck(before, after, tables) {
   const held = Object.keys(before.counts ?? {}).filter(
     (table) => table !== installations,
   );
-  const unseen = tables.filter((name) => !held.includes(name));
+  const emptied = (tests?.table ?? []).map(({ name }) => name);
+  const empty = tables.filter((name) => !held.includes(name));
+  const unseen = empty.filter((name) => !emptied.includes(name));
   if (unseen.length)
     return {
       id,
       status: "warn",
       message: `Nothing shows that removal deletes the workspace's rows from ${unseen.join(", ")}: no row there named the workspace when the add-on was removed. Test the removal with a row in each.`,
+      found,
     };
-  return held.length
+  return held.length || empty.length
     ? {
         id,
         status: "pass",
-        message:
-          "Removal deletes every row that holds the workspace's ID, in every table.",
+        message: `Removal deletes every row that holds the workspace's ID, in every table${empty.length ? `, in these only in the project's own tests: ${empty.join(", ")}` : ""}.`,
       }
     : {
         id,

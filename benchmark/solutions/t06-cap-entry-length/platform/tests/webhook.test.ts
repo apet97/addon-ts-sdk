@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startTwin } from "./harness.js";
+import { startTwin } from "./twin.js";
 
 test("an entry longer than the maximum ends the maximum after its start", async (t) => {
   const twin = await startTwin(t);
@@ -36,7 +36,10 @@ test("an entry longer than the maximum ends the maximum after its start", async 
   const saves = twin.clock.requests.filter(({ method }) => method === "PUT");
   assert.equal(saves.length, 1, "only the long entry is saved");
 
-  await twin.settings({ maxHours: 4 });
+  const saved = await twin.clock.sendLifecycle("SETTINGS_UPDATED", {
+    settings: [{ id: "maxHours", name: "Hours", value: 4 }],
+  });
+  assert.ok(saved.ok);
   const five = await create({
     start: "2026-11-05T08:00:00Z",
     end: "2026-11-05T13:00:00Z",
