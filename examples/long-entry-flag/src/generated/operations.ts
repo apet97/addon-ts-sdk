@@ -14,7 +14,6 @@ export const operations = {
   "components.flagged": [],
   "webhooks.entries": [
     "timeEntries.get",
-    "timeEntries.listForUser",
     "timeEntries.update",
     "tags.list",
     "tags.create",

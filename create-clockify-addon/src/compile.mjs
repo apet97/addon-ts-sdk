@@ -430,9 +430,9 @@ function parameters(schema, skip = []) {
 
 /** A short working call of each kit helper that its helper-operations.json names, and what the call gives. */
 const helperExamples = {
-  deliveredEntries: [
-    "for (const { id, entry } of await deliveredEntries(ctx.clockify, ctx)) …",
-    `deliveredEntries comes from "${sdk}/define", for a webhook of time entries. It gives each entry of the delivery as Clockify has it now, or undefined for one that is gone. For a split it gives both parts and needs timeEntries.listForUser in uses.`,
+  deliveredEntry: [
+    "const entry = await deliveredEntry(ctx.clockify, ctx);",
+    `deliveredEntry comes from "${sdk}/define", for a webhook of time entries. It gives the entry of the delivery as Clockify has it now, or undefined when it is gone.`,
   ],
   timeEntriesIn: [
     'for await (const entry of timeEntriesIn(ctx.clockify, dayWindow("2026-01-05", "2026-01-11", "Europe/Belgrade"), { userId })) …',

@@ -458,19 +458,27 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
-- `deliveredEntries(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entries of a
-  delivery as Clockify has them now: `undefined` for an entry that is gone, and both parts of a split,
-  although `TIME_ENTRY_SPLIT` names one. `currentRecord(read)` does the first for any record. The
-  webhook stub of a new add-on starts with the one that fits its events and `uses`.
-- `create-clockify-addon` refuses a webhook with `TIME_ENTRY_SPLIT` and `timeEntries.get` that has no
-  way to find the second entry (`E_SPLIT_SECOND_ENTRY`), and the message names the operation to add.
+- `deliveredEntry(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entry of a delivery
+  as Clockify has it now, or `undefined` when it is gone. `currentRecord(ctx, read)` does the same for
+  any record. Both read again when Clockify does not show a new record yet. When a `NEW_` event still
+  finds nothing, they throw, so that Clockify sends the delivery again. The webhook stub of a new add-on
+  starts with the one that fits its events and `uses`.
+- `create-clockify-addon` refuses a webhook with `TIME_ENTRY_SPLIT` in an add-on without
+  `NEW_TIME_ENTRY` (`E_SPLIT_WITHOUT_NEW_ENTRY`), because only `NEW_TIME_ENTRY` names the second part.
   The proposal names a webhook that follows time entries without a scheduled job that reads them again,
   because a bulk edit can send no event.
+- `isClockifyNotFound(error)` from `/clockify115` says whether a call failed because Clockify has no such
+  record. It also knows the malformed ID that the SDK refuses to send.
+- The example payload of a time-entry webhook has `task` and `tags`, as Clockify's deliveries have, and
+  no `taskId` and `tagIds`.
 - `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify, userId)` from `/define` find who
   manages a project or a person. The owner and the admins stand in when nobody does, and `standIn`
-  says so. The recipe `people.md` shows both.
+  says so. `projectManagers` throws when Clockify's list does not say which projects a project manager
+  has. The recipe `people.md` shows both.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
-  follows a source outside it, such as a calendar. The recipe `import-in-step.md` has a complete job.
+  follows a source outside it, such as a calendar. An event that moves away from an entry that a person
+  changed or deleted, or from a past day, is `held` and not booked twice. The recipe
+  `import-in-step.md` has a complete job.
 - The recipe `link-page.md` says when to use a page link and when a feed link, and shows an action that
   renews a page link.
 - The error for a dropdown of people without a start value says that Clockify starts it with the person

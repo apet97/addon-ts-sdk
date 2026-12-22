@@ -1,12 +1,9 @@
 {
   "package": "@apet97/clockify-addon-sdk",
   "helpers": {
-    "deliveredEntries": {
+    "deliveredEntry": {
       "uses": [
         "timeEntries.get"
-      ],
-      "mayUse": [
-        "timeEntries.listForUser"
       ]
     },
     "projectManagers": {

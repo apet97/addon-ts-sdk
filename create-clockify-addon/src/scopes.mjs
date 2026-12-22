@@ -600,8 +600,9 @@ export async function checkAddonScopes(options = {}) {
           message: `${id} calls ${operation} at ${at}, but its uses in addon.spec.json do not list it.`,
         });
     }
+    // The stub of a webhook already calls its read, so a stub is unfinished whether or not it calls the operation.
     for (const operation of declared)
-      if (!called.has(operation))
+      if (stub || !called.has(operation))
         findings.push({
           code: "E_OPERATION_UNUSED",
           item: id,

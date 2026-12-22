@@ -30,16 +30,14 @@ Clockify documents that the list leaves out limited and deleted accounts, also w
 
 ```ts
 import {
-  currentRecord,
+  deliveredEntry,
   projectManagers,
   teamManagers,
 } from "@apet97/clockify-addon-sdk/define";
 import type { WebhookHandler } from "../generated/handlers.js";
 
 const handler: WebhookHandler<"webhooks.timers"> = async (ctx) => {
-  const entry = await currentRecord(() =>
-    ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id }),
-  );
+  const entry = await deliveredEntry(ctx.clockify, ctx);
   if (!entry) return;
   const managersOf = await projectManagers(ctx.clockify);
   const { people, standIn } = entry.projectId
@@ -55,7 +53,7 @@ const handler: WebhookHandler<"webhooks.timers"> = async (ctx) => {
 export default handler;
 ```
 
-`people` is never empty. Clockify's role list names the projects of each project manager. A project without an active manager gets the owner and the admins, and `standIn` is true, so the message can say why they got it. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when nobody has the role.
+`people` is never empty. The official API text says that the role list has the projects of each project manager. No recording shows their form, so check it in a developer workspace first. `projectManagers` reads `entities: [{ id }]`, the form of the emulator, and throws when a project manager has no such list. A project without an active manager gets the owner and the admins, and `standIn` is true, so the message can say why they got it. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when nobody has the role.
 
 In a test, give the people their roles before the add-on reads them. The emulator starts without a manager:
 

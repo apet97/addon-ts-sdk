@@ -6,6 +6,7 @@ import {
   pruneReports,
   readEntry,
   recordEntry,
+  reportedEntry,
 } from "../lib/entries.js";
 
 /** Identify a delivery by its event and body: Clockify sends a repeat with the same body and a new idempotency key. */
@@ -36,7 +37,7 @@ const handler: WebhookHandler<"webhooks.count"> = async (ctx) => {
     recordEntry(
       workspaceId,
       requiredEntryFields(workspaceSettings),
-      entry ?? payload,
+      entry ?? reportedEntry(payload),
       { kind: entry ? "reported" : "unread", at },
     ),
     sql(

@@ -256,6 +256,32 @@ test("A change that arrives late, after Clockify failed, neither gets lost nor u
   assert.deepEqual(await listed(twin), ["4 min 0 s"]);
 });
 
+test("A new entry that Clockify does not show yet is listed all the same", async (t) => {
+  const twin = await start(t);
+  const { clock } = twin;
+  const owner = person(twin, clock.fetch);
+  for (const [hour, status, remaining] of [
+    ["09", 404, 1],
+    ["10", 400, 1],
+    ["11", 404, 5],
+  ] as const) {
+    clock.inject({
+      kind: "not-visible",
+      resource: "timeEntries",
+      status,
+      remaining,
+      caller: "addon",
+    });
+    await owner.add(`2026-11-02T${hour}:00:00Z`, `2026-11-02T${hour}:03:00Z`);
+  }
+  assert.deepEqual(
+    clock.events.map((event) => event.status),
+    ["SUCCEEDED", "SUCCEEDED", "RETRYING"],
+  );
+  await clock.advance(MINUTE);
+  assert.deepEqual(await listed(twin), ["3 min 0 s", "3 min 0 s", "3 min 0 s"]);
+});
+
 test("Only an owner or admin can open the page", async (t) => {
   const twin = await start(t);
   const owner = person(twin, twin.clock.fetch);

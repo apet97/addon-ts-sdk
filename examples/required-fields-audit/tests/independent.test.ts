@@ -22,6 +22,8 @@ const NONE = "None of your entries miss a required field.";
 const LIST = "Your entries that miss a required field (latest 50):";
 
 let seeded = 0;
+const TAG = "b".repeat(24);
+
 function entry(
   userId: string,
   start: string,
@@ -309,6 +311,27 @@ test("a change that Clockify delivers late does not undo a newer change", async 
   await app.pass(120_000);
   assert.deepEqual(await app.missing(), []);
   assert.ok(app.clock.events.every(({ status }) => status === "SUCCEEDED"));
+});
+
+test("an entry that only the webhook describes keeps the task and the tags that the webhook names", async (t) => {
+  const app = await start(t, {
+    forceProjects: true,
+    forceTasks: true,
+    forceTags: true,
+  });
+  const { taskId, tagIds, ...fields } = entry(
+    OWNER,
+    "2026-12-15T06:00:00Z",
+    "2026-12-15T07:00:00Z",
+    "Unread",
+  );
+  assert.deepEqual([taskId, tagIds], [null, []]);
+  // Clockify does not show this entry. Its deliveries have the records, and no taskId and no tagIds.
+  const body = { ...fields, task: { id: "a".repeat(24) }, tags: [{ id: TAG }] };
+  assert.ok((await app.clock.sendWebhook("TIME_ENTRY_UPDATED", body)).ok);
+  assert.deepEqual(await app.missing(), [
+    "2026-12-15T06:00:00Z · Unread · missing project",
+  ]);
 });
 
 test("a webhook that Clockify repeats is counted and listed once", async (t) => {

@@ -39,28 +39,31 @@ async function directoryWithModules() {
   return directory;
 }
 
-describe("a webhook that gets a split", () => {
-  const split = ["TIMER_STOPPED", "TIME_ENTRY_SPLIT"];
-
-  it("is refused while it cannot find the second entry, with the operation and the helper", () => {
-    expect(refusal(hook(split, ["timeEntries.get"]))).toMatchObject({
-      code: "E_SPLIT_SECOND_ENTRY",
-      item: "webhooks.entries.uses",
-      reason: expect.stringMatching(/Add timeEntries\.listForUser to uses: deliveredEntries/),
-    });
+describe("an add-on that follows splits", () => {
+  it("is refused without the event that names the second part, whatever the webhook uses", () => {
+    for (const uses of [[], ["timeEntries.get"], ["timeEntries.get", "timeEntries.listForUser"]])
+      expect(
+        refusal({ ...hook(["TIMER_STOPPED", "TIME_ENTRY_SPLIT"], uses), ...job("hour") }),
+      ).toMatchObject({
+        code: "E_SPLIT_WITHOUT_NEW_ENTRY",
+        item: "webhooks.entries.events",
+        reason: expect.stringContaining("Add NEW_TIME_ENTRY to events"),
+      });
   });
 
-  it("is accepted with the entry list, with a job that lists the entries, or without a read", () => {
-    compile(hook(split, ["timeEntries.get", "timeEntries.listForUser"]));
-    compile({ ...hook(split, ["timeEntries.get"]), ...job() });
-    compile(hook(split, []));
+  it("is accepted with NEW_TIME_ENTRY in any webhook, and needs no entry list", () => {
+    compile(hook(["NEW_TIME_ENTRY", "TIME_ENTRY_SPLIT"], ["timeEntries.get"]));
+    const { entries } = hook(["TIME_ENTRY_SPLIT"], ["timeEntries.get"]).webhooks;
+    compile({
+      webhooks: { entries, created: { events: ["NEW_TIME_ENTRY"], uses: ["timeEntries.get"] } },
+    });
     compile(hook(["TIMER_STOPPED"], ["timeEntries.get"]));
   });
 });
 
 describe("the generated webhook stub", () => {
   it(
-    "reads the record again, handles one that is gone, and passes the type check and lint",
+    "reads the record again, handles one that is gone, passes the type check and lint, and is not finished",
     async () => {
       const directory = await directoryWithModules();
       await generateFromSpec({
@@ -69,13 +72,12 @@ describe("the generated webhook stub", () => {
           ...base,
           webhooks: {
             entries: {
-              events: ["TIME_ENTRY_SPLIT", "TIME_ENTRY_DELETED"],
-              uses: ["timeEntries.get", "timeEntries.listForUser"],
+              events: ["NEW_TIME_ENTRY", "TIME_ENTRY_SPLIT", "TIME_ENTRY_UPDATED"],
+              uses: ["timeEntries.get"],
             },
-            stopped: { events: ["TIMER_STOPPED"], uses: ["timeEntries.get"] },
-            started: {
-              events: ["TIME_ENTRY_SPLIT"],
-              path: "/webhooks/started",
+            removed: {
+              events: ["TIME_ENTRY_DELETED"],
+              path: "/webhooks/removed",
               uses: ["timeEntries.get"],
             },
             projects: {
@@ -86,30 +88,45 @@ describe("the generated webhook stub", () => {
             clients: { events: ["CLIENT_DELETED"], uses: ["clients.get"] },
             mixed: { events: ["NEW_TASK", "NEW_TAG"], uses: ["tags.get"] },
           },
-          ...job("day"),
         } as never,
       });
       const handler = (id: string) =>
         readFile(join(directory, `src/handlers/webhooks.${id}.ts`), "utf8");
-      for (const id of ["entries", "stopped"]) {
+      const entries = await handler("entries");
+      expect(entries).toContain("await deliveredEntry(ctx.clockify, ctx)");
+      expect(entries).toContain("A bulk edit can send no event");
+      expect(entries).toContain("it has no tagIds and no taskId");
+      for (const [id, call] of [
+        ["projects", "projects.get({ projectId: id })"],
+        ["tags", "tags.get({ tagId: id })"],
+      ] as const) {
         const text = await handler(id);
-        expect(text).toContain("await deliveredEntries(ctx.clockify, ctx)");
-        expect(text).toContain("A bulk edit can send no event");
-        expect(text.includes("for a split both parts")).toBe(id === "entries");
+        expect(text).toContain("await currentRecord(ctx, () =>");
+        expect(text).toContain(`ctx.clockify.${call}`);
       }
-      expect(await handler("started")).toContain("A split makes a second entry");
-      const projects = await handler("projects");
-      expect(projects).toContain('ctx.event === "PROJECT_DELETED"');
-      expect(projects).toContain("ctx.clockify.projects.get({ projectId: id })");
-      expect(await handler("tags")).toContain("ctx.clockify.tags.get({ tagId: id })");
-      for (const id of ["clients", "mixed"]) expect(await handler(id)).toContain("() => undefined");
-      for (const script of ["typecheck", "lint", "format:check"]) {
-        const { status, stdout, stderr } = spawnSync("npm", ["run", "--silent", script], {
+      for (const id of ["removed", "clients", "mixed"])
+        expect(await handler(id)).toContain("() => undefined");
+      const run = (...args: string[]) => {
+        const { status, stdout, stderr } = spawnSync("npm", ["run", "--silent", ...args], {
           cwd: directory,
           encoding: "utf8",
         });
-        expect(status, script + stdout + stderr).toBe(0);
+        return { status, output: stdout + stderr };
+      };
+      for (const script of ["typecheck", "lint", "format:check"]) {
+        const { status, output } = run(script);
+        expect(status, script + output).toBe(0);
       }
+      const strict = run("spec:check", "--", "--strict");
+      expect(strict.status).not.toBe(0);
+      // These two stubs call their read, and still do nothing with the record.
+      for (const [id, operation] of [
+        ["entries", "timeEntries.get"],
+        ["projects", "projects.get"],
+      ])
+        expect(strict.output).toContain(
+          `webhooks.${id} lists ${operation} in uses, but its handler is still the generated stub.`,
+        );
     },
     timeoutMs,
   );
@@ -154,6 +171,7 @@ export const invariants = defineInvariants({
       const point =
         "`webhooks.entries` follows time entries, and no scheduled job reads them again";
       expect(await propose({})).toContain(point);
+      expect(await propose(hook(["TIME_ENTRY_UPDATED"], []))).toContain(point);
       expect(await propose(job())).toContain(point);
       expect(await propose(job("hour"))).not.toContain(point);
     },
@@ -185,9 +203,20 @@ describe("a dropdown of people that starts empty", () => {
       expect(error.item).toContain("$.settings.tabs[1].settings[0].value");
       expect(error.reason).toContain("the person who installs the add-on");
       expect(error.reason).toContain('"kind": "hosted"');
+      const value = setting.type === "USER_DROPDOWN_MULTIPLE" ? ["installer"] : "installer";
+      expect(error.reason).toContain(`"value": ${JSON.stringify(value)}`);
+      compile(people({ ...setting, value }));
     }
     expect(refusal(people({ type: "DROPDOWN_MULTIPLE", value: [] })).reason).toBe(
       "Supply a nonempty list.",
     );
+  });
+
+  it("keeps the reason of the schema for a value of the wrong type", () => {
+    for (const [type, value, reason] of [
+      ["USER_DROPDOWN_MULTIPLE", "installer", "Expected array."],
+      ["USER_DROPDOWN_SINGLE", ["installer"], "Expected string."],
+    ])
+      expect(refusal(people({ type, value }))).toMatchObject({ code: "E_SPEC_SCHEMA", reason });
   });
 });

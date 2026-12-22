@@ -2,20 +2,22 @@
 
 Use this when Clockify follows a source that changes, such as a calendar: events move, become shorter or longer, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`).
 
-Give each imported piece a key that stays the same in every read of the source: the event's own ID, the original start of the occurrence and the day. All occurrences of a series share the event ID, so the ID alone merges them. In an iCal file the original start is `RECURRENCE-ID`, or `DTSTART` for an occurrence that nobody moved. An event of several days is one piece for each day. Do not match by day or by row number: an event that moves by a day is then booked twice.
+Give each event an `occurrence` that stays the same in every read of the source, also after the event moves. For an event that does not repeat, take its own ID alone, because its start changes when it moves. All occurrences of a series share the event ID, so add the original start there: in an iCal file `RECURRENCE-ID`, or the start that the rule gives for an occurrence that nobody moved. An event of several days is one piece for each day. Do not match by day or by row number: an event that moves by a day is then booked twice.
 
-Store for each piece the entry ID and a fingerprint of what the add-on wrote. `planImport` from `@apet97/clockify-addon-sdk/define` compares the source, the stored pieces and the entries that Clockify has now:
+Store for each piece the occurrence, the day, the entry ID and a fingerprint of what the add-on wrote. `planImport` from `@apet97/clockify-addon-sdk/define` compares the source, the stored pieces and the entries that Clockify has now:
 
-| What happened                                                  | The plan                                                                                         |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| The source has a new piece, or an event covers one more day    | `create`                                                                                         |
-| The piece moved inside its day, or its title or length changed | `update` of the same entry                                                                       |
-| The event moved to another day                                 | `create` on the new day and `remove` on the old day                                              |
-| The event became shorter and lost a day, or the source lost it | `remove`                                                                                         |
-| A person changed the entry in Clockify                         | `left`, by `changed`. Their version wins, also when the source changes or loses the piece later. |
-| A person deleted the entry in Clockify                         | `left`, by `deleted`. Keep the stored row, or the next run creates the entry again.              |
-| A stored piece is outside the days that you read               | Nothing. The source was not read there.                                                          |
-| Two pieces have the same key                                   | It throws. The key lacks the original start or the day.                                          |
+| What happened                                                                 | The plan                                                                                         |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| The source has a new piece, or an event covers one more day                   | `create`                                                                                         |
+| The piece moved inside its day, or its title or length changed                | `update` of the same entry                                                                       |
+| The event moved to another day                                                | `create` on the new day and `remove` on the old day                                              |
+| The event became shorter and lost a day, or the source lost it                | `remove`                                                                                         |
+| A person changed the entry in Clockify                                        | `left`, by `changed`. Their version wins, also when the source changes or loses the piece later. |
+| A person deleted the entry in Clockify                                        | `left`, by `deleted`. Keep the stored row, or the next run creates the entry again.              |
+| The event moved to another day, and a person changed or deleted the old entry | `held` for the new day, `left` for the old one. A second entry would book the event twice.       |
+| The event moved to another day, and the old day is before the window          | `held` for the new day. The old entry stays.                                                     |
+| A stored piece is outside the window                                          | Nothing.                                                                                         |
+| An event has two pieces on one day                                            | It throws. The occurrence lacks the original start.                                              |
 
 ```json
 {
@@ -35,18 +37,18 @@ Store for each piece the entry ID and a fingerprint of what the add-on wrote. `p
     {
       "version": 1,
       "statements": [
-        "CREATE TABLE imported_pieces (workspace_id TEXT NOT NULL, piece_key TEXT NOT NULL, piece_day TEXT NOT NULL, entry_id TEXT NOT NULL, written TEXT NOT NULL, PRIMARY KEY (workspace_id, piece_key))"
+        "CREATE TABLE imported_pieces (workspace_id TEXT NOT NULL, occurrence TEXT NOT NULL, piece_day TEXT NOT NULL, entry_id TEXT, written TEXT NOT NULL, PRIMARY KEY (workspace_id, occurrence, piece_day))"
       ]
     }
   ]
 }
 ```
 
-The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`; put your own read there. It checks each entry again right before it changes or deletes it. A run that stopped after a create finds the entry by its content and takes it over.
+The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`; put your own read there. It checks each entry again right before it changes or deletes it. It stores a row before each create. So a run that stopped after a create finds its own entry again, and an equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.
 
 ```ts
+import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
 import {
-  currentRecord,
   dayWindow,
   planImport,
   timeEntriesIn,
@@ -61,8 +63,8 @@ import type { JobHandler } from "../generated/handlers.js";
 interface Occurrence {
   /** The event's own ID in the calendar. All occurrences of a series share it. */
   uid: string;
-  /** The start that the series gave this occurrence. It stays when a person moves the occurrence. */
-  originalStart: string;
+  /** Only for an event that repeats: the start that the series gave this occurrence. It stays when the occurrence moves. */
+  originalStart?: string;
   title: string;
   start: string;
   end: string;
@@ -83,16 +85,20 @@ const DAYS_AHEAD = 13;
 const fingerprint = ({ start, end, description }: Entry) =>
   JSON.stringify([Date.parse(start), Date.parse(end), description]);
 
+/** Clockify keeps whole seconds. A fraction would look like a change by the person in the next run. */
+const wholeSecond = (instant: string) =>
+  new Date(Math.floor(Date.parse(instant) / 1000) * 1000).toISOString();
+
 /** One piece for each local day of an occurrence, cut at the local midnights. */
 function pieces(event: Occurrence, timeZone: string) {
   const found = [];
-  for (let from = event.start; Date.parse(from) < Date.parse(event.end);) {
+  const last = wholeSecond(event.end);
+  for (let from = wholeSecond(event.start); from < last;) {
     const day = dayIn(Date.parse(from), timeZone);
-    const midnight = dayWindow(day, day, timeZone).end;
-    const end =
-      Date.parse(midnight) < Date.parse(event.end) ? midnight : event.end;
+    const midnight = wholeSecond(dayWindow(day, day, timeZone).end);
+    const end = midnight < last ? midnight : last;
     found.push({
-      key: JSON.stringify([event.uid, event.originalStart, day]),
+      occurrence: JSON.stringify([event.uid, event.originalStart ?? null]),
       day,
       entry: { start: from, end, description: event.title },
     });
@@ -121,49 +127,80 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
         description: entry.description ?? "",
       });
   }
-  const [rows = []] = await ctx.fencedAtomic([
-    sql(
-      "SELECT piece_key, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ?",
-      [ctx.workspaceId],
-    ),
-  ]);
-  const stored = rows.map((row) => ({
-    key: sqlText(row.piece_key, "piece_key"),
-    day: sqlText(row.piece_day, "piece_day"),
-    entryId: sqlText(row.entry_id, "entry_id"),
-    written: sqlText(row.written, "written"),
-  }));
-  const plan = planImport({
-    window: { from, to },
-    source: calendar.occurrences
-      .flatMap((event) => pieces(event, timeZone))
-      .filter(({ day }) => day >= from && day <= to),
-    stored,
-    current,
-    fingerprint,
-  });
-
+  /** Store a piece. Without an entry ID it says that this job is about to create the entry. */
   const save = (
-    piece: { key: string; day: string; entry: Entry },
-    entryId: string,
+    piece: { occurrence: string; day: string; entry: Entry },
+    entryId: string | null,
   ) =>
     ctx.fencedAtomic([
       sql(
-        "INSERT INTO imported_pieces (workspace_id, piece_key, piece_day, entry_id, written) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, piece_key) DO UPDATE SET entry_id = excluded.entry_id, written = excluded.written",
+        "INSERT INTO imported_pieces (workspace_id, occurrence, piece_day, entry_id, written) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, occurrence, piece_day) DO UPDATE SET entry_id = excluded.entry_id, written = excluded.written",
         [
           ctx.workspaceId,
-          piece.key,
+          piece.occurrence,
           piece.day,
           entryId,
           fingerprint(piece.entry),
         ],
       ),
     ]);
+  const forget = (piece: { occurrence: string; day: string }) =>
+    ctx.fencedAtomic([
+      sql(
+        "DELETE FROM imported_pieces WHERE workspace_id = ? AND occurrence = ? AND piece_day = ?",
+        [ctx.workspaceId, piece.occurrence, piece.day],
+      ),
+    ]);
+
+  const [rows = []] = await ctx.fencedAtomic([
+    sql(
+      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ?",
+      [ctx.workspaceId],
+    ),
+  ]);
+  const linked = new Set(rows.map((row) => row.entry_id));
+  /** An entry with this content that no stored piece has. */
+  const equalTo = (text: string) =>
+    [...current].find(
+      ([id, entry]) => !linked.has(id) && fingerprint(entry) === text,
+    );
+  const stored = [];
+  for (const row of rows) {
+    const piece = {
+      occurrence: sqlText(row.occurrence, "occurrence"),
+      day: sqlText(row.piece_day, "piece_day"),
+      written: sqlText(row.written, "written"),
+    };
+    if (row.entry_id !== null) {
+      stored.push({ ...piece, entryId: sqlText(row.entry_id, "entry_id") });
+      continue;
+    }
+    // An earlier run was about to create this entry, and then it stopped or lost the answer. No equal entry was there
+    // before, so an equal one now is its own.
+    const [entryId, entry] = equalTo(piece.written) ?? [];
+    if (entryId && entry) {
+      linked.add(entryId);
+      await save({ ...piece, entry }, entryId);
+      stored.push({ ...piece, entryId });
+    } else await forget(piece);
+  }
+  const plan = planImport({
+    window: { from, to },
+    // Every day of each event, also the days before the window: they show whether an event moved.
+    source: calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
+    stored,
+    current,
+    fingerprint,
+  });
+
   /** The entry as it is right before a write, or undefined when it is no longer what this job read. */
   const unchanged = async (entryId: string) => {
-    const now = await currentRecord(() =>
-      ctx.clockify.timeEntries.get({ timeEntryId: entryId }),
-    );
+    const now = await ctx.clockify.timeEntries
+      .get({ timeEntryId: entryId })
+      .catch(async (error: unknown) => {
+        if (await isClockifyNotFound(error)) return undefined;
+        throw error;
+      });
     const { start, end } = now?.timeInterval ?? {};
     const read = current.get(entryId);
     if (!now || !read || !start || !end) return undefined;
@@ -173,25 +210,29 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     return same ? now : undefined;
   };
 
+  let created = 0;
+  let theirs = 0;
   let unresolved = 0;
-  const linked = new Set(stored.map(({ entryId }) => entryId));
   for (const piece of plan.create) {
-    // An earlier run can have stopped, or lost the answer, after Clockify made the entry. Take that entry.
-    const made = [...current].find(
-      ([id, entry]) =>
-        !linked.has(id) && fingerprint(entry) === fingerprint(piece.entry),
-    )?.[0];
-    let entryId = made;
-    if (!entryId) {
-      const result = await writeOnce(() =>
-        ctx.clockify.timeEntries.createForUser({ userId, ...piece.entry }),
-      );
-      if (result.status === "applied") entryId = result.value.id;
+    const [same] = equalTo(fingerprint(piece.entry)) ?? [];
+    if (same) {
+      // The person made this entry. Add no second one, and store nothing: this job must never change or delete it.
+      linked.add(same);
+      theirs++;
+      continue;
     }
-    if (entryId) {
-      linked.add(entryId);
-      await save(piece, entryId);
-    } else unresolved++;
+    await save(piece, null);
+    const result = await writeOnce(() =>
+      ctx.clockify.timeEntries.createForUser({ userId, ...piece.entry }),
+    );
+    if (result.status === "applied") {
+      await save(piece, result.value.id);
+      created++;
+    } else {
+      // An unresolved create can have made the entry, so its row stays for the next run.
+      if (result.status !== "unresolved") await forget(piece);
+      unresolved++;
+    }
   }
   for (const piece of plan.update) {
     const now = await unchanged(piece.entryId);
@@ -205,31 +246,28 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     if (result.status === "applied") await save(piece, piece.entryId);
     else unresolved++;
   }
-  for (const { key, entryId } of plan.remove) {
-    if (!(await unchanged(entryId))) continue;
+  for (const piece of plan.remove) {
+    if (!(await unchanged(piece.entryId))) continue;
     const result = await writeOnce(
-      () => ctx.clockify.timeEntries.delete({ timeEntryId: entryId }),
+      () => ctx.clockify.timeEntries.delete({ timeEntryId: piece.entryId }),
       { extractId: false },
     );
-    if (result.status === "applied")
-      await ctx.fencedAtomic([
-        sql(
-          "DELETE FROM imported_pieces WHERE workspace_id = ? AND piece_key = ?",
-          [ctx.workspaceId, key],
-        ),
-      ]);
+    if (result.status === "applied") await forget(piece);
     else unresolved++;
   }
-  // Show plan.left on a page: the entries that a person changed or deleted, which this job leaves alone.
+  // Show plan.left and plan.held on a page: the entries that a person changed or deleted, and the events that moved
+  // away from such an entry or from a past day. This job leaves both to the person.
   return {
-    created: plan.create.length,
+    created,
     updated: plan.update.length,
     removed: plan.remove.length,
     left: plan.left.length,
+    held: plan.held.length,
+    theirs,
     unresolved,
   };
 };
 export default handler;
 ```
 
-Test it with a second run that changes nothing, a moved event, an event that lost a day, two occurrences of a series on one day, an entry that a person changed, and one that a person deleted.
+Test it with a second run that changes nothing, a moved event, an event that lost a day, two occurrences of a series on one day, an entry that a person changed, one that a person deleted, a move after each of these, and an equal entry that a person made first.

@@ -277,6 +277,23 @@ test("A change that arrives after the entry was deleted does not bring it back",
   assert.deepEqual(await twin.listed(), []);
 });
 
+test("An entry that only the webhook describes keeps the task and the tags that the webhook names", async (t) => {
+  const twin = await open(t, []);
+  twin.require({ forceProjects: true, forceTasks: true, forceTags: true });
+  const { taskId, tagIds, ...fields } = seeded(
+    1,
+    ME,
+    "Unread",
+    Date.now() - 3 * HOUR,
+    1,
+  );
+  assert.deepEqual([taskId, tagIds], [null, []]);
+  // Clockify does not show this entry. Its deliveries have the records, and no taskId and no tagIds.
+  const body = { ...fields, task: { id: "a".repeat(24) }, tags: [{ id: TAG }] };
+  assert.ok((await twin.clock.sendWebhook("TIME_ENTRY_UPDATED", body)).ok);
+  assert.deepEqual(await twin.listed(), ["Unread: project"]);
+});
+
 test("After the workspace changes its required fields, a backfill checks every entry again", async (t) => {
   const now = Date.now();
   const twin = await open(t, []);

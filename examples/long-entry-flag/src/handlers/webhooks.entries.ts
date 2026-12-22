@@ -1,4 +1,4 @@
-import { deliveredEntries } from "@apet97/clockify-addon-sdk/define";
+import { deliveredEntry } from "@apet97/clockify-addon-sdk/define";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
@@ -65,16 +65,14 @@ async function flag(ctx: Context, id: string, entry: Entry, deadline: number) {
   else await forget(db, ctx.workspaceId, id);
 }
 
-/**
- * Read each entry of the delivery as it is now, for a split both parts: the second part starts with the tags of the
- * first, and no event names it. A repeated or late delivery finds nothing to change.
- */
+/** Read the entry of the delivery as it is now. A repeated or late delivery finds nothing to change. */
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   // The add-on's attempt limit (addon.deadline) bounds every resend after Clockify's own 429.
   // raw-clock: the Clockify SDK compares this deadline with the real clock
   const deadline = Date.now() + policy.addon.deadline;
-  for (const { id, entry } of await deliveredEntries(ctx.clockify, ctx))
-    if (entry) await flag(ctx, id, entry, deadline);
-    else await forget(database(ctx.db), ctx.workspaceId, id);
+  const { id } = ctx.payload;
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  if (entry) await flag(ctx, id, entry, deadline);
+  else await forget(database(ctx.db), ctx.workspaceId, id);
 };
 export default handler;

@@ -209,6 +209,31 @@ test("A repeated delivery counts once", async (t) => {
   assert.equal(await sidebar(), "0 entries, 0.00 hours");
 });
 
+test("A new entry that Clockify does not show yet counts before the hourly reconcile", async (t) => {
+  const { clock, save, sidebar } = await start(t);
+  for (const [hour, status, remaining] of [
+    ["08", 404, 1],
+    ["09", 400, 1],
+    ["10", 404, 5],
+  ] as const) {
+    clock.inject({
+      kind: "not-visible",
+      resource: "timeEntries",
+      status,
+      remaining,
+      caller: "addon",
+    });
+    await save(
+      "POST",
+      "/time-entries",
+      entry(`2026-11-02T${hour}:00:00Z`, `2026-11-02T${hour}:30:00Z`),
+    );
+  }
+  assert.equal(await sidebar(), "2 entries, 1.00 hours");
+  await clock.advance(60_000);
+  assert.equal(await sidebar(), "3 entries, 1.50 hours");
+});
+
 test("A late delivery of an older version does not undo an edit or bring a deleted entry back", async (t) => {
   const { clock, save, sidebar, runDueJobs, nextHour, delivered } =
     await start(t);

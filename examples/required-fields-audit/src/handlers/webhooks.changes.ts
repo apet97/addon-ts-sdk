@@ -5,6 +5,7 @@ import {
   pruneReports,
   readEntry,
   recordEntry,
+  reportedEntry,
 } from "../lib/entries.js";
 
 /** Record an entry as Clockify has it now, so that a repeated or late delivery changes nothing. */
@@ -28,7 +29,7 @@ const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
     recordEntry(
       workspaceId,
       requiredEntryFields(workspaceSettings),
-      entry ?? payload,
+      entry ?? reportedEntry(payload),
       { kind: entry ? "reported" : "unread", at },
     ),
     pruneReports(workspaceId, at),

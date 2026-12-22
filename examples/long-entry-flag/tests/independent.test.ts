@@ -9,6 +9,8 @@ const HOUR = 3_600_000;
 const EMPTY = "No flagged entries this week.";
 
 type Fields = Record<string, unknown>;
+/** Counts the entries that the splits made, for their IDs. */
+let seconds = 0;
 
 /** A workspace with two people and two public projects, each with a task. */
 async function office(t: TestContext, now = WEDNESDAY, timeZone = "UTC") {
@@ -80,6 +82,44 @@ async function office(t: TestContext, now = WEDNESDAY, timeZone = "UTC") {
         rows: [...html.matchAll(/<li>(.*?)<\/li>/g)].map((row) => row[1]),
         empty: html.includes(EMPTY),
       };
+    },
+    /** Split an entry as Clockify does: the first part keeps the ID, the second is new. Returns the second ID. */
+    split: async (id: string, cut: string) => {
+      const first = clock.state.entries.find((entry) => entry.id === id)!;
+      const { start, end } = first.timeInterval as {
+        start: string;
+        end?: string;
+      };
+      const second = `${++seconds}`.padStart(24, "b");
+      clock.state.entries.push({
+        ...structuredClone(first),
+        id: second,
+        timeInterval: { start: cut, end: end ?? null, duration: null },
+      });
+      first.timeInterval = { start, end: cut, duration: null };
+      const send = async (event: string, entryId: string) => {
+        const { taskId, tagIds, ...fields } = clock.state.entries.find(
+          (entry) => entry.id === entryId,
+        )!;
+        const body = {
+          ...fields,
+          hourlyRate: null,
+          costRate: null,
+          customFieldValues: [],
+          isLocked: false,
+          task: null,
+          tags: ((tagIds ?? []) as string[]).map((tagId) => ({ id: tagId })),
+          // Only this event has the two IDs.
+          ...(event === "TIME_ENTRY_SPLIT" && { taskId, tagIds }),
+        };
+        const response = await clock.sendWebhook(event, body);
+        assert.ok(response.ok, `${event} answered ${response.status}`);
+      };
+      await send("TIME_ENTRY_UPDATED", id);
+      if (end) await send("TIME_ENTRY_SPLIT", id);
+      await send("NEW_TIME_ENTRY", second);
+      if (!end) await send("TIME_ENTRY_SPLIT", id);
+      return second;
     },
     moveTo: async (instant: string) => {
       await clock.advance(Date.parse(instant) - clock.now());
@@ -325,16 +365,12 @@ test("an entry that a split makes short is no longer flagged", async (t) => {
     end: "2026-11-03T18:00:00Z",
   });
   assert.deepEqual(await at.tags(id), ["long-entry"]);
-  await at.clock.act("timeEntries.split", {
-    timeEntryId: id,
-    at: "2026-11-03T12:00:00Z",
-  });
-  await at.clock.advance(0);
+  await at.split(id, "2026-11-03T12:00:00Z");
   assert.deepEqual(await at.tags(id), []);
   assert.equal((await at.page()).empty, true);
 });
 
-test("both parts of a split are judged by their own length, although Clockify names one", async (t) => {
+test("both parts of a split are judged by their own length, as Clockify reports them", async (t) => {
   const { apollo, ...at } = await office(t);
   const split = async (start: string, cut: string, end: string) => {
     const id = await at.anaSaves({
@@ -343,12 +379,7 @@ test("both parts of a split are judged by their own length, although Clockify na
       start,
       end,
     });
-    const { record } = await at.clock.act("timeEntries.split", {
-      timeEntryId: id,
-      at: cut,
-    });
-    await at.clock.advance(0);
-    return (record as { id: string }[]).map((part) => part.id);
+    return [id, await at.split(id, cut)];
   };
   // 11 h and 2 h: the second part starts with the tag of the whole entry and loses it.
   const [long, rest] = await split(
@@ -370,6 +401,45 @@ test("both parts of a split are judged by their own length, although Clockify na
     (await at.page()).rows.map((row) => row!.split(" · ")[1]).sort(),
     ["2026-11-02 00:00 UTC", "2026-11-03 02:00 UTC"],
   );
+});
+
+test("a split of a running timer flags the finished part and not the part that still runs", async (t) => {
+  const { apollo, ...at } = await office(t);
+  const id = await at.anaSaves({
+    ...apollo,
+    description: "Night",
+    start: "2026-11-03T20:00:00Z",
+  });
+  const running = await at.split(id, "2026-11-04T07:00:00Z"); // 11 h
+  assert.deepEqual(await at.tags(id), ["long-entry"]);
+  assert.deepEqual(await at.tags(running), []);
+  assert.equal((await at.page()).rows.length, 1);
+});
+
+test("an entry that Clockify does not show yet is flagged all the same", async (t) => {
+  const { apollo, ...at } = await office(t);
+  for (const [day, status, remaining] of [
+    ["01", 404, 1],
+    ["02", 400, 1],
+    ["03", 404, 5],
+  ] as const) {
+    at.clock.inject({
+      kind: "not-visible",
+      resource: "timeEntries",
+      status,
+      remaining,
+      caller: "addon",
+    });
+    const id = await at.anaSaves({
+      ...apollo,
+      description: "Late",
+      start: `2026-11-${day}T06:00:00Z`,
+      end: `2026-11-${day}T18:00:00Z`,
+    });
+    // After five refusals the delivery fails, and Clockify sends it again.
+    await at.clock.advance(60_000);
+    assert.deepEqual(await at.tags(id), ["long-entry"], `${status}`);
+  }
 });
 
 test("a repeated or late webhook changes nothing: the entry as it is now decides", async (t) => {

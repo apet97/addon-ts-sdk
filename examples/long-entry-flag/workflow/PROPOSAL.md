@@ -14,7 +14,7 @@ Each question below has more than one valid reading of the request, and no test 
 
 ### `period.timeZone`: In which time zone does a day, a week or a month start?
 
-Asked because `webhooks.entries` calls `timeEntries.listForUser`; `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "week".
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "week".
 
 **Answer: `fixed`, a default that the requester did not give.** Reason: The page's week is computed in UTC and is labelled UTC. Entry starts are shown in UTC to every viewer.
 
@@ -28,7 +28,7 @@ Example: Ana works in Belgrade (UTC+1). She starts an entry at 00:30 on Monday 1
 
 ### `period.weekStart`: On which day does a week start?
 
-Asked because `webhooks.entries` calls `timeEntries.listForUser`; `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "week".
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "week".
 
 **Answer: `monday`, a default that the requester did not give.** Reason: The week runs from Monday 00:00 UTC for seven days. An entry belongs to the week in which it starts.
 
@@ -42,7 +42,7 @@ Example: Ana logs 4 hours on Sunday 11 January 2026. Her Clockify profile starts
 
 ### `period.runningTimers`: Does a timer that is still running count?
 
-Asked because `webhooks.entries` calls `timeEntries.listForUser`; `webhooks.entries` receives NEW_TIME_ENTRY and TIME_ENTRY_UPDATED.
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY and TIME_ENTRY_UPDATED.
 
 **Answer: `skipped`, a default that the requester did not give.** Reason: An entry without an end is never long: it gets no tag and no row.
 
@@ -78,22 +78,13 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 - `follow` (chosen): The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. The 3 hours go at the deletion and come back at the restore.
 - `keep`: The add-on keeps what it recorded, as a ledger or an audit log does. The 3 hours stay in the add-on's record after the deletion. The record can show that the entry was deleted.
 
-### Not asked
-
-The spec has the part for these questions, but the request does not mention them. If the add-on does one of these things, or if the request is not in English, record the answer in `decisions`.
-
-- `period.rounding`: Are durations rounded?
-- `money.amount`: Which amount or rate does the add-on read, show or set?
-- `money.currency`: A workspace can bill in more than one currency. Which currency do the amounts have?
-- `records.archivedProjects`: Do archived projects count?
-
 ## Add-on
 
 - Runtime `node`, store `sqlite`, manifest schema 1.6, lowest plan FREE.
 - Description: Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.
 - Manifest scopes: `TAG_READ`, `TAG_WRITE`, `TIME_ENTRY_READ`, `TIME_ENTRY_WRITE`.
 - Page `components.flagged`: sidebar "Long entries", ADMINS.
-- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`, `timeEntries.listForUser`, `timeEntries.update`, `tags.list`, `tags.create`.
+- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`, `timeEntries.update`, `tags.list`, `tags.create`.
 - Stored tables: `flagged_entries`. Uninstall deletes the workspace's rows from each.
 
 ## Settings
@@ -102,15 +93,14 @@ The spec has the part for these questions, but the request does not mention them
 
 ## Plan of API effects
 
-Clockify operations the add-on calls: 5 (3 read, 2 write). Effects and retry safety come from the behaviour model in `@apet97/clockify115-sdk/behavior`, with its evidence label.
+Clockify operations the add-on calls: 4 (2 read, 2 write). Effects and retry safety come from the behaviour model in `@apet97/clockify115-sdk/behavior`, with its evidence label.
 
-| Operation                 | Request                                                    | Effect              | Scope                       | Repeat on retry | Called by          |
-| ------------------------- | ---------------------------------------------------------- | ------------------- | --------------------------- | --------------- | ------------------ |
-| `tags.create`             | `POST /workspaces/{workspaceId}/tags`                      | create (documented) | TAG_WRITE (recorded)        | safe (observed) | `webhooks.entries` |
-| `tags.list`               | `GET /workspaces/{workspaceId}/tags`                       | read (documented)   | TAG_READ (recorded)         | safe (inferred) | `webhooks.entries` |
-| `timeEntries.get`         | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented)   | TIME_ENTRY_READ (recorded)  | safe (inferred) | `webhooks.entries` |
-| `timeEntries.listForUser` | `GET /workspaces/{workspaceId}/user/{userId}/time-entries` | read (documented)   | TIME_ENTRY_READ (recorded)  | safe (inferred) | `webhooks.entries` |
-| `timeEntries.update`      | `PUT /workspaces/{workspaceId}/time-entries/{timeEntryId}` | update (documented) | TIME_ENTRY_WRITE (recorded) | safe (observed) | `webhooks.entries` |
+| Operation            | Request                                                    | Effect              | Scope                       | Repeat on retry | Called by          |
+| -------------------- | ---------------------------------------------------------- | ------------------- | --------------------------- | --------------- | ------------------ |
+| `tags.create`        | `POST /workspaces/{workspaceId}/tags`                      | create (documented) | TAG_WRITE (recorded)        | safe (observed) | `webhooks.entries` |
+| `tags.list`          | `GET /workspaces/{workspaceId}/tags`                       | read (documented)   | TAG_READ (recorded)         | safe (inferred) | `webhooks.entries` |
+| `timeEntries.get`    | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented)   | TIME_ENTRY_READ (recorded)  | safe (inferred) | `webhooks.entries` |
+| `timeEntries.update` | `PUT /workspaces/{workspaceId}/time-entries/{timeEntryId}` | update (documented) | TIME_ENTRY_WRITE (recorded) | safe (observed) | `webhooks.entries` |
 
 Clockify sends: NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED.
 

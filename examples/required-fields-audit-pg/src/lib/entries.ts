@@ -1,10 +1,10 @@
+import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
 import {
   sql,
   type SqlDatabase,
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { policy } from "@apet97/clockify115-sdk/behavior";
-import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import {
   entryLacks,
   type RequiredEntryField,
@@ -39,6 +39,18 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
+/** A delivery names the task and the tags of its entry in `task` and `tags`, and not by ID. */
+export const reportedEntry = (
+  payload: AuditedEntry & {
+    readonly task?: { readonly id?: string } | null;
+    readonly tags?: readonly { readonly id?: string }[];
+  },
+): AuditedEntry => ({
+  ...payload,
+  taskId: payload.task?.id,
+  tagIds: payload.tags?.map(({ id }) => id),
+});
+
 /** The entry that `get` reads for a delivery, or undefined when Clockify does not have it or does not show it yet. */
 export async function readEntry(
   get: () => Promise<Partial<AuditedEntry>>,
@@ -53,7 +65,7 @@ export async function readEntry(
       timeInterval: entry.timeInterval ?? reported.timeInterval,
     };
   } catch (error) {
-    if (classifyClockifyError(error)?.code === "not_found") return undefined;
+    if (await isClockifyNotFound(error)) return undefined;
     throw error;
   }
 }
