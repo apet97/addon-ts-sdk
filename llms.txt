@@ -53,7 +53,7 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 - [Installation and storage](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/guides/installation-and-storage.md): storing tokens and installation state
 - [Production kit](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/guides/production-kit.md): request budget, migrations, job progress and webhook replay
 - [Local host](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/guides/local-host.md): running an add-on against the emulator
-- [Creator reference](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/README.md): every command, spec field, readiness check and refusal code
+- [Creator reference](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/README.md): every refusal code. `create-clockify-addon --help` lists the commands and options; spec.md and spec-parts.md list the spec fields
 - [SDK README](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/addon-sdk/README.md): entry points of @apet97/clockify-addon-sdk
 
 ## SDK entry points

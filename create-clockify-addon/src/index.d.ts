@@ -51,6 +51,31 @@ export type AddonSpecErrorCode =
   | "E_SCOPE_CHECK_UNAVAILABLE"
   | "E_DEPLOY";
 
+/**
+ * A code that a command prints or puts into a message, and that no `code` field of these types has. The README says
+ * what to do for each.
+ */
+export type AddonMessageCode =
+  | "E_APPROVAL_STALE"
+  | "E_INVARIANTS_IMPORT"
+  | "E_INVARIANTS_LINT"
+  | "E_INVARIANTS_LOAD"
+  | "E_INVARIANTS_NOT_COMPARED"
+  | "E_INVARIANTS_OPTION"
+  | "E_INVARIANTS_SETUP"
+  | "E_INVARIANTS_TYPES"
+  | "E_INVARIANTS_UNKNOWN_PART"
+  | "E_MIGRATION_FAILS"
+  | "E_NOT_READY"
+  | "E_PLANTED"
+  | "E_PLANTED_BUG"
+  | "E_PLANTED_NONE"
+  | "E_PLANTED_TEST"
+  | "E_PLANTED_TIME"
+  | "E_PLANTED_UNSTABLE"
+  | "E_TWIN_REFUSAL"
+  | "E_TWIN_STAND_IN";
+
 export class AddonSpecError extends Error {
   constructor(code: AddonSpecErrorCode, item: string, reason: string);
   readonly code: AddonSpecErrorCode;

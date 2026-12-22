@@ -1894,7 +1894,7 @@ ${Object.keys(scripts)
   .map((name) => `- \`npm run ${name}\`: ${commands[name]}`)
   .join("\n")}
 
-Every command and refusal code is in \`node_modules/create-clockify-addon/README.md\`.
+\`node_modules/create-clockify-addon/README.md\` lists the refusal codes. \`npx create-clockify-addon --help\` lists the commands and options. The recipes \`spec.md\` and \`spec-parts.md\` list the spec fields.
 
 ## Limits
 
@@ -1966,7 +1966,7 @@ const llmsReference = [
   [
     "Creator reference",
     creatorReadme,
-    "every command, spec field, readiness check and refusal code",
+    "every refusal code. `create-clockify-addon --help` lists the commands and options; spec.md and spec-parts.md list the spec fields",
   ],
   [
     "SDK README",
