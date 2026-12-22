@@ -373,18 +373,22 @@ export async function main(load, output, again) {
       "These routes answer unsigned requests:",
     );
     installed([]);
+    const reported = errors.length;
+    const accepted = await acceptedForeign({
+      emulateAddon,
+      clock,
+      manifest,
+      now,
+      handler: (request) => app.fetchHandler(request),
+      pages,
+      routes: fixtures.routes,
+      webhookExamples: fixtures.webhookExamples,
+    });
+    // The kit reports a signed webhook of another workspace, and only this check sends one.
+    for (const error of errors.slice(reported)) error.expected = true;
     check(
       "auth.foreign",
-      await acceptedForeign({
-        emulateAddon,
-        clock,
-        manifest,
-        now,
-        handler: (request) => app.fetchHandler(request),
-        pages,
-        routes: fixtures.routes,
-        webhookExamples: fixtures.webhookExamples,
-      }),
+      accepted,
       "Requests signed by another key, for another add-on or with another workspace are refused.",
       "The add-on accepts requests that are not for it:",
     );
