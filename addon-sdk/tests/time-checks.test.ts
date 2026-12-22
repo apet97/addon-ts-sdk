@@ -111,11 +111,13 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
   clockify: { timeEntries: infer T };
 } ? T : never;
 const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entries.listForUser({ userId });`;
+    // The check looks into this write, because it is not told what reads the record.
     const source = `await newest(ctx.clockify.timeEntries, userId);
-  await writeOnce((current) => ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, {}) }), {
-    read: () => ctx.clockify.timeEntries.get({ timeEntryId }),
+  await writeOnce(async () => {
+    const current = await ctx.clockify.timeEntries.get({ timeEntryId });
+    return ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, {}) });
   });`;
-    await checked(directory, source, lib);
+    expect(await checked(directory, source, lib)).toEqual([]);
     const { findings } = await checkAddonScopes({ directory });
     expect(findings.map(({ code, operation }) => `${code} ${operation}`)).not.toContain(
       "E_OPERATION_UNUSED timeEntries.listForUser",
