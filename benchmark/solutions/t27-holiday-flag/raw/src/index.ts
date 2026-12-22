@@ -76,21 +76,24 @@ async function handleEntry(install: Install, payload: any) {
   const users = await all(install, "{ws}/users");
   const timeZone =
     users.find((user) => user.id === userId)?.settings?.timeZone || "UTC";
-  const day = dayIn(start, timeZone);
   const holidays: Holiday[] =
     (await api(install, "GET", "{ws}/holidays")).body ?? [];
-  const applies = holidays.some(
-    (holiday) =>
-      (holiday.everyoneIncludingNew ||
-        (holiday.userIds ?? []).includes(userId)) &&
-      covers(holiday, day),
-  );
-  if (!applies) return;
+  const onHoliday = (current: any) =>
+    holidays.some(
+      (holiday) =>
+        (holiday.everyoneIncludingNew ||
+          (holiday.userIds ?? []).includes(userId)) &&
+        covers(holiday, dayIn(current.timeInterval.start, timeZone)),
+    );
+  if (!onHoliday(entry)) return;
   // A write answered 429 or 5xx may have been applied, so it is never resent as such. Each pass
-  // reads the entry again and writes only if it is still not flagged, so the prefix never doubles.
+  // reads the entry directly before the write, which sends all of its fields, and writes only if it is
+  // still on a holiday and not flagged: a person's change stays, and the prefix never doubles.
   for (let pass = 1; pass <= PASSES; pass++) {
+    entry = (await api(install, "GET", `{ws}/time-entries/${id}`)).body;
     const description: string = entry.description ?? "";
     if (description.startsWith(PREFIX) && entry.billable === false) return;
+    if (!onHoliday(entry)) return;
     await writeOnce(() =>
       api(install, "PUT", `{ws}/time-entries/${id}`, {
         start: entry.timeInterval.start,
@@ -105,7 +108,6 @@ async function handleEntry(install: Install, payload: any) {
         type: entry.type ?? undefined,
       }),
     );
-    entry = (await api(install, "GET", `{ws}/time-entries/${id}`)).body;
   }
   throw new Error(`Entry ${id} is still not flagged.`);
 }
