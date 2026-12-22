@@ -516,40 +516,55 @@ async function trial(directory, spec, known, generated) {
     });
     const written = await readFile(output, "utf8").catch(() => undefined);
     if (written) return JSON.parse(written);
-    return [
-      {
-        code: "E_INVARIANTS_LOAD",
-        message: `${file} did not load and answer in ${trialTimeoutMs / 1000} seconds (${ended}). ${stderr.trim().split("\n").slice(-3).join(" ")}`,
-      },
-    ];
+    return {
+      findings: [
+        {
+          code: "E_INVARIANTS_LOAD",
+          message: `${file} did not load and answer in ${trialTimeoutMs / 1000} seconds (${ended}). ${stderr.trim().split("\n").slice(-3).join(" ")}`,
+        },
+      ],
+    };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
 }
 
-/** Everything about the invariants and the migrations that a later step would refuse, without generated code. */
-export async function invariantFindings(ts, directory, plan) {
+/**
+ * The rules, steps and faults of the loaded invariants (`suite`, absent when they do not load), and everything about them
+ * and the migrations that a later step would refuse (`findings`), without generated code.
+ */
+export async function loadInvariants(ts, directory, plan) {
   const generated = generatedFiles(directory, plan);
   const { program, source, names } = programOf(ts, directory, generated);
   const errors = typeErrors(ts, program, source);
   const known = knownOptions(ts, program, names);
-  return [
-    ...errors.map((message) => ({
-      code: "E_INVARIANTS_TYPES",
-      message,
-    })),
-    // A type error makes the rules that read the types guess.
-    ...(errors.length ? [] : await lintErrors(directory, program, source)).map(
-      (message) => ({ code: "E_INVARIANTS_LINT", message }),
-    ),
-    ...uncoveredImports(ts, source).map((message) => ({
-      code: "E_INVARIANTS_IMPORT",
-      message,
-    })),
-    ...unknownCalls(ts, program, source, plan).map((message) => ({
-      code: "E_INVARIANTS_UNKNOWN_PART",
-      message: `${message} Correct the name, or add the part to addon.spec.json.`,
-    })),
-    ...(await trial(directory, plan.spec, known, generated)),
-  ];
+  // A type error makes the rules that read the types guess.
+  const lint = errors.length
+    ? []
+    : await lintErrors(directory, program, source);
+  const { suite, findings } = await trial(
+    directory,
+    plan.spec,
+    known,
+    generated,
+  );
+  return {
+    suite,
+    findings: [
+      ...errors.map((message) => ({
+        code: "E_INVARIANTS_TYPES",
+        message,
+      })),
+      ...lint.map((message) => ({ code: "E_INVARIANTS_LINT", message })),
+      ...uncoveredImports(ts, source).map((message) => ({
+        code: "E_INVARIANTS_IMPORT",
+        message,
+      })),
+      ...unknownCalls(ts, program, source, plan).map((message) => ({
+        code: "E_INVARIANTS_UNKNOWN_PART",
+        message: `${message} Correct the name, or add the part to addon.spec.json.`,
+      })),
+      ...findings,
+    ],
+  };
 }

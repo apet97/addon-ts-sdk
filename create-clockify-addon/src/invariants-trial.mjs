@@ -6,9 +6,9 @@ import { database } from "./probe.mjs";
 import { ownMigrations } from "./stored-tables.mjs";
 
 /**
- * Run by `invariantFindings` in a process of its own, since it loads the author's file. It writes the findings as
- * JSON. No handler exists yet, so no step and no rule runs: the harness only builds the emulator of each run and runs
- * the setup up to the point where it needs the add-on.
+ * Run by `loadInvariants` in a process of its own, since it loads the author's file. It writes the findings and what
+ * the proposal shows of the suite as JSON. No handler exists yet, so no step and no rule runs: the harness only builds
+ * the emulator of each run and runs the setup up to the point where it needs the add-on.
  */
 
 const file = "workflow/invariants.ts";
@@ -107,6 +107,21 @@ function checkNumbers({ runs, length, faultRate, seed, steps }) {
         "a number from 0",
       );
 }
+
+const rulesOf = (list = []) =>
+  list.map(({ name, description }) => ({ name, description }));
+
+/** What the proposal shows of the suite, whether its file holds a rule or a step as text or makes it with code. */
+const shownOf = ({ steps, faults = [], upgrade, ...suite }) => ({
+  invariants: rulesOf(suite.invariants),
+  settled: rulesOf(suite.settled),
+  upgrade: rulesOf(upgrade?.invariants),
+  removed: rulesOf(suite.removed),
+  steps: steps.map(({ name }) => name),
+  faults: faults.map(({ kind, operation }) =>
+    operation ? `${kind} on ${operation}` : kind,
+  ),
+});
 
 async function checkSuite(suite, manifest, checkInvariants) {
   const called = operationsOf(spec, directory);
@@ -270,16 +285,18 @@ const { manifest, kept } = compileSpec(spec, { directory, source: directory });
 await checkMigrations(spec, kept);
 // The invariants test runs in the project's folder.
 process.chdir(directory);
+let suite;
 try {
   const { checkInvariants } =
     await import("@apet97/clockify-addon-sdk/testing");
   const { invariants } = await import(
     pathToFileURL(join(directory, file)).href
   );
+  suite = shownOf(invariants);
   await checkSuite(invariants, manifest, checkInvariants);
 } catch (error) {
   report("E_INVARIANTS_LOAD", `${file} does not load: ${text(error)}`);
 }
-await writeFile(output, JSON.stringify(findings));
+await writeFile(output, JSON.stringify({ findings, suite }));
 // A timer or a socket that the file opened must not hold the process.
 process.exit(0);

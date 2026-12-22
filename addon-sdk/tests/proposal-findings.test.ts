@@ -641,11 +641,40 @@ const queue = ["/none"];`,
       "- Stored tables: `entries`, `goals`. Uninstall deletes the workspace's rows from each.",
       "- `timeEntries.updateForUser` overwrites a record in Clockify, which can belong to another person. It runs in `projections.entries.changed` (a Clockify event of a time entry).",
       "- `timeEntries.delete` deletes a record in Clockify, which can belong to another person. It runs in `projections.entries.reconciled` (a schedule; `actions.refresh`, ADMINS).",
-      "Steps: every step of timeEntrySteps; an admin works.",
-      "Faults: every fault of timeEntryFaults.",
+      "Steps: a user logs an entry; a user starts a timer; ",
+      "; an hour passes; an admin works.",
+      "Faults: webhook-lost; webhook-repeat; clockify-429 on timeEntries.listForUser; ",
     ])
       expect(text).toContain(line);
     expect(text).not.toContain("only on the happy path");
+  });
+
+  it("shows the person who approves each rule, step and fault that code makes", async () => {
+    const text = await proposed(
+      spec,
+      `import { defineInvariants, type AddonInvariant } from "@apet97/clockify-addon-sdk/testing";
+const kept: AddonInvariant = { name: "a goal is kept", description: "Nobody " + "loses a goal.", check() {} };
+const full = (list: string): AddonInvariant => ({ name: \`the list of \${list} is complete\`, check() {} });
+export const invariants = defineInvariants({
+  invariants: [kept],
+  settled: [full("goals")],
+  removed: ["notes", "rates"].map(full),
+  steps: [
+    { name: "an admin works", run() {} },
+    ...["notes", "rates"].map((kind) => ({ name: \`an admin opens the \${kind}\`, run() {} })),
+  ],
+  faults: (["users.list", "projects.list"] as const).map((operation) => ({ kind: "clockify-429", operation })),
+});
+`,
+    );
+    for (const lines of [
+      "After every step:\n\n- a goal is kept: Nobody loses a goal.\n",
+      "When no work is pending:\n\n- the list of goals is complete\n",
+      "After removal:\n\n- the list of notes is complete\n- the list of rates is complete\n",
+      "Steps: an admin works; an admin opens the notes; an admin opens the rates.\n",
+      "Faults: clockify-429 on users.list; clockify-429 on projects.list.\n",
+    ])
+      expect(text).toContain(lines);
   });
 
   it("runs the migrations, and shows a table that uninstall cannot empty", async () => {

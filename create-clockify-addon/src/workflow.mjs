@@ -43,7 +43,7 @@ import {
 } from "./outside.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { installAdvice } from "./install-advice.mjs";
-import { invariantFindings } from "./invariants-check.mjs";
+import { loadInvariants } from "./invariants-check.mjs";
 import {
   addonLines,
   overwriteRisks,
@@ -288,12 +288,6 @@ function invariantOutline(text, directory) {
   );
   const outline = {
     exported: false,
-    invariants: [],
-    settled: [],
-    upgrade: [],
-    removed: [],
-    steps: [],
-    faults: [],
     /** Each named object with its code, for the comparison with the approved invariants. */
     items: [],
   };
@@ -369,28 +363,7 @@ function invariantOutline(text, directory) {
       container.name.text === "upgrade";
     return upgrade && key === "invariants" ? "upgrade" : key;
   };
-  const imported = new Set(
-    source.statements.flatMap((node) => {
-      if (!ts.isImportDeclaration(node)) return [];
-      const names = node.importClause?.namedBindings?.elements ?? [];
-      return node.moduleSpecifier.text === sdk + "/testing"
-        ? names.map(({ name }) => name.text)
-        : [];
-    }),
-  );
-  /** The list that a name of the SDK fills, such as timeEntrySteps, as the whole list or spread into it. */
-  const filled = (node) => {
-    const { parent } = node;
-    if (!ts.isIdentifier(node) || !imported.has(node.text)) return;
-    if (ts.isSpreadElement(parent)) return listOf(parent);
-    if (ts.isPropertyAssignment(parent) && parent.initializer === node)
-      return parent.name.text;
-  };
   source.forEachChild(function visit(node) {
-    const list = filled(node);
-    if (list === "steps")
-      outline.steps.push({ name: `every step of ${node.text}` });
-    if (list === "faults") outline.faults.push(`every fault of ${node.text}`);
     if (
       ts.isVariableStatement(node) &&
       node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
@@ -402,23 +375,17 @@ function invariantOutline(text, directory) {
     if (ts.isObjectLiteralExpression(node)) {
       const list = listOf(node);
       const name = string(value(node, "name"));
-      const description = string(value(node, "description"));
       if (list === "faults") {
         const kind = string(value(node, "kind"));
         const operation = string(value(node, "operation"));
-        if (kind) {
-          const fault = operation ? `${kind} on ${operation}` : kind;
-          outline.faults.push(fault);
-          keep(list, fault, node);
-        }
+        if (kind)
+          keep(list, operation ? `${kind} on ${operation}` : kind, node);
       } else if (
         name &&
         list &&
         ["invariants", "settled", "upgrade", "removed", "steps"].includes(list)
-      ) {
-        outline[list].push({ name, ...(description && { description }) });
+      )
         keep(list, name, node);
-      }
     }
     node.forEachChild(visit);
   });
@@ -481,7 +448,7 @@ function effectRows(plan, catalog) {
 }
 
 function risks(parts) {
-  const { spec, plan, effects, outline, decisions, directory, tables } = parts;
+  const { spec, plan, effects, suite, decisions, directory, tables } = parts;
   const found = [
     ...decisionRisks(decisions, spec),
     ...untestedRisks(parts.untested),
@@ -525,7 +492,7 @@ function risks(parts) {
     found.push(
       `The audit will warn about the Marketplace listing. ${listing.message}`,
     );
-  if (!outline.faults.length)
+  if (!suite.faults.length)
     found.push(
       "The invariants declare no faults, so they are checked only on the happy path.",
     );
@@ -537,7 +504,7 @@ function section(title, lines) {
 }
 
 function renderProposal(parts) {
-  const { request, spec, plan, effects, outline, decisions, changes, tables } =
+  const { request, spec, plan, effects, suite, decisions, changes, tables } =
     parts;
   const { manifest } = plan;
   const reads = effects.filter((row) => !row.write);
@@ -577,19 +544,19 @@ function renderProposal(parts) {
       `Checked by ${code(invariantsTest)} against the Clockify twin with seeded random steps, injected faults, an upgrade with data (if declared) and removal.`,
       "",
       "After every step:",
-      ...outline.invariants.map(rule),
-      ...(outline.settled.length
-        ? ["", "When no work is pending:", ...outline.settled.map(rule)]
+      ...suite.invariants.map(rule),
+      ...(suite.settled.length
+        ? ["", "When no work is pending:", ...suite.settled.map(rule)]
         : []),
-      ...(outline.upgrade.length
-        ? ["", "After an upgrade:", ...outline.upgrade.map(rule)]
+      ...(suite.upgrade.length
+        ? ["", "After an upgrade:", ...suite.upgrade.map(rule)]
         : []),
-      ...(outline.removed.length
-        ? ["", "After removal:", ...outline.removed.map(rule)]
+      ...(suite.removed.length
+        ? ["", "After removal:", ...suite.removed.map(rule)]
         : []),
       "",
-      `Steps: ${outline.steps.map(({ name }) => name).join("; ") || "none"}.`,
-      `Faults: ${outline.faults.join("; ") || "none"}.`,
+      `Steps: ${suite.steps.join("; ")}.`,
+      `Faults: ${suite.faults.join("; ") || "none"}.`,
       "Built in: uninstall removes the installation and every row of the add-on's tables.",
       ...Object.keys(spec.projections ?? {}).map(
         (name) =>
@@ -640,11 +607,16 @@ async function draft(directory) {
     );
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan, asked);
+  const ts = typescriptFor(directory);
+  const { suite, findings: found } = await loadInvariants(ts, directory, plan);
+  const findings = [...ruleFindings(directory, { spec, plan }), ...found];
+  // Without the loaded suite there is nothing to propose or to compare.
+  if (!suite) requireNoFindings({ findings, decisions });
   // The answers belong in the rules, so the questions come before the rules exist.
   const unwritten =
-    !outline.invariants.length && !outline.settled.length
+    !suite.invariants.length && !suite.settled.length
       ? "Declare at least one business invariant, with a name, that the request implies."
-      : !outline.steps.length &&
+      : !suite.steps.length &&
         "Declare at least one step that exercises the add-on.";
   if (unwritten)
     refuse(
@@ -658,7 +630,7 @@ async function draft(directory) {
     peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
     plan.kept,
   );
-  const untested = untestedDecisions(typescriptFor(directory), spec, [
+  const untested = untestedDecisions(ts, spec, [
     invariantsText,
     // The generator writes this test for a projection, so the approval need not wait for one.
     ...(spec.projections ? [projectionTest(spec)] : []),
@@ -673,7 +645,7 @@ async function draft(directory) {
         spec,
         plan,
         effects,
-        outline,
+        suite,
         decisions,
         untested,
         changes,
@@ -720,9 +692,9 @@ async function draft(directory) {
     approval,
     reviewed,
     effects,
-    outline,
+    suite,
     spec,
-    plan,
+    findings,
     decisions,
     untested,
   };
@@ -785,32 +757,27 @@ function changesSince(approval, { reviewed, hashes, outline, directory }) {
   ];
 }
 
-/**
- * Everything that a later step would refuse and that shows without generated code, as one list. A change to the
- * spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
- */
-async function findingsOf(directory, { spec, plan }) {
-  const rules = [
+/** What the readiness audit would refuse in the spec. */
+const ruleFindings = (directory, { spec, plan }) =>
+  [
     planRule(directory, plan.manifest, spec),
     storageRule(spec.store),
     keyRule(plan.manifest.key),
-  ];
-  return [
-    ...rules
-      .filter(({ status }) => status === "fail")
-      .map(({ id, message }) => ({
-        code: "E_NOT_READY",
-        message: `${id}: ${message}`,
-      })),
-    ...(await invariantFindings(typescriptFor(directory), directory, plan)),
-  ];
-}
+  ]
+    .filter(({ status }) => status === "fail")
+    .map(({ id, message }) => ({
+      code: "E_NOT_READY",
+      message: `${id}: ${message}`,
+    }));
 
-/** Refuse files with findings, before a person reads the proposal and again before the approval is recorded. */
-async function requireNoFindings(directory, result) {
-  const findings = await findingsOf(directory, result);
+/**
+ * Refuse files with findings, before a person reads the proposal and again before the approval is recorded. The
+ * findings are everything that a later step would refuse and that shows without generated code, as one list. A change
+ * to the spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
+ */
+function requireNoFindings({ findings, decisions }) {
   if (!findings.length) return;
-  const open = result.decisions
+  const open = decisions
     .filter((state) => state.open)
     .map(({ point }) => point.id);
   refuse(
@@ -858,7 +825,7 @@ export async function proposeAddon({ directory = "." } = {}) {
       result.missing.join(", "),
       "Write these files first. Start with --workflow start.",
     );
-  await requireNoFindings(target, result);
+  requireNoFindings(result);
   await writeFile(join(target, workflowFiles.proposal), result.proposal);
   return {
     directory: target,
@@ -878,10 +845,10 @@ export async function proposeAddon({ directory = "." } = {}) {
     notAsked: unaskedDecisions(result.decisions),
     untested: result.untested,
     invariants: [
-      ...result.outline.invariants,
-      ...result.outline.settled,
-      ...result.outline.upgrade,
-      ...result.outline.removed,
+      ...result.suite.invariants,
+      ...result.suite.settled,
+      ...result.suite.upgrade,
+      ...result.suite.removed,
     ].map(({ name }) => name),
   };
 }
@@ -999,7 +966,7 @@ export async function approveAddon({
       `The proposal is missing or out of date. Run ${command(target, "propose")} and review it again.`,
     );
   // The text of the proposal does not show every change to the invariants or to a migration.
-  await requireNoFindings(target, state.current);
+  requireNoFindings(state.current);
   if (unattended !== true)
     await confirmAtTerminal({
       by: by.trim(),
@@ -1216,7 +1183,7 @@ async function approvedInvariants(directory, state) {
       output: result.output,
       message:
         result.code === 0
-          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal and ${state.current.outline.faults.length ? "faults" : "no fault, because the file declares none"}.`
+          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal and ${state.current.suite.faults.length ? "faults" : "no fault, because the file declares none"}.`
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
@@ -1677,8 +1644,7 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
         command(target, "propose"),
       );
     requireDecisions(state.current.decisions);
-    if (!state.approved && !proposed)
-      await requireNoFindings(target, state.current);
+    if (!state.approved && !proposed) requireNoFindings(state.current);
     done("proposal", `${workflowFiles.proposal} is current.`, {
       digest: state.current.digest,
     });

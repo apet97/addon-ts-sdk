@@ -506,6 +506,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `workflow/PROPOSAL.md` lists each rule, step and fault of the loaded invariants. It read them from the text of the file,
+  so the person who approves did not see one that code makes, such as `...kinds.map((kind) => ({ name: … }))`.
 - A request to the add-on that gets no answer in time names its path, the time and the Clockify request that it waited for.
   Before, a test with `sendComponent` and the other send functions of the emulator ended with `error: ''`.
 - `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
