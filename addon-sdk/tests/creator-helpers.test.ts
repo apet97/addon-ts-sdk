@@ -318,6 +318,9 @@ describe("a direct call of an operation whose time window Clockify reads on the 
       ).wallClockWindows[entryList].helpers as string[];
       expect(sdkHelpers).toContain("entriesStartingIn");
       for (const name of ["timeEntriesIn", ...sdkHelpers]) expect(message).toContain(name);
+      expect(message).toContain(
+        "They differ on running timers: timeEntriesIn skips them unless you pass running: true, and entriesInPeriod and entriesStartingIn yield them with end null.",
+      );
       const result = verify(directory);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`E_RAW_TIME_WINDOW ${message}`);
