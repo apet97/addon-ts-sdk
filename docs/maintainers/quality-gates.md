@@ -128,12 +128,14 @@ The full `npm run ci:verify` sequence runs in this order.
 9. **`npm run build`** — emits the ESM and CJS outputs with type declarations. It also writes
    `src/clockify/generated/**` and `helper-operations.json` again. So `npm run verify:generated` must
    come first: after a build it compares new files with new files and misses a stale committed file.
-10. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
-    excluding generated files, declarations and `src/testing/`. The aggregate floors are
-    97% statements, 92% branches, 98% functions, and 98% lines. The Vitest project `built`,
-    `addon-sdk/tests/*.built.test.ts`, runs generated projects against the built SDK, so
-    `npm run build` comes first. `npm run test:node` leaves it out, and
-    `npm run test:minimum` builds before it runs the `node` and `built` projects.
+10. **`npm run test:coverage`** — the Vitest projects `node` and `workerd` with V8 coverage for SDK
+    source, excluding generated files, declarations and `src/testing/`. The aggregate floors are
+    97% statements, 92% branches, 98% functions, and 98% lines. Two more projects run last, as
+    `npm run test:creator:1` and `npm run test:creator:2`: `creator` holds each test file that uses
+    `create-clockify-addon`, and `built`, `addon-sdk/tests/*.built.test.ts`, runs generated projects
+    against the built SDK, so `npm run build` comes first. `addon-sdk/vitest.config.mts` finds the
+    files of `creator` by their content. They type-check whole projects, which takes most of the
+    suite's time. `npm run test:minimum` builds and then runs the `node` project.
     - **`npm run test:replay`** — focused local Clockify replay coverage for component auth-token,
      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
 11. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
@@ -311,16 +313,18 @@ jobs build first, so `npm run build` and then `npm run <script>` repeat a red jo
 
 | Job | Node | What it runs |
 | --- | --- | --- |
-| `ci:sdk` | 24.x | The static checks, the SDK suite with coverage and the audits |
+| `ci:sdk` | 24.x | The static checks, the SDK tests with coverage and the audits |
+| `test:creator:1`, `test:creator:2` | 24.x and 22.13.0 | One shard of the creator's tests each |
 | `ci:packages` | 24.x | The package contents, lint and consumers, the scaffolds and the quick starts |
 | `verify:examples:1`, `verify:examples:2` | 24.x | One shard of the examples each |
 | `verify:formal` | 24.x | The formal checks. Only this job installs TLC. |
 | `ci:minimum` | 22.13.0 | `npm run type-check`, then `npm run test:minimum` |
 
-`ci:verify` is the Node 24.x scripts in this order. `ci:minimum` repeats a part of
-the suite on the oldest Node, so `ci:verify` leaves it out. `addon-sdk/tests/ci-workflow.test.ts`
+`ci:verify` is the Node 24.x scripts in this order. The jobs on the oldest Node repeat the tests
+without workerd, so `ci:verify` leaves `ci:minimum` out. `addon-sdk/tests/ci-workflow.test.ts`
 fails when a step of `ci:verify` runs in no job or in two jobs, when a build comes before
-`verify:generated`, and when an example is in no shard or in two shards.
+`verify:generated`, when a test project or a shard has no job, and when an example is in no shard
+or in two shards.
 
 The workflow has no `concurrency` setting, as in `clockify-ts-sdk`. So a newer push cancels no run,
 and each pushed commit gets its own result.

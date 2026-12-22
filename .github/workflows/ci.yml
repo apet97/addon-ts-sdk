@@ -17,8 +17,8 @@ env:
   CLOCKIFY_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/end_state_test
 
 jobs:
-  # Each job runs one named part of `npm run ci:verify`, and ci:minimum repeats the tests on the
-  # oldest Node. addon-sdk/tests/ci-workflow.test.ts fails when a part has no job or two jobs.
+  # Each Node 24 job runs one named part of `npm run ci:verify`. The jobs on the oldest Node repeat the
+  # tests. addon-sdk/tests/ci-workflow.test.ts fails when a part has no job or two jobs.
   verify:
     name: ${{ matrix.script }} (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
@@ -28,8 +28,16 @@ jobs:
         include:
           - node-version: 22.13.0
             script: ci:minimum
+          - node-version: 22.13.0
+            script: test:creator:1
+          - node-version: 22.13.0
+            script: test:creator:2
           - node-version: 24.x
             script: ci:sdk
+          - node-version: 24.x
+            script: test:creator:1
+          - node-version: 24.x
+            script: test:creator:2
           - node-version: 24.x
             script: ci:packages
           - node-version: 24.x

@@ -42,7 +42,10 @@ export type AddonSpecErrorCode =
   | "E_WORKFLOW"
   | "E_WORKFLOW_UNAPPROVED"
   | "E_WORKFLOW_UNDECIDED"
-  | "E_WORKFLOW_FINDINGS";
+  | "E_WORKFLOW_FINDINGS"
+  | "E_WORKFLOW_APPROVAL"
+  | "E_SCOPE_CHECK_UNAVAILABLE"
+  | "E_DEPLOY";
 
 export class AddonSpecError extends Error {
   constructor(code: AddonSpecErrorCode, item: string, reason: string);
@@ -489,6 +492,8 @@ export interface ScopeFinding {
     | "E_OUTSIDE_ADDRESS"
     | "E_OUTSIDE_UNUSED"
     | "E_VARIABLE_UNDECLARED"
+    | "E_ACTION_UNREACHABLE"
+    | "E_ROWS_CUT"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /** The handler slot, or the scope for a scope finding. */
