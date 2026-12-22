@@ -106,9 +106,10 @@ export default [
 
 export const tsconfig = {
   compilerOptions: {
-    target: "ES2022",
+    // What Node has from projectNode on. workerd has it too.
+    target: "ES2025",
     module: "NodeNext",
-    lib: ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
+    lib: ["ES2025", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     types: ["node"],
     strict: true,
     // An index can miss: without this the type says that it never does.
