@@ -694,6 +694,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate
+  (`money.rateSince`). Such a test sets the `since` of a rate.
 - The recipe `import-job.md` and `examples/migration-kit` no longer make a second entry when the answer to a create is lost
   and a person edits the entry before the next run. The recipe leaves the event out and counts it as `unresolved` in each
   run. The migration imports the other rows, then stops with `ENTRY_EDITED` and names the row.

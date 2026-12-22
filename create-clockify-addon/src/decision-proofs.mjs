@@ -90,7 +90,8 @@ const records = {
   },
   "money.rateSince": {
     needs: "logged time from before a new rate, and the `since` of that rate",
-    named: /\bsince\b/,
+    // The whole word is a name or a key. In the title of a test it stands among others.
+    named: /^["'`]?since["'`]?$|\bsince["']?\s*[:=]/m,
   },
   "limits.budget": {
     needs: "a budget with an option set, such as one that counts expenses",

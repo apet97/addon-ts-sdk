@@ -120,6 +120,13 @@ describe("the answers that nothing tries", { timeout: 300_000 }, () => {
     ["money.amount", "cost", `{ costRate: 30 }`, `{ hours: 30 }`],
     ["money.currency", "each", `["USD", "EUR"]`, `["USD", "PUT"]`],
     ["money.rateSince", "from-date", `{ amount, since: "2026-01-16" }`, `{ amount: 6000 }`],
+    // The word in the title of a test is no rate.
+    [
+      "money.rateSince",
+      "from-date",
+      `{ "since": "2026-01-16" }`,
+      `test("a row changed since the import is reported", () => save({ amount: 6000 }))`,
+    ],
     // Without `since` Clockify changes the whole day of the change, and no time before that day.
     ["money.rateSince", "from-now", `{ amount, since: now }`, `{ amount: 6000 }`],
     ["money.rateSince", "always", `{ amount, since: "2000-01-01" }`, `{ amount: 6000 }`],
