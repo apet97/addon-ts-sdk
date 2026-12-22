@@ -9136,11 +9136,6 @@ export {};
 ### testing/limited-writes.d.ts
 
 ```ts
-/**
- * A write that Clockify refuses for its rate limit and that nobody sends again. The code often looks as if it did: its
- * loop reads a field that the error does not have, and a cast hides that from the compiler and from `--check`. So a
- * test refuses a write once and looks whether it comes again.
- */
 import type { TwinEmulator } from "./emulator.js";
 /** A write of the add-on to Clockify. A report is read with POST. */
 export declare const isWrite: ({ method, url }: Request) => boolean;

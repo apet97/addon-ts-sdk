@@ -3,6 +3,7 @@
  * loop reads a field that the error does not have, and a cast hides that from the compiler and from `--check`. So a
  * test refuses a write once and looks whether it comes again.
  */
+import { cloneOf } from "../shared/clone";
 import type { TwinEmulator } from "./emulator";
 import { TOKEN } from "./refusals";
 
@@ -18,7 +19,7 @@ export const isWrite = ({ method, url }: Request) =>
  */
 const newRecord = async (request: Request) =>
   request.method === "POST" && request.headers.get("Content-Type")?.includes("json")
-    ? await request.clone().text()
+    ? await cloneOf(request).text()
     : "";
 
 export interface LimitedSettings {
