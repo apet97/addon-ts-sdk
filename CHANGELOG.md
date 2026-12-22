@@ -525,6 +525,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The budget-alerts example changes the estimate, the reset and the time zone of a budget together with its use, when a
   recompute has read the report. Before, a webhook during a recompute, or after one that failed, could compare the use
   of the old period with the new estimate and post false alerts.
+- The budget-alerts example raises the alerts of a budget period also after its end. Before, it looked only at the
+  period that runs: an entry for last week that someone added on Monday, a timer that ran over the end of the week and
+  money that was earned after the last hourly run of the week raised no alert. The hourly run now evaluates each ended
+  period whose entries changed. Such an alert names its period on the page, and each message has the new `periodEnd`
+  beside `periodStart`.
 - The client-approval example reads the pending approval list once for each time-entry event, and not at all for an
   entry outside the period of each open review. Before, it read the list once for each open request of the person.
 - The client-approval example ends the review of a client that has no time left in the timesheet, and prepares a new

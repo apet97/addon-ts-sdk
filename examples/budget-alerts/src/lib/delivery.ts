@@ -63,6 +63,10 @@ export function alertMessage(
       limit: alert.budget,
       currency: alert.currency,
       periodStart: new Date(alert.periodStart).toISOString(),
+      periodEnd:
+        alert.periodEnd === null
+          ? null
+          : new Date(alert.periodEnd).toISOString(),
       crossing: alert.crossing,
       raisedAt: new Date(alert.raisedAt).toISOString(),
     },
