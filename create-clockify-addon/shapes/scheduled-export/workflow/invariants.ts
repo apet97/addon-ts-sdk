@@ -58,6 +58,21 @@ function records(text: string) {
   );
 }
 
+/** The calendar day of an instant in the zone of the export, worked out here and not by the add-on. */
+const dayOf = (world: InvariantWorld, instant: number) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: world.setting.timeZone,
+  }).format(instant);
+
+/** The first instant of the day a number of days before today in that zone, searched in steps of 15 minutes. */
+function startOf(world: InvariantWorld, daysAgo: number) {
+  const noon = Date.parse(dayOf(world, world.now())) + DAY / 2 - daysAgo * DAY;
+  const day = new Date(noon).toISOString().slice(0, 10);
+  let at = noon - 26 * HOUR;
+  while (dayOf(world, at) < day) at += HOUR / 4;
+  return at;
+}
+
 /** The lines that the file must have, from the twin's own entries. */
 function expected(world: InvariantWorld) {
   const { users, projects, entries } = world.clock.state as unknown as {
@@ -65,18 +80,13 @@ function expected(world: InvariantWorld) {
     projects: { id: string; name: string }[];
     entries: TwinEntry[];
   };
-  // The calendar day of an instant in the zone of the export, worked out here and not by the add-on.
-  const dayOf = (instant: number) =>
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: world.setting.timeZone,
-    }).format(instant);
-  const today = dayOf(world.now());
+  const today = dayOf(world, world.now());
   const first = new Date(Date.parse(today) - DAYS * DAY)
     .toISOString()
     .slice(0, 10);
   return entries
     .filter(({ type, timeInterval: { start, end } }) => {
-      const day = dayOf(Date.parse(start));
+      const day = dayOf(world, Date.parse(start));
       return (
         end && (type ?? "REGULAR") === "REGULAR" && day >= first && day < today
       );
@@ -85,7 +95,7 @@ function expected(world: InvariantWorld) {
       const start = Date.parse(timeInterval.start);
       const text = description ?? "";
       return [
-        dayOf(start),
+        dayOf(world, start),
         users.find(({ id }) => id === userId)?.name ?? userId,
         projects.find(({ id }) => id === projectId)?.name ?? "",
         text.startsWith("=") ? `'${text}` : text,
@@ -121,7 +131,8 @@ export const invariants = defineInvariants({
           tagIds: [],
           timeInterval: {
             start: new Date(start).toISOString(),
-            end: new Date(start + HOUR / 2).toISOString(),
+            // One timer still runs.
+            end: index === 5 ? null : new Date(start + HOUR / 2).toISOString(),
           },
         };
       }),
@@ -141,12 +152,35 @@ export const invariants = defineInvariants({
   },
   async setup(world) {
     runs.set(world.clock, { ...(await create(world)), old: [], admin: true });
+    // One entry starts at the first instant of the days in the file, and one at the instant at which they are over.
+    for (const daysAgo of [DAYS, 0]) {
+      const start = startOf(world, daysAgo);
+      const saved = await world.userFetch()(
+        new Request(
+          `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
+          {
+            method: "POST",
+            headers: {
+              "x-api-key": "local",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              start: new Date(start).toISOString(),
+              end: new Date(start + HOUR).toISOString(),
+              description: "At midnight",
+            }),
+          },
+        ),
+      );
+      if (!saved.ok)
+        throw new Error(`Saving an entry returned ${saved.status}.`);
+    }
   },
   invariants: [
     {
       name: "the file has exactly the finished entries of its days",
       description:
-        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export. A text that a spreadsheet would run has an apostrophe.",
+        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export, oldest day first. A text that a spreadsheet would run has an apostrophe.",
       async check(world) {
         const { feed, url, admin } = done(world);
         if (!feed || !admin) return;
@@ -159,6 +193,9 @@ export const invariants = defineInvariants({
         const wanted = expected(world);
         if (sorted(lines) !== sorted(wanted))
           return `The file has\n${sorted(lines)}\nClockify has\n${sorted(wanted)}`;
+        const days = lines.map(([day]) => day!).join(", ");
+        if (days !== days.split(", ").sort().join(", "))
+          return `The days of the file are not in their order: ${days}.`;
       },
     },
     {
