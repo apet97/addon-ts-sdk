@@ -8588,7 +8588,10 @@ export interface InvariantWorld {
     loseWebhooks(count?: number): void;
     /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
     repeatWebhooks(count?: number): void;
-    /** Send a page action as the installing user, or as another person of the workspace, and return its response. */
+    /**
+     * Send a page action as the installing user, or as another person of the workspace, and return its response. It throws
+     * when the add-on declares no action with this path, so a wrong path fails the run.
+     */
     action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
     /** Open a link of `ctx.links.url` as a person without an account does. With `form`, send the form of the page. */
     open(link: string, form?: object): Promise<Response>;
@@ -13701,7 +13704,7 @@ import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type Scheduled } from "../jobs/runner.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
-import type { Fence, WaitUntil } from "./context.js";
+import { type Fence, type WaitUntil } from "./context.js";
 import { type Deliver, type DeliveryRules } from "./deliver.js";
 import type { SentWrites } from "./failures.js";
 import { type JobProgress, type Kit } from "./kit.js";

@@ -298,5 +298,6 @@ Built in: every page answers and shows names instead of IDs, one record that fai
 - Any user of the workspace types the address of `outside.calendar`, so that person decides what the add-on reads.
 - `timeEntries.delete` deletes a record in Clockify, which can belong to another person. It runs in `components.calendar.actions.accept` (EVERYONE). Check that this is right for every record that the add-on can reach.
 - `timeEntries.update` overwrites a record in Clockify, which can belong to another person. It runs in `components.calendar.actions.accept` (EVERYONE). Check that this is right for every record that the add-on can reach.
+- `timeEntries.create` works on BASIC, the lowest plan, but not with every field. PRO is needed for custom fields. If the add-on sends one of these, set `minimalSubscriptionPlan` to that plan.
 - `timeEntries.update` works on BASIC, the lowest plan, but not with every field. PRO is needed for custom fields. If the add-on sends one of these, set `minimalSubscriptionPlan` to that plan.
 - `timeEntries.create` writes to Clockify and the behaviour model does not show a repeat as safe (unsafe, observed). A retry after a lost reply could apply it twice, so `components.calendar.actions.accept` must make it idempotent.
