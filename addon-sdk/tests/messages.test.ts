@@ -313,6 +313,28 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
     expect(all.lines.length).toBeGreaterThan(10);
   });
 
+  it("are down for one message or for up to three", async () => {
+    const outages = new Set<number>();
+    for (let seed = 0; seed < 60; seed++) {
+      const services = failingServices(
+        () => seededRandom(seed),
+        1,
+        () => undefined,
+      );
+      const answers = [];
+      for (const id of ["a", "b", "c", "d"])
+        answers.push(
+          await services.answer(
+            { job: "remind", run: 0, service: "chat", id, sent: true },
+            async () => 200,
+          ),
+        );
+      const down = answers.filter((answer) => answer === 503).length;
+      if (down) outages.add(down);
+    }
+    expect(outages).toEqual(new Set([1, 2, 3]));
+  });
+
   it("take everything when the suite wants no faults", async () => {
     const statuses: string[] = [];
     const report = await checkInvariants({

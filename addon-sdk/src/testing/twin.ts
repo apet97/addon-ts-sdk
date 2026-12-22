@@ -199,11 +199,16 @@ export async function openTwin<E extends TwinEmulator>(
           const { source, request } = context;
           const message = refusals.explain(reportedText(error));
           errors.push(`${source}: ${message}`);
-          if (env?.onError) env.onError(redactClockifyError(error), context);
-          else
-            console.error(
+          if (!env?.onError)
+            return console.error(
               `[clockify-addon] ${source}${request ? ` ${request.method} ${request.path}` : ""}: ${message}`,
             );
+          const copy = redactClockifyError(error);
+          const explained = refusals.explain(copy.message);
+          env.onError(
+            explained === copy.message ? copy : new Error(explained, { cause: copy }),
+            context,
+          );
         }),
       }),
     );
