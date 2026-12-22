@@ -5,6 +5,7 @@ import { ClockifyHeaders, getClockifyHeaderValues } from "../clockify/clockify-r
 import { runClockifyIdempotentWebhook } from "../clockify/clockify-webhook-idempotency";
 import { addon } from "../generated/behavior-policy";
 import { reportAddonError } from "../shared/addon";
+import { once } from "../shared/once";
 import type { AddonResponse } from "../shared/response";
 import { WebhookLeaseExpiredError, type ReconcileLeaseInput } from "../stores/schema";
 import type { Subscription } from "./compile";
@@ -26,6 +27,8 @@ import type { JsonValue } from "./common";
 import type { AddonStores } from "./storage";
 
 export const MAX_RECONCILE_PASSES = addon.webhookReconcile;
+
+const loadCodecs = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/webhook-codecs"));
 
 function expiredLease(error: unknown) {
   if (error instanceof WebhookLeaseExpiredError) return "expired" as const;
@@ -287,9 +290,7 @@ export function registerWebhooks(router: Router, services: Services) {
       if (!workspaceId || !addonId) return { status: 401 };
       const claims = { ...result.claims, workspaceId, addonId };
       if (!(await isActive(workspaceId, addonId))) return { status: 403 };
-      const decode =
-        env.decodeWebhookPayload ??
-        (await import("@apet97/clockify115-sdk/webhook-codecs")).decodeWebhookPayload;
+      const decode = env.decodeWebhookPayload ?? (await loadCodecs()).decodeWebhookPayload;
       const decoded = decode(event, request.body, { workspaceId });
       if (!decoded.ok) return { status: decoded.reason === "invalid-payload" ? 400 : 401 };
       if (decoded.event !== event) return { status: 401 };

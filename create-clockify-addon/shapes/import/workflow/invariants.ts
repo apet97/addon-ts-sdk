@@ -1,0 +1,197 @@
+import {
+  defineInvariants,
+  type InvariantWorld,
+} from "@apet97/clockify-addon-sdk/testing";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const EMAIL = "mock@example.com";
+const HEADER = "user,start,duration,description";
+const ROWS = 3;
+
+interface Row {
+  readonly description: string;
+  readonly start: number;
+}
+/** What a run did: the file that waits for its start, and the entries that Clockify must have. */
+interface Done {
+  files: number;
+  waiting: { readonly id: string; readonly rows: readonly Row[] } | undefined;
+  last: readonly Row[];
+  readonly wanted: Map<string, number>;
+}
+const runs = new WeakMap<object, Done>();
+function done(world: InvariantWorld): Done {
+  let state = runs.get(world.clock);
+  if (!state)
+    runs.set(
+      world.clock,
+      (state = { files: 0, waiting: undefined, last: [], wanted: new Map() }),
+    );
+  return state;
+}
+
+/** An instant as the wall clock of the user shows it, worked out here and not by the add-on. */
+const local = (instant: number, timeZone: string) =>
+  new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    dateStyle: "short",
+    timeStyle: "medium",
+  }).format(instant);
+
+async function act(world: InvariantWorld, path: string, body: object) {
+  const response = await world.action(path, body);
+  const reply = (await response.json()) as Record<string, unknown>;
+  if (!response.ok)
+    throw new Error(
+      `${path} answered ${response.status}: ${JSON.stringify(reply)}`,
+    );
+  return reply;
+}
+
+/** Upload rows with times in the zone of the user. The file also has a repeated row and an unknown user. */
+async function preview(world: InvariantWorld, rows: readonly Row[]) {
+  const line = ({ start, description }: Row) =>
+    `${EMAIL},${local(start, world.setting.timeZone)},1:00,${description}`;
+  const reply = await act(world, "/actions/preview", {
+    csv: [
+      HEADER,
+      ...rows.map(line),
+      line(rows[0]!),
+      "nobody@example.com,2026-01-12 09:00,1:00,Nobody",
+    ].join("\n"),
+  });
+  if (reply.status !== "previewed")
+    throw new Error(`The preview answered ${JSON.stringify(reply)}.`);
+  Object.assign(done(world), {
+    waiting: { id: String(reply.importId), rows },
+    last: rows,
+  });
+}
+
+/** Rows of a new file, at noon UTC of days on which no clock changes near that time. */
+function rowsOf(world: InvariantWorld): Row[] {
+  const file = done(world).files++;
+  const noon = Date.UTC(2026, 0, 12, 12) + file * ROWS * DAY;
+  return Array.from({ length: ROWS }, (_, index) => ({
+    description: `File ${file} row ${index}`,
+    start: noon + index * DAY,
+  }));
+}
+
+async function start(world: InvariantWorld) {
+  const { waiting, wanted } = done(world);
+  if (!waiting) return;
+  const reply = await act(world, "/actions/start", {
+    importId: waiting.id,
+  });
+  if (reply.status !== "started")
+    throw new Error(`Start answered ${JSON.stringify(reply)}.`);
+  await world.finished(waiting.id);
+  for (const { description, start } of waiting.rows)
+    wanted.set(description, start);
+  done(world).waiting = undefined;
+}
+
+/** Clockify stores a row, and its answer does not reach the add-on. */
+async function startWithLostAnswer(world: InvariantWorld) {
+  if (!done(world).waiting) await preview(world, rowsOf(world));
+  world.clock.inject({
+    kind: "after-write",
+    status: 502,
+    remaining: 1,
+    operation: "timeEntries.createForUser",
+  });
+  await start(world);
+}
+
+export const invariants = defineInvariants({
+  // An import waits for Clockify's list between two runs, so a run takes seconds.
+  runs: 3,
+  length: 3,
+  setup: (world) => preview(world, rowsOf(world)),
+  // The add-on looks for a lost entry for some seconds, so one run is enough.
+  settle: (world) => (world.seed === 1 ? startWithLostAnswer : start)(world),
+  invariants: [
+    {
+      name: "each row of a started import is in Clockify exactly once",
+      description:
+        "Before the admin presses Start, a file changes nothing. After it, each valid row has one entry at its time in the zone of its user, also when a person added the entry first, when the file is imported again or when Clockify's answer is lost.",
+      check(world) {
+        const saved = (
+          world.clock.state.entries as {
+            description?: string | null;
+            timeInterval: { start: string };
+          }[]
+        )
+          .filter(({ description }) =>
+            /^(?:File|Nobody)/.test(description ?? ""),
+          )
+          .map(
+            ({ description, timeInterval }) =>
+              `${description} at ${Date.parse(timeInterval.start)}`,
+          )
+          .sort()
+          .join("; ");
+        const wanted = [...done(world).wanted]
+          .map(([description, start]) => `${description} at ${start}`)
+          .sort()
+          .join("; ");
+        if (saved !== wanted)
+          return `Clockify has [${saved}], the files have [${wanted}].`;
+      },
+    },
+    {
+      name: "the preview says what is wrong with a row",
+      async check(world) {
+        const page = await world.clock.sendComponent("/components/import");
+        const text = await page.text();
+        if (!text.includes("No user has this email or name."))
+          return "The page does not say that a user is unknown.";
+        if (!text.includes("This row repeats row 2."))
+          return "The page does not say that a row is there twice.";
+      },
+    },
+  ],
+  steps: [
+    { name: "an admin starts the import", weight: 2, run: start },
+    {
+      name: "an admin uploads a file",
+      async run(world) {
+        const { last } = done(world);
+        const again = world.random.chance(0.5);
+        await preview(world, again ? last : rowsOf(world));
+        if (again) world.note("the same file as before");
+      },
+    },
+    {
+      name: "a person adds an entry of the file before the start",
+      weight: 2,
+      async run(world) {
+        const { waiting, wanted } = done(world);
+        const row = waiting?.rows[1];
+        if (!row || wanted.has(row.description)) return;
+        const response = await world.userFetch()(
+          new Request(
+            `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
+            {
+              method: "POST",
+              headers: {
+                "x-api-key": "local",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                start: new Date(row.start).toISOString(),
+                end: new Date(row.start + HOUR).toISOString(),
+                description: row.description,
+              }),
+            },
+          ),
+        );
+        if (!response.ok)
+          throw new Error(`Adding an entry returned ${response.status}.`);
+        wanted.set(row.description, row.start);
+      },
+    },
+  ],
+});

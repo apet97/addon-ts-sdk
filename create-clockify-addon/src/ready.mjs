@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { cronAdvice } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
+import { decisionsRule } from "./open-questions.mjs";
 import { outsideCheck, packageCheck } from "./outside.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
@@ -90,6 +91,7 @@ export const readinessGuidance = {
   deployment: publishing + "#data-protection",
   key: manifestDocs + "#top-level-properties",
   listing: publishing + "#how-to-create-add-on",
+  decisions: "local check: each question of the spec has an answer",
   outside: publishing + "#data-protection",
   packages: publishing + "#data-protection",
   runtime: checklist + "#configurations",
@@ -106,6 +108,7 @@ export const readinessGuidance = {
   "tests.routes": "local check: a written test checks each view and action",
   "routes.success": "local check: each view and action answers with success",
   "pages.buttons": "local check: a button sends all that its action needs",
+  "actions.access": publishing + "#authentication-authorization",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
@@ -468,6 +471,7 @@ export async function checkAddonReadiness(options = {}) {
     ...deployment(target, { wrangler, ignore }, parsed),
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
+    decisionsRule(parsed),
     ...outsideCheck(parsed, directory, wrangler),
   );
   if (checks[0].status === "pass") {

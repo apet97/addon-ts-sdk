@@ -3,9 +3,9 @@ import { builtinModules } from "node:module";
 import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { checkAddonScopes } from "create-clockify-addon";
+import { noWorker } from "./node-needs";
 import { generateFromSpec } from "../../create-clockify-addon/src/spec.mjs";
 import {
   missingInWorkers,
@@ -31,6 +31,7 @@ const names = spawnSync(
 
 /** Those that workerd does not have. */
 async function measure(compatibilityFlags: string[]): Promise<string[]> {
+  const { convertV4MiniflareOptions, Miniflare } = await import("miniflare");
   const runtime = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
@@ -86,7 +87,8 @@ export default handler;
 }
 
 describe("the globals of a Worker project", { timeout: 120_000 }, () => {
-  it("lists what workerd does not have", async () => {
+  it("lists what workerd does not have", async ({ skip }) => {
+    if (noWorker) return skip(noWorker);
     const [plain, compat] = await Promise.all([measure([]), measure(["nodejs_compat"])]);
     // The list is for each supported Node, and an older one does not have every name.
     const inThisNode = new Set<string>(JSON.parse(names) as string[]);

@@ -751,16 +751,19 @@ export async function alertCount(
   return sqlInt(row?.n, "n");
 }
 
-/** The most recent alerts of a workspace, newest first. */
+/** The most alerts that the page lists, and that its form offers to acknowledge at once. */
+export const LISTED_ALERTS = 100;
+
+/** The most recent alerts of a workspace, newest first: all, or those that nobody acknowledged. */
 export async function alerts(
   db: SqlDatabase,
   workspaceId: string,
-  limit = 100,
+  { unacknowledged = false } = {},
 ): Promise<Alert[]> {
   const rows = await db.run(
     sql(
-      "SELECT * FROM alerts WHERE workspace_id = ? ORDER BY number DESC LIMIT ?",
-      [workspaceId, limit],
+      `SELECT * FROM alerts WHERE workspace_id = ?${unacknowledged ? " AND acknowledged_at IS NULL" : ""} ORDER BY number DESC LIMIT ?`,
+      [workspaceId, LISTED_ALERTS],
     ),
   );
   return rows.map(alertOf);

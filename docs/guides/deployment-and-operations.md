@@ -15,13 +15,13 @@ Clockify calls the public origin for `GET /manifest`, component `GET` requests, 
 - Log adapter source, method, route pathname, status, duration and a non-secret correlation ID. Never log query strings, full URLs, `auth_token`, signatures, lifecycle tokens, installation or webhook tokens or `X-Addon-Token`. Do not log bodies by default.
 - Add liveness and readiness checks. Monitor sustained 401, 413, 5xx and 503 rates, storage and token-lookup failures, lease contention and loss, webhook latency and installation cleanup.
 
-Router and adapter failures become stable responses and reach `onError`. See [Handled errors](../../addon-sdk/docs/routing.md#handled-errors).
+Router and adapter failures become stable responses and reach `onError`. A defined add-on without `onError` writes each failure to stderr as one redacted line. See [Handled errors](../../addon-sdk/docs/routing.md#handled-errors).
 
 ## Deploy a Workers project
 
 A spec project on the Worker runtime has `npm run deploy` (`create-clockify-addon --deploy`). It deploys to the Cloudflare account of `wrangler login`, as the Worker named in `wrangler.toml`. Thus every deploy replaces the same Worker at the same URL.
 
-1. It runs `npm run verify` and stops if it fails. `npm run deploy -- --force` deploys anyway and says so.
+1. It stops while a question of `addon.spec.json` has `"by": "open"`. Then it runs `npm run verify` and stops if it fails. `npm run deploy -- --force` deploys without `npm run verify` and says so.
 2. On the first deploy, it finds or creates the D1 database of `wrangler.toml` and writes its ID over the placeholder. With a `migrations/` folder of SQL files, it runs `wrangler d1 migrations apply <database> --remote`. The Worker applies the SDK tables and the spec's `migrations` on its first request, in step 5.
 3. If the Worker has no `ADDON_KEY` secret, it sends one: `ADDON_KEY` from the environment, or 32 new random bytes. The key goes to Cloudflare through a private temporary file that is then deleted. It is never printed or written to the project. A redeploy keeps the secret. For the `outside` services and `variables` of the spec, it takes each secret and address from the environment and the other variables from `[vars]` in `wrangler.toml`. If one is missing or malformed, it names it and does not deploy.
 4. It bundles `src/index.ts` into `dist/deploy`, with the same build as the workflow preview, and runs `wrangler deploy`. Without `PUBLIC_BASE_URL` under `[vars]`, the first deploy learns the `workers.dev` URL, writes it there and deploys again. Without `CLOCKIFY_PARENT_ORIGIN` there, the Worker runs for a developer workspace (`https://developer.clockify.me`, `DEVELOPER_MODE=true`). For the production app, set `CLOCKIFY_PARENT_ORIGIN = "https://app.clockify.me"` under `[vars]`.

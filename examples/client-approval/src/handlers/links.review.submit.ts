@@ -39,17 +39,26 @@ const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
       break;
     case "complete": {
       const state = decision === "approved" ? "APPROVED" : "REJECTED";
+      const result = found.partial
+        ? "partial"
+        : await apply(ctx.clockify, review.requestId, state, note, deadline);
       await settle(
         db,
         ctx.workspaceId,
         ctx.now(),
         review.requestId,
         state,
-        found.partial
-          ? "partial"
-          : await apply(ctx.clockify, review.requestId, state, note, deadline),
+        result,
       );
-      break;
+      if (result === "applied") break;
+      const taken = decision === "approved" ? "approval" : "rejection";
+      const but =
+        result === "unconfirmed"
+          ? "Clockify has not confirmed it"
+          : "it is not applied in Clockify";
+      return {
+        message: `Your ${taken} is recorded, but ${but}. The managers of the workspace see this. You can close this page.`,
+      };
     }
     default:
       return assertNever(recorded);

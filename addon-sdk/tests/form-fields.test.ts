@@ -1,0 +1,89 @@
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { checkAddonScopes, generateFromSpec } from "create-clockify-addon";
+import { expect, it, onTestFinished } from "vitest";
+
+const repository = resolve(import.meta.dirname, "../..");
+
+/** The forms of a page with an action for each entry, whose body and field are those of the entry. */
+async function findings(cases: Record<string, readonly [type: string | undefined, field: string]>) {
+  const directory = await mkdtemp(join(tmpdir(), "form-fields-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const actions = Object.fromEntries(
+    Object.entries(cases).map(([id, [type]]) => [id, type ? { body: { value: type } } : {}]),
+  );
+  await generateFromSpec({
+    directory,
+    spec: {
+      specVersion: 2,
+      key: "form-fields",
+      name: "Form fields",
+      description: "Saves what a person types.",
+      runtime: "node",
+      store: "sqlite",
+      components: { panel: { type: "sidebar", actions } },
+    } as never,
+  });
+  await symlink(join(repository, "node_modules"), join(directory, "node_modules"), "junction");
+  const forms = Object.entries(cases).map(
+    ([id, [, field]]) =>
+      `form({ id: "${id}", action: "/actions/${id}", fields: [${field}], submit: "Save", values: {} } as never)`,
+  );
+  await writeFile(
+    join(directory, "src/handlers/components.panel.ts"),
+    `import { checkbox, dropdown, number, text } from "@apet97/clockify-addon-sdk/define";
+import { date, form, hidden, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+const limit = text({ id: "value", name: "Limit" });
+const needed = (required: boolean) => text({ id: "value", name: "Limit", required });
+const handler: ComponentHandler<"components.panel"> = defineComponent({
+  ...page("components.panel"),
+  body: [${forms.join(",\n")}],
+});
+export default handler;
+`,
+  );
+  const report = await checkAddonScopes({ directory });
+  return report.findings.filter(({ code }) => code === "E_FIELD_EMPTY");
+}
+
+it("refuses a field that a person may leave empty when its action needs a value", async () => {
+  const refused = {
+    text: ["string", 'text({ id: "value", name: "Limit" })'],
+    said: ["string", 'text({ id: "value", name: "Limit", required: false })'],
+    named: ["string", "limit"],
+    lines: ["string", '{ ...text({ id: "value", name: "Limit" }), multiline: true }'],
+    day: ["date", 'date({ id: "value", name: "Until" })'],
+    hours: ["number", 'number({ id: "value", name: "Hours", value: 8 })'],
+    choice: ["string", 'dropdown({ id: "value", name: "Who", value: "", allowedValues: ["a"] })'],
+  } as const;
+  const accepted = {
+    optional: ["string?", 'text({ id: "value", name: "Limit" })'],
+    required: ["string", 'text({ id: "value", name: "Limit", required: true })'],
+    linesRequired: [
+      "string",
+      '{ ...text({ id: "value", name: "Limit" }), multiline: true, required: true }',
+    ],
+    // These always send a value.
+    box: ["boolean", 'checkbox({ id: "value", name: "Weekends", value: false })'],
+    record: ["string", 'hidden({ id: "value", value: "42" })'],
+    fixed: ["string", 'text({ id: "value", name: "Limit", value: "8", readOnly: true })'],
+    // An empty secret keeps the saved one, which the action must know anyway.
+    token: ["string", 'secret({ id: "value", name: "Token", set: false })'],
+    // The code does not show whether a person must fill it in.
+    unknown: ["string", "needed(true)"],
+    // The action reads its own body.
+    undeclared: [undefined, 'text({ id: "value", name: "Limit" })'],
+  } as const;
+  const found = await findings({ ...refused, ...accepted });
+  expect(found.map(({ item }) => item)).toEqual(
+    Object.keys(refused).map((id) => `components.panel.actions.${id}`),
+  );
+  const { message } = found[0]!;
+  expect(message).toContain("src/handlers/components.panel.ts:");
+  expect(message).toContain('Write "value": "string?" in addon.spec.json');
+  expect(message).toContain("required: true");
+}, 300_000);
