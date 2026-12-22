@@ -1334,6 +1334,28 @@ describe("spec project ownership", () => {
     expect(await readdir(at("tests"))).not.toContain("mine.test.ts");
   });
 
+  it("fails the check on an ignore file that lacks a line of a newer generator", async () => {
+    const { directory, at } = await fixture();
+    const lines = { ".gitignore": "coverage/\n", ".prettierignore": "package-lock.json\n" };
+    const generator = await otherGenerator((files) => {
+      for (const [name, line] of Object.entries(lines))
+        files[name] = files[name]!.replace(line, "");
+    });
+    await generator.generateFromSpec({ directory, spec: project });
+    // A person removed this line. The record has it, so it is not news.
+    const ignore = await readFile(at(".gitignore"), "utf8");
+    await writeFile(at(".gitignore"), ignore.replace("dist/\n", "").replaceAll("\n", "\r\n"));
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: ".gitignore line coverage/, .prettierignore line package-lock.json",
+    });
+    await generateFromSpec({ directory });
+    for (const [name, line] of Object.entries(lines))
+      expect(await readFile(at(name), "utf8")).toContain(line);
+    expect((await readFile(at(".gitignore"), "utf8")).match(/node_modules/g)).toHaveLength(1);
+    await checkGeneratedAddon({ directory });
+  });
+
   it("still knows an old file after the spec stops producing it and produces it again", async () => {
     const { directory, at } = await fixture();
     const generator = await otherGenerator((files) => {

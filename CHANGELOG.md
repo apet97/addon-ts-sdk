@@ -215,7 +215,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   prints a `kept` line once when the generator writes a newer version, and `generateFromSpec`
   returns these lines in `kept`. The record keeps the digest of the old text, so the check fails again
   when you undo the edit. `--regenerate` deletes an unedited file that the generator no longer
-  writes. A file without a record gets its `kept` line at each regeneration. A change
+  writes. The check also fails when `.gitignore` or `.prettierignore` lacks a line of a newer
+  generator. A file without a record gets its `kept` line at each regeneration. A change
   that Prettier can make is not an edit, in `src/generated/` too. The first check of an existing project fails until you run `--regenerate`, which adds the
   record.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another

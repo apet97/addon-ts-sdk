@@ -138,8 +138,8 @@ const recordName = "package.json clockifyAddon.generated";
 
 /**
  * The digests of what the generator writes for a plan: each file that it leaves to the project afterwards, and
- * each generated entry of package.json. package.json keeps them in `clockifyAddon.generated`. A later run then
- * knows an old text of the generator from an edited one.
+ * each generated entry of package.json. `ignored` holds the lines of each ignore file. package.json keeps them in
+ * `clockifyAddon.generated`. A later run then knows an old text of the generator from an edited one.
  *
  * For a text that the project keeps, the record holds on to the digest of the generator's text that the project
  * started from. It has none when nobody knows who wrote the text. `kept` in the record holds, by item, the digest
@@ -161,7 +161,10 @@ async function digests(plan) {
       ]),
     ),
   ]);
-  return { files, ...Object.fromEntries(entries) };
+  const ignored = Object.fromEntries(
+    ignoreFiles.map((name) => [name, output[name].split("\n").filter(Boolean)]),
+  );
+  return { files, ...Object.fromEntries(entries), ignored };
 }
 
 /**
@@ -302,6 +305,12 @@ export async function checkGeneratedAddon(options = {}) {
           record.kept?.[name] !== now.files[name])
       )
         changed.push(name);
+    } else if (ignoreFiles.includes(name)) {
+      // A line that the record has was removed by a person.
+      const known = record.assumed ? [] : (record.ignored?.[name] ?? []);
+      const missing = missingLines(await readFile(file, "utf8"), source);
+      for (const line of missing)
+        if (!known.includes(line)) changed.push(`${name} line ${line}`);
     }
   }
   for (const { name, by } of await leftovers(directory, expected, record))
@@ -381,12 +390,15 @@ function marker(value) {
   return { runtime, store, name, ...(recorded && { generated }) };
 }
 
+/** The generated lines that an ignore file of the project lacks. */
+function missingLines(text, source) {
+  const lines = text.split(/\r?\n/);
+  return source.split("\n").filter((line) => line && !lines.includes(line));
+}
+
 /** An ignore file of the project, then each generated line that it lacks. */
 function mergeLines(text, source) {
-  const lines = text.split("\n");
-  const missing = source
-    .split("\n")
-    .filter((line) => line && !lines.includes(line));
+  const missing = missingLines(text, source);
   if (!missing.length) return text;
   const end = text && !text.endsWith("\n") ? "\n" : "";
   return text + end + missing.join("\n") + "\n";

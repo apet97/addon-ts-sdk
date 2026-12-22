@@ -63,6 +63,8 @@ run, except `test`, and the Stop hook in `.claude/settings.json`.
 `npm run spec:check` fails with `E_GENERATED_DRIFT` when one of them differs,
 and regeneration restores them. It keeps your other scripts and settings, and
 it adds each generated line that `.gitignore` or `.prettierignore` lacks.
+`npm run spec:check` fails while one of them lacks a line of a newer generator. It
+passes when you removed a line that the record has.
 
 Save this as `addon.spec.json`.
 
