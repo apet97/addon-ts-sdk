@@ -1,5 +1,6 @@
 import { changeTexts, renameRecords } from "./odd-names.mjs";
 import { pageUse, personIn } from "./page-use.mjs";
+import { cloneOf } from "./planted/clone.mjs";
 import { unmet, watchTraffic } from "./traffic.mjs";
 
 const id = "workspaces.apart";
@@ -164,7 +165,7 @@ export function secondWorkspace({ Parser, addonKey, first, open, isPaged }) {
       if (!isOther(request.headers.get("x-addon-token"))) return next(request);
       await sync();
       const response = await traffic.transport(request, fetch);
-      note(await response.clone().text());
+      note(await cloneOf(response).text());
       return response;
     },
     /** Look at an answer to the first workspace, or with `other` at one to the second: no record of the other belongs there. */

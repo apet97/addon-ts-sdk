@@ -9,6 +9,7 @@ import type {
 import { addon, errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { assertNever } from "../shared/assert-never";
+import { cloneOf } from "../shared/clone";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import { refuseKnownInput, stoppedWrite } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
@@ -313,8 +314,7 @@ async function isRefusal(response: Response): Promise<boolean> {
 
 /** Whether the answer is Clockify's own rate-limit refusal, by the behaviour model's exact messages. */
 async function isRateLimitRefusal(response: Response): Promise<boolean> {
-  const body: unknown = await response
-    .clone()
+  const body: unknown = await cloneOf(response)
     .json()
     .catch(() => undefined);
   const message = (body as { message?: unknown } | null | undefined)?.message;
@@ -396,7 +396,7 @@ export function createBridgeGuard({
         let res: Response;
         if (route.write && writes) writes.count++;
         try {
-          res = await dispatch(fence ? request.clone() : request, TRANSPORT);
+          res = await dispatch(fence ? cloneOf(request) : request, TRANSPORT);
         } catch (error) {
           // A job's transport checks ownership before each send; that refusal ends the call too.
           if (jobFenceErrorOf(error)) budget.limit = budget.spent;
