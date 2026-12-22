@@ -24,8 +24,8 @@ const MOCK_TAG = "000000000000000000000c01";
 
 async function start(emulator: { timeZone?: string } = {}): Promise<Lab> {
   const run = await lab({ store: "sqlite", emulator });
-  // The first page adds the admin who imports. No recording shows what Clockify answers when an admin asks for the
-  // tasks of a private project without being in it, so the owner lets them in first.
+  // The first page adds the admin who imports. Clockify gives an admin the tasks of a private project that they are not
+  // in (recorded), but the emulator refuses that request. So the owner lets them in first.
   await run.page();
   const { users, projects } = run.clock.state as unknown as {
     users: { id: string; roles: { role: string }[] }[];
