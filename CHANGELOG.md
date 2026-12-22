@@ -766,6 +766,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   sends it.
   `ctx.fencedAtomic` and `ctx.progress` cost one query each instead of two, and `ctx.sleep` checks the job every ten
   seconds and at the end instead of four times a second.
+- `rows()` of a projection takes any number of values in `where`, such as the IDs of 300 people. Before, a filter with
+  about 100 values failed on D1, which takes 100 parameters in one statement.
 - The hourly job of a projection reads eight people at a time, and a run that ends early no longer starts over. With 300
   people and an answer of Clockify after 150 ms, the first copy takes 9 seconds and 431 D1 queries, not 45 seconds and
   2,121: Cloudflare ends a run after 1,000. Each group of eight stores how far the copy came, so the next run goes on
