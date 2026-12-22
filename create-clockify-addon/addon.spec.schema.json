@@ -47,7 +47,7 @@
     "minimalSubscriptionPlan": {
       "enum": ["FREE", "BASIC", "STANDARD", "PRO", "ENTERPRISE"],
       "default": "FREE",
-      "description": "The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it."
+      "description": "The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it. A webhook, job, lifecycle hook or link page that adds or changes time entries needs BASIC, because it reaches the entries of other people."
     },
     "runtime": {
       "enum": ["node", "worker"],

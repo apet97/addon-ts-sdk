@@ -5,7 +5,7 @@ export const metadata = {
   description:
     "Sets the billable flag of a new time entry from a hashtag in its description.",
   schemaVersion: "1.3",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],

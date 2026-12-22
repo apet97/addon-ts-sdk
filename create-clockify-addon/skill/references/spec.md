@@ -12,7 +12,7 @@
 - `iconPath` (URL path): The URL path of the add-on icon. With icon, the default is /icon.svg.
 - `icon` (text): An SVG file in the project. The add-on serves it at iconPath.
 - `schemaVersion` (`1.2`, `1.3`, `1.4`, `1.5`, `1.5.1`, `1.6`): The manifest schema version. Default: `1.6`.
-- `minimalSubscriptionPlan` (`FREE`, `BASIC`, `STANDARD`, `PRO`, `ENTERPRISE`): The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it. Default: `FREE`.
+- `minimalSubscriptionPlan` (`FREE`, `BASIC`, `STANDARD`, `PRO`, `ENTERPRISE`): The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it. A webhook, job, lifecycle hook or link page that adds or changes time entries needs BASIC, because it reaches the entries of other people. Default: `FREE`.
 - `runtime` (`node`, `worker`): node serves HTTP from a Node process. worker exports a Cloudflare Worker. Required.
 - `store` (`memory`, `sqlite`, `postgres`, `d1`): Where the add-on keeps installations, jobs and your tables. memory keeps data only until the process stops. Required.
 - `scopes` (list of text): The manifest scopes. Leave it out to derive the exact set from the uses lists.

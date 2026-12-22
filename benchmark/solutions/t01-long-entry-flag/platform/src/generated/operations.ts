@@ -4,7 +4,7 @@ export const metadata = {
   name: "Long entry flag",
   description: "Prefixes the description of long time entries with [LONG].",
   schemaVersion: "1.3",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],

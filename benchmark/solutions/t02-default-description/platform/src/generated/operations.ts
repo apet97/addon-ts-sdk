@@ -5,7 +5,7 @@ export const metadata = {
   description:
     "Replaces a placeholder time-entry description with a default text.",
   schemaVersion: "1.3",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],

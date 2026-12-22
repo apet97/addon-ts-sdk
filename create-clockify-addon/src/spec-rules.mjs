@@ -95,7 +95,23 @@ function missingPlan(sdk, operation, plan, entity) {
   return found.reason === "plan_feature_unavailable" ? found : undefined;
 }
 
-/** Whether each operation of the spec exists on a plan: the chosen one, or the lowest plan of the manifest. */
+/** The handlers that call Clockify with the installation token. It acts for the whole workspace, not for one person. */
+const workspaceHandler = /^(?:webhooks|jobs|lifecycle|links)\./;
+
+/** The handlers of a spec that have the operation in `uses`, such as `components.goals.actions.save`. */
+function callersOf(value, operation, path = []) {
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) => {
+    if (key !== "uses") return callersOf(item, operation, [...path, key]);
+    return item.includes(operation) ? [path.join(".")] : [];
+  });
+}
+
+/**
+ * Whether each operation of the spec exists on a plan: the chosen one, or the lowest plan of the manifest. An operation
+ * can need a higher plan only for another person's record. A handler with the installation token reaches such records.
+ * Whether a page or an action does, the spec does not say.
+ */
 export function planRule(directory, manifest, spec, chosen) {
   const sdk = capabilities(directory);
   if (!sdk)
@@ -105,28 +121,47 @@ export function planRule(directory, manifest, spec, chosen) {
       message: "Run npm install to check plan requirements.",
     };
   const target = chosen ?? manifest.minimalSubscriptionPlan;
+  const list = new Intl.ListFormat("en-GB", { type: "conjunction" });
   const gaps = [];
+  const doubts = [];
+  const needs = (operation, { requiredPlan, requiredFeatures }) =>
+    `${operation} needs ${requiredPlan} (${requiredFeatures.join(", ")})`;
   for (const operation of new Set(uses(spec))) {
-    const missing = missingPlan(sdk, operation, target);
-    if (missing)
+    const always = missingPlan(sdk, operation, target);
+    if (always) {
+      gaps.push(needs(operation, always));
+      continue;
+    }
+    const others = missingPlan(sdk, operation, target, { subject: "other" });
+    if (!others) continue;
+    const need = `${needs(operation, others)} for the record of another user`;
+    const callers = callersOf(spec, operation);
+    const wide = callers.filter((id) => workspaceHandler.test(id));
+    if (wide.length)
       gaps.push(
-        `${operation} needs ${missing.requiredPlan} (${missing.requiredFeatures.join(", ")})`,
+        `${need}, and ${list.format(wide)} ${wide.length > 1 ? "act" : "acts"} for the whole workspace`,
+      );
+    else
+      doubts.push(
+        `${need}. If ${list.format(callers)} can change one, raise minimalSubscriptionPlan in addon.spec.json.`,
       );
   }
-  if (!gaps.length)
+  if (gaps.length)
     return {
       id: "plan",
-      status: "pass",
-      message: `Every operation is available on the ${target} plan.`,
+      status: "fail",
+      message: `${
+        chosen
+          ? `These operations are unavailable on the ${target} plan:`
+          : "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation:"
+      } ${gaps.join("; ")}.`,
     };
+  if (doubts.length)
+    return { id: "plan", status: "warn", message: doubts.join(" ") };
   return {
     id: "plan",
-    status: "fail",
-    message: `${
-      chosen
-        ? `These operations are unavailable on the ${target} plan:`
-        : "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation:"
-    } ${gaps.join(", ")}.`,
+    status: "pass",
+    message: `Every operation is available on the ${target} plan.`,
   };
 }
 

@@ -4,6 +4,7 @@
   "name": "Default description",
   "description": "Replaces a placeholder time-entry description with a default text.",
   "schemaVersion": "1.3",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "settings": {
