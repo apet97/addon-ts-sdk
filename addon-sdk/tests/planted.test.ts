@@ -1047,8 +1047,15 @@ test("two", () => {
     expect(plantedVerdict(plantedLines(report).join("\n"))).toEqual(plantedCheck(report));
     // It is no failure of its own.
     const noticed = { ...report, ok: true, missed: [] };
-    expect(plantedCheck(noticed).ok).toBe(true);
-    expect(plantedVerdict(plantedLines(noticed).join("\n"))?.ok).toBe(true);
+    // Yet a check that passes says that it did not use the test.
+    const passes = {
+      ok: true,
+      message: expect.stringMatching(
+        /^Planted bugs: 2 tried, .*\nE_PLANTED_TEST Run npm test: tests\/two\.test\.ts fails in .* It failed in "two": 'Set A_DATABASE'$/,
+      ),
+    };
+    expect(plantedCheck(noticed)).toEqual(passes);
+    expect(plantedVerdict(plantedLines(noticed).join("\n"))).toEqual(passes);
   });
 
   it("does not try a sum whose last part is always 0, also when the sum inside it is tested", async () => {

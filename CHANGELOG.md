@@ -1642,6 +1642,7 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   It prints `warning E_PLANTED_BUG` for each bug that no test notices, with the place and what to
   check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
   run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.
+  `--ready` and `--workflow verify` name such a test too, also when they pass.
   `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
   many bugs it tried. After 30 s it goes on with the test files that have passed and names the others.
   When it tried no bug, its last line says so (`E_PLANTED_TIME`).

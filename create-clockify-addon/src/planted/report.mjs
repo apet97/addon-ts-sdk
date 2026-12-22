@@ -146,19 +146,25 @@ export const plantedLines = (report) => [
     : []),
 ];
 
-/** The report as a check of --ready and of --workflow verify. */
-export const plantedCheck = (report) =>
-  report.ok
+/** The report as a check of --ready and of --workflow verify. It names each test that took no part, also when it passes. */
+export const plantedCheck = (report) => {
+  const unused = report.skipped.map((test) => leftOut(test).join(" "));
+  return report.ok
     ? {
         ok: true,
-        message: [summaryStart + numbers(report), ...notes(report)].join(" "),
+        message: [
+          [summaryStart + numbers(report), ...notes(report)].join(" "),
+          ...unused,
+        ].join("\n"),
       }
     : {
         ok: false,
-        message: [...report.skipped.map(leftOut), ...failures(report)]
-          .map((line) => line.join(" "))
-          .join("\n"),
+        message: [
+          ...unused,
+          ...failures(report).map((line) => line.join(" ")),
+        ].join("\n"),
       };
+};
 
 /**
  * What the output of `npm run verify` says about the planted bugs, or undefined when its time limit ended the run
@@ -169,16 +175,18 @@ export function plantedVerdict(output) {
   const summary = lines.find((line) => line.startsWith(summaryStart));
   if (!summary || /^\D*\d+ of \d+ tried/.test(summary)) return;
   const warnings = (codes) =>
-    lines.filter((line) =>
-      codes.some((code) => line.startsWith(`warning ${code} `)),
-    );
+    lines
+      .filter((line) =>
+        codes.some((code) => line.startsWith(`warning ${code} `)),
+      )
+      .map((line) => line.replace(/^warning /, ""));
   const failing = [missedCode, undecidedCode, nothingCode];
-  return warnings(failing).length
-    ? {
-        ok: false,
-        message: warnings([leftOutCode, ...failing])
-          .map((line) => line.replace(/^warning /, ""))
-          .join("\n"),
-      }
-    : { ok: true, message: summary };
+  const ok = !warnings(failing).length;
+  return {
+    ok,
+    message: [
+      ...(ok ? [summary] : []),
+      ...warnings([leftOutCode, ...failing]),
+    ].join("\n"),
+  };
 }
