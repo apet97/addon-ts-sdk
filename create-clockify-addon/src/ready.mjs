@@ -117,6 +117,8 @@ export const readinessGuidance = {
   "names.escaped": "local check: a name with a tag in it stays text",
   "workspaces.apart":
     "local check: two workspaces in one database do not see each other",
+  "jobs.people":
+    "local check: the jobs of a Worker stay below the limits of D1 with 300 people",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",

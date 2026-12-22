@@ -168,6 +168,7 @@ export function watchTraffic(requests, isPaged) {
         startedBy: from?.label ?? "the start of the add-on",
         status: "running",
         calls: [],
+        queries: 0,
       };
       jobs.push(run);
       try {
@@ -176,8 +177,14 @@ export function watchTraffic(requests, isPaged) {
         return value;
       } catch (error) {
         run.status = "failed";
+        run.reason = error instanceof Error ? error.message : String(error);
         throw error;
       }
+    },
+    /** Count a query that the run of a job sends to the database. */
+    query() {
+      const run = context.getStore();
+      if (run?.queries !== undefined) run.queries++;
     },
     async withOutage(status, act) {
       outage = status;

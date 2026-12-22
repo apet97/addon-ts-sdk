@@ -24,6 +24,7 @@ it(
     // The scheduled job stores rows of the workspace in D1, and removal deletes them, as on Node.
     expect(worker.found("lifecycle.cleanup")?.status).toBe("pass");
     expect(worker.found("jobs.schedules")?.status).toBe("pass");
+    expect(worker.found("jobs.people")?.status).toBe("pass");
   },
   readinessTimeoutMs,
 );

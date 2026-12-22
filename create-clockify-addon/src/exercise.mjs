@@ -9,6 +9,7 @@ import { fits, routesCheck } from "./tested-routes.mjs";
 import { unmet } from "./traffic.mjs";
 import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
+import { peopleCheck } from "./worker-load.mjs";
 import { workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
@@ -844,6 +845,37 @@ export function createExercise(options) {
     });
   }
 
+  /** Let the jobs of a Worker run once more, in a workspace with many people. */
+  async function manyPeople() {
+    const before = jobs.map(({ job }) => [...runs.of(job)]);
+    options.addPeople();
+    const start = async () => {
+      use.again();
+      await use.walk();
+      for (const slot of slots.filter(({ route }) =>
+        buttonPaths.has(route.path),
+      ))
+        await runs.during(nameOf(slot), () =>
+          call(slot, sampleOf(slot, clock, false)),
+        );
+      await clock.advance(nextScheduleMs);
+      await runSchedules();
+      await runs.settle();
+    };
+    await traffic.withoutTime(() =>
+      traffic.withoutRefusals(() => expecting(start)),
+    );
+    checks.push(
+      peopleCheck(
+        jobs.map(({ job }, at) => ({
+          job,
+          worked: before[at].some(({ status }) => status === "succeeded"),
+          runs: runs.of(job).slice(before[at].length),
+        })),
+      ),
+    );
+  }
+
   /** Give the add-on an address and a secret again, so that the next runs of its jobs can send messages. */
   async function messages() {
     if (!options.sends) return;
@@ -878,6 +910,7 @@ export function createExercise(options) {
       await messages();
       await runs.settle();
       await access();
+      if (options.addPeople && jobs.length) await manyPeople();
       return checks;
     },
   };

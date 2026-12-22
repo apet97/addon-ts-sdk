@@ -11,6 +11,7 @@ import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
 import { otherWorkspace, secondWorkspace } from "./second-workspace.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
+import { addPeople, countedDatabase } from "./worker-load.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
@@ -459,6 +460,9 @@ export async function main(load, output, again) {
           origin: new URL(manifest.baseUrl).origin,
         },
         second,
+        ...(target.store === "d1" && {
+          addPeople: () => addPeople(emulator),
+        }),
         sendStranger: (path, init) =>
           timed(`${init.method} ${path.split("?")[0]}`, () =>
             shown((request) => app.fetchHandler(request))(
@@ -527,7 +531,14 @@ export async function main(load, output, again) {
         emulate,
         emulator: { now },
         // The probe closes the store itself, after it has looked at the tables.
-        ...(storage.db && { database: async () => ({ db: storage.db }) }),
+        ...(storage.db && {
+          database: async () => ({
+            db:
+              target.store === "d1"
+                ? countedDatabase(storage.db, traffic.query)
+                : storage.db,
+          }),
+        }),
         transport: (request, next) =>
           second.transport(request, () =>
             traffic.transport(
