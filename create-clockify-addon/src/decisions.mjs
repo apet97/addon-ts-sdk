@@ -83,7 +83,7 @@ const entryEvents = [
 const roleWords =
   /\b(?:(?<!\b(?:team|project) )managers?|(?:team|account|group|department)[ -]leads?|team leaders?|supervisors?|boss(?:es)?|approvers?|(?:my|your|his|her|their|the) team)\b/gi;
 const moneyWords =
-  /\b(?:costs?|revenue|profits?|amounts?(?! of (?:time|hours))|budgets?|rates?(?![- ]limit)|pric(?:e|es|ing)|fees?|money|(?<!(?:time|hours) )spent|earn(?:ed|ings)|currenc(?:y|ies)|USD|EUR|GBP|dollars?|euros?)\b|[$€£]/gi;
+  /\b(?:costs?|revenue|profit(?:s|able|ability)?|amounts?(?! of (?:time|hours))|budgets?|rates?(?![- ]limit)|pric(?:e|es|ing)|fees?|money|(?<!(?:time|hours) )spent|earn(?:ed|ings)|currenc(?:y|ies)|USD|EUR|GBP|dollars?|euros?)\b|[$€£]/gi;
 
 const peopleScene =
   'The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).';

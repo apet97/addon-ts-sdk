@@ -239,6 +239,25 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     );
   });
 
+  it("asks about money only when the request is about money", async () => {
+    const reads = {
+      ...base,
+      components: { page: { type: "sidebar", uses: ["reports.summary", "clients.list"] } },
+    };
+    const money = async (request: string) => {
+      const { directory } = await started(request, reads);
+      return open(await proposeAddon({ directory })).filter((id) => id.startsWith("money."));
+    };
+    expect(await money("Show how profitable each client is.")).toEqual([
+      "money.amount",
+      "money.currency",
+    ]);
+    // Time is spent, a rate limit is no rate, and an amount of time is no amount of money.
+    expect(
+      await money("Show the amount of time spent on each client. Respect the rate limit."),
+    ).toEqual([]);
+  });
+
   it("asks what each request leaves open, and little else", async () => {
     const asked = new Map<string, readonly string[]>();
     const alarms: string[] = [];
@@ -380,7 +399,8 @@ export default handler;
   it("is a finding of the spec check, with the place and both readings", async () => {
     const directory = await mkdtemp(join(tmpdir(), "decisions-check-"));
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    await generateFromSpec({ directory, spec: spec(zone("viewer")) });
+    await writeFile(join(directory, "addon.spec.json"), JSON.stringify(spec(zone("viewer"))));
+    await generateFromSpec({ directory });
     await symlink(join(repository, "node_modules"), join(directory, "node_modules"), "junction");
     const file = join(directory, `src/handlers/${view}.ts`);
     const findings = async (source: string, decisions: object) => {

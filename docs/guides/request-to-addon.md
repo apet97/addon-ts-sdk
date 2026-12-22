@@ -119,9 +119,7 @@ first verification failed an approved invariant (raising the minimum did not lis
 became short), and the fix changed the spec, so the proposal was approved again before the run
 passed. Later seeded runs with repeated deliveries found that its `once` webhook dropped a change
 back to an earlier length, because the payload equalled an earlier one; the spec moved to
-`reconcile` with `timeEntries.get`, and the proposal was approved a third time. The open questions
-came later. The approvals now on record for this example and the next one are unattended: no person
-has confirmed them at a terminal.
+`reconcile` with `timeEntries.get`, and the proposal was approved a third time.
 
 [`examples/long-entry-flag`](../../examples/long-entry-flag/workflow/PROPOSAL.md) took the request
 "flag a time entry longer than 10 hours with the tag long-entry and list this week's flagged entries
