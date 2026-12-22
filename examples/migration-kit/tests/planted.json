@@ -50,7 +50,7 @@
   {
     "bug": "an import whose rates also count for the time that the member logged before it",
     "file": "src/lib/rates.ts",
-    "from": "iso(at - CLOCKS_APART_MS)",
+    "from": "iso(at - 60_000)",
     "to": "iso(at - 86_400_000)"
   },
   {
