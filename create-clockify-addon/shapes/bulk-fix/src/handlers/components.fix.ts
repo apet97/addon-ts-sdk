@@ -1,6 +1,7 @@
 import {
   dayWindow,
   dropdownMultiple,
+  entryMilliseconds,
   text,
   timeEntriesIn,
   userNames,
@@ -19,9 +20,17 @@ import { dayIn } from "@apet97/clockify115-sdk/dates";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { wrong } from "../lib/rule.js";
-import { MAX_ENTRIES, RUNS, unfinished, type Run } from "../lib/runs.js";
+import {
+  choiceOf,
+  MAX_ENTRIES,
+  RUNS,
+  unfinished,
+  type Run,
+  type Shown,
+} from "../lib/runs.js";
 import { stored } from "../lib/stored.js";
 
+const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const DAYS_BACK = 30;
 const MAX_DAYS = 366;
@@ -53,17 +62,28 @@ const handler: ComponentHandler<"components.fix"> = async (ctx) => {
     timeStyle: "short",
     timeZone,
   });
+  // The list and the last fix name an entry with the same words.
+  const label = ({ userId, start, milliseconds }: Shown) =>
+    [
+      names.get(userId) ?? "Someone who left the workspace",
+      time.format(Date.parse(start)),
+      `${(milliseconds / HOUR_MS).toFixed(2)} h`,
+    ].join(", ");
   const labels = new Map<string, string>();
   for await (const entry of timeEntriesIn(
     ctx.clockify,
     dayWindow(from, to, timeZone),
     { types: ["REGULAR"] },
   ))
-    if (wrong(entry))
-      labels.set(
-        entry.id,
-        `${names.get(entry.userId) ?? entry.userId}, ${time.format(Date.parse(entry.timeInterval.start))}`,
-      );
+    if (wrong(entry)) {
+      const row: Shown = {
+        id: entry.id,
+        userId: entry.userId,
+        start: entry.timeInterval.start,
+        milliseconds: entryMilliseconds(entry),
+      };
+      labels.set(choiceOf(row), label(row));
+    }
   const shown = [...labels.keys()].slice(0, MAX_ENTRIES);
   const last = (await stored<Run>(ctx.storage, RUNS))
     .sort((a, b) => a.startedAt - b.startedAt)
@@ -115,12 +135,12 @@ const handler: ComponentHandler<"components.fix"> = async (ctx) => {
         ? ""
         : table({
             caption: `The last fix${state}`,
-            rows: Object.entries(last.outcomes),
-            key: ([id]) => id,
+            rows: last.entries,
+            key: ({ id }) => id,
             empty: "",
             columns: [
-              { label: "Entry", value: ([id]) => id, rowHeader: true },
-              { label: "Outcome", value: ([, outcome]) => outcome },
+              { label: "Entry", value: label, rowHeader: true },
+              { label: "Outcome", value: ({ outcome }) => outcome },
             ],
           }),
     ],

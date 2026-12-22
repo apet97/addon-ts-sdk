@@ -32,6 +32,8 @@ interface Person {
 interface Done {
   readonly chosen: Set<string>;
   readonly before: Map<string, string>;
+  /** The value of each entry's tick box on the page that the admin opened. Later an entry can change or go. */
+  readonly offered: Map<string, string>;
   /** The outcome that the page must show for each entry of the last fix. */
   outcomes: Record<string, string>;
   /** An entry that Clockify does not give to the add-on. */
@@ -50,6 +52,7 @@ function done(world: InvariantWorld): Done {
       (state = {
         chosen: new Set(),
         before: new Map(entries(world).map((entry) => [entry.id, keep(entry)])),
+        offered: new Map(),
         outcomes: {},
       }),
     );
@@ -68,9 +71,6 @@ const work = (world: InvariantWorld) =>
     ({ type, timeInterval }) =>
       timeInterval.end && (type ?? "REGULAR") === "REGULAR",
   );
-/** The entries that an admin can choose in the steps of this file. */
-const choice = (world: InvariantWorld) =>
-  work(world).filter(({ id }) => !world.everyday(id));
 
 /** The label of a person. Two people with one name have their email address beside it. */
 function personName(users: readonly Person[], id: string) {
@@ -79,6 +79,12 @@ function personName(users: readonly Person[], id: string) {
   const namesakes = users.filter(({ name }) => name === user.name);
   return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
 }
+
+/** The entries that the admin can choose on the page that they opened, without the records of the harness. */
+const choices = (world: InvariantWorld) =>
+  work(world).filter(
+    ({ id }) => done(world).offered.has(id) && !world.everyday(id),
+  );
 
 /** The calendar day of an instant in a time zone, worked out here and not by the add-on. */
 const dayOf = (instant: number, timeZone: string) =>
@@ -147,6 +153,22 @@ const keep = (entry: TwinEntry) => {
   });
 };
 
+/** How the page names an entry: the person, the start in the time zone of the admin and the hours. */
+function named(world: InvariantWorld, kept: string) {
+  const { userId, start, end } = JSON.parse(kept) as {
+    userId: string;
+    start: number;
+    end: number;
+  };
+  const users = world.clock.state.users as unknown as Person[];
+  const time = new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: world.setting.timeZone,
+  });
+  return `${personName(users, userId)}, ${time.format(start)}, ${((end - start) / HOUR).toFixed(2)} h`;
+}
+
 async function ownerDeletes(world: InvariantWorld, { id }: TwinEntry) {
   const response = await world.userFetch()(
     new Request(
@@ -186,11 +208,15 @@ async function ownerSaves(
   done(world).before.set(entry.id, keep(now));
 }
 
-/** The admin chooses entries, and the add-on starts to fix them. */
+/**
+ * The admin chooses entries, and the add-on starts to fix them. The request names the first entry twice, with its start
+ * in other words, as only a changed request does. The add-on takes it once.
+ */
 async function startFix(world: InvariantWorld, picked: readonly TwinEntry[]) {
   const state = done(world);
+  const values = picked.map(({ id }) => state.offered.get(id)!);
   const response = await world.action("/actions/apply", {
-    entries: picked.map(({ id }) => id),
+    entries: [...values, values[0]!.replace("Z", "+00:00")],
     text: TEXT,
   });
   const { run } = (await response.json()) as { run?: string };
@@ -206,7 +232,7 @@ async function startFix(world: InvariantWorld, picked: readonly TwinEntry[]) {
   return run;
 }
 
-/** The table of the last fix: its caption and the outcome of each entry. */
+/** The table of the last fix: its caption, and each entry with its outcome. */
 async function lastFix(world: InvariantWorld) {
   const page = await (
     await world.clock.sendComponent("/components/fix")
@@ -214,13 +240,11 @@ async function lastFix(world: InvariantWorld) {
   const table = /<caption[^>]*>The last fix(.*?)<\/table>/s.exec(page)?.[1];
   return {
     caption: table?.split("</caption>")[0] ?? "",
-    outcomes: Object.fromEntries(
-      [
-        ...(table ?? "").matchAll(
-          /<th[^>]*>(\w{24})<\/th>\s*<td[^>]*>(.*?)<\/td>/gs,
-        ),
-      ].map(([, id, outcome]) => [id!, outcome!]),
-    ),
+    rows: [
+      ...(table ?? "").matchAll(
+        /<th[^>]*>([^<]*)<\/th>\s*<td[^>]*>(.*?)<\/td>/gs,
+      ),
+    ].map(([, entry, outcome]) => `${entry}: ${outcome}`),
   };
 }
 
@@ -242,13 +266,14 @@ export const invariants = defineInvariants({
           tagIds: index ? [] : ["000000000000000000000c01"],
           timeInterval: {
             start: new Date(start).toISOString(),
-            end: new Date(start + HOUR).toISOString(),
+            end: new Date(start + ((index + 1) * HOUR) / 2).toISOString(),
           },
         };
       }),
     },
   }),
-  // Entries on both edges of the days that the page opens with, and a timer that runs.
+  // Entries on both edges of the days that the page opens with, and a timer that runs. Then the admin opens the page for
+  // all days, and the steps choose from it.
   async setup(world) {
     const { from, to, timeZone } = opened(world);
     const first = startOf(from, timeZone);
@@ -256,6 +281,13 @@ export const invariants = defineInvariants({
     for (const start of [first - HOUR, first, over - HOUR, over])
       await memberSaves(world, start, 1);
     await memberSaves(world, world.now() - HOUR);
+    const page = await world.clock.sendComponent(
+      `/components/fix?from=${dayOf(first - 30 * DAY, timeZone)}&to=${dayAfter(to)}`,
+    );
+    for (const [, value, id] of (await page.text()).matchAll(
+      /<input[^>]*name="entries"[^>]* value="((\w+)[^"]*)"/g,
+    ))
+      done(world).offered.set(id!, value!);
   },
   async transport(request, next, world) {
     const state = runs.get(world.clock);
@@ -275,35 +307,26 @@ export const invariants = defineInvariants({
     {
       name: "the page lists exactly the entries that break the rule",
       description:
-        "It opens with the finished working time of the last 30 days and today, in the time zone of the admin, and names the person and the start of each entry. None of them is chosen.",
+        "It opens with the finished working time of the last 30 days and today, in the time zone of the admin, and names the person, the start and the hours of each entry. None of them is chosen.",
       async check(world) {
         const page = await (
           await world.clock.sendComponent("/components/fix")
         ).text();
         const boxes = [
           ...page.matchAll(
-            /<input[^>]*name="entries"[^>]* value="(\w+)"[^>]*><label[^>]*>(.*?)<\/label>/g,
+            /<input[^>]*name="entries"[^>]* value="(\w+)[^"]*"[^>]*><label[^>]*>(.*?)<\/label>/g,
           ),
         ];
         if (boxes.some(([box]) => /\schecked\b/.test(box)))
           return "An entry is chosen before the admin chooses it.";
         const { from, to, timeZone } = opened(world);
-        const users = world.clock.state.users as unknown as Person[];
-        const time = new Intl.DateTimeFormat("en-GB", {
-          dateStyle: "medium",
-          timeStyle: "short",
-          timeZone,
-        });
         const shown = boxes.map(([, id, label]) => `${id}: ${label}`).sort();
         const wanted = work(world)
           .filter(({ description, timeInterval }) => {
             const day = dayOf(Date.parse(timeInterval.start), timeZone);
             return !description && day >= from && day <= to;
           })
-          .map(
-            ({ id, userId, timeInterval }) =>
-              `${id}: ${personName(users, userId)}, ${time.format(Date.parse(timeInterval.start))}`,
-          )
+          .map((entry) => `${entry.id}: ${named(world, keep(entry))}`)
           .sort();
         world.compared(wanted.length, "an entry without a description");
         if (shown.join("; ") !== wanted.join("; "))
@@ -336,16 +359,17 @@ export const invariants = defineInvariants({
       description:
         "An entry is fixed, already right, deleted or not sent, as Clockify has it. One entry that Clockify does not give does not stop the others. A fix that stopped says so, and goes on within an hour.",
       async check(world) {
-        const { outcomes } = done(world);
+        const { outcomes, before } = done(world);
         world.compared(Object.keys(outcomes).length, "an entry of a fix");
-        const shown = (await lastFix(world)).outcomes;
-        const text = (map: Record<string, string>) =>
-          Object.entries(map)
-            .map((pair) => pair.join(" "))
-            .sort()
-            .join(", ");
-        if (text(shown) !== text(outcomes))
-          return `The page shows [${text(shown)}], not [${text(outcomes)}].`;
+        const shown = (await lastFix(world)).rows.sort().join("; ");
+        const wanted = Object.entries(outcomes)
+          .map(
+            ([id, outcome]) => `${named(world, before.get(id)!)}: ${outcome}`,
+          )
+          .sort()
+          .join("; ");
+        if (shown !== wanted)
+          return `The page shows [${shown}], not [${wanted}].`;
       },
     },
   ],
@@ -355,7 +379,7 @@ export const invariants = defineInvariants({
       weight: 2,
       async run(world) {
         // Also entries that a person described or deleted since the admin opened the page.
-        const picked = choice(world).filter(() => world.random.chance(0.4));
+        const picked = choices(world).filter(() => world.random.chance(0.4));
         const [first, second] = picked;
         if (!first) return;
         const state = done(world);
@@ -371,7 +395,7 @@ export const invariants = defineInvariants({
     {
       name: "the process dies while a fix runs",
       async run(world) {
-        const open = choice(world).filter(({ description }) => !description);
+        const open = choices(world).filter(({ description }) => !description);
         if (open.length < 2) return;
         const state = done(world);
         const dead = new Promise<void>((resolve) => (state.dies = resolve));
@@ -391,7 +415,9 @@ export const invariants = defineInvariants({
     {
       name: "the owner changes an entry in Clockify",
       async run(world) {
-        const entry = world.random.pick(choice(world))!;
+        const entry = world.random.pick(
+          work(world).filter(({ id }) => !world.everyday(id)),
+        )!;
         done(world).chosen.delete(entry.id);
         await ownerSaves(world, entry, world.random.pick(["", "My text"])!);
       },
@@ -401,7 +427,7 @@ export const invariants = defineInvariants({
       async run(world) {
         const { status } = await world.action(
           "/actions/apply",
-          { entries: own(world).map(({ id }) => id), text: "No" },
+          { entries: [...done(world).offered.values()], text: "No" },
           { user: MEMBER },
         );
         if (status !== 403) throw new Error(`A member got ${status}.`);
