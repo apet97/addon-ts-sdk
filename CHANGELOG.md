@@ -1311,7 +1311,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `ctx.deliver`, answer 5xx or 429, or take the message and lose the answer, as the seed chooses. Every service works
   again before the settled rules. When a job has several messages for a service, `checkInvariants` also refuses the first
   one and fails if the job does not send the others. `defaults` weighs each of these faults or leaves it out.
-  `create-clockify-addon --ready` shows the result as `jobs.messages`.
+  `create-clockify-addon --ready` shows the result as `jobs.messages`. It also warns about a job that gives no message an
+  `attempt`, because no person can send such a message again after its ten sends (`messages.again`).
 - The recipes `outside-service.md`, `send-message.md` and `typed-address.md` have one complete add-on. It declares two
   services, sends them messages from a job and lets a person type an address. Its job reads each message and its address
   again directly before the send, because a person can change them while the job sends, and an error at one message does

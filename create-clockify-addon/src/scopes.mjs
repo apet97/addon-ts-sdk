@@ -1428,7 +1428,9 @@ export async function checkAddonScopes(options = {}) {
           services.add(service);
           if (seen.kind === "message" && id.startsWith("jobs.")) {
             const job = id.slice("jobs.".length);
-            messages.set(`${job} ${service}`, { job, service });
+            const key = `${job} ${service}`;
+            const again = seen.again || Boolean(messages.get(key)?.again);
+            messages.set(key, { job, service, again });
           }
         }
         if (seen.kind === "package") external.add(seen.name);

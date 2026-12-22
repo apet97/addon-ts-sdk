@@ -11,7 +11,7 @@ import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
 import { testedRule } from "./decision-proofs.mjs";
 import { decisionsRule } from "./open-questions.mjs";
-import { outsideCheck, packageCheck } from "./outside.mjs";
+import { againCheck, outsideCheck, packageCheck } from "./outside.mjs";
 import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
 import { AddonSpecError } from "./schema.mjs";
@@ -129,6 +129,8 @@ export const readinessGuidance = {
   "jobs.work": "local check: each job runs and calls Clockify",
   "jobs.messages":
     "local check: a job goes on when an outside service refuses one message",
+  "messages.again":
+    "local check: a person can send a message again that waits for one",
   "work.seen": "local check: the run saw a write or a job do its work",
   "lists.complete": "local check: lists are read to their last page",
   "input.wrong": "local check: wrong input gets an answer below 500",
@@ -554,7 +556,11 @@ async function scopes(directory) {
       };
   return {
     messages: report.messages,
-    checks: [check, ...packageCheck(report.packages)],
+    checks: [
+      check,
+      ...packageCheck(report.packages),
+      ...againCheck(report.messages),
+    ],
   };
 }
 

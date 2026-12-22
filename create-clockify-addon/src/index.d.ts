@@ -692,6 +692,8 @@ export interface ScopeReport {
   readonly messages: readonly {
     readonly job: string;
     readonly service: string;
+    /** Whether a call can give `attempt`, with which a person sends a message again. */
+    readonly again: boolean;
   }[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the

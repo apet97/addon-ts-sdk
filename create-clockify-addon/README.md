@@ -618,6 +618,9 @@ that a tool can read. The checks are:
   the check runs the job once more and refuses its first message. A job that does
   not send the others fails, and the check names the job and the message. A job
   whose messages no run showed is a warning.
+- `messages.again`: a warning that names each job whose messages no person can send
+  again. After ten sends a message waits for another address or a higher `attempt`,
+  and no call of `ctx.deliver` in that job gives `attempt`.
 - `jobs.people`, for a Worker only: the check fills the workspace up to 300 people
   and runs the jobs once more. A run that sends more than 1,000 queries to D1
   fails, because Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts

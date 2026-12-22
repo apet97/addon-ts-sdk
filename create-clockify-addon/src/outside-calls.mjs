@@ -506,14 +506,16 @@ export function outsideReader({
     const callee = bare(ts, node.expression);
     if (isKitType(typeOf(callee), "Deliver")) {
       const message = init && typeOf(init);
+      // A type such as DeliveryMessage has each option, so it does not tell.
+      const lacks = (option) =>
+        Boolean(message) &&
+        !(message.flags & ts.TypeFlags.Any) &&
+        !message.getProperty(option);
       return {
         kind: "message",
         services: literals(address),
-        // A type such as DeliveryMessage has the function as an option, so it does not tell.
-        unread:
-          Boolean(message) &&
-          !(message.flags & ts.TypeFlags.Any) &&
-          !message.getProperty("readAnswer"),
+        unread: lacks("readAnswer"),
+        again: !lacks("attempt"),
       };
     }
     const types = fetchOf(callee);

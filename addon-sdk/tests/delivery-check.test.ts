@@ -62,8 +62,8 @@ async function checked(next: object, files: Readonly<Record<string, string>>) {
     await mkdir(dirname(join(directory, name)), { recursive: true });
     await writeFile(join(directory, name), source);
   }
-  const { findings, escapes } = await checkAddonScopes({ directory });
-  return { directory, codes: findings.map(({ code }) => code), findings, escapes };
+  const { findings, escapes, messages } = await checkAddonScopes({ directory });
+  return { directory, codes: findings.map(({ code }) => code), findings, escapes, messages };
 }
 const handler = (type: string, id: string, body: string, imports = "") =>
   `import type { ${type}Handler } from "../generated/handlers.js";
@@ -401,6 +401,53 @@ import { dayOf, handOn, noted, timed } from "../lib/report.js";`,
       ),
     );
     for (const { message } of findings) expect(message).toMatch(/ at src\/.*\.ts:\d+/);
+  });
+
+  it("can go out again when a person says so, as far as the code shows an attempt", async () => {
+    const message = 'id: "1", to: "", body: {}';
+    const helper = 'import { typed, plain } from "../lib/message.js";';
+    const jobs = {
+      never: [`const { status } = await ctx.deliver("chat", { ${message} });\n  return status;`],
+      saved: [`return (await ctx.deliver("chat", { ${message}, attempt: 2 })).status;`],
+      second: [
+        `await ctx.storage.put("sent", "1", (await ctx.deliver("chat", { ${message} })).status);\n  return (await ctx.deliver("chat", { ...plain, attempt: 2 })).status;`,
+        helper,
+      ],
+      typed: ['return (await ctx.deliver("chat", typed)).status;', helper],
+      plain: ['return (await ctx.deliver("chat", plain)).status;', helper],
+    } as const;
+    const { messages, codes } = await checked(
+      {
+        ...spec("hour", lostAnswer("leave")),
+        jobs: Object.fromEntries(
+          Object.keys(jobs).map((name) => [
+            name,
+            { concurrency: "one-per-workspace", every: "hour" },
+          ]),
+        ),
+      },
+      {
+        ...Object.fromEntries(
+          Object.entries(jobs).map(([name, [body, imports]]) => [
+            `src/handlers/jobs.${name}.ts`,
+            job(name, body, imports),
+          ]),
+        ),
+        "src/lib/message.ts": `import type { DeliveryMessage } from "@apet97/clockify-addon-sdk/define";
+export const plain = { ${message} };
+export const typed: DeliveryMessage = plain;
+`,
+      },
+    );
+    expect(codes).toEqual([]);
+    expect(Object.fromEntries(messages.map(({ job, again }) => [job, again]))).toEqual({
+      never: false,
+      saved: true,
+      second: true,
+      // The type has the field, so the check does not say that nobody can.
+      typed: true,
+      plain: false,
+    });
   });
 
   it("are found when the code names ctx.deliver by a string", async () => {
