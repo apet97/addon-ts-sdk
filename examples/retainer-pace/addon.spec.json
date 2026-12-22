@@ -4,6 +4,7 @@
   "name": "Retainer pace",
   "description": "Shows how fast each client or project retainer uses its hours.",
   "icon": "icon.svg",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "components": {

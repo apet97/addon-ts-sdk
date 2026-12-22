@@ -6,7 +6,7 @@ export const metadata = {
     "Raises one alert each time a project reaches a share of its time or money budget, lists it, and posts it signed to a webhook URL.",
   iconPath: "/icon.svg",
   schemaVersion: "1.6",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: [

@@ -84,7 +84,7 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 14. **`npm run verify:dist`**: imports the built ESM and CJS and boots the README quick start. A green `build` does not prove that the package imports.
 15. **`npm run audit:prod`**: `npm audit --omit=dev --json`.
 16. **`npm run audit:all`**: `npm audit --json`. Both audits must report 0 vulnerabilities.
-17. **`npm run test:creator:1`**: the first shard of the Vitest projects `creator` and `built`. `creator` holds each test file that uses `create-clockify-addon`, and `addon-sdk/vitest.config.mts` finds them by content. `built` (`addon-sdk/tests/*.built.test.ts`) runs generated projects against the built SDK, so `npm run build` comes first. These tests type-check whole projects and take most of the suite's time.
+17. **`npm run test:creator:1`**: the first shard of the Vitest projects `creator` and `built`. `creator` holds each test file that uses `create-clockify-addon`, and `addon-sdk/vitest.config.mts` finds them by content. `built` (`addon-sdk/tests/*.built.test.ts`) runs generated projects against the built SDK, so `npm run build` comes first. These tests type-check whole projects and take most of the suite's time. `addon-sdk/tests/by-time.mts` divides the files between the shards by the time that they take. A new test file needs no entry there.
 18. **`npm run test:creator:2`**: the second shard.
 19. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
 20. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
@@ -158,6 +158,8 @@ GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/*
 | `ci:minimum`                             | 22.13.0          | `npm run type-check`, then `npm run test:minimum`                |
 
 `ci:verify` is the Node 24.x scripts in this order. The jobs on the oldest Node repeat the tests without workerd, so `ci:verify` leaves `ci:minimum` out. `addon-sdk/tests/ci-workflow.test.ts` fails when a step of `ci:verify` runs in no job or two jobs, or when a build comes before `verify:generated`. It also fails when a test project or shard has no job, or an example is in no shard or two shards.
+
+Each creator job prints the time of its test files. When one of the two takes much longer than the other, correct the times in `addon-sdk/tests/by-time.mts`. When one file alone takes most of a job, divide that file.
 
 The workflow has no `concurrency` setting, as in `clockify-ts-sdk`: a newer push cancels no run, and each pushed commit gets its own result.
 
