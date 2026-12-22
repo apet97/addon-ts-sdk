@@ -17,6 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
+import { signalGroup } from "../create-clockify-addon/src/process-group.mjs";
 import { placeholderKey } from "../create-clockify-addon/src/spec-rules.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";
 import { checkPairedPin, linkedSdk } from "./sdk-pin.mjs";
@@ -409,7 +410,10 @@ function shell(command, cwd, env = {}) {
 
 async function runCommand(command, cwd) {
   const { child, output } = shell(command, cwd);
-  const timer = setTimeout(() => process.kill(-child.pid), COMMAND_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => signalGroup(child, "SIGTERM"),
+    COMMAND_TIMEOUT_MS,
+  );
   const [code] = await once(child, "close");
   clearTimeout(timer);
   if (code !== 0) throw new Error(`${command} exited with ${code} in ${cwd}.`);
@@ -433,7 +437,7 @@ async function startStudio(command, cwd) {
 async function stop({ child }) {
   for (const signal of ["SIGTERM", "SIGKILL"]) {
     if (child.exitCode !== null || child.signalCode !== null) return;
-    process.kill(-child.pid, signal);
+    signalGroup(child, signal);
     await Promise.race([once(child, "exit"), sleep(SERVER_STOP_TIMEOUT_MS)]);
   }
 }
