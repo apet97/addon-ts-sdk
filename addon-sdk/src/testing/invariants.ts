@@ -596,7 +596,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const rate = options.faultRate ?? DEFAULT_FAULT_RATE;
   const open = options.database ?? memoryDatabase;
   const manifest = (await options.addon.compile()).manifest;
-  const minimalPlan = manifest.minimalSubscriptionPlan ?? "FREE";
+  const minimalPlan = manifest.minimalSubscriptionPlan;
   const weights = options.steps.map((step) => step.weight ?? 1);
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
