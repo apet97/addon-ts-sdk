@@ -35,13 +35,15 @@ for (const [store, options] of [
   test(
     `the rules hold across seeded runs with faults and removal, on ${store}`,
     { skip },
-    async () => {
+    async (t) => {
       const secret = crypto.getRandomValues(new Uint8Array(32));
       const report = await checkInvariants({
         env: { codec: tokenCodec(Buffer.from(secret).toString("base64")) },
         ...options,
         ...invariants,
       });
-      assert.ok(report.ok, formatInvariantReport(report));
+      const text = formatInvariantReport(report);
+      t.diagnostic(text);
+      assert.ok(report.ok, text);
     },
   );
