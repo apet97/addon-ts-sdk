@@ -18,7 +18,10 @@ A reminder on a working day needs `workingDays`: without it, a person who works 
 `dayOff(day, person, { timeOff, holidays, groups })` from `@apet97/clockify-addon-sdk/define` says why this person does not work on a day, or `undefined`:
 
 ```ts
-const settings = (await ctx.clockify.workspaces.get()).workspaceSettings ?? {};
+const workspace = await ctx.clockify.workspaces.get();
+// The SDK does not type all of these settings.
+const settings: { workingDays?: readonly string[]; workCapacity?: string } =
+  workspace.workspaceSettings ?? {};
 const profile = await ctx.clockify.memberProfiles.get({ userId });
 const off = dayOff(
   day,

@@ -1,5 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { dayOff, type HolidayRow, type TimeOffRow } from "../src/define";
+import { dayOff, defineAddon, job, listAll, type HolidayRow, type TimeOffRow } from "../src/define";
 
 const MONDAY = "2026-12-21";
 const ana = {
@@ -135,4 +136,54 @@ describe("dayOff", () => {
       OFF,
     );
   });
+});
+
+/** The call of the page about people, so that the type check of the tests reads it too. */
+const reminder = defineAddon({
+  key: "day-off",
+  name: "Day off",
+  baseUrl: "https://day-off.example",
+  jobs: {
+    remind: job({
+      every: "hour",
+      concurrency: "one-per-workspace",
+      uses: ["workspaces.get", "memberProfiles.get", "holidays.list", "userGroups.list"],
+      async run(ctx) {
+        const [day, userId, timeZone] = [MONDAY, "ana", "UTC"];
+        const timeOff: TimeOffRow[] = [];
+        const holidays = await ctx.clockify.holidays.list({});
+        const groups = await listAll(ctx.clockify.userGroups.list);
+        // The page begins here.
+        const workspace = await ctx.clockify.workspaces.get();
+        // The SDK does not type all of these settings.
+        const settings: { workingDays?: readonly string[]; workCapacity?: string } =
+          workspace.workspaceSettings ?? {};
+        const profile = await ctx.clockify.memberProfiles.get({ userId });
+        const off = dayOff(
+          day,
+          {
+            id: userId,
+            timeZone,
+            // A person who never chose these has the ones of the workspace.
+            workingDays: profile.workingDays ?? settings.workingDays ?? [],
+            workCapacity: profile.workCapacity ?? settings.workCapacity ?? "PT8H",
+          },
+          { timeOff, holidays, groups },
+        );
+        // The page ends here.
+        return { off: off?.kind ?? null };
+      },
+    }),
+  },
+});
+
+it("stands on the page about people in a form that compiles", async () => {
+  expect(Object.keys(reminder.definition.jobs ?? {})).toEqual(["remind"]);
+  const read = (path: string) => readFile(new URL(path, import.meta.url), "utf8");
+  const plain = (text: string) => text.replaceAll(/\s+/g, " ").trim();
+  const own = /\/\/ The page begins here\.(.*?)\/\/ The page ends here\./s.exec(
+    await read("./day-off.test.ts"),
+  );
+  const page = await read("../../create-clockify-addon/skill/references/people.md");
+  expect(plain(page)).toContain(plain(own![1]!));
 });
