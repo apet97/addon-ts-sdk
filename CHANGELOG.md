@@ -600,6 +600,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   remove the operation from uses." When a view or an action does the work of the page, the finding names it:
   "components.hours.views.week calls it already. Remove it from the uses of components.hours." Before, it said only
   "Implement it.", also when the list was the whole fault.
+- The handler stub says in which unit a handler writes an expense, below the call of `expenses.create` and
+  `expenses.update`: "amount: in major units, 12.5 is 12.50; in a category with a unit price, the number of units." The
+  text of `workspaceCurrency` in a stub said that all amounts of Clockify are in minor units. An add-on that followed it
+  booked an expense 100 times too high. Existing handlers do not change, so check each `amount` that you write.
+  `llms.txt` said that the units are unknown; it names them now.
 
 ### Fixed
 
