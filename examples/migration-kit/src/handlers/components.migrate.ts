@@ -4,6 +4,7 @@ import { text } from "@apet97/clockify-addon-sdk/define";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
+import { importSubject } from "../lib/rows.js";
 import { openMigration, type MigrationStatus } from "../lib/store.js";
 
 const STATUSES: Readonly<Record<MigrationStatus, string>> = {
@@ -88,7 +89,12 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
     }),
   ];
   if (migration) {
-    const job = await ctx.jobs.progress(migration.id);
+    // Each migration of one account runs on the same subject, so before the start it has the rows of the one before.
+    const started =
+      migration.status !== "read" && migration.status !== "previewed";
+    const job = started
+      ? await ctx.jobs.progress(importSubject(migration))
+      : undefined;
     body.push(
       html`<h2>Migration from ${migration.source}</h2>
         <p>${STATUSES[migration.status]}</p>

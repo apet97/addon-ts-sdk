@@ -387,6 +387,23 @@ test("A start needs the current preview, and the mapping is locked once the impo
   assert.match(String(late.message), /locked/);
 });
 
+test("The page counts the rows of its own import, not those of an earlier one", async () => {
+  await using app = await lab();
+  assert.doesNotMatch(await page(app), / rows\./);
+  await app.importAll(file(THREE));
+  assert.match(await page(app), / 3 of 3 rows\./);
+  await app.post("/actions/close");
+  await app.post(
+    "/actions/read",
+    file([`4,${MINE},,Next,2026-12-03 09:00,2026-12-03 10:00,,no,,`]),
+  );
+  const preview = await app.post("/actions/preview");
+  assert.doesNotMatch(await page(app), / of \d+ rows\./);
+  const started = await app.post("/actions/start", { digest: preview.digest });
+  await app.settled(String(started.subjectId));
+  assert.match(await page(app), / 1 of 1 rows\./);
+});
+
 test("A row whose answer was lost is in Clockify once, also after the add-on restarts and the file is read again", async () => {
   let lost = 0;
   const losing: Transport = (clock) => async (input, init) => {
