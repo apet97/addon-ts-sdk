@@ -4,6 +4,7 @@ import { handleFetchRequest } from "../src/adapters/fetch";
 import {
   action,
   AddonDefinitionError,
+  clockHourIn,
   component,
   csv,
   dayWindow,
@@ -13,6 +14,7 @@ import {
   HttpError,
   listAll,
   managedSettings,
+  number,
   round,
   text,
   link,
@@ -119,6 +121,62 @@ describe("empty text settings", () => {
     });
     await expect(defineAddon({ ...base, settings: broken }).compile()).rejects.toThrow(
       AddonDefinitionError,
+    );
+  });
+});
+
+describe("number settings", () => {
+  const settings = managedSettings({
+    tabs: {
+      general: {
+        name: "General",
+        settings: { days: number({ name: "Days to keep", value: 30 }) },
+        groups: {
+          limits: {
+            title: "Limits",
+            settings: { hours: number({ name: "Daily hours", value: 7.5, fractions: true }) },
+          },
+        },
+      },
+    },
+  });
+  const addon = defineAddon({
+    ...base,
+    settings,
+    components: { home: component.sidebar({ handler: page }) },
+    views: { values: view({ handler: (ctx) => ctx.settings }) },
+  });
+  const field = (id: string, value: number) => ({ id, name: id, value });
+
+  it("refuses a fraction for a whole number, says why, and keeps the saved values", async () => {
+    const { emulator, call, manifest } = await emulate(addon);
+    // Clockify's schema does not know the option.
+    expect(JSON.stringify(manifest)).not.toContain("fractions");
+    const save = (...settings: ReturnType<typeof field>[]) =>
+      emulator.sendLifecycle("SETTINGS_UPDATED", { settings });
+    expect((await save(field("days", 14), field("hours", 6.25))).status).toBe(204);
+    const refused = await save(field("days", 15.5), field("hours", 8));
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      message:
+        'Enter a whole number for "Days to keep". 15.5 is not a whole number. The add-on keeps its earlier settings.',
+    });
+    expect((await call("/views/values")).body).toEqual({ days: 14, hours: 6.25 });
+  });
+
+  it("refuses a default that the setting does not take, and the option on another type", async () => {
+    const compiled = (field: object) =>
+      defineAddon({
+        ...base,
+        settings: managedSettings({
+          tabs: { t: { name: "T", settings: { limit: field as never } } },
+        }),
+      }).compile();
+    await expect(compiled(number({ name: "Limit", value: 7.5 }))).rejects.toThrow(
+      /limit has the default 7\.5 but takes whole numbers only.*fractions/,
+    );
+    await expect(compiled({ ...text({ name: "Limit" }), fractions: true })).rejects.toThrow(
+      /only a NUMBER setting/,
     );
   });
 });
@@ -326,6 +384,29 @@ describe("report helpers", () => {
     expect(() => dayWindow("2026-12-16", undefined, "Mars/Olympus")).toThrow(/time zone/);
   });
 
+  it("finds the instant of a clock hour on the day of a clock change", () => {
+    const at = (day: string, hour: number, zone = "America/New_York") =>
+      clockHourIn(day, hour, zone);
+    expect(at("2026-11-01", 9)).toBe("2026-11-01T14:00:00.000Z");
+    expect(at("2026-10-31", 9)).toBe("2026-10-31T13:00:00.000Z");
+    expect(at("2026-03-08", 9)).toBe("2026-03-08T13:00:00.000Z");
+    expect(at("2026-11-01", 9.5)).toBe("2026-11-01T14:30:00.000Z");
+    // 01:00 comes twice on 1 November: the first one. 02:30 does not exist on 8 March: 03:30.
+    expect(at("2026-11-01", 1)).toBe("2026-11-01T05:00:00.000Z");
+    expect(at("2026-03-08", 2.5)).toBe("2026-03-08T07:30:00.000Z");
+    // Hour 0 is the first instant of the day, also where the clock skips midnight.
+    for (const [day, zone] of [
+      ["2026-11-01", "America/New_York"],
+      ["2023-09-03", "America/Santiago"],
+      ["2026-04-05", "Australia/Lord_Howe"],
+      ["2026-06-01", "Pacific/Kiritimati"],
+    ] as const)
+      expect(at(day, 0, zone)).toBe(startOfDayIn(day, zone));
+    expect(() => at("2026-02-30", 9)).toThrow(RangeError);
+    expect(() => at("2026-03-08", 24)).toThrow(RangeError);
+    expect(() => at("2026-03-08", 9, "Mars/Olympus")).toThrow(RangeError);
+  });
+
   it("finds each day's first instant as the SDK's startOfDayIn does", () => {
     const zones = [
       "UTC",
@@ -431,5 +512,32 @@ describe("report helpers", () => {
       timeEntriesIn(clockify as never, window, { userId: "u1", running: true }),
     );
     expect(mine.map((entry) => (entry as { id: string }).id)).toStrictEqual(["e1", "running"]);
+  });
+});
+
+describe("a write that Clockify is known to refuse", () => {
+  it("answers an action with 400 and Clockify's message, and is not sent", async () => {
+    const addon = defineAddon({
+      ...base,
+      components: { home: component.sidebar({ handler: page }) },
+      actions: {
+        add: action({
+          uses: ["tags.create"],
+          body: { name: "string" },
+          handler: (ctx) => ctx.clockify.tags.create({ name: ctx.body.name }),
+        }),
+      },
+    });
+    const { emulator, call } = await emulate(addon);
+    const add = (name: string) => call("/actions/add", { method: "POST", body: { name } });
+    const sent = () => emulator.requests.length;
+    const before = sent();
+    expect(await add("x".repeat(101))).toMatchObject({
+      status: 400,
+      body: { error: "Tag name cannot be longer than 100." },
+    });
+    expect(sent()).toBe(before);
+    expect((await add("x".repeat(100))).status).toBe(200);
+    expect(sent()).toBe(before + 1);
   });
 });

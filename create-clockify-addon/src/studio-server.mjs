@@ -293,7 +293,15 @@ export async function main(load, port) {
         const sent = await emulator.sendLifecycle("SETTINGS_UPDATED", {
           settings: input.settings,
         });
-        return note("SETTINGS_UPDATED", sent.status);
+        // The add-on answers a value it refuses with a message for the person who saves.
+        const refused =
+          sent.status === 400
+            ? await sent.json().catch(() => undefined)
+            : undefined;
+        return note(
+          ["SETTINGS_UPDATED", refused?.message].filter(Boolean).join(" "),
+          sent.status,
+        );
       }
       case "webhook": {
         const hook = manifest.webhooks?.find(

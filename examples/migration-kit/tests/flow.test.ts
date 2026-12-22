@@ -191,6 +191,32 @@ test("a refused row is listed and the import goes on; the final check fails and 
   );
 });
 
+test("a row that Clockify is known to refuse is not sent, keeps Clockify's reason and does not stop the import", async () => {
+  await using run = await lab();
+  const { csv, names } = csvRows(6);
+  // Row 2 lasts 59 days. Clockify takes at most 999 hours.
+  const imported = await run.importAll({
+    csv: csv.replace("2026-02-02 01:28", "2026-04-02 01:28"),
+  });
+  assert.equal(imported.status, "imported");
+  assertEachOnce(
+    run.clock,
+    names.filter((name) => name !== "Row 2"),
+  );
+  assert.deepEqual(
+    [...(await run.receipts()).values()].flatMap((receipt) =>
+      receipt.state === "created" ? [] : [receipt.state],
+    ),
+    ["refused"],
+  );
+  const checked = await run.check();
+  assert.equal(checked.report?.refused, 1);
+  assert.match(
+    JSON.stringify(checked.report.issues),
+    /Time entry cannot have duration more than 999 hours/,
+  );
+});
+
 test("five refusals in a row stop the import, and those rows are sent again after a continue", async () => {
   // The import writes rows without a project first (odd rows), then the project rows (even rows).
   const refused = new Set(["Row 3", "Row 5", "Row 7", "Row 2", "Row 4"]);

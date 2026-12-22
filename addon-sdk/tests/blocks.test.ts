@@ -49,7 +49,7 @@ const fields = [
     required: true,
     description: "Tell the manager why.",
   }),
-  number({ id: "hours", name: "Hours", value: 8 }),
+  number({ id: "hours", name: "Hours", value: 8, fractions: true }),
   dropdown({
     id: "decision",
     name: "Decision",
@@ -538,6 +538,22 @@ describe("UI blocks", () => {
       '<nav aria-label="Pages of Notes &lt;new&gt;"><button type="button" aria-disabled="true">',
     );
     expect(paged).toContain('<output aria-live="polite">Page 1 of 3</output>');
+  });
+
+  it("takes whole numbers only, unless the field allows fractions", () => {
+    const days = number({ id: "days", name: "Days", value: 7 });
+    const refused = (() => {
+      try {
+        return parseForm([days], { days: "15.5" });
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(refused).toMatchObject({ errors: { days: "Enter a whole number." } });
+    expect(parseForm([days], { days: "15" })).toEqual({ days: 15 });
+    expect(parseForm([{ ...days, fractions: true }], { days: "15.5" })).toEqual({ days: 15.5 });
+    const markup = form({ id: "f", action: "/save", fields: [days], submit: "Save" }).value;
+    expect(markup).not.toContain("step=");
   });
 
   it("binds labels, hints and errors to each form field", () => {

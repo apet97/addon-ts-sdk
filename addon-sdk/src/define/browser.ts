@@ -12,6 +12,7 @@ import { assetTypes } from "./compile";
 import type { Services } from "./context";
 import { json, response, type HandlerResult, type Result } from "./responses";
 import { isClockifyNotFound } from "../clockify115/failures";
+import { inputRefusalOf } from "../clockify115/input-refusal";
 import type { Router } from "./lifecycle";
 
 function headers(request: AddonRequest, name: string) {
@@ -54,12 +55,15 @@ function sameOrigin(request: AddonRequest, publicOrigin: string, method: "POST" 
 /**
  * Run a view, action or page handler. A Clockify read or write it lets fail because a record does
  * not exist answers 404 `{ "error": … }`: Clockify answers HTTP 404, or HTTP 400 code 501 such as
- * "Project doesn't belong to Workspace" for an unknown or malformed ID.
+ * "Project doesn't belong to Workspace" for an unknown or malformed ID. A write that the client did not send, because
+ * Clockify is known to refuse its input, answers 400 with Clockify's message.
  */
-async function notFoundIn(run: () => Result): Promise<HandlerResult> {
+async function answered(run: () => Result): Promise<HandlerResult> {
   try {
     return await checked(run);
   } catch (error) {
+    const refusal = inputRefusalOf(error);
+    if (refusal !== undefined) return json({ error: refusal }, 400);
     if (await isClockifyNotFound(error))
       return json({ error: "Clockify has no record with that ID." }, 404);
     throw error;
@@ -118,7 +122,7 @@ export function registerPages(router: Router, services: Services) {
       // The peer stays behind a lazy import, so a Worker bundle without it still starts.
       const dates = await import("@apet97/clockify115-sdk/dates").catch(() => undefined);
       return response(
-        notFoundIn(() =>
+        answered(() =>
           spec.handler({
             ...ctx,
             userId: user,

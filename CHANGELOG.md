@@ -93,6 +93,19 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
   (`E_WEBHOOK_MODE`), such as `TIME_ENTRY_UPDATED` or `TIME_ENTRY_DELETED`: 1 h, 2 h, 1 h ended at 2 h.
   Migration: remove `mode`, and read the record again in the handler.
+- A `NUMBER` setting takes whole numbers only, unless it has `fractions: true` in the spec or in `number()`. Clockify's
+  form accepts any number, and a fraction failed later, in the job that stored it in an integer column. The add-on now
+  answers `SETTINGS_UPDATED` with 400 and a message that names the field, and keeps the earlier settings. The `number`
+  field of a form follows the same rule. A default that is not whole does not compile without `fractions`. The proposal
+  shows "whole numbers only" or "fractions allowed", and it now lists the settings in groups too.
+- `create-clockify-addon --check` reports `E_ROUNDED_AMOUNT` for a read of `amount` of a detailed report row, which
+  Clockify rounds, and names `detailedAmount`. It reports `E_RAW_DAY_HOUR` for time added to the start of a local day,
+  which is wrong on the day of a clock change, and names `clockHourIn`. A `// rounded-amount: <reason>` or
+  `// raw-day-hour: <reason>` comment above the code accepts it, and the check prints it.
+- `ctx.clockify` does not send a write that breaks one of Clockify's measured input limits. The call throws the error of
+  Clockify's own answer (status 400, code and message), marked as not sent, so a job can report the row as refused
+  instead of unknown. `writeOnce` returns the new status `refused` with the message. A view or action that lets the
+  error through answers 400 `{ "error": message }` instead of 500. `inputRefusalOf(error)` gives the message elsewhere.
 
 ### Changed
 
@@ -472,6 +485,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `clockHourIn(day, hour, timeZone)` in `/define` gives the instant when a clock in a time zone shows an hour of a day,
+  also on the day of a clock change: 09:00 in New York on 1 November 2026 is 14:00 UTC.
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,
   amount, currency, archived projects and deleted entries. Each question has an example and what each

@@ -7,12 +7,12 @@ import {
   type SqlRow,
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
+import { clockHourIn } from "@apet97/clockify-addon-sdk/define";
 import type { ClockifyRequestTypes } from "@apet97/clockify115-sdk";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { parseDuration } from "@apet97/clockify115-sdk/domain";
 
-const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
+const DAY_MS = 86_400_000;
 const DAYS = [
   "SUNDAY",
   "MONDAY",
@@ -201,27 +201,6 @@ function dayIn(year: number, month: number, day: number) {
     .slice(0, 10);
 }
 
-function wallClock(at: number, timeZone: string): number {
-  const time = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(at);
-  return Date.parse(`${localDay(at, timeZone)}T${time}:00Z`);
-}
-
-/**
- * The instant a clock in the time zone shows `hour` on `day`, the first one if it does so twice. An hour that a clock
- * change skips is read with the offset before the change, as Clockify reads it.
- */
-function instantOf(day: string, hour: number, timeZone: string): number {
-  const elapsed = Date.parse(startOfDayIn(day, timeZone)) + hour * HOUR_MS;
-  const wanted = Date.parse(day) + hour * HOUR_MS;
-  const moved = elapsed + wanted - wallClock(elapsed, timeZone);
-  return wallClock(moved, timeZone) === wanted ? moved : elapsed;
-}
-
 /** The start of the budget period that contains `now`. A reset day past the end of a month falls on its last day. */
 export function periodOf(
   budget: Pick<Budget, "reset" | "resetMonth" | "resetDay" | "resetHour">,
@@ -229,7 +208,7 @@ export function periodOf(
   now: number,
 ): Period {
   const { reset, resetMonth, resetDay, resetHour: hour } = budget;
-  const at = (day: string) => instantOf(day, hour, timeZone);
+  const at = (day: string) => Date.parse(clockHourIn(day, hour, timeZone));
   const today = localDay(now, timeZone);
   const year = Number(today.slice(0, 4));
   const month = Number(today.slice(5, 7));

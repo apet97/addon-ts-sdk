@@ -10147,7 +10147,9 @@ export { AddonDefinitionError, type JsonValue } from "./common.js";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses.js";
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, } from "./reports.js";
+export { clockHourIn } from "./days.js";
 export { billableAmount, isAdmin, userNames } from "./helpers.js";
+export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { writeOnce, type WriteOnceOptions, type WriteOnceResult } from "./writes.js";
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
@@ -10417,6 +10419,20 @@ export declare function csv(header: readonly string[], rows: Iterable<readonly C
 export {};
 ```
 
+### define/days.d.ts
+
+```ts
+/** The first instant of a YYYY-MM-DD day in a time zone, as an ISO string. Throws for an unknown zone. */
+export declare function startOfDayIn(day: string, timeZone: string): string;
+/**
+ * The instant when a clock in a time zone shows `hour` on a YYYY-MM-DD day, as an ISO string. 9 is 09:00 and 9.5 is
+ * 09:30. Use it instead of adding hours to the start of a day: on the day of a clock change the start of the day plus
+ * nine hours is 08:00 or 10:00. An hour that the clock shows twice is the first one. An hour that the clock skips is
+ * read with the offset before the change, so 02:30 becomes 03:30. Throws a RangeError for a bad day, hour or zone.
+ */
+export declare function clockHourIn(day: string, hour: number, timeZone: string): string;
+```
+
 ### define/helpers.d.ts
 
 ```ts
@@ -10457,6 +10473,19 @@ export declare function isAdmin(ctx: {
 export {};
 ```
 
+### clockify115/input-refusal.d.ts
+
+```ts
+/**
+ * Refuse a request that Clockify is known to refuse, before it is sent. The error is the one that Clockify's own
+ * answer gives, a `BadRequestError` with Clockify's message, marked as not sent. After a send, an
+ * error reply does not prove that a write was not applied, so a job would have to report the row as unknown.
+ */
+export declare function refuseKnownInput(operation: string, request: Request): Promise<void>;
+/** Clockify's message about an input that the client refused to send, or undefined for another error. */
+export declare function inputRefusalOf(error: unknown): string | undefined;
+```
+
 ### define/writes.d.ts
 
 ```ts
@@ -10495,6 +10524,15 @@ export type WriteOnceResult<T> =
     readonly status: "applied";
     readonly value: T;
     readonly readBack: boolean;
+}
+/**
+ * Clockify is known to refuse this input, so it was not sent. `message` is Clockify's own text, such as "Tag name
+ * cannot be longer than 100." Show it to the person. The same input is refused again.
+ */
+ | {
+    readonly status: "refused";
+    readonly message: string;
+    readonly error: unknown;
 }
 /** The request never left the add-on, in any attempt. Sending it later is safe. */
  | {
@@ -11667,6 +11705,8 @@ type Field = Omit<ClockifySetting, "id" | "value"> & {
     readonly id?: string;
     /** The default value. A TXT or LINK field may leave it out for an empty default. */
     readonly value?: SettingValue;
+    /** A NUMBER setting takes fractions such as 7.5. Without it the add-on refuses every value that is not whole. */
+    readonly fractions?: boolean;
 };
 type Banner = ClockifySettingsHeader | string;
 type Group = Pick<ClockifySettingsGroup, "title" | "description"> & {
@@ -11724,7 +11764,7 @@ export declare const text: <const Id extends string = string>(input: Omit<Omit<C
 } & {
     readonly id: Id;
 };
-export declare const number: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyNumberSettingOptions, "accessLevel" | "id"> & {
+declare const wholeNumber: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyNumberSettingOptions, "accessLevel" | "id"> & {
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
 }) => {
@@ -11742,6 +11782,23 @@ export declare const number: <const Id extends string = string>(input: Omit<impo
     readonly value: number;
 } & {
     readonly id: Id;
+};
+/** A number setting. It takes whole numbers only, unless `fractions` is true. */
+export declare const number: <const Id extends string = string>({ fractions, ...input }: Parameters<typeof wholeNumber<Id>>[0] & {
+    readonly fractions?: boolean;
+}) => {
+    fractions?: boolean | undefined;
+    accessLevel: "ADMINS" | "EVERYONE";
+    id: Id;
+    name: string;
+    required?: boolean;
+    key?: string;
+    description?: string;
+    placeholder?: string;
+    copyable?: boolean;
+    readOnly?: boolean;
+    type: "NUMBER";
+    value: number;
 };
 export declare const checkbox: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyCheckboxSettingOptions, "accessLevel" | "id"> & {
     readonly id?: Id | undefined;
@@ -11880,6 +11937,11 @@ export declare function managedSettings<const T extends Collection<Tab>>(input: 
  */
 export declare const EMPTY_TEXT_SETTING_VALUE = " ";
 export declare function settingsManifest(spec: ManagedSettings): ClockifySettings;
+/**
+ * Why a number setting cannot hold one of `values`, for the person who saves the settings, or undefined. A NUMBER
+ * setting without `fractions` takes whole numbers only, because Clockify's form accepts any number.
+ */
+export declare function fractionProblem(spec: ManagedSettings, values: Readonly<Record<string, unknown>>): string | undefined;
 export type Values = Readonly<Record<string, SettingValue>>;
 export declare function settingValues(spec: ClockifySettings | undefined, ...sources: readonly Readonly<Record<string, unknown>>[]): Values | undefined;
 export {};
@@ -12511,7 +12573,10 @@ export declare function secret<const Id extends string>(options: Omit<SecretFiel
 export type FormField = SecretField | (ClockifyTypedSetting<"TXT", string> & {
     /** Show a text area that keeps line breaks. Only forms use this option. Clockify settings do not. */
     readonly multiline?: boolean;
-}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> | ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]>;
+}) | ClockifyTypedSetting<"LINK", string> | (ClockifyTypedSetting<"NUMBER", number> & {
+    /** Take fractions such as 7.5. Without it the field takes whole numbers only. */
+    readonly fractions?: boolean;
+}) | ClockifyTypedSetting<"CHECKBOX", boolean> | ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> | ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]>;
 /** The checked values of a form submission, keyed by field ID. A secret field gives a SecretChange. */
 export type FormValues<F extends FormField> = {
     -readonly [P in F as P["id"]]: P extends {

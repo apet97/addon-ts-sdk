@@ -10,6 +10,7 @@ import { addon, errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { assertNever } from "../shared/assert-never";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
+import { refuseKnownInput } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
 
 /** The repeat budget that the Clockify SDK latches on each attempt, shared by its retry loop and this guard. */
@@ -337,6 +338,7 @@ export function createBridgeGuard({
       workspaceId,
     );
     const send = async () => {
+      if (route.write) await refuseKnownInput(route.operation, request);
       const fence = repeatFence && (await isRead(route.operation)) ? repeatFence : undefined;
       const budget = repeatBudget(input) ?? { fixed: false, limit: 0, spent: 0 };
       if (fence && !budget.fixed) budget.limit = Math.max(budget.limit, addon.waits);

@@ -110,6 +110,7 @@
 - `readOnly` (boolean): Show the value without an editor.
 - `value` (JSON value): The default value. A TXT or LINK setting may leave it out or give "" for an empty default.
 - `allowedValues` (JSON value): The choices of a dropdown.
+- `fractions` (boolean): A NUMBER setting takes fractions such as 7.5. Without it the add-on refuses a value that is not whole and tells the person why. Set it only when every column and calculation that gets the value can hold a fraction: an INTEGER column cannot.
 
 ## Job
 

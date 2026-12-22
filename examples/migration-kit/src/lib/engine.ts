@@ -1,7 +1,8 @@
-import type {
-  AddonJobContext,
-  AddonJobs,
-  WorkspaceData,
+import {
+  inputRefusalOf,
+  type AddonJobContext,
+  type AddonJobs,
+  type WorkspaceData,
 } from "@apet97/clockify-addon-sdk/define";
 import type {
   JobRow,
@@ -158,12 +159,16 @@ export async function projectOf(
 
 /**
  * The SDK row outcome of a Clockify write. Only a request that never left the add-on, or one Clockify refused for its
- * own rate limit on every send, is refused.
+ * own rate limit on every send, is refused. `ctx.clockify` does not send a row that Clockify is known to refuse, such as
+ * one of more than 999 hours. Another send gives the same answer, so the row keeps Clockify's message as its reason.
  */
 function rowOutcome(
   outcome: WriteOutcome<{ id: string }>,
 ): RowOutcome<{ id: string }> {
   if (outcome.status === "created") return outcome;
+  const refusal =
+    outcome.status === "refused" ? inputRefusalOf(outcome.error) : undefined;
+  if (refusal !== undefined) return { status: "refused", reason: refusal };
   if (outcome.status === "refused")
     return {
       status: "refused",

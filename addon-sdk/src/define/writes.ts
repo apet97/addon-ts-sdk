@@ -2,6 +2,7 @@ import type { ClockifyLag } from "@apet97/clockify115-sdk/lag";
 import type { UnsafeUpdateError } from "@apet97/clockify115-sdk/updates";
 import type { PossiblyCommittedCause } from "@apet97/clockify115-sdk/write-outcome";
 import { BridgeGuardError } from "../clockify115/guard";
+import { inputRefusalOf } from "../clockify115/input-refusal";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { findCause } from "../shared/cause";
 import { sleepOrAbort } from "../shared/retry";
@@ -41,6 +42,11 @@ export interface WriteOnceOptions<T> {
 export type WriteOnceResult<T> =
   /** Clockify answered with the record, or the read-back found it. */
   | { readonly status: "applied"; readonly value: T; readonly readBack: boolean }
+  /**
+   * Clockify is known to refuse this input, so it was not sent. `message` is Clockify's own text, such as "Tag name
+   * cannot be longer than 100." Show it to the person. The same input is refused again.
+   */
+  | { readonly status: "refused"; readonly message: string; readonly error: unknown }
   /** The request never left the add-on, in any attempt. Sending it later is safe. */
   | { readonly status: "not-sent"; readonly attempts: number; readonly error: unknown }
   /**
@@ -140,6 +146,8 @@ export async function writeOnce<T>(
         error: outcome.error,
       };
     }
+    const message = inputRefusalOf(outcome.error);
+    if (message !== undefined) return { status: "refused", message, error: outcome.error };
     if (outcome.status === "refused") {
       if (attempt >= attempts)
         return { status: "not-sent", attempts: attempt, error: outcome.error };

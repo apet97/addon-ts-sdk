@@ -662,7 +662,11 @@
         "value": {
           "description": "The default value. A TXT or LINK setting may leave it out or give \"\" for an empty default."
         },
-        "allowedValues": { "description": "The choices of a dropdown." }
+        "allowedValues": { "description": "The choices of a dropdown." },
+        "fractions": {
+          "type": "boolean",
+          "description": "A NUMBER setting takes fractions such as 7.5. Without it the add-on refuses a value that is not whole and tells the person why. Set it only when every column and calculation that gets the value can hold a fraction: an INTEGER column cannot."
+        }
       },
       "allOf": [
         {
@@ -701,7 +705,8 @@
         },
         {
           "if": { "properties": { "type": { "enum": ["NUMBER"] } } },
-          "then": { "properties": { "value": { "type": "number" } } }
+          "then": { "properties": { "value": { "type": "number" } } },
+          "else": { "properties": { "fractions": false } }
         },
         {
           "if": { "properties": { "type": { "enum": ["CHECKBOX"] } } },

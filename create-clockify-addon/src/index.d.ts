@@ -191,7 +191,7 @@ type Setting = Readonly<
     copyable?: boolean;
     readOnly?: boolean;
   } & (
-    | { type: "NUMBER"; value: number }
+    | { type: "NUMBER"; value: number; fractions?: boolean }
     | { type: "CHECKBOX"; value: boolean }
     | { type: "TXT" | "LINK" | "USER_DROPDOWN_SINGLE"; value: string }
     | { type: "USER_DROPDOWN_MULTIPLE"; value: List<string> }
@@ -438,6 +438,8 @@ export interface ScopeFinding {
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
     | "E_RAW_CLOCK"
+    | "E_ROUNDED_AMOUNT"
+    | "E_RAW_DAY_HOUR"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /** The handler slot, or the scope for a scope finding. */
@@ -474,10 +476,15 @@ export interface ScopeReport {
   readonly findings: readonly ScopeFinding[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
-   * process's clock that a `// raw-clock: <reason>` comment accepts.
+   * process's clock that a `// raw-clock: <reason>` comment accepts, each read of a rounded report amount under
+   * `// rounded-amount: <reason>`, and each sum with the start of a day under `// raw-day-hour: <reason>`.
    */
   readonly escapes: readonly {
-    readonly code: "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK";
+    readonly code:
+      | "E_RAW_TIME_WINDOW"
+      | "E_RAW_CLOCK"
+      | "E_ROUNDED_AMOUNT"
+      | "E_RAW_DAY_HOUR";
     readonly item: string;
     /** The operation of a time-window call. */
     readonly operation?: string;
@@ -493,7 +500,9 @@ export interface ScopeReport {
  * that a called kit or SDK helper uses counts, as that package's helper-operations.json lists it. A direct call
  * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
- * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.
+ * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`. A read of `amount` of a detailed report row,
+ * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to the start of a local day, which is wrong on
+ * the day of a clock change, is the finding E_RAW_DAY_HOUR.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`.
  */

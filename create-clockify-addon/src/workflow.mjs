@@ -456,9 +456,12 @@ function renderProposal({ request, spec, plan, effects, outline, decisions }) {
   const settings = spec.settings
     ? spec.settings.kind === "managed"
       ? spec.settings.tabs.flatMap((tab) =>
-          tab.settings.map(
+          [
+            ...(tab.settings ?? []),
+            ...(tab.groups ?? []).flatMap((group) => group.settings),
+          ].map(
             (field) =>
-              `- ${code(field.id)} "${field.name}" (${field.type}, default ${JSON.stringify(field.value ?? null)})`,
+              `- ${code(field.id)} "${field.name}" (${field.type}${field.type === "NUMBER" ? (field.fractions ? ", fractions allowed" : ", whole numbers only") : ""}, default ${JSON.stringify(field.value ?? null)})`,
           ),
         )
       : ["- A settings page that the add-on serves (hosted)."]
@@ -1032,12 +1035,10 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
       verify.code === 0
         ? [
             "npm run verify passed: types, spec, scope declarations, lint, format and the project's tests.",
-            // The spec check prints each direct time-window call and clock read that a comment accepts. A reviewer must see them.
+            // The spec check prints each finding that a comment in the code accepts. A reviewer must see them.
             ...verify.output
               .split("\n")
-              .filter((line) =>
-                /^accepted E_RAW_(?:TIME_WINDOW|CLOCK) /.test(line),
-              ),
+              .filter((line) => /^accepted E_\w+ /.test(line)),
           ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });

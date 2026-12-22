@@ -17,7 +17,8 @@
             "id": "weeklyLimitHours",
             "name": "Weekly limit, in hours",
             "type": "NUMBER",
-            "value": 40
+            "value": 40,
+            "fractions": true
           }
         ]
       }

@@ -2,6 +2,7 @@ import type { ClockifyAddon } from "../clockify/clockify-addon";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
 import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { resolveClockifyApiBaseUrl } from "../clockify/clockify-request-wire";
+import { createClockifyJsonResponse } from "../clockify/clockify-security";
 import type { AddonRequest } from "../shared/request";
 import type { AddonPlan } from "./compile";
 import { InstallationRemoved, type Services } from "./context";
@@ -10,7 +11,7 @@ import type { LifecycleContext } from "./definition";
 import type { Result } from "./handlers";
 import type { OperationList, Uses } from "./policy";
 import { assertNever } from "../shared/assert-never";
-import { settingValues, type Values } from "./settings";
+import { fractionProblem, settingValues, type Values } from "./settings";
 import { upgradeInstallation } from "./kit";
 import { reportAddonError } from "../shared/addon";
 
@@ -173,6 +174,13 @@ export function registerLifecycle(router: Router, services: Services) {
               generation: current.generation,
             });
           const patch = Object.fromEntries(payload.settings.map(({ id, value }) => [id, value]));
+          const problem =
+            definition.settings?.kind === "managed" && fractionProblem(definition.settings, patch);
+          if (problem)
+            return createClockifyJsonResponse(
+              { message: `${problem} The add-on keeps its earlier settings.` },
+              { status: 400 },
+            );
           const values = settingValues(managed, current.values, patch);
           if (
             !values ||

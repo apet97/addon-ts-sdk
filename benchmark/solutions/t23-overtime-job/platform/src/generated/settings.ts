@@ -12,6 +12,7 @@ export const settings = managedSettings({
           name: "Weekly limit, in hours",
           type: "NUMBER",
           value: 40,
+          fractions: true,
         },
       ],
     },

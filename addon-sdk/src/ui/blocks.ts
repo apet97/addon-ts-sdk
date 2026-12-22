@@ -191,7 +191,7 @@ function control(form: string, field: FormField, value: unknown, error: string |
           name: field.id,
           type: area ? undefined : { TXT: "text", LINK: "url", NUMBER: "number" }[field.type],
           rows: area && "8",
-          step: field.type === "NUMBER" && "any",
+          step: field.type === "NUMBER" && field.fractions && "any",
           value: area ? undefined : String(value),
           placeholder: field.placeholder,
           required: field.required,

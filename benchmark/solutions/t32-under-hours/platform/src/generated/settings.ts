@@ -12,6 +12,7 @@ export const settings = managedSettings({
           name: "Minimum hours a week",
           type: "NUMBER",
           value: 30,
+          fractions: true,
         },
       ],
     },

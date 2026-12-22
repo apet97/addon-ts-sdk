@@ -25,7 +25,8 @@
             "id": "thresholdHours",
             "name": "Flag entries longer than this many hours",
             "type": "NUMBER",
-            "value": 10
+            "value": 10,
+            "fractions": true
           }
         ]
       }
