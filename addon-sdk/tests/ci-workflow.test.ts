@@ -87,17 +87,20 @@ describe("the ci:verify gate and the CI jobs", () => {
 
   it("runs every test project and every shard, and repeats all but workerd on Node 22.13.0", () => {
     const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
-      scripts: Record<string, string>;
+      scripts: Record<string, string | undefined>;
     };
     /** The shares of the test projects that the commands run, for example "creator 1/2". */
     const shares = (commands: readonly string[]) =>
       commands.flatMap((command) => {
-        const [, name, shard = "1/1"] =
+        const line = rootScripts[command.replace("npm run ", "")]?.replace("npm run build && ", "");
+        const match =
           /^npm run (test:\S+) -w @apet97\/clockify-addon-sdk(?: -- --shard=(\S+))?$/.exec(
-            rootScripts[command.replace("npm run ", "")]?.replace("npm run build && ", "") ?? "",
-          ) ?? [];
-        const run = name === undefined ? "" : scripts[name]!;
-        return [...run.matchAll(/--project (\S+)/g)].map(([, project]) => `${project} ${shard}`);
+            line ?? "",
+          );
+        const run = scripts[match?.[1] ?? ""] ?? "";
+        return [...run.matchAll(/--project (\S+)/g)].map(
+          ([, project]) => `${project} ${match?.[2] ?? "1/1"}`,
+        );
       });
     const projects = [...readFileSync("vitest.config.mts", "utf8").matchAll(/ name: "(\w+)"/g)].map(
       ([, project]) => project!,
