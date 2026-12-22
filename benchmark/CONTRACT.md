@@ -39,9 +39,8 @@ makes in the workspace and what its pages, views and actions return. They do not
 - Views and actions: each request names paths under `/api/`. The tests call them as your page's
   own script would: a `GET` with query parameters, or a `POST` with a JSON body, with the viewer's
   token in the `x-addon-token` header. The token's claims include `user` (the viewer's user ID),
-  `workspaceId`, `workspaceRole` (such as `OWNER`, `ADMIN` or `MEMBER`), `timezone` and the service
-  URLs. Answer with JSON unless the request says otherwise. Refuse a request with a missing or
-  invalid token with 401.
+  `workspaceId`, `workspaceRole` (`OWNER`, `ADMIN` or `REGULAR_USER`) and the service URLs. Answer
+  with JSON unless the request says otherwise. Refuse a request with a missing or invalid token with 401.
 - Settings: when a test changes a setting it sends `SETTINGS_UPDATED` with every setting as
   `{ id, name, value }`. Until then, use the default the request gives.
 
