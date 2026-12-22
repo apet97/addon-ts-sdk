@@ -10,6 +10,7 @@ import { acceptedForeign, refused } from "./foreign-requests.mjs";
 import { memoryCodec, watchLinks } from "./link-pages.mjs";
 import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
+import { cloneOf } from "./planted/clone.mjs";
 import { otherWorkspace, secondWorkspace } from "./second-workspace.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 import { addPeople, countedDatabase } from "./worker-load.mjs";
@@ -245,7 +246,7 @@ export async function main(load, output, again) {
     const answer = {
       at: `${request.method} ${path}`,
       html: response.headers.get("content-type")?.startsWith("text/html"),
-      text: await response.clone().text(),
+      text: await cloneOf(response).text(),
     };
     names.answer(answer);
     second.answer(answer, other);
@@ -381,18 +382,22 @@ export async function main(load, output, again) {
       "These routes answer unsigned requests:",
     );
     installed([]);
+    const reported = errors.length;
+    const accepted = await acceptedForeign({
+      emulateAddon,
+      clock,
+      manifest,
+      now,
+      handler: (request) => app.fetchHandler(request),
+      pages,
+      routes: fixtures.routes,
+      webhookExamples: fixtures.webhookExamples,
+    });
+    // The kit reports a signed webhook of another workspace, and only this check sends one.
+    for (const error of errors.slice(reported)) error.expected = true;
     check(
       "auth.foreign",
-      await acceptedForeign({
-        emulateAddon,
-        clock,
-        manifest,
-        now,
-        handler: (request) => app.fetchHandler(request),
-        pages,
-        routes: fixtures.routes,
-        webhookExamples: fixtures.webhookExamples,
-      }),
+      accepted,
       "Requests signed by another key, for another add-on or with another workspace are refused.",
       "The add-on accepts requests that are not for it:",
     );

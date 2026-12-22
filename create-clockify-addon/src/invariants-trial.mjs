@@ -6,16 +6,15 @@ import { database } from "./probe.mjs";
 import { ownMigrations } from "./stored-tables.mjs";
 
 /**
- * Run by `invariantFindings` in a process of its own, since it loads the author's file. It writes the findings as
- * JSON. No handler exists yet, so no step and no rule runs: the harness only builds the emulator of each run and runs
- * the setup up to the point where it needs the add-on.
+ * Run in a process of its own, since it loads the author's file. It writes what the proposal shows of the suite, and the
+ * findings, as JSON. With the `known` options it also checks the suite and the migrations. No handler exists yet, so no
+ * step and no rule runs: the harness only builds the emulator of each run and runs the setup up to the point where it
+ * needs the add-on.
  */
 
 const file = "workflow/invariants.ts";
 const [, , input, output] = process.argv;
-const { directory, spec, known, shown } = JSON.parse(
-  await readFile(input, "utf8"),
-);
+const { directory, spec, known } = JSON.parse(await readFile(input, "utf8"));
 const findings = [];
 const report = (code, message) => {
   if (!findings.some((item) => item.message === message))
@@ -110,21 +109,30 @@ function checkNumbers({ runs, length, faultRate, seed, steps }) {
       );
 }
 
-/** The reviewer reads in the proposal which defaults the suite leaves out, so each must stand there. */
-function checkDefaults({ defaults = {} }) {
-  for (const [name, { leaveOut, weight } = {}] of Object.entries(defaults)) {
-    const line = shown.find((item) => item.name === name);
-    if (
-      !line ||
-      line.leaveOut !== leaveOut ||
-      line.weight !== (weight === undefined ? undefined : String(weight))
-    )
-      report(
-        "E_INVARIANTS_OPTION",
-        `${file}: the proposal cannot show what defaults says about ${JSON.stringify(name)}. Write the ${leaveOut === undefined ? "weight as a number" : "reason as a text"} into the suite itself, not through a variable.`,
-      );
-  }
-}
+const rulesOf = (list = []) =>
+  list.map(({ name, description }) => ({ name, description }));
+
+/** What the proposal shows of the suite, whether its file holds a rule or a step as text or makes it with code. */
+const shownOf = ({
+  steps = [],
+  faults = [],
+  defaults = {},
+  upgrade,
+  ...suite
+}) => ({
+  invariants: rulesOf(suite.invariants),
+  settled: rulesOf(suite.settled),
+  upgrade: rulesOf(upgrade?.invariants),
+  removed: rulesOf(suite.removed),
+  steps: steps.map(({ name }) => name),
+  faults: faults.map(({ kind, operation }) =>
+    operation ? `${kind} on ${operation}` : kind,
+  ),
+  /** What the author says about the steps, faults and records that the harness adds. */
+  defaults: Object.entries(defaults).map(
+    ([name, { leaveOut, weight } = {}]) => ({ name, leaveOut, weight }),
+  ),
+});
 
 async function checkSuite(suite, manifest, checkInvariants) {
   const called = operationsOf(spec, directory);
@@ -140,7 +148,6 @@ async function checkSuite(suite, manifest, checkInvariants) {
   for (const step of suite.steps)
     names(step, known.step, `the step ${JSON.stringify(step.name)}`);
   checkNumbers(suite);
-  checkDefaults(suite);
   const versions = (spec.migrations ?? []).map(({ version }) => version);
   const from = suite.upgrade?.from;
   if (suite.upgrade && !versions.some((version) => version > from))
@@ -286,20 +293,22 @@ async function checkMigrations({ store, migrations = [] }, kept) {
   }
 }
 
-const { manifest, kept } = compileSpec(spec, { directory, source: directory });
-await checkMigrations(spec, kept);
+const plan = known && compileSpec(spec, { directory, source: directory });
+if (plan) await checkMigrations(spec, plan.kept);
 // The invariants test runs in the project's folder.
 process.chdir(directory);
+let suite;
 try {
   const { checkInvariants } =
     await import("@apet97/clockify-addon-sdk/testing");
   const { invariants } = await import(
     pathToFileURL(join(directory, file)).href
   );
-  await checkSuite(invariants, manifest, checkInvariants);
+  suite = shownOf(invariants);
+  if (plan) await checkSuite(invariants, plan.manifest, checkInvariants);
 } catch (error) {
   report("E_INVARIANTS_LOAD", `${file} does not load: ${text(error)}`);
 }
-await writeFile(output, JSON.stringify(findings));
+await writeFile(output, JSON.stringify({ findings, suite }));
 // A timer or a socket that the file opened must not hold the process.
 process.exit(0);

@@ -62,18 +62,24 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     this.schedules = plan.machines.flatMap(({ name, spec }) =>
       spec.every ? [{ job: name, every: spec.every }] : [],
     );
-    this.scheduler = (now, waitUntil) =>
-      runSchedules(
-        stores.db,
-        plan.machines,
-        (identity) => runtime.installationJobs(identity, waitUntil),
-        now === undefined
+    this.scheduler = async (now, waitUntil = () => undefined) => {
+      if (!stores.db) return [];
+      // The queries of the check itself count too.
+      jobs.roomOf(waitUntil);
+      return runSchedules(stores.db, plan.machines, {
+        ...(now === undefined
           ? { at: (env.now ?? Date.now)(), marginMs: SCHEDULE_MARGIN_MS }
-          : { at: now, marginMs: SCHEDULE_CLOCK_STEP_MS },
-        jobs.setup === undefined
-          ? undefined
-          : (identity) => runtime.resumeSetup(identity, waitUntil),
-      );
+          : { at: now, marginMs: SCHEDULE_CLOCK_STEP_MS }),
+        jobsFor: (identity) => runtime.installationJobs(identity, waitUntil),
+        ...(jobs.setup !== undefined && {
+          setup: {
+            job: jobs.setup,
+            resume: (identity, shared) => runtime.resumeSetup(identity, waitUntil, shared),
+          },
+        }),
+        onError,
+      });
+    };
     this.runtime = runtime;
     this.counters = counters;
     this.use(createClockifyRequestIdMiddleware({ trustIncoming: env.trustIncomingRequestId }));

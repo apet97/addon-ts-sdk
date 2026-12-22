@@ -339,6 +339,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_STALE_RESEND`                                   | Give `writeOnce` a `read` that reads the record last, and build the body from what it returns. An update that waits after a 429, or after another call, would overwrite what a person changed meanwhile.                                                                                |
 | `E_PARTIAL_UPDATE`                                 | Build the body with the helper that the message names, such as `projectUpdate.body(current, …)`. Clockify resets what the body leaves out. A `// partial-update: <reason>` comment accepts a body that the check misjudges.                                                             |
 | `E_FIRST_PAGE`                                     | Read the whole list with `listAll`, or ask for the next pages of a report. Clockify's rows do not say that there are more. A `// first-page: <reason>` comment accepts a list of which one page is enough.                                                                              |
+| `E_BARE_WRITE`                                     | Send the write with `writeOnce`, and store that it was sent. A job runs again after an error, and Clockify applies this write each time. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.                                                                 |
 | `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.                                                                                          |
 | `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                                                                             |
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                                                                                       |
@@ -408,7 +409,12 @@ expects one of them to fail. Three kinds of bugs are tried, in this order:
 
 A test notices a bug when it fails twice with the bug, and the unchanged copy passes the same test
 twice at the same time. A test that fails there needs a port, a file or much time for itself. It is not
-used, with `warning E_PLANTED_TEST`.
+used, with `warning E_PLANTED_TEST`, and a bug that only this test notices counts as missed. `npm run ready`
+names such a test when a bug was missed.
+
+In a project with `"runtime": "worker"`, a test can bundle `src` and run it in a Worker. The bundle has
+the bug too, so such a test counts when it fails. The check records only what runs in Node, so it says "No
+test in Node runs this code" also when a Worker runs it.
 
 A missed bug prints `warning E_PLANTED_BUG` with the place, what somebody would see, and what to
 check. `npm run verify` still passes. `npm run ready` and `--workflow verify` fail.
@@ -449,8 +455,9 @@ that a tool can read. The checks are:
   is a warning, because the spec does not say whose record it is.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a cron trigger that keeps the period of
-  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. The placeholder of the D1 database ID
-  is a warning: the first `npm run deploy` creates the database and writes its ID.
+  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. When the installation starts a job, a
+  trigger must fire on each day, because it also tries a failed set-up again. The placeholder of the
+  D1 database ID is a warning: the first `npm run deploy` creates the database and writes its ID.
   An environment with its own triggers must keep the periods too. Write triggers with numbers,
   because the check does not read names such as `MON`.
 - `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each
@@ -471,10 +478,14 @@ that a tool can read. The checks are:
   update with an old body, because it is sent again or because another Clockify
   call runs between the read and the save (`E_STALE_RESEND`), and a stop of
   whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
+  A `// stale-resend: <reason>` comment accepts only a write that the check cannot
+  follow to its function.
   An update whose body leaves out a field that Clockify then resets fails with
   `E_PARTIAL_UPDATE` (`// partial-update: <reason>`), and a call that reads the
   first page of a list and never the next one with `E_FIRST_PAGE`
-  (`// first-page: <reason>`).
+  (`// first-page: <reason>`). A job's write that Clockify applies again each time
+  that it comes, sent without `writeOnce`, fails with `E_BARE_WRITE`
+  (`// bare-write: <reason>`).
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or
   is no number of hours. A value with the name of an `INTEGER` column is whole,
@@ -638,6 +649,8 @@ that a tool can read. The checks are:
   add-on. When it answers 501, the offline result says nothing about that
   operation, so compare it with a real workspace. A request that depends on an
   example value of the checks does not count here: `routes.success` warns about it.
+  A warning names each write that a `transport` of the project's own tests
+  answered with a success in place of the emulator.
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
   production dependencies. A machine that does not reach the npm registry skips
   it, because that says nothing about the add-on. Run it elsewhere before you

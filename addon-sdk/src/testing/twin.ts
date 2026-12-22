@@ -3,7 +3,13 @@ import type { AddonInstance } from "../define/instance";
 import { redactClockifyError } from "../clockify/clockify-observability";
 import { withOwnErrors } from "../shared/own-errors";
 import type { SqlDatabase } from "../stores/sql";
-import { aimFaults, emulatorRefusals, letPeopleWait, type TwinEmulator } from "./emulator";
+import {
+  aimFaults,
+  emulatorRefusals,
+  explainTimeouts,
+  letPeopleWait,
+  type TwinEmulator,
+} from "./emulator";
 import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
@@ -165,9 +171,11 @@ export async function openTwin<E extends TwinEmulator>(
   });
   aimFaults(clock);
   // Watch at the emulator itself, so that a transport hides no refusal of the add-on.
-  Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
+  const log = refusalLog();
+  Object.assign(clock, { fetch: log.watch(clock.fetch) });
   const updates = watchUpdates(clock);
   const time = await virtualTime(clock);
+  const follow = explainTimeouts(clock);
   runOn(time, clock, EMULATOR_CALLS);
   const next = letPeopleWait(clock, time);
   const refusals = emulatorRefusals(clock);
@@ -185,7 +193,8 @@ export async function openTwin<E extends TwinEmulator>(
     await outside.close();
     await opened?.close?.();
   };
-  const { env, transport } = options;
+  const { env } = options;
+  const transport = options.transport && log.standIns(options.transport);
   try {
     app = await time.run(() =>
       options.addon.instantiate({
@@ -197,7 +206,9 @@ export async function openTwin<E extends TwinEmulator>(
         requestBudget: { shared: false, ...env?.requestBudget },
         fetch: async (input, init) => {
           const request = new Request(input, init);
-          const response = await (transport ? transport(request, next) : next(request));
+          const response = await follow(request, () =>
+            transport ? transport(request, next) : next(request),
+          );
           await refusals.read(response);
           return response;
         },

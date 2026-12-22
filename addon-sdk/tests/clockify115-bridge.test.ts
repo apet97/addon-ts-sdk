@@ -28,6 +28,7 @@ import {
 import { inputRefusalOf, writeOnce } from "../src/define";
 import { JobFenceError, jobFenceErrorOf } from "../src/jobs";
 import { generateTestKeys, signTestToken } from "../src/testing";
+import { collectGarbage } from "./garbage";
 
 const workspaceId = "a12345678901234567890123";
 const entityId = "B12345678901234567890123";
@@ -679,6 +680,23 @@ describe("signed bridge client", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  // Without the kit's cloneOf, this fails on Node 22.13.0.
+  it("sends a write whole after the kit read its body and the memory of that was freed", async () => {
+    let sent = "";
+    const bridge = await createClockifyBridgeClient({
+      ...options({ kind: "installation", record: installation() }),
+      allowedOperations: ["tags.create"],
+      // A job checks here whether it still owns its work, which takes time.
+      fetch: async (input, init) => {
+        await collectGarbage();
+        sent = await new Request(input, init).text();
+        return Response.json({ id: entityId, name: "Tag" });
+      },
+    });
+    await bridge.workspace.tags.create({ name: "Tag" });
+    expect(JSON.parse(sent)).toEqual({ name: "Tag" });
+  });
+
   it("verifies both token sources and rejects plain claims and incorrect identity", async () => {
     const record = installation();
     for (const invalid of [
@@ -917,7 +935,8 @@ describe("signed bridge client", () => {
         repeatFence,
         allowedOperations: ["timeEntries.listForUser"],
       });
-      const once = { maxRetries: 1 };
+      // The type of the bound client has no such option, but plain JavaScript can pass it.
+      const once: object = { maxRetries: 1 };
       const read =
         surface === "bound"
           ? bridge.workspace.timeEntries.listForUser({ userId }, once)

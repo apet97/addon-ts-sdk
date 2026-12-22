@@ -41,9 +41,13 @@ The kit's own queries count too: `ctx.clockify` makes some for each request. So 
 - Write a page of rows with one `ctx.fencedAtomic([...])`. Cloudflare counts a batch as one query, however many statements it holds.
 - Give a run a part of the work, such as the 100 people that wait longest, and store what is done. A short period, such as `5 minutes`, does the rest.
 
+The SDK stops the open run after 850 of the 1,000 queries and starts no more jobs. The run stops at its next request to Clockify, `ctx.deliver`, `ctx.processRow`, `ctx.fence` or `ctx.fencedAtomic`, and ends as `interrupted`. At the next check the jobs that waited longest start first, so every installation gets its turn, and the log says how many wait. A run that `ctx.deliver`, `ctx.processRow` or a projection moved forward goes on at that check. Any other run starts again after its period, and the log names the job: store how far it came and begin there.
+
+One run of the trigger serves about 75 installations whose job sends no request to Clockify, and about 40 when it sends ten: the SDK spends 11 queries on a job, 12 when it calls Clockify, and one on each request. When jobs wait at every check, let the trigger run each minute, `crons = ["* * * * *"]`, or take a longer period.
+
 The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stores it as the result in the receipt of the run. A receipt stays for 7 days. After that, the next run of the job deletes it. So keep data that you need later in a table of your own.
 
-- `fence`: Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`.
+- `fence`: Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed`, `shutting-down` or `query-limit`.
 - `writeFence`: Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does.
 - `fencedAtomic`: Apply these statements to `db` in one transaction that also checks ownership. While this run owns the job, all commit and the rows of each statement return. Otherwise none commits and it throws `JobFenceError`.
 - `processRow`: Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`.

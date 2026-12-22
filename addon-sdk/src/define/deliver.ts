@@ -1,7 +1,8 @@
-import type { FencedAtomic } from "../jobs/fence";
+import { markAdvanced, type FencedAtomic } from "../jobs/fence";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { assertNever } from "../shared/assert-never";
 import {
+  firstRow,
   sql,
   sqlInt,
   sqlOptionalText,
@@ -151,6 +152,8 @@ const MAX_RETRY_AFTER_MS = 7 * DAY_MS;
 /** The largest message, and the largest answer that `readAnswer` gets: an answer can repeat the message. */
 const MAX_BODY_BYTES = 1_048_576;
 const READS_OF_ROW = 5;
+/** So many messages that rest are read in one query, the last ones first. */
+const RESTING_MESSAGES = 5_000;
 const messageId = /^[\x21-\x7e]{1,200}$/;
 
 /** Answers that speak about this message: the same message gets the same answer at this address. */
@@ -193,6 +196,15 @@ interface Row {
   readonly dueAt: number | null;
 }
 
+/** A message without a time for its next step, and the attempt that it stands for. */
+interface Resting {
+  readonly attempt: number;
+  readonly row: Row;
+}
+
+/** The state of a message that no run is sending. */
+type Settled = Exclude<Row["state"], "sending">;
+
 function rowOf(row: SqlRow): Row {
   return {
     state: sqlText(row.state, "state") as Row["state"],
@@ -205,6 +217,29 @@ function rowOf(row: SqlRow): Row {
     reason: sqlOptionalText(row.reason, "reason") ?? "The message is not sent yet.",
     dueAt: row.due_at === null ? null : sqlInt(row.due_at, "due_at"),
   };
+}
+
+/** What a call of `ctx.deliver` answers about a message that no run is sending. */
+function resultOf({
+  state,
+  reason,
+  sends,
+  dueAt,
+  mayHaveArrived,
+}: Pick<Row, "reason" | "sends" | "dueAt" | "mayHaveArrived"> & {
+  readonly state: Settled;
+}): DeliveryResult {
+  switch (state) {
+    case "delivered":
+      return { status: state, sends };
+    case "refused":
+    case "unknown":
+      return { status: state, reason, sends };
+    case "waiting":
+      return { status: state, reason, until: dueAt, mayHaveArrived, sends };
+    default:
+      return assertNever(state);
+  }
 }
 
 const bytes = (value: string) => new TextEncoder().encode(value);
@@ -384,6 +419,38 @@ export function deliveries({
 }): Deliver {
   const scope = [workspaceId, addonId];
   const WHERE = "workspace_id = ? AND addon_id = ? AND service = ? AND message_id = ?";
+  /**
+   * For each service, the messages that rest: they ended or wait for a person, so no time moves them. The first one that a
+   * run meets makes it read the others too. D1 counts the queries of a run, and these need none of their own.
+   */
+  const resting = new Map<string, Promise<ReadonlyMap<string, Resting>>>();
+  function restingOf(service: string) {
+    let messages = resting.get(service);
+    if (!messages) {
+      messages = readResting(service);
+      resting.set(service, messages);
+      // After a read that failed, the next message tries again.
+      messages.catch(() => resting.delete(service));
+    }
+    return messages;
+  }
+  async function readResting(service: string) {
+    const rows = await db.run(
+      sql(
+        `SELECT message_id, attempt, state, address, NULL AS body, sends, may_have_arrived, unread, claim, reason, due_at
+         FROM clockify_addon_deliveries
+         WHERE workspace_id = ? AND addon_id = ? AND service = ? AND due_at IS NULL
+         ORDER BY updated_at DESC LIMIT ?`,
+        [...scope, service, RESTING_MESSAGES],
+      ),
+    );
+    return new Map(
+      rows.map((row) => [
+        sqlText(row.message_id, "message_id"),
+        { attempt: sqlInt(row.attempt, "attempt"), row: rowOf(row) },
+      ]),
+    );
+  }
 
   return async function deliver(service, message) {
     if (!lostAnswer)
@@ -462,27 +529,28 @@ export function deliveries({
     }
 
     /**
-     * Record what one claim learned. It does not check the job's ownership: the answer to a send is a fact, and a run
-     * that lost its job must not lose it. Only the claim that made the send can record it.
+     * Record what one claim learned, and answer what the call answers. It does not check the job's ownership: the answer
+     * to a send is a fact, and a run that lost its job must not lose it. Only the claim that made the send can record it.
      */
     async function settle(
       claim: string,
       next: {
-        readonly state: Row["state"];
+        readonly state: Settled;
         readonly reason: string | null;
         readonly mayHaveArrived: boolean;
         readonly unread?: boolean;
         readonly dueAt?: number;
         readonly hold?: number;
       },
-    ) {
+    ): Promise<DeliveryResult | undefined> {
       // Nobody needs the body of a message that ended, and it can name people.
       const keep = next.state === "waiting" || next.state === "unknown";
-      await db.run(
+      const row = await firstRow(
+        db,
         sql(
           `UPDATE clockify_addon_deliveries SET state = ?, reason = ?, may_have_arrived = ?, unread = ?, due_at = ?,
              hold_until = ?, claim = NULL, updated_at = ?${keep ? "" : ", body = NULL"}
-           WHERE ${WHERE} AND state = 'sending' AND claim = ?`,
+           WHERE ${WHERE} AND state = 'sending' AND claim = ? RETURNING sends`,
           [
             next.state,
             next.reason,
@@ -496,6 +564,17 @@ export function deliveries({
           ],
         ),
       );
+      // Another run took the message over.
+      if (!row) return;
+      markAdvanced(atomic);
+      const { state, reason, mayHaveArrived, dueAt = null } = next;
+      return resultOf({
+        state,
+        reason: reason ?? "",
+        sends: sqlInt(row.sends, "sends"),
+        mayHaveArrived,
+        dueAt,
+      });
     }
 
     /** Take the message for one step, in a transaction that checks the job. False when another run took it. */
@@ -627,17 +706,39 @@ export function deliveries({
       }
     }
 
+    /** Whether this call changes nothing about a message that rests: no new attempt, address, question or decision. */
+    function rests({ attempt: stored, row }: Resting) {
+      switch (row.state) {
+        case "delivered":
+          return true;
+        case "refused":
+          return attempt <= stored;
+        case "waiting":
+          return attempt <= stored && row.address === address;
+        case "unknown":
+          return attempt <= stored && !readBack && (row.unread || lostAnswer === "leave");
+        case "sending":
+          return false;
+        default:
+          return assertNever(row.state);
+      }
+    }
+
     const claim = crypto.randomUUID();
+    const known = (await resting.get(service))?.get(id);
+    let found = known && rests(known) ? { row: known.row, hold: 0, behind: false } : undefined;
     let acted = false;
     for (let read = 0; read < READS_OF_ROW; read++) {
-      const { row, hold, behind } = await open();
+      const { row, hold, behind } = found ?? (await open());
+      found = undefined;
       const { state, reason, sends, mayHaveArrived, unread } = row;
       const canAsk = readBack !== undefined && row.address === address;
+      if (row.dueAt === null) await restingOf(service);
+      let result: DeliveryResult | undefined;
       switch (state) {
         case "delivered":
-          return { status: state, sends };
         case "refused":
-          return { status: state, reason, sends };
+          return resultOf({ ...row, state });
         case "sending":
           if (row.dueAt! > now())
             return {
@@ -648,32 +749,24 @@ export function deliveries({
               sends,
             };
           if (await take(row, claim, false))
-            await lost(
+            result = await lost(
               claim,
               sends,
               { reason: "The add-on stopped during the send.", unread },
               { canAsk, askNow: hold <= now() },
             );
-          acted = true;
-          continue;
+          break;
         case "unknown": {
           const settled = canAsk ? hold > now() || behind : unread || lostAnswer === "leave";
-          if (acted || settled) return { status: state, reason, sends };
+          if (acted || settled) return resultOf({ ...row, state });
           if (await take(row, claim, false))
-            await lost(claim, sends, { reason, unread }, { canAsk, askNow: true });
-          acted = true;
-          continue;
+            result = await lost(claim, sends, { reason, unread }, { canAsk, askNow: true });
+          break;
         }
         case "waiting": {
-          const waiting = (until: number | null, why = reason): DeliveryResult => ({
-            status: "waiting",
-            reason: why,
-            until,
-            mayHaveArrived,
-            sends,
-          });
-          if (row.dueAt === null) return waiting(null);
-          if (acted || row.dueAt > now()) return waiting(row.dueAt);
+          const waiting = (until: number | null, why = reason) =>
+            resultOf({ state, reason: why, sends, dueAt: until, mayHaveArrived });
+          if (acted || row.dueAt === null || row.dueAt > now()) return waiting(row.dueAt);
           if (hold > now())
             return waiting(
               hold,
@@ -685,13 +778,15 @@ export function deliveries({
               row.dueAt,
               "Another message to this address waited longer and goes first.",
             );
-          await send(row, claim);
-          acted = true;
-          continue;
+          result = await send(row, claim);
+          break;
         }
         default:
           return assertNever(state);
       }
+      if (result) return result;
+      // Another run took the message meanwhile. The next read tells what became of it.
+      acted = true;
     }
     throw new Error(`The state of message ${id} did not settle.`);
   };

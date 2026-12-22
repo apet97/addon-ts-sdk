@@ -3,6 +3,7 @@ import { openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
 import { asks } from "./page-forms.mjs";
 import { pageUse, personIn, recordNames } from "./page-use.mjs";
+import { cloneOf } from "./planted/clone.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { untouchedRoutes } from "./stubs.mjs";
 import { fits, routesCheck } from "./tested-routes.mjs";
@@ -64,8 +65,7 @@ function newcomer({ state: { users }, userId }) {
 
 /** What a refusal says about each field of a form (`errors`), or about the whole request (`message`). */
 async function refusalOf(response) {
-  const reply = await response
-    .clone()
+  const reply = await cloneOf(response)
     .json()
     .catch(() => undefined);
   if (reply?.errors && typeof reply.errors === "object")
@@ -253,8 +253,7 @@ export function createExercise(options) {
   /** Whether an action did what it says. One that starts a job says in its answer whether the job started. */
   async function did(slot, response) {
     if (!response.ok || !slot.start) return response.ok;
-    const reply = await response
-      .clone()
+    const reply = await cloneOf(response)
       .json()
       .catch(() => undefined);
     return reply?.status === "started";
@@ -275,14 +274,14 @@ export function createExercise(options) {
       );
       if (response.ok) {
         if (usual.has(name))
-          usual.set(name, { response: response.clone(), calls });
+          usual.set(name, { response: cloneOf(response), calls });
         return { html: await response.text() };
       }
       const first = usual.get(`GET ${path.split("?")[0]}`).response;
       if (broke(response) && first.ok && !unmet(calls))
         broken.set(
           name.split("?")[0],
-          `${name.split("?")[0]} (${response.status} ${await reason(response.clone())})`,
+          `${name.split("?")[0]} (${response.status} ${await reason(cloneOf(response))})`,
         );
       return refusalOf(response);
     },
@@ -339,7 +338,7 @@ export function createExercise(options) {
     const paths = new Set();
     for (const [page, actions] of Object.entries(plan.actions ?? {})) {
       const { response } = usual.get(`GET ${page}`);
-      if ((await response.clone().text()).includes(actionsScript))
+      if ((await cloneOf(response).text()).includes(actionsScript))
         for (const [, path] of actions) paths.add(path);
     }
     return paths;
@@ -347,8 +346,7 @@ export function createExercise(options) {
   /** Whether an action refused a request without fields because it reads some. The kit's own refusal names them. */
   async function wantsFields(slot, response) {
     if (response.status !== 400) return false;
-    const reply = await response
-      .clone()
+    const reply = await cloneOf(response)
       .json()
       .catch(() => undefined);
     return (
@@ -389,11 +387,11 @@ export function createExercise(options) {
         const { value: response, calls } = await (sample.madeUp
           ? traffic.withoutRefusals(ask)
           : ask());
-        if (!all) usual.set(name, { response: response.clone(), calls });
+        if (!all) usual.set(name, { response: cloneOf(response), calls });
         const missing = unmet(calls);
         const said =
           (response.status >= 500 && missing) ||
-          (await reason(response.clone()));
+          (await reason(cloneOf(response)));
         const text = `${name} (${response.status} ${said})`;
         if (await did(slot, response)) {
           const unanswered = calls.find((each) => each.unanswered)?.unanswered;
@@ -428,7 +426,7 @@ export function createExercise(options) {
     const { ok, response, calls } = broken ?? formOf(slot);
     const missing = unmet(calls);
     const said =
-      (response.status >= 500 && missing) || (await reason(response.clone()));
+      (response.status >= 500 && missing) || (await reason(cloneOf(response)));
     const text = `${name} (${response.status} ${said})`;
     if (broken) found.failures.push(text);
     else if (!ok) refusedBy(slot, text, response.ok || Boolean(missing));
@@ -887,7 +885,7 @@ export function createExercise(options) {
             const missing = unmet(calls);
             const said =
               (response.status >= 500 && missing) ||
-              (await reason(response.clone()));
+              (await reason(cloneOf(response)));
             return {
               response,
               text: `${label} (${response.status} ${said})`,

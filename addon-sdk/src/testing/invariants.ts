@@ -2,8 +2,17 @@ import { redefineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { cloneOf } from "../shared/clone";
 import { withOwnErrors } from "../shared/own-errors";
-import { aimFaults, answeredOnly, emulatorRefusals, letPeopleWait, reasonOf } from "./emulator";
+import {
+  aimFaults,
+  answeredOnly,
+  emulatorRefusals,
+  explainTimeouts,
+  holdFaults,
+  letPeopleWait,
+  reasonOf,
+} from "./emulator";
 import { reportedText, text } from "./error-text";
 import {
   bigRecords,
@@ -34,7 +43,13 @@ import {
 } from "./messages";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
-import { formatRefusal, isRefusal, refusalLog, type TwinRefusal } from "./refusals";
+import {
+  formatRefusal,
+  isRefusal,
+  refusalLog,
+  type RefusalLog,
+  type TwinRefusal,
+} from "./refusals";
 import { watchUpdates } from "./updates";
 import { databaseOn, virtualTime } from "./virtual-time";
 
@@ -412,7 +427,10 @@ export interface CheckInvariantsOptions {
    * its hourly job runs after this.
    */
   settle?(world: InvariantWorld): unknown;
-  /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
+  /**
+   * Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. One
+   * that no request has met waits for a later step: it never hits what a rule opens.
+   */
   readonly faults?: readonly InvariantFault[];
   /** The chance of a fault before each step, and of one of an outside service for each message. The default is 0.3. */
   readonly faultRate?: number;
@@ -854,12 +872,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   /** The default steps of the run that plays now in which the twin refused the add-on, by their number. */
   const refusedSlots = new Set<number>();
 
-  /** One run of a seed in one world, up to the first violation. With `refuse`, it ends with that job's run. */
+  /**
+   * One run of a seed in one world, up to the first violation. `into` gets what the twin did not answer. With `refuse`,
+   * it ends with that job's run.
+   */
   const once = async (
     seed: number,
     drawn: InvariantSetting,
     upgrade: InvariantUpgrade | undefined,
-    watch: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch,
+    into: RefusalLog | undefined,
     /** The one run in a big workspace. It has a default step in place of the author's. */
     big: boolean,
     /** A message that the service refuses for good. */
@@ -916,21 +937,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           inbound.repeat--;
           count(faultCounts, "webhook-repeat");
           trace.push(`repeated delivery of ${event}`);
-          await app.fetchHandler(request.clone());
+          await app.fetchHandler(cloneOf(request));
         }
         if (event && trouble?.deliver) return trouble.deliver(request, receive);
         return app.fetchHandler(request);
       },
     });
     aimFaults(clock);
+    // Before the lines that count a dropped fault: one that waits for the end of a rule is not dropped.
+    const withoutFaults = holdFaults(clock);
+    const follow = explainTimeouts(clock);
     // Watch at the twin itself, so that a transport that calls the twin past `next` hides no refusal of the add-on. In a
     // default step the report names the refusal, and the log does not.
-    const twinFetch = clock.fetch;
-    const watched = watch(twinFetch);
-    Object.assign(clock, {
-      fetch: (...request: Parameters<typeof fetch>) =>
-        (inDefault ? twinFetch : watched)(...request),
-    });
+    if (into) Object.assign(clock, { fetch: into.watch(clock.fetch, () => inDefault) });
     /** The faults of the suite that were queued, less those that were dropped before a request met them. */
     const injected: { readonly name: string; readonly remaining: number }[] = [];
     const drop = clock.clearFaults?.bind(clock);
@@ -1017,15 +1036,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     // Set while the harness itself opens the pages: neither a fault nor the suite's transport stands in between.
     let direct = false;
     const now = options.env?.now ?? (() => time.addonNow() + later);
-    const transport = options.transport;
+    const transport = options.transport && (into?.standIns(options.transport) ?? options.transport);
     const answered = (request: Request) =>
       transport && !direct ? transport(request, reach, world) : reach(request);
     const outbound: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       const scheduled = onSchedule ? ofSchedule : undefined;
-      const response = await (trouble?.request
-        ? trouble.request(request, answered)
-        : answered(request));
+      const response = await follow(request, () =>
+        trouble?.request ? trouble.request(request, answered) : answered(request),
+      );
       scheduled?.(request, scheduledRuns);
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
@@ -1207,7 +1226,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         let outcome: unknown;
         checking = rule.name;
         try {
-          outcome = await rule.check(world);
+          outcome = await withoutFaults(async () => rule.check(world));
         } catch (error) {
           fail(rule.name, phase, text(error));
         } finally {
@@ -1224,7 +1243,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       try {
         for (const rule of rules) {
           checking = rule.name;
-          const outcome = await rule.check(world);
+          const outcome = await withoutFaults(async () => rule.check(world));
           if (outcome === false || (typeof outcome === "string" && outcome)) return false;
         }
         return true;
@@ -1664,7 +1683,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (!first || sender.wentOn || !refusesFirst.length) continue;
       const before = counting;
       counting = false;
-      const again = await attempt(seed, drawn, upgrade, (fetch) => fetch, big, first);
+      const again = await attempt(seed, drawn, upgrade, undefined, big, first);
       counting = before;
       if (again.failure) return again.failure;
       if (!again.jobs.over) continue;
@@ -1688,7 +1707,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     );
     const passes = checks;
     const again = async (world: InvariantSetting) => {
-      const failure = await violation(found.seed, world, upgrade, (fetch) => fetch, big);
+      const failure = await violation(found.seed, world, upgrade, undefined, big);
       return failure?.invariant === found.invariant &&
         // Another error in a simpler world is another failure.
         (found.invariant !== RUN_COMPLETES || endedWith(failure) === endedWith(found))
@@ -1747,7 +1766,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     for (const upgrade of run === 0 && options.upgrade
       ? [undefined, options.upgrade]
       : [undefined]) {
-      const found = await violation(seed, drawn, upgrade, log.watch, false);
+      const found = await violation(seed, drawn, upgrade, log, false);
       if (found) return report([await simplest(found, drawn, upgrade, false)]);
     }
   }
@@ -1755,7 +1774,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     // The last seed again, so a replay of it with one run comes here too.
     const seed = first + runs - 1;
     const drawn = { ...setting(seed, minimalPlan), ...options.setting };
-    const found = await violation(seed, drawn, undefined, log.watch, true);
+    const found = await violation(seed, drawn, undefined, log, true);
     if (found) return report([await simplest(found, drawn, undefined, true)]);
   }
   for (const { run, message } of progress.results()) {

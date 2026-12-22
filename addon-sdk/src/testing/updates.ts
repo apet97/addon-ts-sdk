@@ -5,7 +5,9 @@
  */
 import type { Operation } from "@apet97/clockify115-sdk/operations";
 import type { TwinEmulator } from "./emulator";
+import { pathOf } from "./operations";
 import { TOKEN } from "./refusals";
+import { cloneOf } from "../shared/clone";
 import { once } from "../shared/once";
 
 const loadOperations = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/operations"));
@@ -88,7 +90,7 @@ async function replacingOperations() {
       {
         name: operation.name,
         method: operation.method,
-        path: new RegExp(`${operation.path.replace(/\{(\w+)\}/g, "(?<$1>[^/]+)")}$`),
+        path: pathOf(operation),
         builder,
         body,
         keys: Object.keys((schema?.items ?? schema)?.properties ?? {}),
@@ -215,7 +217,7 @@ export function watchUpdates(clock: TwinEmulator): UpdateLog {
     );
     if (!operation) return send(request);
     const ids = operation.path.exec(pathname)?.groups ?? {};
-    const bodies = await bodiesOf(request.clone(), ids);
+    const bodies = await bodiesOf(cloneOf(request), ids);
     const stateOf = (id: string) => sendable(updates, operation, recordOf(clock.state, id), ids);
     const before = bodies.map(({ id }) => stateOf(id));
     const last = clock.requests?.at(-1);

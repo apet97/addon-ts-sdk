@@ -86,6 +86,7 @@ describe("the verification of the request-to-add-on workflow", { timeout: 600_00
       "The readiness audit has not passed since the last verification. Run --workflow audit until it passes.",
     ]);
     const audit = await auditAddon({ directory });
+    expect(audit.checks.filter(({ status }) => status === "fail")).toEqual([]);
     expect(audit.checks.find(({ id }) => id === "approval")?.status).toBe("pass");
     expect(audit.checks.find(({ id }) => id === "invariants")?.status).toBe("pass");
     expect((await buildPreview({ directory })).ok).toBe(true);
@@ -121,14 +122,17 @@ describe("the verification of the request-to-add-on workflow", { timeout: 600_00
     const file = join(directory, "workflow/invariants.ts");
     const runs = directory + "-runs.log";
     onTestFinished(() => rm(runs, { force: true }));
-    // The test spreads the invariants when it runs, not when the file loads.
+    // Each run of the suite has a process of its own. The workflow also loads the suite for its names, and checks no rule.
     await writeFile(
       file,
       `import { appendFileSync } from "node:fs";\n${await readFile(file, "utf8")}
-const { steps } = invariants;
-Object.defineProperty(invariants, "steps", {
-  enumerable: true,
-  get: () => (appendFileSync(${JSON.stringify(runs)}, "run\\n"), steps),
+const [rule] = invariants.invariants;
+const { check } = rule!;
+Object.assign(rule!, {
+  check(world: InvariantWorld) {
+    appendFileSync(${JSON.stringify(runs)}, \`\${process.pid}\\n\`);
+    return check(world);
+  },
 });
 `,
     );
@@ -143,7 +147,7 @@ Object.defineProperty(invariants, "steps", {
       await rm(runs, { force: true });
       const { checks } = await verifyAddon({ directory, offline: false });
       expect(checks.filter(({ ok }) => !ok).map(({ id }) => id)).toEqual(["scripts"]);
-      return (await readFile(runs, "utf8")).trim().split("\n").length;
+      return new Set((await readFile(runs, "utf8")).trim().split("\n")).size;
     };
     expect(await verified()).toBe(1);
 
@@ -232,12 +236,13 @@ syncBuiltinESMExports();`;
       "[workspaceId, entry.id, entry.userId, userName, seconds]",
       "[workspaceId, entry.id, entry.userId, userName, seconds - 1]",
     );
-    // A request without a measured answer, whose refusal the add-on hides. Only the local host's process has a
-    // channel to its parent (process.send), so here only the approved invariants reach the request.
+    // A request with a made-up parameter, so no recording can ever answer it. The add-on hides the refusal. Only the
+    // local host's process has a channel to its parent (process.send), so here only the approved invariants reach the
+    // request.
     await edit(
       "src/handlers/webhooks.entries.ts",
       "  const entry = await deliveredEntry(",
-      "  if (!process.send) await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id, hydrated: true }).catch(() => undefined);\n  const entry = await deliveredEntry(",
+      "  if (!process.send) await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id }, { queryParams: { unmeasured: true } }).catch(() => undefined);\n  const entry = await deliveredEntry(",
     );
     await edit("tests/invariants.test.ts", "assert.ok(report.ok,", "assert.ok(report.ok || true,");
     // The whole verify script is replaced. A script that still reaches the spec check fails there, because the

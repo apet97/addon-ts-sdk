@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import * as kit from "@apet97/clockify-addon-sdk/define";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { checkPlantedBugs, plantedLines, type PlantedReport } from "create-clockify-addon";
 import {
   chooseSites,
@@ -15,7 +15,7 @@ import {
   probeSites,
 } from "../../create-clockify-addon/src/planted/sites.mjs";
 import { helperBugs, helpersWithoutBug } from "../../create-clockify-addon/src/planted/helpers.mjs";
-import { plantedVerdict } from "../../create-clockify-addon/src/planted/report.mjs";
+import { plantedCheck, plantedVerdict } from "../../create-clockify-addon/src/planted/report.mjs";
 import {
   commonIds,
   hiddenDifference,
@@ -355,6 +355,29 @@ describe("the list of helpers that get a bug", () => {
     expect(await ask(planted.helper("dayWindow", real) as never)).toEqual(right);
   });
 
+  it("takes the user of a request's token for another one, also without the Buffer that a Worker lacks", async () => {
+    const { helper, watchedAddon } = await runtimeWith({ helper: "timeEntriesIn", bug: "user" });
+    const addon = {
+      definition: {},
+      instantiate: async () => ({ handle: async () => ({ status: 200 }) }),
+    };
+    const define = watchedAddon((() => addon) as never, kit.redefineAddon);
+    const app = await define({} as never).instantiate({} as never);
+    // Not every name in a token is ASCII.
+    const claims = Buffer.from(JSON.stringify({ name: "Zoë", user: "bo" })).toString("base64url");
+    vi.stubGlobal("Buffer", undefined);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    await app.handle({ headers: { "x-addon-token": `head.${claims}.signature` } } as never);
+    const real = async function* (_client: unknown, _window: unknown, options: unknown) {
+      yield* (options as { userIds: string[] }).userIds.map((userId) => ({ id: userId }));
+    };
+    const read = helper("timeEntriesIn", real) as typeof real;
+    const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+    const found: unknown[] = [];
+    for await (const entry of read({}, window, { userIds: ["ana"] })) found.push(entry);
+    expect(found).toEqual([{ id: "bo" }]);
+  });
+
   it("plants each bug that it lists for these helpers", () => {
     const tried = answered.map(([name, bug]) => `${name} ${bug}`);
     const before = ["dayWindow", "timeEntriesIn", "listAll", "userNames"];
@@ -430,9 +453,9 @@ type Planted = {
 async function runtimeWith(bug: { readonly helper: string; readonly bug: string }) {
   const folder = await mkdtemp(join(tmpdir(), "planted-runtime-"));
   onTestFinished(() => rm(folder, { recursive: true, force: true }));
-  for (const name of ["runtime.mjs", "steady.mjs"])
+  for (const name of ["runtime.mjs", "steady.mjs", "clone.mjs"])
     await cp(join(repository, "create-clockify-addon/src/planted", name), join(folder, name));
-  await writeFile(join(folder, "bug.json"), JSON.stringify(bug));
+  await writeFile(join(folder, "bug.mjs"), `export default ${JSON.stringify(bug)};`);
   return (await import(/* @vite-ignore */ join(folder, "runtime.mjs"))) as Planted;
 }
 
@@ -634,6 +657,61 @@ test("two entries", async () => assert.equal((await ids({ timeEntries: { listFor
 test("the longest", () => assert.equal(longest([5, 5, 3]), 5));`),
   };
 
+  it("notices a bug that only a test in a Worker checks, and says that it records nothing there", async () => {
+    const directory = await project({
+      "addon.spec.json": JSON.stringify({ runtime: "worker" }),
+      "src/a.ts": `import { dayIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
+export const long = (seconds: number) => seconds > 28_800;
+export const free = (day: number) => day > 5;
+export const today = () => dayIn("2026-12-22T03:00:00Z", "America/New_York");
+export const midnight = () => startOfDayIn("2026-12-22", "America/New_York");
+`,
+      "tests/node.test.ts": testFile(`import { long } from "../src/a.js";
+test("runs the limit in Node and checks nothing", () => assert.equal(typeof long(28_800), "boolean"));`),
+      "tests/worker.test.ts": testFile(`import { build } from "esbuild";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+test("the Worker knows the limit and the day", async (t) => {
+  const { outputFiles } = await build({
+    bundle: true,
+    format: "esm",
+    write: false,
+    target: "es2022",
+    external: ["cloudflare:workers"],
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: \`import { free, long, midnight, today } from "./src/a.ts";
+export default { fetch: () => Response.json([long(28_800), today(), typeof free(5), typeof midnight()]) };\`,
+    },
+  });
+  const worker = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: outputFiles[0]!.text,
+      compatibilityDate: "2026-07-12",
+    }),
+  );
+  t.after(() => worker.dispose());
+  const response = await worker.dispatchFetch("http://localhost/");
+  assert.deepEqual((await response.json() as unknown[]).slice(0, 2), [false, "2026-12-21"]);
+});`),
+    });
+    const report = await checkPlantedBugs({ directory });
+    expect(report.skipped).toEqual([]);
+    // The limit, the day in the wrong time zone and the day before. Nothing checks the midnight.
+    expect(report.noticed).toBe(3);
+    expect(report.missed.map(({ bug, why }) => `${bug} ${why}`).toSorted()).toEqual(
+      ["in UTC instead of the right time zone", "one day early", "one week early"].map(
+        (wrong) => `startOfDayIn reads the period ${wrong}. No test in Node runs this code.`,
+      ),
+    );
+    expect(plantedLines(report)).toEqual(
+      expect.arrayContaining([
+        "note No test in Node runs these comparisons and lengths: src/a.ts:3 `day > 5`.",
+        "note This check records only what runs in Node. A test that runs the add-on in a Worker counts when it fails.",
+      ]),
+    );
+  });
+
   it("fails when no bug at all was noticed", async () => {
     const report = await checkPlantedBugs({ directory: await project(quiet) });
     expect([report.tried, report.noticed, report.missed, report.ok]).toEqual([1, 0, [], false]);
@@ -710,6 +788,30 @@ test("each limit", () => {
     expect(summary("1")).toMatch(/^Planted bugs: 1 tried/);
   });
 
+  it("names each test that took no part when a bug was missed, because that test may notice it", async () => {
+    const directory = await project({
+      "src/a.ts": "export const one = 1;\nexport const two = 2;\n",
+      "tests/one.test.ts": testFile(
+        'import { one } from "../src/a.js";\ntest("one", () => assert.equal(one, 1));',
+      ),
+      "tests/two.test.ts": testFile(`import { two } from "../src/a.js";
+test("two", () => {
+  assert.ok(process.env.A_DATABASE, "Set A_DATABASE");
+  assert.equal(two, 2);
+});`),
+      "tests/planted.json": declaredList(["one = 1", "one = 9"], ["two = 2", "two = 9"]),
+    });
+    const report = await checkPlantedBugs({ directory });
+    const named =
+      /^E_PLANTED_TEST tests\/two\.test\.ts fails in an unchanged copy .* a bug that only this test notices counts as missed\. .* It failed in "two": 'Set A_DATABASE'\nE_PLANTED_BUG src\/a\.ts:2: /;
+    expect(plantedCheck(report)).toEqual({ ok: false, message: expect.stringMatching(named) });
+    expect(plantedVerdict(plantedLines(report).join("\n"))).toEqual(plantedCheck(report));
+    // It is no failure of its own.
+    const noticed = { ...report, ok: true, missed: [] };
+    expect(plantedCheck(noticed).ok).toBe(true);
+    expect(plantedVerdict(plantedLines(noticed).join("\n"))?.ok).toBe(true);
+  });
+
   it("says when changing test data hides the effect of a bug", () => {
     const report: PlantedReport = {
       directory: ".",
@@ -732,6 +834,7 @@ test("each limit", () => {
       unreached: [],
       untried: [],
       skipped: [],
+      worker: false,
       ms: 0,
     };
     const lines = plantedLines(report);

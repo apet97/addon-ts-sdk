@@ -14,6 +14,7 @@ describe("the add-on policy subset", () => {
       uncertainCreate: sdkPolicy.lag.uncertainCreate,
       absence: sdkPolicy.lag.absence,
     });
+    expect(policy.paging).toEqual({ cap: sdkPolicy.paging.cap });
     expect(Object.isFrozen(policy.addon)).toBe(true);
   });
 
