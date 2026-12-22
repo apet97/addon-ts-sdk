@@ -69,3 +69,27 @@ test("GET /api/my-day", async (t) => {
     401,
   );
 });
+
+test("a running timer does not count, and another person sees only their own day", async (t) => {
+  const twin = await startTwin(t, {
+    seed: {
+      entries: [
+        entry("2026-11-10T09:00:00Z", 2),
+        {
+          ...entry("2026-11-10T14:00:00Z", 1), // a running timer
+          timeInterval: {
+            start: "2026-11-10T14:00:00Z",
+            end: null,
+            duration: null,
+          },
+        },
+        entry("2026-11-10T09:00:00Z", 4, { userId: OTHER }),
+      ],
+    },
+  });
+  const date = "2026-11-10";
+  const myDay = async (user: string) =>
+    (await twin.call("/api/my-day?date=" + date, { user })).body;
+  assert.deepEqual(await myDay(OWNER), { date, seconds: 7200, entries: 1 });
+  assert.deepEqual(await myDay(OTHER), { date, seconds: 14400, entries: 1 });
+});

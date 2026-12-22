@@ -73,6 +73,8 @@ export const helpersWithoutBug = {
     deliveredEntry: single,
     dropdown: declares,
     dropdownMultiple: declares,
+    entryFingerprint:
+      "It gives one text for one entry, which has no end to lose, no period and no 0.",
     group: declares,
     handlersFor: declares,
     header: declares,

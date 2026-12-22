@@ -26,7 +26,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   slower than in 1.4.0. On D1 and PostgreSQL the budget is shared by every isolate and process
   through a new kit table, `clockify_addon_request_budget` (kit migration 3), because Clockify's
   limit counts the add-on's calls in a workspace together: each call reserves its slot with one
-  upsert. `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
+  upsert. A second has 38 slots at the default of 40, and a process that is held up adds one late request at most.
+  `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
 - `AddonErrorSource` gains `"job"` and `"storage"`, which the `/define` runtime reports, and
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
@@ -241,6 +242,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The kit keeps its own values in `clockify_addon_data` under names with a slash, such as `kit/secrets` and `kit/setup`.
+  `ctx.storage` refuses such a name, so an add-on cannot overwrite them.
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
   `SKILL.md` has at most 8,000 bytes and says first when an add-on is done. A recipe has at most 10,000. The long recipes
   are split: `context.md`, `emulator.md`, `import-job.md`, `installation-job.md`, `invariants.md`, `invariants-world.md`,
@@ -603,6 +606,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `twin.finished("typo")` says that no job has this subject ID, and names the IDs that there are. Before, it said that the
+  job did not end in 2 hours.
 - `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
   Clockify's `message` and the `statusCode`. Before, it waited 35 s for a change that could not come, and then returned
   `unresolved` without the message, as if Clockify could have applied the write. `stopTimer` does the same.
@@ -1179,6 +1184,14 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The skill has a recipe for a value that people change too (`own-values.md`): what to store, whose value Clockify shows,
+  and what an undo may take back.
+- `startLocalHost` returns `outside`, the stand-in for the services that the add-on declares. Without a `codec` it makes a
+  key, so `ctx.secrets` works, and `host.errors` holds the text of each error and of its causes in `message`.
+- `twin.open(link)` and `world.open(link)` open a link of `ctx.links.url` in a test, as a person without an account does.
+  `open(link, form)` sends the form of the page.
+- `twin.addPerson({ name, manages, role, left })` adds a person to the workspace of a test and returns the ID. `manages`
+  takes the IDs of the people and the projects of a manager.
 - `npm run ready` (`settings.limited`) and the generated end-to-end test save other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and name each write that never comes again. A loop of
   the add-on's own often looks right and never waits, for example because it reads `status` of an error that has
@@ -1365,6 +1378,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   people. The owner and the admins stand in when nobody does, and `standIn` says so. `projectManagers`
   throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
   shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
+- `entryFingerprint` from `/define` gives a short text that changes with every field of an entry that a person can edit,
+  custom fields included. An action that deletes an entry compares it with what the person saw. The stub of a handler with
+  `timeEntries.delete` shows it.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
   follows a source outside it, such as a calendar. An event that moves is one update of its entry, also when its whole
   series moves, which changes every original start: `seriesOf` says which events belong together. When a person changed

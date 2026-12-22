@@ -4,6 +4,7 @@ import {
 } from "../clockify/clockify-installation-store";
 import { AddonStorageError } from "../shared/errors";
 import type { WorkspaceData } from "./kit";
+import { KIT_COLLECTIONS } from "./kit-collections";
 
 /**
  * The add-on's own secrets of one installation, such as a signing secret, the token of a bot or a private calendar
@@ -17,8 +18,6 @@ export interface AddonSecrets {
   /** Delete a secret. Returns whether there was one. */
   delete(name: string): Promise<boolean>;
 }
-
-const SECRETS_COLLECTION = "clockify:secrets";
 
 let processCodec: Promise<ClockifyTokenCodec> | undefined;
 /** A key of this process, for memory storage, which ends with the process too. */
@@ -43,7 +42,7 @@ export function addonSecrets(
   const context = (name: string) => JSON.stringify(["addon-secret", workspaceId, addonId, name]);
   return {
     async get(name) {
-      const item = await storage.get<string>(SECRETS_COLLECTION, name);
+      const item = await storage.get<string>(KIT_COLLECTIONS.secrets, name);
       if (!item) return undefined;
       const { decode } = await sealer();
       try {
@@ -59,8 +58,8 @@ export function addonSecrets(
       if (typeof value !== "string" || !value)
         throw new TypeError("Save a secret as text. To remove it, call delete.");
       const { encode } = await sealer();
-      await storage.put(SECRETS_COLLECTION, name, await encode(value, context(name)));
+      await storage.put(KIT_COLLECTIONS.secrets, name, await encode(value, context(name)));
     },
-    delete: (name) => storage.delete(SECRETS_COLLECTION, name),
+    delete: (name) => storage.delete(KIT_COLLECTIONS.secrets, name),
   };
 }

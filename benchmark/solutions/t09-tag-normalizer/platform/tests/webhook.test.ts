@@ -31,4 +31,8 @@ test("a new tag gets its normal name, and a duplicate is archived", async (t) =>
   assert.equal((await tag(duplicate)).name, "Client  Work");
   assert.equal((await tag(duplicate)).archived, true);
   assert.equal((await tag(messy)).archived, false);
+
+  // Clockify lists the tags by name, so the add-on finds this one only at the end of the list.
+  const last = await create("Zero  Rated");
+  assert.equal((await tag(last)).name, "zero rated");
 });

@@ -1,0 +1,16 @@
+/**
+ * The collections of `clockify_addon_data` that belong to the kit. Each name has a slash, and `ctx.storage` refuses such a
+ * name, so an add-on cannot read or overwrite them. The kit reaches them with `kit.own`.
+ */
+export const KIT_COLLECTIONS = {
+  /** A webhook that arrived while another one about the same record ran, until it has run too. */
+  deliveries: "kit/deliveries",
+  /** The present credential of each feed link. */
+  feedLinks: "kit/feed-links",
+  /** How far the hourly correction of a projection came, by the name of the projection. */
+  projections: "kit/projections",
+  /** The encrypted values of `ctx.secrets`. */
+  secrets: "kit/secrets",
+  /** The `UnfinishedSetup` of an installation, by the name of the job. */
+  setup: "kit/setup",
+} as const;

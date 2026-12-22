@@ -17,7 +17,7 @@ import {
   startAddonRequest,
   verifyAddon,
 } from "create-clockify-addon";
-import { helperExamples } from "../../create-clockify-addon/src/compile.mjs";
+import { helperExamples, seenExample } from "../../create-clockify-addon/src/compile.mjs";
 import { compilerHost } from "../../create-clockify-addon/src/compiler-host.mjs";
 import { helperOperations } from "../../create-clockify-addon/src/scopes.mjs";
 import {
@@ -864,10 +864,11 @@ describe("the generated handler stub", () => {
         return `void ${slot}uses: ${operations}, async handler(ctx) { ${call!.replace("…", "void entry;")} } });`;
       });
       const source = [
-        `import { action, dayWindow, webhook, ${Object.keys(helperExamples).join(", ")} } from "../src/define";`,
+        `import { action, dayWindow, entryFingerprint, webhook, ${Object.keys(helperExamples).join(", ")} } from "../src/define";`,
         "declare const userId: string, projectId: string;",
         "declare const entry: { id: string; userId: string; timeInterval: { start: string } };",
         ...examples,
+        `void (async () => { ${seenExample} void seen; });`,
       ];
       const file = resolve(import.meta.dirname, "helper-examples.ts");
       const options: ts.CompilerOptions = {

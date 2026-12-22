@@ -43,6 +43,7 @@ export { clockHourIn } from "./days";
 export { inputRefusalOf } from "../clockify115/input-refusal";
 export {
   billableAmount,
+  entryFingerprint,
   isAdmin,
   userNames,
   viewerCalendar,
