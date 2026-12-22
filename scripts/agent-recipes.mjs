@@ -166,7 +166,7 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
 
   const current = new Map<string, Entry>();
   const window = dayWindow(from, to, timeZone);
-  for await (const entry of timeEntriesIn(ctx.clockify, window, { userId })) {
+  for await (const entry of timeEntriesIn(ctx.clockify, window, { userId, types: "all" })) {
     const { start, end } = entry.timeInterval;
     if (start && end)
       current.set(entry.id, {

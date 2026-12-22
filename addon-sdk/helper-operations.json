@@ -1,6 +1,19 @@
 {
   "package": "@apet97/clockify-addon-sdk",
   "helpers": {
+    "deliveredEntries": {
+      "uses": [
+        "timeEntries.get"
+      ],
+      "mayUse": [
+        "timeEntries.listForUser"
+      ]
+    },
+    "projectManagers": {
+      "uses": [
+        "users.list"
+      ]
+    },
     "projectNames": {
       "uses": [
         "projects.list"
@@ -10,6 +23,12 @@
       "uses": [
         "timeEntries.listForUser",
         "timeEntries.updateForUser"
+      ]
+    },
+    "teamManagers": {
+      "uses": [
+        "users.findUserTeamManagers",
+        "users.list"
       ]
     },
     "timeEntriesIn": {
