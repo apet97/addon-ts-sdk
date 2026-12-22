@@ -7,8 +7,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -16,14 +14,15 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifySpecScaffolds } from "./verify-spec-scaffolds.mjs";
-import { inspectRuntimeJavaScript } from "../../scripts/javascript-runtime-inspection.mjs";
+import {
+  verifySpecScaffolds,
+  verifyWrangler,
+} from "./verify-spec-scaffolds.mjs";
 import {
   createChildClosePromise,
   waitForScaffoldManifest,
   terminateChildProcessTree,
 } from "./scaffold-runtime-helpers.mjs";
-import { WRANGLER_COMPATIBILITY_DATE } from "../src/wrangler-date.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const tsxLoader = import.meta.resolve("tsx");
@@ -268,72 +267,6 @@ async function verifyRunningScaffold(directory, variant) {
   }
 }
 
-function filesRecursively(directory) {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const fullPath = join(directory, entry.name);
-    return entry.isDirectory() ? filesRecursively(fullPath) : [fullPath];
-  });
-}
-
-function verifyWorkerBundle(bundleDirectory, variant) {
-  const javascriptFiles = filesRecursively(bundleDirectory).filter((file) =>
-    file.endsWith(".js"),
-  );
-  if (javascriptFiles.length === 0) {
-    throw new Error(
-      `${variant.name}: Wrangler dry-run did not emit a JavaScript bundle.`,
-    );
-  }
-  for (const file of javascriptFiles) {
-    const findings = inspectRuntimeJavaScript(readFileSync(file, "utf8"));
-    if (findings.length > 0) {
-      const details = findings
-        .map(
-          (finding) =>
-            `${finding.kind} at ${finding.line}:${finding.column + 1} (${finding.message})`,
-        )
-        .join(", ");
-      throw new Error(
-        `${variant.name}: bundled Worker contains forbidden runtime syntax in ${file}: ${details}.`,
-      );
-    }
-  }
-  console.log(
-    `${variant.name}: bundled Worker contains no runtime AJV compiler or string eval.`,
-  );
-}
-
-function verifyWrangler(directory, variant) {
-  const wranglerToml = readFileSync(join(directory, "wrangler.toml"), "utf8");
-  assert.match(wranglerToml, /^main = "src\/index\.ts"$/m);
-  assert.equal(
-    /^compatibility_date = "([^"]+)"$/m.exec(wranglerToml)?.[1],
-    WRANGLER_COMPATIBILITY_DATE,
-  );
-  if (variant.directory === "team_tools")
-    assert.match(wranglerToml, /^name = "team-tools"$/m);
-  const bundleDirectory = join(directory, ".wrangler-verify-bundle");
-  execFileSync(
-    "npm",
-    [
-      "exec",
-      "--",
-      "wrangler",
-      "deploy",
-      "--outdir",
-      bundleDirectory,
-      "--dry-run",
-    ],
-    {
-      cwd: directory,
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-      stdio: "inherit",
-    },
-  );
-  verifyWorkerBundle(bundleDirectory, variant);
-  return bundleDirectory;
-}
-
 try {
   const tarball = packWorkspace("@apet97/clockify-addon-sdk");
   const creatorTarball = packWorkspace("create-clockify-addon");
@@ -375,7 +308,6 @@ try {
     temp,
     tarball,
     creatorTarball,
-    verifyWrangler,
   });
   console.log(
     "verify:scaffolds OK - packed creator and SDK execute Node/Worker minimal/all projects with valid manifests, real workerd routes, Worker dry-runs, and fail-closed routes.",

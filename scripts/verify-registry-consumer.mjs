@@ -10,13 +10,16 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
+import {
+  freePort,
+  packPeer,
+  verifyOpenRoutes,
+} from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
 import { placeholderKey } from "../create-clockify-addon/src/spec-rules.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";
 import { checkPairedPin, linkedSdk } from "./sdk-pin.mjs";
@@ -438,15 +441,6 @@ async function stop({ child }) {
   }
 }
 
-async function freePort() {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address();
-  server.close();
-  await once(server, "close");
-  return port;
-}
-
 const probe = (url) =>
   fetch(url, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
 
@@ -499,6 +493,7 @@ async function startProject(project, servers, served) {
   );
   if (problems.length)
     throw new Error(`${url}/manifest in ${project}: ${problems.join(" ")}`);
+  await verifyOpenRoutes((path) => probe(url + path), project);
   const health = await probe(`${url}/healthz`);
   if (
     health.status !== 404 &&
