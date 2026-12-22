@@ -45,8 +45,9 @@ matches them. It shows:
 The list of changes compares the files with the copy that `workflow/approval.json` keeps of what was
 approved. It also names a migration that the change needs: for another store, for a dropped job state,
 and for an approved migration whose statements changed. The digest covers the list, so the approval of
-an old proposal does not approve a new one. When the record has no copy, or a copy that does not match
-the approved hashes, the proposal says that the changes are unknown and asks for a full review. When
+an old proposal does not approve a new one. The record holds a hash of its digest, its list and its copy. When it
+has no copy, or when one of these was edited, the proposal says that the changes are unknown and asks for
+a full review. The hash finds an edit; it is no signature. When
 nothing changed, `propose` prints one line and says so.
 
 The approval records the reviewer's name and a digest of the request, the spec, the invariants

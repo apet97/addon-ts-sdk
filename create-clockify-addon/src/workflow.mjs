@@ -653,7 +653,7 @@ async function draft(directory) {
       proposal,
       hashes,
       changes,
-      digest: sha256(JSON.stringify(hashes)),
+      digest: digestOf(hashes),
     };
   };
   /** What an approval keeps of this proposal, so that the next proposal can say what changed. */
@@ -678,11 +678,34 @@ async function draft(directory) {
   return { ...result, approval, reviewed, effects, outline, spec };
 }
 
-/** The approval record, or undefined when there is none or the file does not hold one. */
+/** The digest that an approval binds: the hash of the hashes of the files that the reviewer saw. */
+const digestOf = (hashes) => sha256(JSON.stringify(hashes));
+
+/**
+ * The hash of what an approval record keeps, so that an edited or half-merged record never explains a change. It is
+ * no signature: a person who writes the whole record again can write this hash again too.
+ */
+export const sealOf = ({ digest, files, changes, approved }) =>
+  sha256(
+    canonical(JSON.parse(JSON.stringify({ digest, files, changes, approved }))),
+  );
+
+/**
+ * The approval record, or undefined when there is none or the file does not hold one. A record keeps its list of
+ * changes and its copy of the approved files only when both are as the approval wrote them.
+ */
 async function readApproval(directory) {
   try {
     const approval = JSON.parse(await read(directory, workflowFiles.approval));
-    return typeof approval?.digest === "string" ? approval : undefined;
+    if (typeof approval?.digest !== "string") return undefined;
+    const { changes, approved, ...record } = approval;
+    return approved &&
+      approval.seal === sealOf(approval) &&
+      approval.digest === digestOf(approval.files) &&
+      sha256(canonical(approved.spec)) === approval.files[workflowFiles.spec] &&
+      sha256(approved.invariants) === approval.files[workflowFiles.invariants]
+      ? { ...record, changes, approved }
+      : record;
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;
@@ -693,14 +716,9 @@ async function readApproval(directory) {
 function changesSince(approval, { reviewed, hashes, outline, directory }) {
   const { approved, files } = approval;
   const by = `The approval by ${approval.approvedBy} on ${approval.approvedAt}`;
-  // A copy that does not match the approved hashes proves nothing about what the reviewer saw.
-  if (
-    !approved ||
-    sha256(canonical(approved.spec)) !== files?.[workflowFiles.spec] ||
-    sha256(approved.invariants) !== files[workflowFiles.invariants]
-  )
+  if (!approved)
     return [
-      `${by} keeps no copy of what it approved, so the changes are unknown. Review the whole proposal.`,
+      `${by} keeps no intact copy of what it approved, so the changes are unknown. Review the whole proposal.`,
     ];
   const changes = reviewChanges(
     {
@@ -877,14 +895,15 @@ export async function approveAddon({
     digest: state.current.digest,
     files: state.current.hashes,
   };
+  const record = {
+    ...approval,
+    changes: state.current.changes,
+    approved: state.current.reviewed,
+  };
   await put(
     target,
     workflowFiles.approval,
-    JSON.stringify({
-      ...approval,
-      changes: state.current.changes,
-      approved: state.current.reviewed,
-    }),
+    JSON.stringify({ ...record, seal: sealOf(record) }),
   );
   return { directory: target, ...approval };
 }

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,6 +11,7 @@ import {
   runWorkflow,
 } from "create-clockify-addon";
 import { reviewChanges } from "../../create-clockify-addon/src/spec-diff.mjs";
+import { sealOf } from "../../create-clockify-addon/src/workflow.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const creatorBin = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
@@ -117,25 +119,80 @@ describe("what changed since the approval", { timeout: 120_000 }, () => {
     expect(await readFile(at("workflow/PROPOSAL.md"), "utf8")).toBe(before);
   });
 
-  it("does not guess when the approval keeps no copy of what it approved, or a copy with another hash", async () => {
-    const { directory, edit, editSpec, listed, at } = await shortEntries();
-    await editSpec(addWebhook);
-    const unknown =
-      "keeps no copy of what it approved, so the changes are unknown. Review the whole proposal.";
-    // A copy that already holds the new webhook would hide it.
-    await edit("workflow/approval.json", (text) => {
-      const approval = JSON.parse(text);
-      addWebhook(approval.approved.spec);
-      return JSON.stringify(approval);
+  describe("does not guess when the record keeps no intact copy of what it approved", () => {
+    const effect = {
+      operation: "projects.get",
+      scope: "PROJECT_READ",
+      callers: ["webhooks.projects"],
+    };
+    const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+    /** Each edit would hide a part of the new webhook, or leaves a record that no approval wrote. */
+    const edits: Record<string, (record: any) => unknown> = {
+      "the spec": (record) => addWebhook(record.approved.spec),
+      "the spec with its hash": (record) => {
+        addWebhook(record.approved.spec);
+        record.files["addon.spec.json"] = sha256("another spec");
+      },
+      "the effects": (record) => record.approved.effects.push(effect),
+      "the scope of an effect": (record) => (record.approved.effects[0].scope = "PROJECT_READ"),
+      "the handlers": (record) => record.approved.handlers.push("webhooks.projects"),
+      "the invariants": (record) => (record.approved.invariants += "// more\n"),
+      "the list of changes": (record) => (record.changes = ["Nothing changed."]),
+      "the digest": (record) => (record.digest = sha256("another digest")),
+      // Written again as a whole, these still differ from the hashes that the approved digest covers.
+      "the spec and the seal": (record) => {
+        addWebhook(record.approved.spec);
+        record.seal = sealOf(record);
+      },
+      "the invariants and the seal": (record) => {
+        record.approved.invariants += "// more\n";
+        record.seal = sealOf(record);
+      },
+      "the hash of a file and the seal": (record) => {
+        record.files["workflow/request.md"] = sha256("another request");
+        record.seal = sealOf(record);
+      },
+      "no copy": (record) => delete record.approved,
+      "no seal": (record) => delete record.seal,
+      "no spec": (record) => delete record.approved.spec,
+      "no invariants": (record) => delete record.approved.invariants,
+      "null invariants": (record) => (record.approved.invariants = null),
+      "no effects": (record) => delete record.approved.effects,
+      "no handlers": (record) => delete record.approved.handlers,
+      "a copy that is text": (record) => (record.approved = "abc"),
+      "changes that are text": (record) => (record.changes = "abc"),
+      "no files": (record) => delete record.files,
+      "only a digest": (record) => {
+        for (const key of Object.keys(record)) if (key !== "digest") delete record[key];
+      },
+    };
+    it.each(Object.keys(edits))("%s", async (name) => {
+      const { directory, edit, editSpec, listed, at } = await shortEntries();
+      await editSpec(addWebhook);
+      await edit("workflow/approval.json", (text) => {
+        const record = JSON.parse(text);
+        edits[name]!(record);
+        return JSON.stringify(record);
+      });
+      const { approval } = await proposeAddon({ directory });
+      expect(approval?.current).toBe(false);
+      expect(await readFile(at("workflow/PROPOSAL.md"), "utf8")).toContain(
+        "keeps no intact copy of what it approved, so the changes are unknown. Review the whole proposal.",
+      );
+      expect(await listed()).toEqual([]);
+      await expect(generateApprovedAddon({ directory })).rejects.toMatchObject({
+        code: "E_WORKFLOW_UNAPPROVED",
+      });
     });
-    await proposeAddon({ directory });
-    expect(await readFile(at("workflow/PROPOSAL.md"), "utf8")).toContain(unknown);
-    await edit("workflow/approval.json", (text) =>
-      JSON.stringify({ ...JSON.parse(text), approved: undefined }),
-    );
-    await proposeAddon({ directory });
-    expect(await readFile(at("workflow/PROPOSAL.md"), "utf8")).toContain(unknown);
-    expect(await listed()).toEqual([]);
+  });
+
+  it("keeps an approval without a copy valid while nothing changed", async () => {
+    const { directory, edit } = await shortEntries();
+    await edit("workflow/approval.json", (text) => {
+      const { approved: _approved, seal: _seal, changes: _changes, ...record } = JSON.parse(text);
+      return JSON.stringify(record);
+    });
+    expect((await proposeAddon({ directory })).approval).toMatchObject({ current: true });
   });
 
   describe("names a changed invariants file beside another change", () => {
