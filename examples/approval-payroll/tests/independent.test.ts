@@ -125,23 +125,34 @@ interface Batch {
   lines: { userId: string; name: string; seconds: number }[];
 }
 
-/** A payroll system that behaves as `answer` says for each POST, and answers GET <address>/<batch ID> truthfully. */
+/**
+ * A payroll system that behaves as `answer` says for each POST, and answers GET <address>/<batch ID> truthfully. A second
+ * system answers at `second`: it keeps what it gets and never heard of the batches of the first one.
+ */
 async function payrollSystem(t: TestContext) {
   const posts: { key: unknown; body: Batch }[] = [];
   const kept = new Set<string>();
+  const second: string[] = [];
   const receiver = await outsideReceiver(addon.definition.outside);
   t.after(() => receiver.close());
   const system = {
     address: receiver.origin + "/batches",
+    second: receiver.origin + "/second/batches",
     variables: receiver.variables,
     posts,
     kept,
+    /** Each request that reached the second system. */
+    atSecond: second,
     /** What the next POSTs get: keep the batch or not, and the status. */
     answers: [] as { keep: boolean; status: number }[],
     /** The status of a lookup while the lookup itself is broken. */
     lookup: undefined as number | undefined,
   };
   receiver.answer = ({ method, path, headers, body: text }) => {
+    if (path.startsWith("/second/")) {
+      second.push(method);
+      return method === "GET" ? 404 : 201;
+    }
     if (method === "GET")
       return system.lookup ?? (kept.has(path.split("/").at(-1)!) ? 200 : 404);
     const body = JSON.parse(text) as Batch;
@@ -1014,6 +1025,40 @@ test("a payroll system that fails gets each week once: it is asked for the batch
   assert.equal(payroll.posts.length, 3);
   assert.deepEqual(payroll.posts[2], payroll.posts[1]);
   assert.equal(payroll.kept.size, 2);
+});
+
+test("a week whose answer was lost reaches no second payroll system after the export address changed", async (t) => {
+  const office = await open(t);
+  await office.settings();
+  await approved(office, WEEK);
+  const { payroll } = office;
+  // The first system keeps the batch, answers 503 and cannot be asked.
+  payroll.answers = [{ keep: true, status: 503 }];
+  payroll.lookup = 500;
+  await office.confirm();
+  await office.settings({ destination: payroll.second });
+  await office.hours(3);
+  const { status } = (await office.week())!;
+  assert.match(status, /answer was lost/);
+  assert.match(
+    status,
+    /at the address that the week went to/,
+    "The page says why the lost answer stays open.",
+  );
+  assert.equal(
+    (await office.act(PAT, "retry", { period: WEEK })).status,
+    409,
+    "Payroll cannot send a week again that the first system may have.",
+  );
+  assert.deepEqual(payroll.atSecond, []);
+
+  // With the first address, the add-on asks that system again.
+  payroll.lookup = undefined;
+  await office.settings();
+  await office.hours(1);
+  assert.match((await office.week())!.status, /^Exported/);
+  assert.equal(payroll.posts.length, 1);
+  assert.deepEqual(payroll.atSecond, []);
 });
 
 test("a refused export waits for a payroll officer to try again", async (t) => {
