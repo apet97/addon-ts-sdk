@@ -974,8 +974,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   place, or whose process or Worker ended, starts later: when another job ends, at the next check of the schedules, or at
   the next event of the installation. A set-up that failed starts again in the same way, first after about 5 minutes and
   then after pauses that double, at most once a day. After a missing scope or plan feature it starts again a day later.
-  `runSchedules()` returns a set-up that it starts among its outcomes, so a caller that waits for each `completion` does
-  not cut it off.
+  `serve` also checks for it when no job has a schedule. `runSchedules()` returns a set-up that it starts among its
+  outcomes, so a caller that waits for each `completion` does not cut it off.
 - `create-clockify-addon --check` reports a use of `ctx.clockify` in the handler of `installed` or `deleted`, with
   `E_HANDLER_INSTALL_CLOCKIFY` or `E_HANDLER_DELETE_CLOCKIFY` and the way out.
 - Projections: a copy of the workspace's time entries that the SDK keeps correct. `defineProjection`
