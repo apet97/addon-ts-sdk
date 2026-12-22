@@ -1811,6 +1811,21 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       await time.run(async () => app?.shutdown());
       await clock.close();
       time.close();
+      // The add-on takes such an error for a lost answer, so a rule that failed can only be its result.
+      const [thrown] = outside.errors.splice(0);
+      if (thrown !== undefined && failure !== AGAIN) {
+        const message = `world.outside.answer threw: ${text(thrown)}`;
+        failure = {
+          invariant: RUN_COMPLETES,
+          phase: doing.phase,
+          seed,
+          setting: startSetting,
+          needs: [],
+          step,
+          message: endedDuring(message, doing.what),
+          trace: failureTrace(message),
+        };
+      }
       await outside.close();
       await storage.close?.();
       zone.leave();

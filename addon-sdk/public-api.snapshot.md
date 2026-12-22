@@ -9248,6 +9248,11 @@ export interface OutsideReceiver extends AsyncDisposable {
      * does not get the call. `calls` has every one.
      */
     answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
+    /**
+     * What `answer` threw, such as an assertion of the test. The add-on only sees a lost answer. `close` throws the first
+     * one, and `checkInvariants` fails with it. Empty the list when a test wants the error.
+     */
+    readonly errors: unknown[];
     /** Close the server and every connection that still waits. */
     close(): Promise<void>;
 }

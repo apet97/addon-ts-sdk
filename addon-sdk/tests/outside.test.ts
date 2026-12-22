@@ -389,3 +389,47 @@ it("gives the handler of the removal the outside services too", async () => {
   });
   expect(receivers[0]?.calls.map(({ path }) => path)).toContain("/removed");
 });
+
+describe("an assertion that fails inside `answer`", () => {
+  const wrong = () => {
+    throw new Error("The message has no subject.");
+  };
+
+  it("comes out when the receiver closes, unless the test takes it", async () => {
+    const send = async () => {
+      const receiver = await outsideReceiver({ mail });
+      receiver.answer = wrong;
+      await expect(fetch(`${receiver.origin}/messages`)).rejects.toThrow();
+      return receiver;
+    };
+    await expect((await send()).close()).rejects.toThrow("The message has no subject.");
+    const taken = await send();
+    expect(taken.errors.splice(0)).toEqual([new Error("The message has no subject.")]);
+    await taken.close();
+  });
+
+  it("does not come out for a call whose answer is lost on purpose", async () => {
+    const receiver = await outsideReceiver({ mail });
+    receiver.answerNext("drop");
+    await expect(fetch(`${receiver.origin}/messages`)).rejects.toThrow();
+    await receiver.close();
+  });
+
+  it("fails the run of checkInvariants, which names it", async () => {
+    const report = await checkInvariants({
+      ...bareWorld,
+      addon: addon({ mail }),
+      runs: 1,
+      length: 1,
+      steps: [{ name: "a stricter service", run: ({ outside }) => void (outside.answer = wrong) }],
+      invariants: [],
+    });
+    expect(report.failures).toMatchObject([
+      {
+        invariant: "the run completes",
+        phase: "uninstall",
+        message: "world.outside.answer threw: The message has no subject. (during the uninstall)",
+      },
+    ]);
+  });
+});

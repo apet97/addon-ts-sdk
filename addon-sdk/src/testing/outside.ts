@@ -47,6 +47,11 @@ export interface OutsideReceiver extends AsyncDisposable {
    * does not get the call. `calls` has every one.
    */
   answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
+  /**
+   * What `answer` threw, such as an assertion of the test. The add-on only sees a lost answer. `close` throws the first
+   * one, and `checkInvariants` fails with it. Empty the list when a test wants the error.
+   */
+  readonly errors: unknown[];
   /** Close the server and every connection that still waits. */
   close(): Promise<void>;
 }
@@ -104,6 +109,15 @@ export async function outsideReceiver(
   const { createServer } = (await import(name)) as typeof import("node:http");
   const calls: OutsideCall[] = [];
   const next: OutsideAnswer[] = [];
+  const errors: unknown[] = [];
+  const answerTo = async (call: OutsideCall) => {
+    try {
+      return await receiver.answer(call);
+    } catch (error) {
+      errors.push(error);
+      throw error;
+    }
+  };
   const server = createServer((request, response) => {
     void (async () => {
       const chunks: Buffer[] = [];
@@ -124,7 +138,7 @@ export async function outsideReceiver(
         body: Buffer.concat(chunks).toString("utf8"),
       };
       calls.push(call);
-      await respond(response, next.shift() ?? (await receiver.answer(call)));
+      await respond(response, next.shift() ?? (await answerTo(call)));
     })().catch(() => response.destroy());
   });
   await new Promise<void>((resolve, reject) =>
@@ -133,11 +147,13 @@ export async function outsideReceiver(
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("The receiver has no port.");
   const origin = `http://127.0.0.1:${address.port}`;
-  const close = () =>
-    new Promise<void>((resolve) => {
+  const close = async () => {
+    await new Promise<void>((resolve) => {
       server.close(() => resolve());
       server.closeAllConnections();
     });
+    if (errors.length) throw errors[0];
+  };
   const receiver: OutsideReceiver = {
     origin,
     variables: {
@@ -147,6 +163,7 @@ export async function outsideReceiver(
       [OUTSIDE_LOCAL_ORIGIN]: origin,
     },
     calls,
+    errors,
     answerNext: (...answers) => void next.push(...answers),
     answer: (call) => exampleAnswer(call, outside),
     close,

@@ -207,8 +207,8 @@ export async function openTwin<E extends TwinEmulator>(
     await time.run(async () => app?.shutdown());
     await clock.close();
     time.close();
-    await outside.close();
     await opened?.close?.();
+    await outside.close();
   };
   const { env } = options;
   const transport = options.transport && log.standIns(options.transport);
