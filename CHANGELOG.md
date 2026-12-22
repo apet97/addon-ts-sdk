@@ -139,7 +139,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   needs all three. An add-on with `migrations` that follows a record needs every event that adds, changes, removes or
   restores it. To leave an event out on purpose, give the reason in the new webhook field `without`; the proposal shows
   it. The events of a time-off request are one record too: a policy without approval approves a request at the moment that
-  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. Every command that
+  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. An add-on with
+  `migrations` that receives `NEW_APPROVAL_REQUEST` needs `APPROVAL_REQUEST_STATUS_UPDATED`, which brings the decision. Every command that
   reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
   `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
