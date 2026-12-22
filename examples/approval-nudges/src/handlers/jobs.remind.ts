@@ -16,7 +16,7 @@ const handler: JobHandler<"jobs.remind"> = async (ctx) => {
   const days = reminderDays(ctx.now());
   if (!Object.values(days).some((day) => isUnderWay(day, ctx.now())))
     return { sent: 0 };
-  const due = await dueReminders(
+  const { due, failure } = await dueReminders(
     ctx.clockify,
     await makePlan(ctx, PROFILES),
     ctx.now(),
@@ -42,6 +42,8 @@ const handler: JobHandler<"jobs.remind"> = async (ctx) => {
     await ctx.fencedAtomic([resultStatement(ctx, turn, result)]);
     if (result.outcome === "sent") sent++;
   }
+  // The tab says that this run failed. The next one asks Clockify again.
+  if (failure) throw failure;
   return { sent };
 };
 export default handler;

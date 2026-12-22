@@ -27,7 +27,8 @@ the tab, each day is one without a reminder.
 **Managers** are the team managers of the person and the project managers of the projects in the timesheet, if the
 approval settings of the workspace let them approve. When there is none, or each of them has a reason for no reminder on
 this Wednesday, the owner and the admins get the message. A manager whose profile the add-on has not read yet is not away:
-the timesheet waits for the next run.
+the timesheet waits for the next run. It also waits when Clockify does not say who manages the person. The managers of the
+others get their message, and the tab says that the run failed.
 
 A workspace that approves time by the month or by half a month has no timesheet of last week. Then nobody gets a
 reminder on Monday, and the tab says so. The one on Wednesday works for each period.

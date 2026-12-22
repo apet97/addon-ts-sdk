@@ -234,6 +234,40 @@ test("the managers get the reminder on Wednesday, and an admin when they are awa
   );
 });
 
+test("when Clockify refuses the managers of one person, those of the others get the reminder", async (t) => {
+  let refused = true;
+  const { runs, slack, tab } = await startOffice(t, {
+    seed: {
+      users: [
+        ...[1, 2, 3].map((n) => manager(n, id(n + 3))),
+        ...[4, 5, 6].map((n) => person(n)),
+        // The list does not name the people of this manager, so the add-on asks for the managers of each person.
+        person(7, { roles: [{ role: "TEAM_MANAGER" }] }),
+      ],
+      approvals: [4, 5, 6].map((n) =>
+        timesheet(n, id(n), "2026-12-14", "2026-12-20"),
+      ),
+    },
+    transport: async (request, next) =>
+      refused && request.url.includes(`/users/${id(5)}/managers`)
+        ? Response.json(
+            { message: "Access Denied", code: 403 },
+            { status: 403 },
+          )
+        : next(request),
+  });
+  await runs(WEDNESDAY);
+  const got = () => slack.messages.map(({ to }) => to).sort();
+  assert.deepEqual(got(), ids(1, 3, 7));
+  assert.match(
+    (await tab()).text,
+    /The run at 2026-12-23 09:00 UTC failed, so reminders can be missing/,
+  );
+  refused = false;
+  await runs("2026-12-23T09:05:00Z");
+  assert.deepEqual(got(), ids(1, 2, 3, 7));
+});
+
 test("where people submit a month, only Wednesday has a reminder, and it goes to the managers who may approve", async (t) => {
   const project = "000000000000000000000a01";
   const approvalSettings = {

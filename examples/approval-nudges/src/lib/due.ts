@@ -1,4 +1,5 @@
 import {
+  forEachRecord,
   projectManagers,
   teamManagers,
 } from "@apet97/clockify-addon-sdk/define";
@@ -18,12 +19,15 @@ const TO_APPROVE = "Timesheets wait for your approval in Clockify.";
 const NO_MANAGER =
   "Timesheets wait for approval in Clockify, and no manager gets a reminder about them today.";
 
-/** Who can approve the open timesheets and works on Wednesday, with the text for each. */
+/**
+ * Who can approve the open timesheets and works on Wednesday, with the text for each. When Clockify does not say who
+ * manages somebody, the timesheets of the others count, and `failure` has the error.
+ */
 async function approvers(
   clockify: Clockify,
   { rules, mornings, wednesday }: Plan,
   timesheets: readonly Timesheet[],
-): Promise<Map<string, string>> {
+): Promise<{ texts: ReadonlyMap<string, string>; failure?: unknown }> {
   const roles = rules.approvalSettings?.approvalRoles ?? ["TEAM_MANAGER"];
   const ofPerson = roles.includes("TEAM_MANAGER")
     ? await teamManagers(clockify)
@@ -35,23 +39,32 @@ async function approvers(
   const here = mornings.flatMap(({ day, person, reason }) =>
     day === wednesday && (!reason || reason === UNREAD) ? [person] : [],
   );
+  // Clockify can name the managers of one person only, and a person can have many open timesheets.
+  const sheets = new Map<string, Timesheet[]>();
+  for (const sheet of timesheets)
+    sheets.set(sheet.ownerId, [...(sheets.get(sheet.ownerId) ?? []), sheet]);
   const texts = new Map<string, string>();
-  for (const { ownerId, projectIds } of timesheets) {
-    const managers = new Set(
-      [
-        ...(ofPerson ? [await ofPerson(ownerId)] : []),
-        ...(ofProject ? projectIds.map(ofProject) : []),
-      ].flatMap(({ people, standIn }) =>
-        standIn ? [] : people.map(({ id }) => id),
-      ),
-    );
-    const present = here.filter(({ id }) => managers.has(id));
-    for (const { id } of present) texts.set(id, TO_APPROVE);
-    if (!present.length)
-      for (const { id, admin } of here)
-        if (admin && !texts.has(id)) texts.set(id, NO_MANAGER);
+  try {
+    await forEachRecord(sheets, async ([ownerId, own]) => {
+      const team = ofPerson ? [await ofPerson(ownerId)] : [];
+      for (const { projectIds } of own) {
+        const managers = new Set(
+          [...team, ...(ofProject ? projectIds.map(ofProject) : [])].flatMap(
+            ({ people, standIn }) =>
+              standIn ? [] : people.map(({ id }) => id),
+          ),
+        );
+        const present = here.filter(({ id }) => managers.has(id));
+        for (const { id } of present) texts.set(id, TO_APPROVE);
+        if (!present.length)
+          for (const { id, admin } of here)
+            if (admin && !texts.has(id)) texts.set(id, NO_MANAGER);
+      }
+    });
+    return { texts };
+  } catch (failure) {
+    return { texts, failure };
   }
-  return texts;
 }
 
 /** The reminders that are due now. One that did not go out before 12:00 never comes later. */
@@ -59,11 +72,11 @@ export async function dueReminders(
   clockify: Clockify,
   plan: Plan,
   now: number,
-): Promise<Due[]> {
+): Promise<{ due: Due[]; failure?: unknown }> {
   const open = plan.mornings.filter(
     ({ start, end, reason }) => !reason && start <= now && !isOver(end, now),
   );
-  if (!open.length) return [];
+  if (!open.length) return { due: [] };
   // A timesheet that somebody approves between the two reads is in both lists. The other order would lose it.
   const pending = await readTimesheets(clockify.approvals, "PENDING");
   const weeks = open.flatMap(({ week }) =>
@@ -73,10 +86,10 @@ export async function dueReminders(
     ? await readTimesheets(clockify.approvals, "APPROVED", Math.min(...weeks))
     : [];
   const submitted = [...pending, ...approved];
-  const texts = open.some(({ day }) => day === plan.wednesday)
+  const { texts, failure } = open.some(({ day }) => day === plan.wednesday)
     ? await approvers(clockify, plan, pending)
-    : undefined;
-  return open.flatMap((morning) => {
+    : {};
+  const due = open.flatMap((morning) => {
     const { userId, week } = morning;
     if (!week)
       return texts?.has(userId)
@@ -93,4 +106,5 @@ export async function dueReminders(
     const text = `Your timesheet for ${week.from} to ${week.through} is not submitted yet. Please submit it in Clockify.`;
     return [{ ...morning, text }];
   });
+  return { due, failure };
 }
