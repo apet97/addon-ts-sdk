@@ -1043,7 +1043,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `addon.spec.json`, as `answered` or as `defaulted` with a reason. `--workflow approve` refuses with `E_WORKFLOW_UNDECIDED` while a question
   has no answer. The project gets the choices in `src/generated/decisions.ts`, and the spec check
   reports `E_DECISION_CONTRADICTED` when a handler uses another time zone than the recorded one. The
-  viewer's time zone is accepted for `user`.
+  viewer's time zone is accepted for `user`, and so are the plain dates of a `localPeriod` in any zone. A
+  `// wide-window: <reason>` comment accepts a window that only has to hold every entry, such as one in UTC with a day
+  more on each side, when the code then gives each entry its day in the right zone.
 - `create-clockify-addon [directory] --impact <operation>[,<operation>]` (and `findAddonImpact`) lists each add-on,
   handler and file line that uses a Clockify operation, directly or through a helper of the SDK or the kit, and
   what runs the handler. `--impact @drift-report.json` takes the drifted operations of a `clockify-ts-sdk` drift
