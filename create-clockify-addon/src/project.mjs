@@ -85,10 +85,13 @@ export function tokenCodec(secret:unknown): ClockifyTokenCodec {
   };
 }`;
 
-/** The rules that need the types, beside the recommended ones of typescript-eslint. `propose` lints the invariants with the same. */
+/**
+ * The rule that needs the types, beside the recommended ones of typescript-eslint. `propose` lints the invariants with
+ * the same. no-unnecessary-condition is left out: it rejects a guard on a field that the types call never null, and
+ * they were wrong about some fields, in which Clockify sends null.
+ */
 export const lintRules = {
   "@typescript-eslint/switch-exhaustiveness-check": "error",
-  "@typescript-eslint/no-unnecessary-condition": "error",
 };
 
 export const eslintConfig = `import tseslint from "typescript-eslint";
@@ -108,7 +111,7 @@ export const tsconfig = {
     lib: ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     types: ["node"],
     strict: true,
-    // An index can miss: without this the type says that it never does, and the lint rule rejects the guard.
+    // An index can miss: without this the type says that it never does.
     noUncheckedIndexedAccess: true,
     noEmit: true,
     skipLibCheck: true,

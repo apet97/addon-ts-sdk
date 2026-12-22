@@ -53,7 +53,7 @@ describe("indexed access in a generated project", () => {
     ["worker", "d1"],
     ["worker", "memory"],
   ])(
-    "demands the guard for a missing match in a %s project with %s, and its lint rule accepts the guard",
+    "demands the guard for a missing match in a %s project with %s, and lint accepts the guard",
     async (runtime, store) => {
       const { directory, at } = await generated({
         runtime,

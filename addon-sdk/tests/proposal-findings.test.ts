@@ -246,15 +246,17 @@ const kinds = ["save"] as const;`,
     const message = await refused(
       spec,
       suite({
-        before: "const unused = 1;",
+        before:
+          'const unused = 1; export const pay = (type: "REGULAR" | "BREAK") => { switch (type) { case "REGULAR": return 1; } return 0; };',
         step: "const [first] = [1, 2].filter((n) => n > world.random.int(3)); if (first === undefined) return; if (first === null) return;",
       }),
     );
     expect(message).toMatch(
       /E_INVARIANTS_LINT workflow\/invariants\.ts:\d+ @typescript-eslint\/no-unused-vars 'unused' .* npm run lint refuses this\./,
     );
-    // The rules that read the types run too. A guard of an item that can be missing is no finding.
-    expect(message.match(/no-unnecessary-condition/g)).toHaveLength(1);
+    // The rule that reads the types runs too. A guard is no finding, also when the type says that it is not needed.
+    expect(message).toMatch(/switch-exhaustiveness-check .*"BREAK"/);
+    expect(message.match(/npm run lint refuses this/g)).toHaveLength(2);
   });
 
   it("lints the invariants with the config of the project, which the author can change", async () => {
