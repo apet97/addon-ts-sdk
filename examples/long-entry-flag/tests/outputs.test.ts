@@ -338,8 +338,8 @@ test("a page that rounds a length up fails the page check", () =>
 test("a page that names the week by its Sunday fails the page check", () =>
   planted(
     PAGE,
-    "${weekStart(now).toISOString().slice(0, 10)}",
-    "${new Date(weekStart(now).getTime() - 86_400_000).toISOString().slice(0, 10)}",
+    "weekStart(now).toISOString()",
+    "new Date(weekStart(now).getTime() - 86_400_000).toISOString()",
   ));
 test("a page that shows the start in another form fails the page check", () =>
   planted(PAGE, "entry.start.slice(0, 16)", "entry.start.slice(0, 13)"));
@@ -352,11 +352,7 @@ test("a page that shows a person's ID instead of the name fails the page check",
     "String(row.user_id)",
   ));
 test("a page that shows another threshold fails the page check", () =>
-  planted(
-    PAGE,
-    "String(ctx.settings.thresholdHours)",
-    "String(ctx.settings.thresholdHours + 1)",
-  ));
+  planted(PAGE, "String(thresholdHours)", "String(thresholdHours + 1)"));
 test("a list that counts the next Monday in the week fails the page check", () =>
   planted(
     "lib/flags.ts",
@@ -439,6 +435,8 @@ test("a threshold rounded to whole hours breaks the tag invariant", () =>
     "Math.round(thresholdHours) * 3_600_000",
     invariantsHold,
   ));
+test("a threshold of 0 that flags every entry breaks the tag invariant", () =>
+  planted("lib/flags.ts", "thresholdHours > 0 &&", "", invariantsHold));
 test("a threshold of 8.2 hours that comes out a little too low breaks the tag invariant", () =>
   planted(
     "lib/flags.ts",

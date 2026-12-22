@@ -13,15 +13,22 @@ const length = (seconds: number) =>
 
 const handler: ComponentHandler<"components.flagged"> = async (ctx) => {
   const now = ctx.now();
+  const { thresholdHours } = ctx.settings;
+  const week = weekStart(now).toISOString().slice(0, 10);
   const entries = await flaggedThisWeek(database(ctx.db), ctx.workspaceId, now);
   return defineComponent({
     ...page("components.flagged"),
     body: [
-      html`<p>
-        Entries longer than ${String(ctx.settings.thresholdHours)} hours, tagged
-        long-entry, that start in the week of
-        ${weekStart(now).toISOString().slice(0, 10)} (UTC).
-      </p>`,
+      thresholdHours > 0
+        ? html`<p>
+            Entries longer than ${String(thresholdHours)} hours, tagged
+            long-entry, that start in the week of ${week} (UTC).
+          </p>`
+        : html`<p>
+            No threshold is set, so nothing is flagged. The list shows the
+            entries that were flagged before and start in the week of ${week}
+            (UTC).
+          </p>`,
       html`<p>
         A new threshold decides for each entry when it is next saved. Until
         then, the entry keeps the flag it has.

@@ -723,6 +723,41 @@ test("a threshold of seven and a half hours flags an entry that is one second lo
   assert.match((await at.page()).intro, /longer than 7\.5 hours/);
 });
 
+test("without a threshold nothing is flagged, as the page says, and a flagged entry keeps its tag until it is next saved", async (t) => {
+  const { apollo, borealis, ...at } = await office(t);
+  const start = "2026-11-03T06:00:00Z";
+  const work = {
+    projectId: apollo.projectId,
+    description: "Before",
+    start,
+    end: "2026-11-03T17:00:00Z",
+  };
+  const before = await at.anaSaves(work);
+  // Clockify's settings form sends 0 for a field that an admin empties.
+  const answer = await at.clock.sendLifecycle("SETTINGS_UPDATED", {
+    settings: [{ id: "thresholdHours", name: "Hours", value: 0 }],
+  });
+  assert.ok(answer.ok);
+
+  const after = await at.benSaves({
+    ...borealis,
+    description: "After",
+    start,
+    end: "2026-11-04T08:00:00Z", // 26 h
+  });
+  assert.deepEqual(await at.tags(after), []);
+  assert.deepEqual(await at.tags(before), ["long-entry"]);
+  const { intro, note, rows } = await at.page();
+  assert.match(intro, /^No threshold is set, so nothing is flagged\./);
+  assert.match(note, /Until then, the entry keeps the flag it has\./);
+  assert.deepEqual(rows, ["Mock User · 2026-11-03 06:00 UTC · 11 h 0 min"]);
+
+  const saved = await at.user("PUT", `/time-entries/${before}`, work);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(await at.tags(before), []);
+  assert.equal((await at.page()).empty, true);
+});
+
 test("only admins open the page: a member gets no entry, and neither does a caller without a token", async (t) => {
   const { apollo, ...at } = await office(t);
   await at.anaSaves({

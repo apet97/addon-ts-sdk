@@ -30,10 +30,12 @@ test("an entry is long only when finished and longer than the threshold", () => 
         userId: "u1",
         timeInterval: { start: "2026-12-14T08:00:00Z" },
       },
-      0,
+      0.01,
     ),
     false,
   );
+  // An admin who empties the field sets 0.
+  assert.equal(isLong(entry("a", "2026-12-14T08:00:00Z", 26), 0), false);
   // 4.1 hours are 14,760 s, but the product of 4.1 and 3600 is slightly less in floating point.
   assert.equal(isLong(entry("a", "2026-12-14T08:00:00Z", 4.1), 4.1), false);
 });

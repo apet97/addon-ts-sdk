@@ -39,9 +39,13 @@ function secondsOf(entry: EntryFields): number | undefined {
   return Math.round((Date.parse(end) - Date.parse(start)) / 1000);
 }
 
-/** Whether a finished entry is longer than the threshold in hours. A running entry is never long. */
+/**
+ * Whether a finished entry is longer than the threshold in hours. A running entry is never long. With a threshold of 0 no
+ * entry is long: Clockify's settings form sends 0 for a field that an admin empties.
+ */
 export function isLong(entry: EntryFields, thresholdHours: number): boolean {
   return (
+    thresholdHours > 0 &&
     !!entry.timeInterval?.end &&
     entryMilliseconds(entry) > hoursToMilliseconds(thresholdHours)
   );

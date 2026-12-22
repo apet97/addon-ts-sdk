@@ -50,9 +50,9 @@ function run(world: InvariantWorld) {
   return state;
 }
 
-/** The threshold in whole seconds: 8.2 * 3600 is 29519.999999999996. */
+/** The threshold in whole seconds: 8.2 * 3600 is 29519.999999999996. With a threshold of 0 no entry is long. */
 const limit = (world: InvariantWorld) =>
-  Math.round(run(world).threshold * 3600);
+  Math.round(run(world).threshold * 3600) || Infinity;
 
 /** Monday 00:00 UTC of the week that holds an instant, computed here rather than by the add-on. */
 function weekOf(instant: number) {
@@ -136,7 +136,9 @@ async function send(
  */
 function seconds(world: InvariantWorld) {
   const at = limit(world);
-  return world.random.pick([at, at + 1, 3600, 26 * 3600])!;
+  const lengths = [3600, 26 * 3600];
+  if (at < Infinity) lengths.push(at, at + 1);
+  return world.random.pick(lengths)!;
 }
 
 /** Save a finished entry as a user would, and remember whether it is long under the current threshold. */
@@ -162,7 +164,7 @@ export const invariants = defineInvariants({
     {
       name: "an entry carries the long-entry tag exactly when it was longer than the threshold",
       description:
-        "Each entry a user saved carries the long-entry tag if and only if it was longer than the threshold in force when the user last saved it.",
+        "Each entry a user saved carries the long-entry tag if and only if it was longer than the threshold in force when the user last saved it. With a threshold of 0, which Clockify sends for an empty field, no entry gets the tag.",
       check(world) {
         const entries = twinEntries(world);
         for (const [id, saved] of run(world).saved) {
@@ -348,8 +350,8 @@ export const invariants = defineInvariants({
     {
       name: "an admin changes the threshold",
       async run(world) {
-        // The setting takes fractions.
-        const value = world.random.pick([7.5, 8.2, 12])!;
+        // The setting takes fractions, and 0 flags nothing.
+        const value = world.random.pick([0, 7.5, 8.2, 12])!;
         const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
           settings: [
             {
