@@ -102,7 +102,10 @@ export interface Twin<E extends TwinEmulator> {
    * milliseconds, not before `now()`. Without it, one hour passes first.
    */
   runSchedules(options?: { readonly at?: string | number }): Promise<TwinRun[]>;
-  /** Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock. */
+  /**
+   * Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock, and names the
+   * known subject IDs when no job has this one.
+   */
   finished(subjectId: string): Promise<string | undefined>;
   close(): Promise<void>;
 }

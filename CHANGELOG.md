@@ -606,6 +606,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `twin.finished("typo")` says that no job has this subject ID, and names the IDs that there are. Before, it said that the
+  job did not end in 2 hours.
 - `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
   Clockify's `message` and the `statusCode`. Before, it waited 35 s for a change that could not come, and then returned
   `unresolved` without the message, as if Clockify could have applied the write. `stopTimer` does the same.

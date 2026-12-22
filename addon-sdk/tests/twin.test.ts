@@ -172,6 +172,21 @@ describe("openTwin", { timeout: 60_000 }, () => {
     );
   });
 
+  it("names the subject IDs that jobs have when a test waits for another one", async () => {
+    const twin = await twinOf();
+    await expect(twin.finished("1")).rejects.toThrow(
+      'No job has the subject ID "1". No job has started.',
+    );
+    const begin = (hours: number) =>
+      twin.call("/actions/begin", { method: "POST", body: { hours } });
+    await begin(1);
+    await twin.finished("1");
+    await begin(2);
+    await expect(twin.finished("one")).rejects.toThrow(
+      'No job has the subject ID "one". The jobs have "1", "2".',
+    );
+  });
+
   it("puts transport between the add-on and Clockify, and lets the add-on wait out a 429", async () => {
     const sent: string[] = [];
     const twin = await twinOf({
