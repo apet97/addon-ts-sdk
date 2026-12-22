@@ -383,7 +383,9 @@ export interface InvariantSetting {
   readonly processTimeZone: string;
 }
 
-export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
+/** Where in a run a failure happened. `setup` and `settle` are the options of that name; `settled` is the check of the rules after them. */
+export type InvariantPhase =
+  "install" | "setup" | "step" | "settle" | "settled" | "upgrade" | "uninstall";
 
 export interface InvariantFailure {
   readonly invariant: string;
@@ -922,18 +924,34 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (status >= 300) throw new Error(`${what} returned ${status}.`);
     };
 
+    /** Install the add-on, and wait for the job that its installation starts. */
+    const install = async () => {
+      await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+      const { onInstalled } = options.addon.definition;
+      if (typeof onInstalled === "object" && onInstalled.start)
+        await world.finished(onInstalled.start);
+    };
+
+    const prepare = async () => {
+      if (!options.setup) return;
+      const before = doing;
+      doing = { phase: "setup", what: "setup" };
+      await options.setup(world);
+      doing = before;
+    };
+
     const play = async () => {
       if (upgrade) {
         app = await start(earlier(options.addon, upgrade.from));
         trace.push(`install release with migrations up to ${upgrade.from}`);
-        await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        await install();
         doing = { phase: "upgrade", what: "upgrade.before" };
         await upgrade.before?.(world);
         doing = { phase: "upgrade", what: "the upgrade" };
         await app.shutdown();
         app = await start(options.addon);
         trace.push("upgrade");
-        if (options.setup) await options.setup(world);
+        await prepare();
         await builtIn(INVARIANT_UPGRADE_INSTALLATION, "upgrade", async () =>
           (await world.app.stores.installations.load(clock.workspaceId, clock.addonId))
             ? undefined
@@ -943,9 +961,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       } else {
         app = await start(options.addon);
         trace.push("install");
-        await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
-        doing = { phase: "install", what: "setup" };
-        if (options.setup) await options.setup(world);
+        await install();
+        await prepare();
         await settled(options.invariants, "install");
       }
       for (let index = 0; index < length; index++) {
@@ -973,7 +990,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       doing = { phase: "settled", what: "the end of the steps" };
       if (options.settle) {
         await clock.advance(STEP_MS);
-        doing = { phase: "settled", what: "settle" };
+        doing = { phase: "settle", what: "settle" };
         trace.push("settle");
         await options.settle(world);
       }

@@ -4,6 +4,7 @@ import type { AddonMiddleware } from "../shared/handler";
 import { requestId } from "../shared/request-id";
 import { hasAsciiControl } from "../shared/path";
 import type { AddonRequest } from "../shared/request";
+import { ClockifyScope } from "./generated/v1_6";
 
 const REQUEST_ID = "request-id";
 const VALID_ID = /^[A-Za-z0-9._-]{1,128}$/;
@@ -116,6 +117,15 @@ function clockifyRoute(response: unknown): string {
   return ": " + path + (names.length ? "?" + names.join("&") : "") + "." + unknown;
 }
 
+/** The scope that Clockify's answer says the add-on lacks. Nothing but the name of a known scope leaves that text. */
+function missingScope(body: unknown): string {
+  const text = body && typeof body === "object" ? data(body, "message") : body;
+  const [, scope] = (typeof text === "string" && /does not have permission (\w+)/.exec(text)) || [];
+  return scope && Object.hasOwn(ClockifyScope, scope)
+    ? ` The add-on lacks the scope ${scope}.`
+    : "";
+}
+
 export interface RedactedClockifyError extends Error {
   readonly cause?: RedactedClockifyError;
   readonly errors?: readonly RedactedClockifyError[];
@@ -157,7 +167,9 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
     const message = provider
       ? (typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
           ? "Clockify request failed (HTTP " + status + ")"
-          : "Clockify request failed") + (clockifyRoute(data(value, "rawResponse")) || ".")
+          : "Clockify request failed") +
+        (clockifyRoute(data(value, "rawResponse")) || ".") +
+        missingScope(data(value, "body"))
       : described
         ? value.message
         : safeText(data(value, "message"));

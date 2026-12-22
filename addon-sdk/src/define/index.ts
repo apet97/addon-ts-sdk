@@ -59,6 +59,7 @@ export {
 export {
   currentRecord,
   deliveredEntry,
+  recordOrGone,
   type EntryDelivery,
   type RecordDelivery,
 } from "./deliveries";
@@ -93,6 +94,7 @@ export type {
   AddonDefinition,
   ComponentAsset,
   DeletedContext,
+  InstalledContext,
   LifecycleContext,
   Store,
 } from "./definition";
@@ -218,12 +220,11 @@ export interface CompiledAddon {
 export function defineAddon<
   const T extends ManagedSettings | undefined = undefined,
   const A extends UnverifiedOperation = never,
-  const I extends Allowed<NoInfer<A>> = never,
   const C extends Allowed<NoInfer<A>> = never,
   const M extends Allowed<NoInfer<A>> = never,
   const G extends object = object,
   const H extends object = object,
->(input: AuthorInput<T, A, I, C, M, G, H>): CompiledAddon {
+>(input: AuthorInput<T, A, C, M, G, H>): CompiledAddon {
   return compiled(resolveDefinition(input as AddonDefinition));
 }
 

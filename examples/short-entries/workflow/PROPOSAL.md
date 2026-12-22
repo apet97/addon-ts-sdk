@@ -18,7 +18,7 @@ Each question below has more than one valid reading of the request, and no test 
 
 ### `period.runningTimers`: Does a timer that is still running count?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY and TIME_ENTRY_UPDATED; the request says "finished".
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY and TIME_ENTRY_UPDATED.
 
 **Answer: `skipped`, given by the requester.** The request asks for finished entries. An entry with no end is not stored.
 

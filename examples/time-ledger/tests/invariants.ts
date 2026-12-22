@@ -196,6 +196,11 @@ export const ledgerUpgrade = (
           entries.length,
         ],
       ),
+      // Both releases stored the workspace name.
+      sql(
+        "UPDATE ledger_workspaces SET name = 'Office' WHERE workspace_id = ?",
+        [workspaceId],
+      ),
       ...(from === 3
         ? [
             sql("UPDATE ledger_entries SET minutes = (seconds + 59) / 60"),

@@ -69,6 +69,10 @@ const specs = {
     },
     lifecycle: { settingsUpdated: {} },
   },
+  setup: {
+    lifecycle: { installed: { start: "setup" } },
+    jobs: { setup: { uses: ["tags.list", "tags.create"] } },
+  },
   hosted: {
     settings: { kind: "hosted", actions: { backfill: { start: "backfill" } } },
     jobs: { backfill: { concurrency: "one-per-workspace" } },
@@ -823,6 +827,15 @@ export function loadTypes(projects) {
             fail(`${name} has no kind.`),
         )
         .types.map((item) => item.value),
+    /** The kinds of a union type whose member has no such option. */
+    kindsWithout: (file, name, option) =>
+      type(file, name)
+        .types.filter((member) => !checker.getPropertyOfType(member, option))
+        .map(
+          (member) =>
+            checker.getTypeOfSymbol(checker.getPropertyOfType(member, "kind"))
+              .value,
+        ),
     variablesRead,
   };
 }
@@ -901,7 +914,7 @@ function typeOf(node) {
   if (node.anyOf) return node.anyOf.map(typeOf).join(" or ");
   if (node.type === "array") return "list of " + typeOf(node.items);
   if (node.patternProperties)
-    return "map of ID to " + typeOf(Object.values(node.patternProperties)[0]);
+    return `map of ${node.propertyNames ? "event" : "ID"} to ${typeOf(Object.values(node.patternProperties)[0])}`;
   if (node.type === "object") {
     const section = sections.find(([, value]) => value === node);
     if (section) return `[object](#${anchor(section[0])})`;
@@ -1017,6 +1030,11 @@ function references(types, scripts, projects) {
       fail(`Describe failure reports without onError in ${type}.`);
   const emulator = types.members(testkit + "index.d.mts", "AddonEmulator");
   const faults = types.kinds(testkit + "emulator.d.mts", "EmulatorFault");
+  const unaimed = types.kindsWithout(
+    testkit + "emulator.d.mts",
+    "EmulatorFault",
+    "operation",
+  );
   return {
     "spec.md": specReference(),
     "webhook-handler.md": recipe("Add a webhook handler", [
@@ -1247,7 +1265,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
 // Run the job, then read twin.outside.calls: method, path, headers and body of each call.`,
       ),
     ]),
-    "import-in-step.md": recipe("Import from outside and keep in step", [
+    "import-in-step.md": recipe("Import from outside, keep in step, and undo", [
       "Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).",
       "Give each event an `occurrence`. It must stay the same in every read of the source, also after the event moves:",
       [
@@ -1272,8 +1290,20 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "| An event has two pieces on one day | It throws. The occurrence lacks the original start. |",
       ].join("\n"),
       json("sync"),
-      "The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read there. Before each send of a change or a delete, it reads the entry again (`read` of `writeOnce`). Before each create, it stores a row, so a run that stopped after a create finds its own entry again. An equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.",
+      "The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read there. The list of the days does not show an entry that a person moved to a later day, so the job reads each stored entry that the list lacks by its ID. It counts as deleted only when Clockify does not find it. Before each send of a change or a delete, the job reads the entry again (`read` of `writeOnce`). Before each create, it stores a row, so a run that stopped after a create finds its own entry again. An equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.",
       stub("sync", "jobs.sync"),
+      "## Undo the import",
+      "An add-on undoes only its own change. The stored pieces say which entries it made, and `written` says what it wrote. An undo is therefore the same plan with an empty source, for all days that have a stored piece:",
+      [
+        "| The entry now | The undo |",
+        "| --- | --- |",
+        "| It is as the add-on wrote it | `remove`: delete the entry, then its row. |",
+        "| A person changed it, or moved it to any other day | `left`, by `changed`. The entry stays with all its fields. Name it on the page, so that a person can delete it. |",
+        "| A person deleted it | `left`, by `deleted`. Nothing to do. |",
+        "| No stored piece has it | The add-on did not make it. Do not touch it, also when it looks equal. |",
+      ].join("\n"),
+      "Do not delete by description, tag or time: a person can have an equal entry. Do not undo from a list that the page sends: read the stored pieces.",
+      "Run the undo in the job that imports. A second job could delete while the import still creates. In the job above, an action for admins stores `undone: true` with the calendar and starts the job. Keep the rows in `left`. When a person takes the import up again without `undone`, the job then creates the removed entries again, and leaves alone what the person changed or deleted.",
       "Test these cases:",
       [
         "- a second run, which changes nothing",
@@ -1283,6 +1313,8 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "- an entry that a person changed, and then a move of its event",
         "- an entry that a person deleted, and then a move of its event",
         "- an equal entry that a person made first",
+        "- an undo with an entry that a person changed, one that a person moved outside the days of the import, one that a person deleted and one that a person made",
+        "- an undo of a past day, and the import after an undo",
       ].join("\n"),
     ]),
     "people.md": recipe("Find people: who works here, who left, who manages", [
@@ -1326,7 +1358,7 @@ Object.assign(other!, {
       'In a test, call it as a person: `call("/api/team", { user: userId })`. The emulator signs the role that this person has.',
     ]),
     "background-job.md": recipe("Add a background job with recovery", [
-      "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the run is interrupted when its lease expires, and the job can start again. A start refused while that lease lasts tries once more right after it expires. Jobs need a SQL store. See the [job fields](spec.md#job).",
+      "Declare the job in `jobs`. Start it from an action or an installation with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the run is interrupted when its lease expires, and the job can start again. A start refused while that lease lasts tries once more right after it expires. Jobs need a SQL store. See the [job fields](spec.md#job).",
       json("background"),
       "Read the answer of `ctx.jobs.start`. Its `status` is `refused` while a run of the same `subjectId` is open. For a job with the `concurrency` `one-per-job` or `one-per-workspace`, any open run refuses it. That run can be past the data that your handler has just changed, so tell the person what happens next:",
       block(
@@ -1344,6 +1376,13 @@ return {
       "`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most `policy.addon.hintCap` milliseconds, checks the fence and sends the read again. Every repeat spends one budget per call, shared with the SDK's retry loop: the call's `maxRetries`, or `policy.addon.waits` when it sets none. Read both values from `@apet97/clockify115-sdk/behavior`. It never repeats a write itself: send each write with `writeOnce` from `@apet97/clockify-addon-sdk/define`. Clockify's own rate-limit refusal (a 429 whose `message` is \"Too many requests!\" or \"Too many requests\") comes before the write is applied, so `writeOnce` sends that write again after the wait it names or 1 s doubling up to 10 s, at most 10 times, and `ctx.clockify` checks the fence before each resend; refused every time, it returns `rate-limited`, safe to send in a later pass. It also resends a request that never left the add-on. After a 429 with any other body, a 5xx or a lost answer, it reads back and returns `applied` or `unresolved` for a later pass to reconcile. To finish with every record right when writes stay unresolved, work in bounded passes: list the records, send each change still missing with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update found missing is safe to send again; for a create, search for its marker first. Webhook and link handlers send each request once. Component page, action and view handlers call with the viewer's token: a read (GET or HEAD) answered 429 waits for the workspace pause and is sent again, at most twice; the transport never sends a write again, and `writeOnce` resends only after Clockify's own refusal.",
       `The handler type is \`JobHandler<"jobs.<id>">\`.\n\n${members(context("AddonJobContext"))}`,
       exampleFile("src/handlers/jobs.backfill.ts"),
+      "## Set up the workspace at the installation",
+      "Clockify refuses the new installation token with 401 until the add-on has answered the installation, so a call in `lifecycle.installed` fails the installation. It accepts the token 1 to 2 ms after the answer (measured on 2026-12-22 with two installations).",
+      "Do the work in a job and name it in `start` of `installed`:",
+      json("setup"),
+      "The hook then has no handler file. When the first call of the job comes before Clockify accepts the token, the SDK sends it again after 100 ms and then after longer pauses, for at most a minute. A missing scope ends the run at once, and the error names the scope.",
+      "The subject ID is the job ID: when Clockify sends the installation again, one run is open at a time, and a later installation runs the job again. So make it safe to repeat. When all places for jobs are taken, the installation is answered and the job starts when a place is free. A stopped process ends the run, and so does a Worker about [30 seconds after its answer](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil). The SDK remembers that the set-up did not finish. When the lease of the ended run is over, at most two minutes later, the next event of this installation starts the job again: a page, an action, a webhook or a link. Add `every` to the job when it must finish without such an event. The check of the schedules then starts it again.",
+      'When the installation also stores something of its own, store it at the start of the job. Only a handler gets the payload of the installation. For that, leave out `start`, write the handler, and start the job in it with `ctx.jobs.start("setup", { subjectId: "setup" })`.',
       "The signed test starts each job and waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
     ]),
     "projection.md": recipe("Keep a copy of time entries", [
@@ -1355,7 +1394,7 @@ return {
       stub("projection", "components.board.views.hours"),
       "`changed` runs after each delivery, when the table is already right. `before` and `after` are the entry's rows, `undefined` when the table has none. It also runs for a repeated delivery, so make it safe to run twice. Do not skip the work because `before` equals `after`: when your code fails, Clockify sends the delivery again, and then the two are equal. A lost webhook has no `changed`: the hourly job corrects the table, then `reconciled` runs with the number of corrected rows. So a value that must be right in the end needs `reconciled` too, or is computed from the rows when it is read.",
       stub("projection", "projections.entries.changed"),
-      'The copy is empty until the first run of the hourly job, which starts at the first check for due jobs after the installation. To fill it at once, call `ctx.jobs.start(projections.<name>.job)` in the `lifecycle.installed` handler, or give an action `start: "projection.<name>"`. When you change `fields` after release, change the projection\'s name too: the table is made once, and the job fills the new one. Drop the old table in a migration with `DROP TABLE IF EXISTS`.',
+      'The copy is empty until the first run of the hourly job, which starts at the first check for due jobs after the installation. To fill it at once, start that job at the installation with `"installed": { "start": "projection.<name>" }`, or from an action with `start: "projection.<name>"`. When you change `fields` after release, change the projection\'s name too: the table is made once, and the job fills the new one. Drop the old table in a migration with `DROP TABLE IF EXISTS`.',
       "The project gets `tests/projections.test.ts`. It creates, changes, deletes and restores entries as people do, loses and repeats webhooks, fails requests, and checks that the table equals Clockify's entries. Add the rules for your own tables to its `invariants`. In the request workflow, `workflow/invariants.ts` can use the same steps and faults: `steps: [...timeEntrySteps, …]` and `faults: timeEntryFaults`, both from `@apet97/clockify-addon-sdk/testing`.",
     ]),
     "offline-test.md": recipe("Write an offline test", [
@@ -1432,7 +1471,7 @@ assert.equal(entry.description, "General work");`,
       'For a view or an action, call it as the page\'s script does: `clock.sendFromComponent("/api/report?from=2026-11-01")` for a GET, or with `{ method: "POST", body }`, and read the JSON reply.',
       `\`emulateAddon({ manifest, role, handler, now })\` returns the emulator.\n\n${members(emulator, "It has")}`,
       "The emulator has its own clock. It starts at `now`, an ISO date or a timestamp with an offset. Without `now`, it starts at a fixed instant, not at the current time. Only `advance(ms)` moves it. Seeded time entries, approval requests and time-off requests are relative to the UTC day of `now`. For example, the seeded time entries are on the day before. Under `startTwin`, `checkInvariants` and the local host, `ctx.now()` is the emulator clock. In the end-to-end test it is the real clock. When you start the add-on yourself, pass `now: () => clock.now()` to it: `ctx.sleep` then fails and says so, because nothing moves that clock while it waits, and the emulator refuses the 51st request in one second of its clock until you advance it. Prefer `startTwin`. Calculate the expected dates from `now`. Do not compare seeded data with a fixed date.",
-      `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}. By default, a fault takes the next matching request from any caller. Set \`caller: "addon"\` to hit only the add-on's own requests, which send \`X-Addon-Token\`. Set \`caller: "user"\` to hit only a person's requests. Then the simulated users of a test never get a fault meant for the add-on. \`checkInvariants\` aims its faults at the add-on unless a fault sets \`caller\`.`,
+      `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}. By default, a fault takes the next matching request from any caller. Set \`caller: "addon"\` to hit only the add-on's own requests, which send \`X-Addon-Token\`. Set \`caller: "user"\` to hit only a person's requests. Then the simulated users of a test never get a fault meant for the add-on. Set \`operation\` to hit only requests of one Clockify operation, by its name in \`uses\`, such as \`operation: "timeEntries.update"\`. Without it, a fault for a write can hit another request than the one that the test means. The kinds ${list(unaimed)} do not take \`operation\`. \`checkInvariants\` aims its faults at the add-on unless a fault sets \`caller\`.`,
       "To check business rules, declare invariants with `defineInvariants` from `@apet97/clockify-addon-sdk/testing`. Pass them to `checkInvariants({ addon, invariants, steps, faults, upgrade })`. It runs seeded random steps against the emulator, with faults, an upgrade from an earlier migration with stored data, and removal. It reports the first broken invariant and the seed that replays it. Each run's seed also chooses the installing user's time zone (UTC, America/New_York, America/Los_Angeles, Europe/Belgrade, Asia/Kolkata or Pacific/Chatham) and starts the twin's clock near a Monday 00:00 UTC or a daylight-saving change of that zone, so a time window sent as UTC instants fails on some seeds. The seed chooses the rest of the world too: the installing user's role (owner or admin), the plan (at or above `minimalSubscriptionPlan`), the currency (USD, EUR or JPY), the first day of the user's week and of the workspace's week, and the time zone of the add-on's process. A rule reads them from `world.setting`. On a plan that refuses a value, the add-on must say so and must not show a wrong number. The failure names the simplest world that still fails and the parts it needs. Set `setting: { plan: \"PRO\" }` to hold a part at one value. Set `emulator: { timeZone, now }` in `defineInvariants` to pin the zone or the clock, or give a function `(seed, drawn) => options` to date the seeded records around `drawn.now`. A handler's `ctx.now()` is the twin's clock: it starts where the seed says, `world.runSchedules()` moves it an hour and `world.advance(ms)` moves it further. A rule reads the same clock from `world.now()`. A pause of the add-on moves that clock too and takes no real time. A misspelled option of the suite, a rule, a step or a call is an error.",
       "| Step or hook | Does |\n| --- | --- |\n| `world.action(path, body, { user })` | Acts as another person, with the role from the workspace. |\n| `world.restart` | Restarts or crashes the process. |\n| `world.advance` | Lets time pass. |\n| `setup` | Prepares each run. |\n| `transport` | Stands between the add-on and Clockify. |\n| `removed` | Checks what removal leaves. |",
       "The harness checks the rules after the world settles. After each step, it lets virtual time pass until the twin made every webhook redelivery that it scheduled. Clockify sends a refused delivery again. The twin default follows the measured gaps: 60 s, 11 min and 31 min after a refused attempt. Clockify keeps redelivering for up to 24 hours after the first attempt and then stops (owner-stated, not measured); how often it redelivers inside that window is unknown, so the twin repeats the 31-minute gap as its own choice. So a webhook handler can throw on a 429 and rely on the redelivery. A queued 429 fault whose `retryAfter` has passed is dropped before the redelivery, because a rate limit does not last half a minute. A sustained fault, such as `server-error`, is not dropped. A handler that answers 2xx and drops the work still breaks the rules. The trace names each delivery that the twin gave up on. The harness also fails when a handler asks `jobs.progress` only for IDs that no job reported. It opens each page at the end of a run. When a page shows progress only while a job runs, open it in a step at that time. Set `immediate: true` on a rule that must also hold directly after a step, before any redelivery. The SDK repository has a complete example: `examples/time-ledger/tests/invariants.ts`.",
@@ -1513,7 +1552,7 @@ assert.equal(entry.description, "General work");`,
         "| audit | `create-clockify-addon <dir> --workflow audit` | The readiness audit (`--ready`) has no failed check, including the static scope check and the project's invariants. Its `approval` check warns when the approval was recorded unattended. |",
         "| preview | `create-clockify-addon <dir> --workflow preview --dry-run` | Verify and the audit have passed for the approved files and the current code; `dist/preview` holds the bundle and `preview.json` with the exact deploy commands; the dry run started the bundle offline and it served the generated manifest. |",
       ].join("\n"),
-      "## 1. Write the spec\n\nRead `spec.md`. Map each sentence of the request to the spec:\n\n| Question | Spec field |\n| --- | --- |\n| Who sees the result? | A component and its `accessLevel` |\n| Which Clockify changes feed it? | Webhook `events`: every event that reports the change. `propose` names the ones that are missing. Leave `mode` out, and let the handler read the record again. |\n| Does it need many time entries often? | `projections` keeps a copy of them. See `projection.md`. |\n| What does it store besides? | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows. |\n| What does an admin set? | `settings` |\n| What runs in the background? | `jobs` |\n| Does it say where the add-on runs? | `runtime` and `store`: `worker` with `d1` for Cloudflare, `node` with `sqlite` or `postgres` for a server |\n| Does it name another service, such as mail, chat or a calendar? | `outside`, with what the add-on sends or reads there |\n\nIn the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.",
+      "## 1. Write the spec\n\nRead `spec.md`. Map each sentence of the request to the spec:\n\n| Question | Spec field |\n| --- | --- |\n| Who sees the result? | A component and its `accessLevel` |\n| Which Clockify changes feed it? | Webhook `events`: every event that reports the change. `propose` names the ones that are missing. Leave `mode` out, and let the handler read the record again. |\n| Does it need many time entries often? | `projections` keeps a copy of them. See `projection.md`. |\n| What does it store besides? | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows. |\n| What does an admin set? | `settings` |\n| What runs in the background? | `jobs` |\n| What must the add-on do in Clockify when it is installed? | A job, named in `start` of `lifecycle.installed` |\n| Does it say where the add-on runs? | `runtime` and `store`: `worker` with `d1` for Cloudflare, `node` with `sqlite` or `postgres` for a server |\n| Does it name another service, such as mail, chat or a calendar? | `outside`, with what the add-on sends or reads there |\n\nIn the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.",
       '## 2. Write the invariants\n\n`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise in the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the add-on tables (`world.db`). It returns a message when the rule is broken. Do not read the add-on code or its stored settings to decide what is correct. Keep what the steps did in a `WeakMap` keyed by `world.clock`.\n\nSteps act as users and Clockify do:\n\n| Call | Does |\n| --- | --- |\n| `world.userFetch(userId)` | Calls the twin as a person. The twin delivers the matching webhooks. It throws when the twin has no measured answer, so the run names the request. Round the start and the end of an entry down to the second: the clock can stand between two seconds, and the twin takes whole ones. |\n| `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting. Draw 0 for a number too: an emptied field arrives as 0. |\n| `world.runSchedules()` | Moves the twin clock, which is also `ctx.now()`, an hour ahead and runs the jobs that are due. |\n| `world.now()` | The time a handler reads from `ctx.now()`. Date the records of a step and a rule about "today" from it. |\n| `world.action(path)` | Presses a page button. |\n\nThe harness injects faults between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on\'s own requests, never the `world.userFetch` or `world.clock.fetch` calls of a step. So a step can treat any error as a broken test. To aim a fault at people too, set `caller: "user"` or `"any"` on it. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.',
       'The twin starts with a small seeded workspace. To add the records that a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`. Seeded IDs must not repeat the default IDs.\n\n`checkInvariants` runs the twin with `decisions: "model"` by default. A request that no recording covers gets a "synthetic" reply from the observed outcomes in the behaviour model for the role and plan, not a local 501. To allow only recorded answers, set `emulator: { decisions: "recorded" }`.\n\nThe twin answers a report only when each entry of its period has:\n\n- a start and an end in whole seconds\n- when the report shows amounts, a whole number as `hourlyRate` and as `costRate`, in the currency of the workspace\n\nThe two entries of the default workspace, on the day before the start of the clock, have no rates. Seed your entries on other days, or let the report hide its amounts.\n\nOne virtual second passes before each step, so the per-second rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice. Its transport never sends a write again; `writeOnce` sends a write again only after Clockify\'s own refusal (`clockify-429`), never after a `proxy-429`. So a page under repeated `clockify-429` faults, or a page whose write gets a `proxy-429`, answers an error unless it handles it.',
       `The approved invariants of the short-entries example in the SDK repository:\n\n${block("ts", readFileSync(join(repository, "examples/short-entries/workflow/invariants.ts"), "utf8"))}`,
@@ -1630,6 +1669,7 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 - Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
 - A handler gets only the operations in its \`uses\` list. An operation without evidence of add-on token access needs \`acceptUnverifiedOperations\`.
 - \`lifecycle.deleted\` runs after the SDK removes the installation, so it cannot call Clockify.
+- Clockify refuses the new installation token until the add-on has answered the installation, so \`lifecycle.installed\` cannot call Clockify. Set up the workspace in a job and start it with \`"installed": { "start": "<job>" }\` (\`background-job.md\`).
 `;
 }
 

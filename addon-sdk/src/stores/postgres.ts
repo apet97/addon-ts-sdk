@@ -99,7 +99,7 @@ export function createPostgresDatabase(
         await locked.run(
           sql(
             `SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':clockify_migrations'))
-           WHERE to_regclass('clockify_migrations') IS NULL`,
+           WHERE to_regclass('clockify_migration_digests') IS NULL`,
           ),
         );
         await fn(locked);

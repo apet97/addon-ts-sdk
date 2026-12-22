@@ -35,6 +35,7 @@ export type AddonSpecErrorCode =
   | "E_JOB_STATES"
   | "E_DECISION_CONTRADICTED"
   | "E_HANDLER_DELETE_CLOCKIFY"
+  | "E_HANDLER_INSTALL_CLOCKIFY"
   | "E_MISSING_HANDLER"
   | "E_UNUSED_HANDLER"
   | "E_GENERATED_DRIFT"
@@ -80,9 +81,15 @@ type Route = Hook & {
   readonly path?: string;
   readonly accessLevel?: "EVERYONE" | "ADMINS";
 };
+type InputKind =
+  "string" | "date" | "number" | "integer" | "boolean" | "string[]";
+/** The fields that a caller sends, by name, with the kind of each. A `?` marks one that can be missing. */
+type Inputs = Named<InputKind | `${InputKind}?`>;
 type Pages = {
   readonly actions?: Named<
     Route & {
+      readonly query?: Inputs;
+      readonly body?: Inputs;
       readonly start?: string;
       /** Who calls the action when no page of the add-on does. The proposal shows it. */
       readonly calledBy?: string;
@@ -90,7 +97,14 @@ type Pages = {
       readonly forOthers?: string;
     }
   >;
-  readonly views?: Named<Route>;
+  readonly views?: Named<Route & { readonly query?: Inputs }>;
+};
+/** A page that anyone with its address can open, without a Clockify token. */
+type Link = Hook & {
+  readonly title?: string;
+  readonly path?: string;
+  readonly submit?: boolean;
+  readonly feed?: boolean;
 };
 type Component = Route &
   Pages & {
@@ -217,7 +231,8 @@ type Setting = Readonly<
   } & (
     | { type: "NUMBER"; value: number; fractions?: boolean }
     | { type: "CHECKBOX"; value: boolean }
-    | { type: "TXT" | "LINK" | "USER_DROPDOWN_SINGLE"; value: string }
+    | { type: "TXT" | "LINK"; value?: string }
+    | { type: "USER_DROPDOWN_SINGLE"; value: string }
     | { type: "USER_DROPDOWN_MULTIPLE"; value: List<string> }
     | { type: "DROPDOWN_SINGLE"; value: string; allowedValues: List<string> }
     | {
@@ -251,6 +266,9 @@ interface Spec extends Pages {
   readonly minimalSubscriptionPlan?: CreateClockifyAddonOptions["plan"];
   readonly description?: string;
   readonly iconPath?: string;
+  /** An SVG file in the project. The add-on serves it at `iconPath`. */
+  readonly icon?: string;
+  readonly links?: Named<Link>;
   readonly scopes?: readonly string[];
   readonly acceptUnverifiedOperations?: readonly string[];
   /** The answers to the questions that the request leaves open, by decision ID. See `decisionPoints`. */
@@ -278,7 +296,7 @@ interface Spec extends Pages {
         readonly tabs: List<Tab>;
       });
   readonly lifecycle?: {
-    readonly installed?: Hook;
+    readonly installed?: { readonly start?: string };
     readonly deleted?: Named<never>;
     readonly statusChanged?: Hook;
     readonly settingsUpdated?: Hook;
@@ -567,6 +585,8 @@ export interface ScopeCheckOptions {
 export interface ScopeFinding {
   readonly code:
     | "E_CALL_UNDECLARED"
+    | "E_HANDLER_DELETE_CLOCKIFY"
+    | "E_HANDLER_INSTALL_CLOCKIFY"
     | "E_OPERATION_UNUSED"
     | "E_HANDLER_STUB"
     | "E_CALL_DYNAMIC"

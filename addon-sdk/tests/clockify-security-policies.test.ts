@@ -233,6 +233,18 @@ describe("Clockify error redaction", () => {
     expect(copy.message).not.toContain(id);
   });
 
+  it.each([
+    [{ message: '"Addon with id 64a does not have permission TAG_READ."' }, " TAG_READ."],
+    ["Addon with id 64a does not have permission TIME_ENTRY_WRITE.", " TIME_ENTRY_WRITE."],
+    [{ message: "private does not have permission PRIVATE_NAME." }, ""],
+    [{ message: "You don't have permission to see private" }, ""],
+  ])("names only the scope of the answer %j", (body, scope) => {
+    const upstream = Object.assign(new Error("private answer"), { statusCode: 401, body });
+    expect(redactClockifyError(upstream).message).toBe(
+      `Clockify request failed (HTTP 401).${scope && ` The add-on lacks the scope${scope}`}`,
+    );
+  });
+
   it("preserves the local chain and removes provider text, contents, query and original stack", () => {
     const upstream = Object.assign(
       new Error("private answer", { cause: new Error("private transport detail") }),

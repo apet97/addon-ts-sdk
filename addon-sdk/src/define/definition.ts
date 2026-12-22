@@ -83,6 +83,24 @@ export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerCon
   readonly payload: P;
 };
 
+/**
+ * What onInstalled gets. Clockify refuses the new installation token until the add-on has answered INSTALLED, so there
+ * is no Clockify client. `onInstalled: { start: "<job>" }` starts a job, which has one.
+ */
+export type InstalledContext<S = Values> = Omit<
+  LifecycleContext<ClockifyInstalledLifecyclePayload, never, S>,
+  "clockify"
+>;
+
+type InstalledHook<S> =
+  | ((ctx: Passed<InstalledContext<S>>) => Result<HandlerResponse>)
+  | {
+      handler(ctx: InstalledContext<S>): Result<HandlerResponse>;
+      readonly start?: never;
+      readonly uses?: never;
+    }
+  | { readonly start: string; readonly handler?: never; readonly uses?: never };
+
 type Hook<P, U extends Uses, S> =
   | ((ctx: Passed<LifecycleContext<P, U, S>>) => Result<HandlerResponse>)
   | (OperationList<U> & { handler(ctx: LifecycleContext<P, U, S>): Result<HandlerResponse> });
@@ -129,7 +147,6 @@ interface Metadata extends PolicyInput {
 export interface AddonDefinition<
   U extends Uses = Uses,
   S = Values,
-  I extends U = U,
   C extends U = U,
   M extends U = U,
 > extends Metadata {
@@ -141,7 +158,11 @@ export interface AddonDefinition<
   readonly jobs?: Built<Readonly<Record<string, Job<U, S>>>, typeof job>;
   /** Public pages opened through signed links. Each link acts on one subject of one installation. */
   readonly links?: Built<Readonly<Record<string, Link<U, S>>>, typeof linkPage>;
-  readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
+  /**
+   * Runs after the SDK stored the installation. A handler has no Clockify client. With `{ start: "<job>" }` the SDK starts
+   * that job with its name as the subject ID, so it never runs twice at the same time for one installation.
+   */
+  readonly onInstalled?: InstalledHook<S>;
   readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
   readonly onSettingsUpdated?: Hook<ClockifySettingsUpdatedLifecyclePayload, M, S>;
 }
@@ -231,13 +252,12 @@ type HostedInput<H, U extends Uses> = Selection<H, U, NoSettings> &
 export type AuthorInput<
   T extends ManagedSettings | undefined,
   A extends UnverifiedOperation,
-  I extends Allowed<A>,
   C extends Allowed<A>,
   M extends Allowed<A>,
   G extends object,
   H extends object,
 > = Omit<
-  AddonDefinition<Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>, I, C, M>,
+  AddonDefinition<Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>, C, M>,
   Group | "settings"
 > &
   Authored<G, Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>> & {

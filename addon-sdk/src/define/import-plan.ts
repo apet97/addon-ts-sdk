@@ -31,7 +31,10 @@ export interface ImportPlanInput<T> {
   readonly source: readonly ImportPiece<T>[];
   /** Every piece that the add-on stored, of all days. */
   readonly stored: readonly ImportedPiece[];
-  /** The entries that Clockify has now in the window, by entry ID. An ID that is missing was deleted in Clockify. */
+  /**
+   * The entries that Clockify has now, by entry ID: those in the window, and each stored one that a person moved out of
+   * it. Read a stored entry that the list of the window lacks by its ID: one that is missing here counts as deleted.
+   */
   readonly current: ReadonlyMap<string, T>;
   /** A text that is equal for two entries exactly when the fields that the add-on writes are equal. */
   fingerprint(entry: T): string;
