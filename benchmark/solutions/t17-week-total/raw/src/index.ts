@@ -51,7 +51,7 @@ start({
         return { status: 400, json: { message: "Send date as YYYY-MM-DD." } };
       const users = await api.all("{ws}/users");
       const me = users.find((user: any) => user.id === claims.user);
-      const timeZone = claims.timezone ?? me?.settings?.timeZone ?? "UTC";
+      const timeZone = me?.settings?.timeZone ?? "UTC";
       const first = DAYS.indexOf(me?.settings?.weekStart ?? "MONDAY");
       const day = new Date(`${date}T00:00:00Z`);
       const back = (day.getUTCDay() - first + 7) % 7;

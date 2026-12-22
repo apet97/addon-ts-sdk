@@ -7,7 +7,6 @@ export type Claims = Record<string, unknown> & {
   workspaceId: string;
   user?: string;
   workspaceRole?: string;
-  timezone?: string;
   backendUrl?: string;
 };
 export type Reply = {

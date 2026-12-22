@@ -10,17 +10,14 @@ const entries = [
   entry({ start: "2026-11-11T04:30:00Z", hours: 0.5 }), // Nov 10, 23:30
   entry({ user: OTHER, start: "2026-11-10T15:00:00Z", hours: 3 }),
 ];
-// The viewer installed the add-on and is in New York. The twin signs a `timezone` claim into a component token
-// only when the call names one, as Clockify's own tokens do not always carry it.
-const NEW_YORK = "America/New_York";
+// The viewer installed the add-on and is in New York. Only their Clockify profile says so.
 let twin;
 before(async () => {
-  twin = await openTwin({ timeZone: NEW_YORK, seed: { entries } });
+  twin = await openTwin({ timeZone: "America/New_York", seed: { entries } });
   await twin.install();
 });
 after(() => twin?.close());
-const myDay = (date) =>
-  twin.call(`/api/my-day?date=${date}`, { timezone: NEW_YORK });
+const myDay = (date) => twin.call(`/api/my-day?date=${date}`);
 
 test("Nov 10 in New York holds the viewer's three entries", async () => {
   const { status, body } = await myDay("2026-11-10");
