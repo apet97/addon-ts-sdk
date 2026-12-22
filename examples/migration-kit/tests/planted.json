@@ -2,7 +2,7 @@
   {
     "bug": "an uncertain send treated as absent without a read-back",
     "file": "src/lib/engine.ts",
-    "from": "readBack: (stored, prior) =>\n          settle(prior.reason, () => search(markerOf(stored))),",
+    "from": "readBack: (stored, prior) =>\n          settle(\n            prior.reason,\n            () => search(markerOf(stored)),\n            isEdited && (() => isEdited(markerOf(stored))),\n          ),",
     "to": "readBack: () => ({ status: \"absent\", confirmed: true }),"
   },
   {

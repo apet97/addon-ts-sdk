@@ -362,12 +362,13 @@ test("an entry that the person edits after its create lost the answer gets no se
   await world.edit({ description: "Acme call with Ann" });
   // The page names it each time, and only the person can bring the event in again.
   for (let opening = 0; opening < 2; opening++) {
-    const [line] = (await world.page()).lines;
+    const page = await world.page();
     assert.match(
-      line?.note ?? "",
+      page.lines[0]?.note ?? "",
       /^Clockify did not say whether it made this/,
     );
-    assert.equal(await world.accept(), "Entries: none written.");
+    assert.match(page.text, /There is nothing to accept\./);
+    await world.accept();
   }
   assert.deepEqual(world.times(), [
     "2026-12-07T09:00 10:00 Acme call with Ann",
