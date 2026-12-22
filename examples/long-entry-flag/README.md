@@ -32,7 +32,7 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 - When Clockify refuses to save the entry, the entry keeps the tags that it has and is not listed. So a long entry can
   stay without the tag, for example when the workspace requires a project and the entry has none. An entry that is now
   short can keep the tag, for example when the workspace requires a tag and the entry has no other one.
-- The page lists at most 1000 entries, the longest ones, and says when there are more.
+- The page lists at most 1000 entries, the longest ones, and says how many there are.
 - The page names people by their Clockify user ID.
 
 ## Tests

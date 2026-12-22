@@ -1,4 +1,4 @@
-import { dropdown, text } from "@apet97/clockify-addon-sdk/define";
+import { text } from "@apet97/clockify-addon-sdk/define";
 import {
   form,
   hidden,

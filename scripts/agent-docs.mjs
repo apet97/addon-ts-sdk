@@ -98,7 +98,13 @@ const specs = {
         uses: ["workspaces.get", "users.list", "timeEntries.listForUser"],
       },
     },
-    actions: { backfill: { start: "backfill" } },
+    components: {
+      panel: {
+        type: "sidebar",
+        accessLevel: "ADMINS",
+        actions: { backfill: { start: "backfill" } },
+      },
+    },
   },
   outside: {
     outside: {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { format } from "prettier";
-import { checkAddonReadiness, generateFromSpec } from "create-clockify-addon";
+import { checkAddonReadiness, checkGeneratedAddon, generateFromSpec } from "create-clockify-addon";
 import { recipeProjects } from "../../scripts/agent-docs.mjs";
 
 // Each test runs a recipe's own code in a generated project against the emulator, in a child process.
@@ -18,7 +18,7 @@ afterAll(() =>
 );
 
 /** Write the recipe's project, with this test beside its generated tests. */
-async function recipe(name: string, test: string) {
+async function recipe(name: string, test = "") {
   const directory = await mkdtemp(join(tmpdir(), "recipe-"));
   directories.push(directory);
   const project = projects[name]!;
@@ -60,6 +60,14 @@ const imports = `import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startTwin } from "./twin.js";
 `;
+
+it("each recipe passes the creator's own check", { timeout: timeoutMs }, async () => {
+  for (const name of Object.keys(projects))
+    await expect(
+      checkGeneratedAddon({ directory: await recipe(name) }),
+      name,
+    ).resolves.toBeDefined();
+});
 
 describe("the recipes about records and people", () => {
   it.concurrent(

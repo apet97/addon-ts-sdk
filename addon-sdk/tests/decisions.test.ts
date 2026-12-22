@@ -807,7 +807,7 @@ export default handler;
     expect((await findings(right, zone("user"))).filter(uses)).toEqual([]);
     const [notLogger, ...more] = await findings(named, zone("user"));
     expect(more).toEqual([]);
-    expect(notLogger?.message).toContain("viewerCalendar(ctx.clockify, ctx.claims)");
+    expect(notLogger.message).toContain("viewerCalendar(ctx.clockify, ctx.claims)");
     const stored = handler("dayWindow(ctx.query.from, ctx.query.to, String(ctx.query.zone))");
     for (const choice of ["viewer", "user", "workspace", "fixed"])
       expect(await findings(stored, zone(choice)), choice).toEqual([]);
