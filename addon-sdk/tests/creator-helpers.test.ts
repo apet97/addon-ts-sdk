@@ -892,7 +892,11 @@ describe("the generated handler stub", () => {
 
 describe("the recipes", () => {
   it.each([
-    ["local-time.md", ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("]],
+    ["local-time.md", ["viewerCalendar(", "workedDays(", "workShifts("]],
+    [
+      "stop-timer.md",
+      ["stopTimer(", '"other-stopped"', "Date.parse(timeInterval.start) + LONGEST"],
+    ],
     [
       "outside-service.md",
       ["ctx.deliver(", ".fetch(address, {", "hook.problem(", "ctx.secrets.put("],

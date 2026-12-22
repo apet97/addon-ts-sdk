@@ -1057,8 +1057,12 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
   with the code. The proposal and the handler stub say that the stop of a timer names no entry. The stub ends a
   forgotten timer at its limit, and no longer at `ctx.now()`.
-- The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
-  timer, with code that the repository type-checks.
+- The recipe `local-time.md` covers entry types, limits in hours, work over midnight and rest between shifts, with code
+  that the repository type-checks. The recipe `stop-timer.md` ends a timer that somebody forgot at its limit.
+- The recipe `scheduled-job.md` has Cloudflare's limits for one run of a Worker, such as 1,000 D1 queries, and says how a
+  job stays below them in a large workspace. `webhook-handler.md` says that no event tells of a changed holiday, `people.md`
+  where the working days of a person are, and `request-workflow.md` how an invariant waits for a job. `offline-test.md`
+  lists the records of the emulated workspace, with a time-off request that already counts.
 - `deliveredEntry(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entry of a delivery
   as Clockify has it now, or `undefined` when it is gone. `currentRecord(ctx, read)` does the same for
   any record. Both read again when Clockify does not show a new record yet. When a `NEW_` event still
