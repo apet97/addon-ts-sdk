@@ -1904,6 +1904,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     for (const { name } of plays ? defaultSteps : [])
       if (!stepCounts[name] && !leftOut.has(name))
         leaveOut(name, "the runs were too few to reach it");
+    for (const { name, misses } of plays ? defaultFaults : []) {
+      const reason = misses?.(facts);
+      if (reason && !faultCounts[name] && !leftOut.has(name)) leaveOut(name, reason);
+    }
     for (const [write, reason] of Object.entries(untriedWrites))
       if (!writeCounts[write]) leaveOut(write, reason);
     // A run that failed ended early, so only a complete check says what no run had.

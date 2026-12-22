@@ -53,6 +53,11 @@ export interface EverydayFault {
   readonly name: DefaultName;
   /** Whether it can happen to this add-on, or why it is left out. */
   readonly applies: (facts: Declared) => boolean | string;
+  /**
+   * Why nothing in this add-on can meet it, although it applies. It still plays, so that the runs of a seed stay the
+   * same, and the report gives this reason in place of "Never came".
+   */
+  readonly misses?: (facts: Declared) => string | undefined;
   /** The step beside it: one that delivers events of an entry, or any. */
   readonly entry?: boolean;
   /** Whether the steps beside it change one entry more than once, or never: a later delivery repairs some mistakes. */
@@ -66,6 +71,13 @@ const reads = ({ operations }: Declared) => operations.length > 0;
 const hears = ({ events }: Declared) => events.some((name) => /TIME_ENTRY|TIMER/.test(name));
 const updates = ({ operations }: Declared) => operations.includes("timeEntries.update");
 const lists = ({ operations }: Declared) => operations.some((name) => /\.list/.test(name));
+/** `shifted` takes a record out of these lists. */
+const missesList = ({ operations }: Declared) =>
+  operations.some((name) =>
+    /^(?:projects|clients|tags)\.list$|^timeEntries\.listForUser$/.test(name),
+  )
+    ? undefined
+    : "the add-on reads no list of a person's entries, of projects, of clients or of tags";
 const writes = ({ operations }: Declared) =>
   operations.some((name) => !/^reports\./.test(name) && !/\.(?:get|list|find|search)/.test(name));
 
@@ -512,12 +524,14 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
     name: "a record goes while a list is read",
     jobRepairs: true,
     applies: lists,
+    misses: missesList,
     start: shifted(false),
   },
   {
     name: "a record goes while a list is read, and the second look fails",
     jobRepairs: true,
     applies: lists,
+    misses: missesList,
     start: shifted(true),
   },
 ];

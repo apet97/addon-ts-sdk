@@ -621,6 +621,55 @@ describe("a rule that had nothing to compare", { timeout: 60_000 }, () => {
   });
 });
 
+describe("a list in which no record can go", { timeout: 60_000 }, () => {
+  const LISTS = [
+    "a record goes while a list is read",
+    "a record goes while a list is read, and the second look fails",
+  ];
+  const readerOf = (operation: "users.list" | "tags.list") =>
+    checkInvariants({
+      addon: defineAddon({
+        ...base,
+        key: "reader",
+        jobs: {
+          read: job({
+            every: "hour",
+            uses: [operation],
+            async run(ctx) {
+              const clockify = ctx.clockify as unknown as {
+                users: { list(): Promise<unknown> };
+                tags: { list(): Promise<unknown> };
+              };
+              await (operation === "users.list" ? clockify.users.list() : clockify.tags.list());
+            },
+          }),
+        },
+      }),
+      ...worldWith("a week passes", ...(LISTS as Parameters<typeof worldWith>)),
+      invariants: [],
+      steps: [nothing],
+      runs: 1,
+      length: 2,
+    });
+
+  it("is left out with the reason, and does not count as a fault that never came", async () => {
+    const report = await readerOf("users.list");
+    expect(report.leftOut).toEqual(
+      expect.arrayContaining(
+        LISTS.map((name) => ({ name, reason: expect.stringContaining("reads no list of") })),
+      ),
+    );
+    expect(formatInvariantReport(report)).not.toMatch(/Never came: .*a record goes/);
+  });
+
+  it("still says that the fault never came when the add-on reads such a list", async () => {
+    const report = await readerOf("tags.list");
+    expect(formatInvariantReport(report)).toMatch(
+      /Never came: .*a record goes while a list is read/,
+    );
+  });
+});
+
 describe("a write that no run made", { timeout: 60_000 }, () => {
   const WRITE = "webhooks.entries timeEntries.update";
   /** An add-on that makes a new entry billable when it is as long as `minutes` says. */
