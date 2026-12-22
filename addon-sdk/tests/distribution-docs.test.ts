@@ -281,6 +281,32 @@ describe("published distribution docs", () => {
     expect(evidenceMap).toContain("clockify-request-wire.ts");
   });
 
+  it("has a row on the migration page for each breaking change since the last release", () => {
+    // A row names its changelog entries in comments with their first words, as the migration page of clockify-ts-sdk does.
+    const [newer = ""] = readFileSync(resolve(repoRoot, "CHANGELOG.md"), "utf8").split(
+      "\n## 1.3.1 ",
+    );
+    const changes = newer.split(/^#{2,3} /m).flatMap((part) =>
+      part
+        .split(/^- /m)
+        .slice(1)
+        .filter((entry) => part.startsWith("Breaking") || entry.includes("Migration:")),
+    );
+    const page = readFileSync(resolve(repoRoot, "docs/migration-2.0.md"), "utf8");
+    const marks = [...page.matchAll(/<!-- (.*?) -->/g)].map(([, mark = ""]) => mark);
+    expect(changes.length).toBeGreaterThan(30);
+    expect(
+      changes
+        .filter((entry) => !marks.some((mark) => entry.startsWith(mark)))
+        .map((entry) => entry.slice(0, 90)),
+      "changelog entries without a row",
+    ).toEqual([]);
+    expect(
+      marks.filter((mark) => changes.filter((entry) => entry.startsWith(mark)).length !== 1),
+      "comments that do not name exactly one entry",
+    ).toEqual([]);
+  });
+
   it("numbers the ci:verify steps in the quality gates runbook in script order", () => {
     const runbook = readFileSync(resolve(repoRoot, "docs/maintainers/quality-gates.md"), "utf8");
     const documented = [...runbook.matchAll(/^(\d+)\. \*\*`([^`]+)`\*\*/gm)].map(
