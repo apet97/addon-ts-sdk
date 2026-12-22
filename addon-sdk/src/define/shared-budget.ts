@@ -17,19 +17,26 @@ export const REQUEST_BUDGET_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clockify_add
   holder TEXT NOT NULL
 )`;
 
+/**
+ * A slot this much further ahead than one interval was reserved by a clock that runs ahead of this one, or before this
+ * clock was set back.
+ */
+const CLOCK_AHEAD_MS = 1_000;
+
 const TAKE = `INSERT INTO clockify_addon_request_budget (workspace_id, next_at, holder) VALUES (?, ?, ?)
   ON CONFLICT (workspace_id) DO UPDATE SET
-    next_at = CASE WHEN clockify_addon_request_budget.next_at <= ? THEN excluded.next_at
-      ELSE clockify_addon_request_budget.next_at END,
-    holder = CASE WHEN clockify_addon_request_budget.next_at <= ? THEN excluded.holder
-      ELSE clockify_addon_request_budget.holder END
+    next_at = CASE WHEN clockify_addon_request_budget.next_at BETWEEN ? AND ? THEN clockify_addon_request_budget.next_at
+      ELSE excluded.next_at END,
+    holder = CASE WHEN clockify_addon_request_budget.next_at BETWEEN ? AND ? THEN clockify_addon_request_budget.holder
+      ELSE excluded.holder END
   RETURNING next_at, holder`;
 
 /**
  * One row per workspace holds the earliest time of the next dispatch, so slots are at least
  * `intervalMs` apart across every process. The reservation is one upsert, which PostgreSQL, SQLite
  * and D1 (one primary) each apply atomically, so two processes never take the same slot. The clock
- * is each process's wall clock: keep servers in sync to a few milliseconds.
+ * is each process's wall clock: keep servers in sync to a few milliseconds. A clock that is behind
+ * by more than a second does not wait for the slots of the others, which could stop its requests.
  */
 export function sqlRequestBudget(
   db: SqlDatabase,
@@ -39,10 +46,9 @@ export function sqlRequestBudget(
     async take(workspaceId, intervalMs) {
       const time = now();
       const holder = crypto.randomUUID();
-      const row = await firstRow(
-        db,
-        sql(TAKE, [workspaceId, time + intervalMs, holder, time, time]),
-      );
+      const next = time + intervalMs;
+      const taken = [time + 1, next + CLOCK_AHEAD_MS];
+      const row = await firstRow(db, sql(TAKE, [workspaceId, next, holder, ...taken, ...taken]));
       if (!row) throw new Error("The request budget reservation returned no row.");
       if (sqlText(row.holder, "holder") === holder) return 0;
       return Math.max(1, sqlInt(row.next_at, "next_at") - time);
@@ -57,6 +63,7 @@ export function sqlRequestBudget(
 export function sharedRequestBudget(
   db: SqlDatabase | undefined,
   shared: boolean | undefined,
+  now?: () => number,
 ): SharedRequestBudget | undefined {
   if (shared !== undefined && typeof shared !== "boolean")
     throw new AddonDefinitionError("requestBudget.shared must be true or false.");
@@ -65,5 +72,5 @@ export function sharedRequestBudget(
       "requestBudget.shared needs a database store: D1, PostgreSQL or SQLite.",
     );
   const on = shared ?? (db?.dialect === "d1" || db?.dialect === "postgres");
-  return on && db ? sqlRequestBudget(db) : undefined;
+  return on && db ? sqlRequestBudget(db, now) : undefined;
 }

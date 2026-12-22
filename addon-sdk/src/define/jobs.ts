@@ -264,6 +264,7 @@ export async function startRunners(
 ) {
   const local = runnerLifecycle(options);
   const now = options?.now ?? Date.now;
+  // A second attempt waits for the end of another run's lease. A Worker ends with its request before that.
   const leaseTimers = options?.autoRenew ?? db?.dialect !== "d1";
   const retrying = new Set<string>();
   const runners = new Map<JobStateTableSpec, ScheduledRunner<JobStateTableSpec>>();

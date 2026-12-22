@@ -1,0 +1,47 @@
+import { DatabaseSync } from "node:sqlite";
+import { onTestFinished } from "vitest";
+import {
+  createD1Database,
+  type D1DatabaseLike,
+  type D1PreparedStatementLike,
+} from "../src/stores/d1";
+import type { SqlRow, SqlValue } from "../src/stores/sql";
+
+/**
+ * A D1 database in this process, on SQLite in memory. It counts its queries as Cloudflare does for its limit of 1,000
+ * in one invocation (paid plan): a batch is one query. The `workerd` tests run on D1 itself.
+ */
+export function localD1() {
+  const sqlite = new DatabaseSync(":memory:");
+  onTestFinished(() => sqlite.close());
+  let queries = 0;
+  const reads = new WeakMap<object, () => { results: SqlRow[] }>();
+  const statement = (query: string, params: SqlValue[] = []): D1PreparedStatementLike => {
+    const read = () => ({ results: sqlite.prepare(query).all(...params) as SqlRow[] });
+    const prepared: D1PreparedStatementLike = {
+      bind: (...next) => statement(query, next),
+      async all() {
+        queries++;
+        return read();
+      },
+    };
+    reads.set(prepared, read);
+    return prepared;
+  };
+  const binding: D1DatabaseLike = {
+    prepare: (query) => statement(query),
+    async batch(statements) {
+      queries++;
+      sqlite.exec("BEGIN");
+      try {
+        const results = statements.map((item) => reads.get(item)!());
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return { db: createD1Database(binding), queries: () => queries };
+}

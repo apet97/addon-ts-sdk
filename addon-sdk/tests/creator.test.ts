@@ -735,6 +735,15 @@ describe("add-on spec v2", () => {
     [{ actions: { d: {} } }, "E_SPEC_SCHEMA", "actions.d"],
     [{ components: { c: { type: "widget", views: { D: {} } } } }, "E_SPEC_SCHEMA", "views.D"],
     [
+      {
+        components: {
+          c: { type: "widget", accessLevel: "ADMINS", actions: { b: { forOthers: "Meant." } } },
+        },
+      },
+      "E_SPEC_SCHEMA",
+      "c.actions.b.forOthers",
+    ],
+    [
       { jobs: { load: {} }, actions: { run: { start: "load", uses: ["users.list"] } } },
       "E_SPEC_SCHEMA",
       "actions.run.uses",

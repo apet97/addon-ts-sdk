@@ -1,56 +1,15 @@
-import assert from "node:assert/strict";
-import { cp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
-import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
-import {
-  checkInvariants,
-  formatInvariantReport,
-  type InvariantReport,
-} from "@apet97/clockify-addon-sdk/testing";
 import { feedInvariants, INVARIANTS } from "./invariants.js";
+import { broke, planted as plant } from "./planted.js";
 
-const root = join(import.meta.dirname, "..");
-
-/** Copy src beside the project so packages still resolve, apply one source change, and check the copy. */
-async function planted(
-  file: string,
-  original: string,
-  replacement: string,
-): Promise<InvariantReport> {
-  const copy = join(root, `.planted-${crypto.randomUUID()}`);
-  try {
-    await cp(join(root, "src"), join(copy, "src"), { recursive: true });
-    const path = join(copy, "src", file);
-    const source = await readFile(path, "utf8");
-    assert.ok(
-      source.includes(original),
-      `${file} no longer contains the planted line.`,
-    );
-    await writeFile(path, source.replace(original, replacement));
-    const { addon } = (await import(
-      pathToFileURL(join(copy, "src/generated/addon.ts")).href
-    )) as { addon: CompiledAddon };
-    return await checkInvariants({ addon, ...feedInvariants, runs: 6 });
-  } finally {
-    await rm(copy, { recursive: true, force: true });
-  }
-}
-
-function broke(report: InvariantReport, ...invariants: string[]) {
-  assert.equal(report.ok, false, "The planted bug went unnoticed.");
-  assert.ok(
-    invariants.includes(report.failures[0]?.invariant ?? ""),
-    formatInvariantReport(report),
-  );
-}
+const planted = (file: string, original: string, replacement: string) =>
+  plant({ ...feedInvariants, runs: 6 }, file, original, replacement);
 
 test("a feed that skips the owner's access check breaks the access invariant", async () => {
   const report = await planted(
     "handlers/links.feed.ts",
-    "    !(await ownerHasAccess(",
-    "    false &&\n    !(await ownerHasAccess(",
+    "!(await ownerHasAccess(",
+    "false && !(await ownerHasAccess(",
   );
   broke(report, INVARIANTS.access);
 });

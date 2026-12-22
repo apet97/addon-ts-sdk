@@ -37,6 +37,7 @@
   "files": [
     "addon.spec.schema.json",
     "bin",
+    "shapes",
     "skill",
     "src",
     "README.md",

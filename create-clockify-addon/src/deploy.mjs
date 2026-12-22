@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { peer } from "./compile.mjs";
 import { hideSecrets } from "./host.mjs";
+import { openQuestions } from "./open-questions.mjs";
 import { workerVariables } from "./outside.mjs";
 import { placeholderKey } from "./spec-rules.mjs";
 import { refuse } from "./schema.mjs";
@@ -102,10 +103,11 @@ async function checkManifest(url, expected, sdk, { attempts = 20 } = {}) {
 
 /**
  * Deploy a Workers spec project to the Cloudflare account wrangler is logged in to, as the Worker
- * named in wrangler.toml. It runs `npm run verify` (skipped only with `force`), creates the D1
- * database on the first deploy and writes its ID to wrangler.toml, applies migrations/ when the
- * project has one, sets ADDON_KEY as a Worker secret when the Worker has none, deploys the bundle
- * and checks that the deployed /manifest answers 200 and validates. It never prints a secret.
+ * named in wrangler.toml. It refuses a spec with an open question, runs `npm run verify` (skipped
+ * only with `force`), creates the D1 database on the first deploy and writes its ID to wrangler.toml,
+ * applies migrations/ when the project has one, sets ADDON_KEY as a Worker secret when the Worker has
+ * none, deploys the bundle and checks that the deployed /manifest answers 200 and validates. It never
+ * prints a secret.
  */
 export async function deployAddon({
   directory = ".",
@@ -127,6 +129,8 @@ export async function deployAddon({
   if (!name) fail("wrangler.toml must name the Worker (name = ...).");
 
   const spec = JSON.parse((await read(target, "addon.spec.json")) ?? "{}");
+  const open = openQuestions(spec);
+  if (open) fail(open);
 
   if (force)
     log(

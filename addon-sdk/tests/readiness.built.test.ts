@@ -32,6 +32,7 @@ it(
       deployment: "pass",
       key: "pass",
       listing: "warn",
+      decisions: "pass",
       manifest: "pass",
       hsts: "pass",
       "auth.unsigned": "pass",
@@ -42,6 +43,8 @@ it(
       "components.headers": "pass",
       "components.access": "pass",
       "routes.success": "pass",
+      // Only admins can call its one action.
+      "actions.access": "skip",
       "pages.buttons": "pass",
       "tests.routes": "warn",
       webhooks: "pass",

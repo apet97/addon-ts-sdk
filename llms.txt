@@ -79,7 +79,8 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   each change still missing with `writeOnce`, then read again and send only what the fresh read still shows missing (bound
   the passes). An update that sets fields is safe to send again once a fresh read shows it missing; for a create, search for
   its marker first. For an update, pass `read`: it runs before each send, and the write builds its body
-  (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit.
+  (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit. `read` reads the record
+  last: another Clockify call after it can wait as long as a resend.
 - Webhook and link handlers send each request once (0 retries). Page, action and view handlers resend a read (GET or HEAD)
   answered 429 after the workspace pause, at most twice, and never a write. In a job a rate-limited read waits at most
   30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.

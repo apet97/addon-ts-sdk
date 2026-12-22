@@ -222,13 +222,8 @@ test("The final check reports an entry deleted in Clockify as missing, also afte
   await app.importAll(file(THREE));
   await app.check();
   assert.match(await page(app), /Final check passed: 3 compared, 0 missing/);
-  // After a DELETE the emulator answers a read of the entry with 501 (not recorded). Without the record it gives
-  // Clockify's 400 "doesn't belong to Workspace".
-  const { entries } = app.clock.state;
-  entries.splice(
-    entries.findIndex((entry) => entry.description === "Night"),
-    1,
-  );
+  const [night] = entriesNamed(app.clock, "Night");
+  await owner(app, "DELETE", `/time-entries/${night!.id}`);
   await app.check();
   // Without the 10,800 s of Night, 9,600 s are left.
   assert.match(
