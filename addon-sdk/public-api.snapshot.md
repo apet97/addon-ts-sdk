@@ -12971,7 +12971,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-/** The result of one scheduled job for one installation. */
+/** The result of one scheduled job for one installation, or a set-up of an installation that the check started. */
 export type ScheduleOutcome = Identity & {
     readonly job: string;
 } & ({

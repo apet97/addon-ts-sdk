@@ -44,7 +44,7 @@ const INSTALLATION_PAGE_SIZE = 100;
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };
 
-/** The result of one scheduled job for one installation. */
+/** The result of one scheduled job for one installation, or a set-up of an installation that the check started. */
 export type ScheduleOutcome = Identity & { readonly job: string } & (
     | { readonly status: "started"; readonly completion: Promise<JobCompletion<unknown>> }
     | { readonly status: "skipped"; readonly reason: "not-due" | "running" | "started-elsewhere" }
