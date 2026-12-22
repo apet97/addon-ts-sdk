@@ -19,8 +19,11 @@ const quoted = (text) =>
 function evidence({ why, difference }) {
   if (why) return ` ${why}`;
   if (!difference) return "";
-  const { what, was, is } = difference;
-  return ` With it, ${what}: ${quoted(is)} instead of ${quoted(was)}.`;
+  const { what, was, is, order } = difference;
+  return (
+    ` With it, ${what}: ${quoted(is)} instead of ${quoted(was)}.` +
+    (order ? " Only the order differs, so check the order." : "")
+  );
 }
 
 /** One sentence group for a bug that no check noticed: the place, the bug, the proof and what to check. */

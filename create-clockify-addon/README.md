@@ -426,7 +426,8 @@ A bug in the first two kinds is missed only with a reason. Either no test runs t
 has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
 write to its store, `ctx.storage` included, in two runs, while the runs without the bug agree. When
 the runs without the bug differ, the bug gets `warning E_PLANTED_UNSTABLE`. An ID that the emulator
-draws at random does not count as a difference. A bug that changes nothing of
+draws at random does not count as a difference, and neither does an order that changes from run to run, as with
+two equal rows that only such an ID puts in order. A bug that changes nothing of
 this is printed as a `note`, because the changed code can mean the same. A run in which no test notices any
 bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` fail `npm run ready`.
 

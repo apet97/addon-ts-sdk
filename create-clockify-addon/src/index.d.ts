@@ -847,6 +847,8 @@ export interface MissedBug extends PlantedBug {
     readonly what: string;
     readonly was?: string;
     readonly is?: string;
+    /** True when the values are the same and only their order differs. */
+    readonly order?: true;
   };
 }
 

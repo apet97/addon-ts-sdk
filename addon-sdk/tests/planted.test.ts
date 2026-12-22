@@ -128,6 +128,17 @@ describe("whether a bug has an effect", () => {
     });
   });
 
+  it("tells a changed order from a changed value", () => {
+    const page = (...rows: string[]) =>
+      saw({ page: [rows.map((row) => `<li>${row}</li>`).join("\n")] });
+    const right = page("Ana · 4 min 59 s", "Bo · 4 min 59 s");
+    const order = (wrong: typeof right) => visibleDifference([right], [wrong])?.order;
+    expect(order(page("Bo · 4 min 59 s", "Ana · 4 min 59 s"))).toBe(true);
+    expect(order(page("Bo · 4 min 59 s", "Ana · 5 min 0 s"))).toBe(undefined);
+    expect(order(page("Ana · 4 min 59 s"))).toBe(undefined);
+    expect(order(new Map())).toBe(undefined);
+  });
+
   it("does not count an answer that differs from run to run without the bug", () => {
     const right = saw({ page: ["1"] });
     const wrongs = [saw({ page: ["3"] }), saw({ page: ["4"] })];
@@ -810,6 +821,59 @@ test("two", () => {
     const noticed = { ...report, ok: true, missed: [] };
     expect(plantedCheck(noticed).ok).toBe(true);
     expect(plantedVerdict(plantedLines(noticed).join("\n"))?.ok).toBe(true);
+  });
+
+  it.each([
+    ["does not count an order that comes from chance", false],
+    ["counts an order that the bug turns around", true],
+  ])("%s", async (_, real) => {
+    const turns = await mkdtemp(join(tmpdir(), "planted-turns-"));
+    onTestFinished(() => rm(turns, { recursive: true, force: true }));
+    // As when a random ID decides which of two equal rows is first, and three runs without the bug and two with it
+    // happen to agree. The turns make that certain here.
+    const chance = `const wrong = byLength(ana, bo) !== 0;
+  const runs = ${JSON.stringify(turns)} + "/" + wrong;
+  appendFileSync(runs, "x");
+  const turn = readFileSync(runs, "utf8").length;
+  const rows = (wrong ? turn <= 2 : turn > 3) ? [bo, ana] : [ana, bo];`;
+    const sorted = "const rows = [{ ...bo, seconds: 600 }, ana].sort(byLength);";
+    const directory = await project({
+      "src/a.ts": `import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+export interface Row { readonly name: string; readonly seconds: number }
+export const byLength = (a: Row, b: Row) => a.seconds - b.seconds;
+/** An add-on that lists the rows in its manifest, which anybody can read. */
+export const addon = (rows: readonly Row[]) =>
+  defineAddon({
+    key: "rows",
+    name: "Rows",
+    description: rows.map(({ name }) => name).join(", "),
+    baseUrl: "https://rows.example",
+    store: "memory",
+  });
+`,
+      "tests/a.test.ts": testFile(`import { appendFileSync, readFileSync } from "node:fs";
+import { addon, byLength } from "../src/a.js";
+const ana = { name: "Ana", seconds: 299 };
+const bo = { name: "Bo", seconds: 299 };
+test("answers", async () => {
+  ${real ? sorted : chance}
+  const app = await addon(rows).instantiate({ publicKey: "none" });
+  const answer = await app.handle({ method: "GET", path: "/manifest", headers: {} });
+  await app.shutdown();
+  assert.equal(answer.status, 200);
+});`),
+    });
+    const report = await checkPlantedBugs({ directory });
+    expect(report.skipped).toEqual([]);
+    const bugs = [...report.missed, ...report.undecided, ...report.unseen];
+    expect(bugs.map(({ bug }) => bug)).toEqual([
+      "`a.seconds - b.seconds` is `a.seconds + b.seconds`.",
+    ]);
+    expect(report.unseen).toHaveLength(real ? 0 : 1);
+    if (real)
+      expect(plantedLines(report)[0]).toMatch(
+        /GET \/manifest answered 200: .* Only the order differs, so check the order\./,
+      );
   });
 
   it("says when changing test data hides the effect of a bug", () => {

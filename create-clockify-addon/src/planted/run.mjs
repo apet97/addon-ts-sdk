@@ -21,6 +21,8 @@ import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
 
 const CODE_BUGS = 20;
+/** Runs with and without a bug that must confirm a changed order. With two equal rows, chance passes 1 time in 1,024. */
+const ORDER_RUNS = 3;
 const MAX_WORKERS = 4;
 /** A test that runs this much longer with the bug than without it does not end, and somebody notices that. */
 const SLOWER = 5;
@@ -676,7 +678,13 @@ export function visibleDifference(rights, wrongs) {
     if (wrongs.some((run) => same(bodies, run.get(what)))) continue;
     const was = [...(bodies ?? [])].find((body) => !wrong.get(what)?.has(body));
     const is = [...(wrong.get(what) ?? [])].find((body) => !bodies?.has(body));
-    return { what: what.slice(0, 160), ...excerpts(was, is) };
+    return {
+      what: what.slice(0, 160),
+      ...excerpts(was, is),
+      ...(same(inAnyOrder(bodies), inAnyOrder(wrong.get(what))) && {
+        order: true,
+      }),
+    };
   }
 }
 
@@ -684,6 +692,17 @@ export function visibleDifference(rights, wrongs) {
 const values = (bodies = []) =>
   [...bodies].flatMap((body) =>
     body.split(/<[^>]*>|[,{}[\]"\\]+/).filter((value) => value.trim()),
+  );
+
+/** Each page or JSON text by its values alone, whatever their order. */
+const inAnyOrder = (bodies = []) =>
+  new Set(
+    [...bodies].map((body) =>
+      values([body])
+        .map((value) => value.trim())
+        .sort()
+        .join("\n"),
+    ),
   );
 
 /**
@@ -996,17 +1015,23 @@ export async function checkPlantedBugs({
       for (const { test, ms, shown, rights, wrong } of met ? passed : []) {
         // Most bugs that no test notices show nothing in the first run, so nothing needs a second run.
         if (!visibleDifference(rights.slice(0, 1), [wrong])) continue;
-        // The third run without the bug has the same load beside it as the second one with it.
-        const [wrongAgain, right] = await Promise.all([
-          against(test, ms),
-          trials.run(probed, test, { whole: true }),
-        ]);
+        const runs = [[...rights], [wrong]];
+        // The next run without the bug has the same load beside it as the next one with it.
+        const both = async () => {
+          const [wrongAgain, right] = await Promise.all([
+            against(test, ms),
+            trials.run(probed, test, { whole: true }),
+          ]);
+          if (trials.ended) return;
+          runs[0].push(shown(right));
+          runs[1].push(shown(wrongAgain));
+          return visibleDifference(...runs);
+        };
+        difference = await both();
+        // An ID that the emulator draws at random can decide which of two equal rows is first.
+        for (let more = 0; difference?.order && more < ORDER_RUNS; more++)
+          difference = await both();
         if (trials.ended) return;
-        const runs = [
-          [...rights, shown(right)],
-          [wrong, shown(wrongAgain)],
-        ];
-        difference = visibleDifference(...runs);
         if (difference) break;
         undecided ??= hiddenDifference(...runs);
       }
