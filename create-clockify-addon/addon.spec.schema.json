@@ -7,7 +7,7 @@
   "properties": {
     "$schema": {
       "$ref": "#/definitions/name",
-      "description": "The path to this schema. Editors use it for completion."
+      "description": "The path to this schema, for editor completion."
     },
     "specVersion": {
       "const": 2,
@@ -18,7 +18,7 @@
       "minLength": 2,
       "maxLength": 50,
       "pattern": "\\S",
-      "description": "The manifest key of the add-on. Use the key of the add-on in the Developer Portal."
+      "description": "The manifest key: the key of the add-on in the Developer Portal."
     },
     "name": {
       "type": "string",
@@ -47,7 +47,7 @@
     "minimalSubscriptionPlan": {
       "enum": ["FREE", "BASIC", "STANDARD", "PRO", "ENTERPRISE"],
       "default": "FREE",
-      "description": "The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it. A webhook, job, lifecycle hook or link page that adds or changes time entries needs BASIC, because it reaches the entries of other people."
+      "description": "The lowest workspace plan that can install the add-on. The readiness check compares each uses list with it. A webhook, job, lifecycle hook or link page that adds or changes time entries needs BASIC: it reaches the entries of other people."
     },
     "runtime": {
       "enum": ["node", "worker"],
@@ -164,7 +164,7 @@
         }
       },
       "maxProperties": 1,
-      "description": "A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection."
+      "description": "A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store."
     },
     "migrations": {
       "type": "array",
@@ -177,7 +177,7 @@
       "patternProperties": {
         "^[A-Za-z][A-Za-z0-9_-]{0,63}$": { "$ref": "#/definitions/outside" }
       },
-      "description": "Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(), and a job sends it messages with ctx.deliver. The proposal shows each one, and a call to any other host is refused."
+      "description": "Each service outside Clockify that the add-on talks to, such as mail, chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(), and a job sends it messages with ctx.deliver. The proposal shows each one, and a call to any other host is refused."
     },
     "variables": {
       "$ref": "#/definitions/variables",
@@ -185,7 +185,7 @@
     },
     "decisions": {
       "$ref": "#/definitions/decisions",
-      "description": "The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open. --ready and --deploy refuse an open one too."
+      "description": "The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The approval needs an entry for each question. It refuses an open one, as --ready and --deploy do."
     },
     "questions": {
       "$ref": "#/definitions/questions",
@@ -523,11 +523,11 @@
         },
         "width": {
           "type": "integer",
-          "description": "The widget width. Only widgets take a size."
+          "description": "The width, for a widget only."
         },
         "height": {
           "type": "integer",
-          "description": "The widget height. Only widgets take a size."
+          "description": "The height, for a widget only."
         },
         "path": {
           "$ref": "#/definitions/path",
@@ -630,7 +630,7 @@
         "mode": {
           "enum": ["reconcile", "once"],
           "default": "reconcile",
-          "description": "reconcile runs the handler for each change; the handler reads the current state of the record. once drops a delivery whose body was handled before, so the spec may use it only for events that cannot return to an earlier state, such as NEW_TAG or NEW_PROJECT."
+          "description": "reconcile runs the handler for each change, and it reads the current record. once drops a delivery whose body was handled before: use it only for events that cannot return to an earlier state, such as NEW_TAG or NEW_PROJECT."
         },
         "without": {
           "type": "object",
