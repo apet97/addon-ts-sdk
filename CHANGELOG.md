@@ -381,6 +381,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the page is enough. The message says that a view and an action work without a page. A stub with an edited comment is
   still a stub.
   `--workflow complete` uses the same rule. A plain `--check` lists them as pending.
+- The proposal asks who may see the result (`people.viewers`) also for a view at the top of the spec, and compares
+  the answer with its `accessLevel`. Before, only an add-on with a page or a link got the question.
 - `--ready` uses the add-on in a workspace with records in it, and has new checks. `routes.success` fails when a
   view or action answers HTTP 500 to example values, or refuses them while no test that somebody wrote calls it.
   The test must call the whole path, with a value for each parameter, and the method. A route whose path got no ID

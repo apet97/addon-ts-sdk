@@ -296,6 +296,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       expect(asks(claimed, viewPage([operation])), operation).toContain("people.viewers");
     const link = { ...base, links: { status: { uses: ["approvals.list"] } } };
     expect(asks("Show the status of a timesheet.", link)).toContain("people.viewers");
+    // A view without a page answers whoever may call it.
+    const view = { ...base, views: { status: { uses: ["approvals.list"] } } };
+    expect(asks("Show the status of a timesheet.", view)).toContain("people.viewers");
 
     // Tags are no records of people. A question that needs only a word is still visible.
     const tags = await proposed("Show the tags.", viewPage(["tags.list"]));
@@ -687,6 +690,19 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     expect(await risks("admins", adminPage)).toEqual([]);
     expect(await risks("everyone", openPage)).toEqual([]);
     expect(await risks("own", openPage)).toEqual([]);
+
+    // A view without a page has an access level of its own.
+    const view = (accessLevel?: string) => ({
+      ...base,
+      views: { list: { uses: reads, accessLevel } },
+    });
+    expect(await risks("admins", view())).toEqual([
+      expect.stringContaining("every person can open `views.list`"),
+    ]);
+    expect(await risks("everyone", view("ADMINS"))).toEqual([
+      expect.stringContaining("only admins can open the pages and views"),
+    ]);
+    expect(await risks("admins", view("ADMINS"))).toEqual([]);
 
     // A view that is for admins only, in a page without reads that every person can open.
     const adminView = structuredClone(openPage);
