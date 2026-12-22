@@ -134,9 +134,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   time that it comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or
   `resendRefusedWrite` sends it. A job runs again after an error, so a lost answer gave a person the same days twice.
   Clockify sends a failed delivery again, so a webhook that lost one answer booked an expense twice in the emulator. The
-  check follows the write through the functions of the project, and says when it cannot. Migration: send the write with
-  `writeOnce` and store that it was sent, in a webhook from a job that the handler starts, or give the reason in a
-  `// bare-write: <reason>` comment above the call.
+  check follows the write through the functions of the project, and says when it cannot. Migration: send a new
+  record with `ctx.processRow` and a change with `writeOnce`, in a webhook from a job that the handler starts, or give
+  the reason in a `// bare-write: <reason>` comment above the call.
 - The type of the entry that `deliveredEntry` gives has no `tags`, `task`, `project` and `user`. Clockify answers this read
   with their IDs only (49 recorded reads), so a handler that looked for a tag in `entry.tags` compiled, passed every check
   and never did anything. Migration: compare `tagIds`, `taskId`, `projectId` and `userId`, and read `tags.list` to find a

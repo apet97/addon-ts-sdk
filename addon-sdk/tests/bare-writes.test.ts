@@ -6,6 +6,7 @@ import { jobAddon, jobFile, jobFindings } from "./job-findings";
 
 const uses = [
   "balances.update",
+  "expenses.create",
   "expenses.delete",
   "tags.create",
   "workspaces.updateUserHourlyRate",
@@ -28,6 +29,12 @@ void [writeOnce, resendRefusedWrite, runWrite];`,
 /** The same write as `give`, on a client that the function gets. */
 const give = `const giveBack = (clockify: Clockify) =>
   clockify.balances.update({ policyId: "${policyId}", userIds: ["${person}"], value: 5 });`;
+
+/** What the check advises for a write that makes a record, here an expense. */
+const newRecord =
+  "Send a new record with ctx.processRow({ rowKey, marker, send, readBack }), which stores the key before the send and " +
+  "sends once for each key. Its send makes the create with runWrite(() => ctx.clockify.expenses.create(…)) from " +
+  '"@apet97/clockify115-sdk/write-outcome".';
 
 describe("the check of a write that is not safe to repeat", { timeout: 300_000 }, () => {
   it("rejects one in a job without writeOnce, and no write that is safe to repeat", async () => {
@@ -140,6 +147,23 @@ import { projectUpdate } from "@apet97/clockify115-sdk/updates";`,
     });
   });
 
+  it("sends a new record of a job to processRow, and accepts it there", async () => {
+    const report = await addon();
+    const create = `ctx.clockify.expenses.create({ userId: "${person}", date: "2026-12-16T00:00:00Z", categoryId: "${policyId}", amount: 5 })`;
+    const [finding, ...more] = (await report(`await ${create};`)).findings;
+    expect(more).toEqual([]);
+    expect(finding!.message).toContain(
+      `a lost answer or a later error makes the change twice. ${newRecord} If a repeat does no harm here`,
+    );
+    const { findings } = await report(`await ctx.processRow({
+    rowKey: "expense",
+    marker: "expense",
+    send: () => runWrite(() => ${create}),
+    readBack: async () => ({ status: "absent" }),
+  });`);
+    expect(findings).toEqual([]);
+  });
+
   it("rejects one in a webhook, which Clockify sends again after a failure", async () => {
     const id = "webhooks.projects";
     const file = `src/handlers/${id}.ts`;
@@ -180,10 +204,9 @@ export default handler;
           `${id} sends expenses.create at ${at} without writeOnce, and Clockify applies this write again each time that ` +
           "it comes. Clockify sends a failed delivery again, so a lost answer or a later error makes the change twice. " +
           "Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a " +
-          "second one at the same time, adds no second write. Let the job send it with writeOnce(() => " +
-          'ctx.clockify.expenses.create(…), { readBack }) from "@apet97/clockify-addon-sdk/define", and store in the row ' +
-          "that it was sent. This check also accepts writeOnce in the handler, but that helps only when an answer is lost. " +
-          "If a repeat does no harm here, write a // bare-write: <reason> comment above the line.",
+          `second one at the same time, adds no second write. In the job: ${newRecord} This check also accepts writeOnce ` +
+          "in the handler, but that helps only when an answer is lost. If a repeat does no harm here, write a " +
+          "// bare-write: <reason> comment above the line.",
       },
     ]);
     // Clockify refuses a second tag or task of the same name, so a repeat of these changes nothing.

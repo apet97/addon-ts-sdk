@@ -4,6 +4,9 @@ import { wraps } from "./syntax.mjs";
 /** The handlers that run again after an error: a job by itself, and a webhook because Clockify sends the delivery again. */
 const repeated = ["Job", "ProjectionReconciled", "Webhook"];
 
+/** The operations that make a new record. The other writes change one that exists. */
+const makesRecord = /\.(?:create|duplicate|copy|submit)/;
+
 /**
  * The check of a write that Clockify applies again each time that it comes. A job and a webhook run again after an error,
  * and an answer can get lost after the change, so they send such a write through a helper that sends it again only when
@@ -120,10 +123,13 @@ export function writeChecks(analysis) {
       says: (id, at) =>
         `${id} sends ${operation} at ${at} ${waysOf(access, id).includes("bare") ? "without writeOnce" : "in a function that the check cannot follow to writeOnce"}, and Clockify applies this write again each time that it comes.`,
       advice: (id) => {
-        const send = `writeOnce(() => ctx.clockify.${operation}(…), { readBack }) from "${sdk}/define"`;
-        const how = id.startsWith("webhooks.")
-          ? `Clockify sends a failed delivery again, so a lost answer or a later error makes the change twice. Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a second one at the same time, adds no second write. Let the job send it with ${send}, and store in the row that it was sent. This check also accepts writeOnce in the handler, but that helps only when an answer is lost.`
-          : `A job runs again after an error, so a lost answer or a later error makes the change twice. Send it with ${send}, in the function where the write is or in one that you give it by name. Store which writes were sent, so that the next run leaves them out.`;
+        const inWebhook = id.startsWith("webhooks.");
+        const send = makesRecord.test(operation)
+          ? `Send a new record with ctx.processRow({ rowKey, marker, send, readBack }), which stores the key before the send and sends once for each key. Its send makes the create with runWrite(() => ctx.clockify.${operation}(…)) from "${client}/write-outcome".`
+          : `Send it with writeOnce(() => ctx.clockify.${operation}(…), { readBack }) from "${sdk}/define", in the function where the write is or in one that you give it by name. Store which writes were sent, so that the next run leaves them out.`;
+        const how = inWebhook
+          ? `Clockify sends a failed delivery again, so a lost answer or a later error makes the change twice. Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a second one at the same time, adds no second write. In the job: ${send} This check also accepts writeOnce in the handler, but that helps only when an answer is lost.`
+          : `A job runs again after an error, so a lost answer or a later error makes the change twice. ${send}`;
         return `${how} If a repeat does no harm here, write a // bare-write: <reason> comment above the line.`;
       },
     };
