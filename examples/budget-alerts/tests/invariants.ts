@@ -54,16 +54,17 @@ const project = (id: string, name: string, budget: object = {}) => ({
   ...budget,
 });
 
-/** What the steps of one run did: the zone the admin chose, and the deleted entries. */
+/** What the steps of one run did: the zone the admin chose, the deleted entries, and the alerts that arrived. */
 interface Run {
   zone: (typeof ZONES)[number];
   readonly deleted: string[];
+  readonly arrived: string[];
 }
 const runs = new WeakMap<object, Run>();
 function runOf(world: InvariantWorld): Run {
   const known = runs.get(world.clock);
   if (known) return known;
-  const made: Run = { zone: "UTC", deleted: [] };
+  const made: Run = { zone: "UTC", deleted: [], arrived: [] };
   runs.set(world.clock, made);
   return made;
 }
@@ -121,8 +122,8 @@ async function configure(world: InvariantWorld) {
   const { zone } = runOf(world);
   const saved = await world.action("/actions/configure", {
     thresholds: THRESHOLDS.join(", "),
-    destination: "",
-    secret: "",
+    destination: "https://hooks.example.com/budgets",
+    secret: "a signing secret of 32 characters",
     timeZone: zone,
   });
   const text = await saved.text();
@@ -255,6 +256,10 @@ export const budgetInvariants = defineInvariants({
   async setup(world) {
     // The twin has entries of its own, without rates.
     (world.clock.state.entries as unknown[]).splice(0);
+    world.outside.answer = ({ headers }) => {
+      runOf(world).arrived.push(headers.get("x-budget-alerts-id")!);
+      return 200;
+    };
     await configure(world);
   },
   steps: [
@@ -371,7 +376,8 @@ export const budgetInvariants = defineInvariants({
   ],
   async settle(world) {
     // The first hour ends the 15 minutes for which a webhook wins over the report; the job after it is the last word.
-    for (let hour = 0; hour < 2; hour++)
+    // The receiver can ask the add-on to wait for up to two hours.
+    for (let hour = 0; hour < 4; hour++)
       world.note(JSON.stringify(await world.runSchedules()));
   },
   invariants: [
@@ -444,6 +450,29 @@ export const budgetInvariants = defineInvariants({
               )
             )
               return `${name} is over ${percent} % without an alert.`;
+      },
+    },
+    {
+      name: "the page says of each alert whether the receiver has it, and none arrives twice",
+      async check(world) {
+        const { arrived } = runOf(world);
+        const twice = arrived.find((id, index) => arrived.indexOf(id) < index);
+        if (twice) return `The alert ${twice} arrived twice.`;
+        const states = (await rows(world))
+          .filter(([, , threshold = ""]) => threshold.endsWith(" budget"))
+          .map(([, , , , , delivery = ""]) => delivery);
+        const count = (start: string) =>
+          states.filter((state) => state.startsWith(start)).length;
+        const delivered = count("Delivered");
+        const unsure = count("Sent, without a confirmation: ");
+        const refused = count("Not delivered: The receiver answered HTTP 422.");
+        if (delivered + unsure + refused !== states.length)
+          return `An alert has no last state: ${states.join(" | ")}`;
+        return (
+          (delivered <= arrived.length &&
+            arrived.length <= delivered + unsure) ||
+          `${arrived.length} alerts arrived, but the page says: ${states.join(" | ")}`
+        );
       },
     },
   ],

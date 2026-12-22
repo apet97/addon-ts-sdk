@@ -1,0 +1,329 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  defineAddon,
+  job,
+  type AddonJobContext,
+  type DeliveryResult,
+  type WithOutside,
+} from "../src/define";
+import {
+  checkInvariants,
+  defineInvariants,
+  formatInvariantReport,
+  INVARIANT_REFUSED_MESSAGE,
+  seededRandom,
+  type AddonInvariant,
+  type InvariantWorld,
+} from "../src/testing";
+import { failingServices } from "../src/testing/messages";
+
+const HOUR = 3_600_000;
+const PEOPLE = ["ana", "ben", "cleo"];
+const outside = {
+  chat: {
+    address: { url: "https://chat.example.com/api" },
+    sends: ["a reminder for each person"],
+  },
+} as const;
+type Context = WithOutside<AddonJobContext, typeof outside>;
+
+/** An add-on whose hourly job is `run`. */
+const hourlyJob = (run: (ctx: Context) => unknown) =>
+  defineAddon({
+    key: "reminders",
+    name: "Reminders",
+    baseUrl: "https://reminders.example",
+    outside,
+    delivery: { lostAnswer: "send-again" },
+    jobs: { remind: job({ every: "hour", run: (ctx) => run(ctx as Context) }) },
+  });
+
+type Send = (person: string) => Promise<DeliveryResult>;
+
+/** An add-on whose job has a message for each person in each hour, and brings them with `remind`. */
+const reminders = (remind: (send: Send, ctx: Context) => unknown) =>
+  hourlyJob((ctx) => {
+    const hour = Math.floor(ctx.now() / HOUR);
+    return remind(
+      (person) =>
+        ctx.deliver("chat", { id: `${person}-${hour}`, to: "messages", body: { person, hour } }),
+      ctx,
+    );
+  });
+
+/** An add-on that has new messages every four hours, and brings each one in every hour until it is final. */
+function keeping(note: (id: string, result: DeliveryResult) => void = () => undefined) {
+  const open = new Set<string>();
+  return hourlyJob(async (ctx) => {
+    const hour = Math.floor(ctx.now() / HOUR);
+    if (hour % 4 === 0) for (const person of PEOPLE) open.add(`${person}-${hour}`);
+    for (const id of open) {
+      const result = await ctx.deliver("chat", { id, to: "messages", body: { id } });
+      note(id, result);
+      if (result.status === "delivered" || result.status === "refused") open.delete(id);
+    }
+  });
+}
+
+const hourly = {
+  name: "an hour passes",
+  run: (world: InvariantWorld) => world.runSchedules(),
+};
+const suite = (invariants: readonly AddonInvariant[] = []) =>
+  defineInvariants({ steps: [hourly], invariants, runs: 4, length: 6 });
+
+/** The lines that checkInvariants writes. */
+async function lines(run: () => Promise<unknown>) {
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    await run();
+    return log.mock.calls.map(([line]) => String(line));
+  } finally {
+    log.mockRestore();
+  }
+}
+
+describe("a refused message", { timeout: 120_000 }, () => {
+  it.each([
+    [
+      "throws",
+      reminders(async (send) => {
+        for (const person of PEOPLE) {
+          const result = await send(person);
+          if (result.status === "refused") throw new Error(result.reason);
+        }
+      }),
+    ],
+    [
+      "returns",
+      reminders(async (send) => {
+        for (const person of PEOPLE) if ((await send(person)).status === "refused") return;
+      }),
+    ],
+  ])("fails an add-on whose job %s at it, with the job and the message", async (_how, addon) => {
+    // Without the faults that a seed draws, only the harness's own second run refuses a message.
+    const options = { addon, ...suite(), faultRate: 0 };
+    const report = await checkInvariants(options);
+    const [failure] = report.failures;
+    expect(failure!.invariant).toBe(INVARIANT_REFUSED_MESSAGE);
+    expect(failure!.message).toMatch(
+      /^When chat refused the message "ana-\d+" of the job remind with HTTP 422, the job did not send 2 of the 2 other messages that it had for chat\. Note the result of each message, and go on with the next one\.$/,
+    );
+    expect(failure).toMatchObject({ phase: "step", step: 0, needs: [] });
+    const again = await checkInvariants({ ...options, seed: failure!.seed, runs: 1 });
+    expect(again.failures).toEqual(report.failures);
+  });
+
+  it.each([
+    ["at once", true],
+    ["after the other messages", false],
+  ])(
+    "judges the messages when a step complains about a job that fails %s",
+    async (_when, atOnce) => {
+      const addon = reminders(async (send) => {
+        let refused = false;
+        for (const person of PEOPLE) {
+          const { status } = await send(person);
+          refused ||= status === "refused";
+          if (refused && atOnce) break;
+        }
+        if (refused) throw new Error("A message was refused.");
+      });
+      const strict = {
+        name: "the job must succeed",
+        async run(world: InvariantWorld) {
+          for (const { job: name, status } of await world.runSchedules())
+            if (status !== "succeeded") throw new Error(`${name} ${status}`);
+        },
+      };
+      const report = await checkInvariants({ addon, ...suite(), steps: [strict], faultRate: 0 });
+      expect(report.failures.map(({ invariant }) => invariant)).toEqual(
+        atOnce ? [INVARIANT_REFUSED_MESSAGE] : [],
+      );
+    },
+  );
+
+  it("passes an add-on whose job goes on, and the output says so", async () => {
+    const addon = reminders(async (send) => {
+      const results = [];
+      for (const person of PEOPLE) results.push(await send(person));
+      return results;
+    });
+    const written = await lines(async () => {
+      const report = await checkInvariants({ addon, ...suite() });
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+    });
+    expect(written).toEqual([
+      "checkInvariants: the job remind went on to its other messages when chat refused one.",
+    ]);
+  });
+
+  it("says that a job never had two messages in one run", async () => {
+    const addon = reminders((send) => send("ana"));
+    expect(await lines(() => checkInvariants({ addon, ...suite() }))).toEqual([
+      "checkInvariants: the job remind never had two messages for chat in one run.",
+    ]);
+  });
+
+  it("does not say so of a job that failed at its first message", async () => {
+    const addon = reminders(async (send) => {
+      await send("ana");
+      throw new Error("The job has a mistake.");
+    });
+    expect(await lines(() => checkInvariants({ addon, ...suite() }))).toEqual([]);
+  });
+
+  it("does not judge a run that a crash cut off", async () => {
+    let refused = () => {};
+    const addon = reminders(async (send, ctx) => {
+      for (const person of PEOPLE) {
+        if ((await send(person)).status === "refused") refused();
+        await ctx.sleep(1_000);
+      }
+    });
+    const crash = {
+      name: "the process dies when a message is refused",
+      async run(world: InvariantWorld) {
+        const died = new Promise<void>((done) => (refused = done));
+        await Promise.race([world.runSchedules(), died]);
+        await world.restart({ crash: true });
+      },
+    };
+    const written = await lines(async () => {
+      const report = await checkInvariants({
+        addon,
+        ...suite(),
+        steps: [crash],
+        runs: 1,
+        length: 1,
+        faultRate: 0,
+      });
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+    });
+    expect(written).toEqual([]);
+  });
+});
+
+describe("the outside services of a run", { timeout: 120_000 }, () => {
+  it("refuse, fail, ask to wait and lose answers, and take everything at the end", async () => {
+    const results = new Map<string, DeliveryResult[]>();
+    const reasons = new Set<string>();
+    const waiting: string[] = [];
+    const report = await checkInvariants({
+      addon: keeping((id, result) => results.set(id, [...(results.get(id) ?? []), result])),
+      ...suite(),
+      setup: () => results.clear(),
+      async settle(world) {
+        for (let hour = 0; hour < 24; hour++) await world.runSchedules();
+        for (const [id, all] of results) {
+          for (const result of all) if ("reason" in result) reasons.add(result.reason);
+          const { status } = all.at(-1)!;
+          if (status !== "delivered" && status !== "refused") waiting.push(`${id} ${status}`);
+        }
+      },
+      runs: 8,
+      length: 12,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(
+      [...reasons].filter((reason) => /^The receiver (answered|did)/.test(reason)).sort(),
+    ).toEqual([
+      "The receiver answered HTTP 422.",
+      "The receiver answered HTTP 429.",
+      "The receiver answered HTTP 503.",
+      "The receiver did not answer.",
+    ]);
+    expect(waiting).toEqual([]);
+  });
+
+  it("ask the suite's own answer for each message that they take, also when they lose the answer", async () => {
+    /** How often each message of a run was taken. */
+    const runs: Map<string, number>[] = [];
+    const marks = new Set<string>();
+    const report = await checkInvariants({
+      addon: keeping(),
+      ...suite(),
+      setup(world) {
+        const taken = new Map<string, number>();
+        runs.push(taken);
+        world.outside.answer = ({ headers }) => {
+          for (const name of headers.keys()) if (name.startsWith("x-")) marks.add(name);
+          const id = headers.get("idempotency-key")!;
+          taken.set(id, (taken.get(id) ?? 0) + 1);
+          return 201;
+        };
+      },
+      runs: 8,
+      length: 12,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    // A message whose answer got lost comes again.
+    expect(new Set(runs.flatMap((taken) => [...taken.values()]))).toEqual(new Set([1, 2]));
+    expect([...marks]).toEqual([]);
+  });
+
+  it("give the answers that a step scripts before their own", async () => {
+    const statuses: string[] = [];
+    const scripted = {
+      name: "the next answers are scripted",
+      async run(world: InvariantWorld) {
+        world.outside.answerNext(503, 200, "drop");
+        await world.runSchedules();
+      },
+    };
+    const report = await checkInvariants({
+      addon: reminders(async (send) => {
+        for (const person of PEOPLE) statuses.push((await send(person)).status);
+      }),
+      ...suite(),
+      steps: [scripted],
+      runs: 1,
+      length: 1,
+      faultRate: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(statuses).toEqual([
+      ...["waiting", "delivered", "waiting"],
+      // The same run again, with the first message refused.
+      ...["refused", "delivered", "waiting"],
+    ]);
+  });
+
+  it("hit one message in each run of a job, whatever another run does at the same time", async () => {
+    /** The answers to four messages in each of `runs`, one message of each run after the other. */
+    const answers = async (...runs: number[]) => {
+      const lines: string[] = [];
+      const services = failingServices(seededRandom, 0.5, (line) => lines.push(line));
+      const given: Record<number, unknown[]> = Object.fromEntries(runs.map((run) => [run, []]));
+      for (const id of ["a", "b", "c", "d"])
+        for (const run of runs)
+          given[run]!.push(
+            await services.answer(
+              { job: "remind", run, service: `chat${run}`, id: `${run}${id}`, sent: true },
+              async () => 200,
+            ),
+          );
+      return { given, lines };
+    };
+    const all = await answers(...Array(20).keys());
+    for (let run = 0; run < 20; run++) {
+      expect((await answers(run)).given[run]).toEqual(all.given[run]);
+      expect(all.lines.filter((line) => line.startsWith(`chat${run} `)).length).toBeLessThan(2);
+    }
+    expect(all.lines.length).toBeGreaterThan(10);
+  });
+
+  it("take everything when the suite wants no faults", async () => {
+    const statuses: string[] = [];
+    const report = await checkInvariants({
+      addon: keeping((_id, { status }) => statuses.push(status)),
+      ...suite(),
+      runs: 1,
+      length: 12,
+      faultRate: 0,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    // The one refusal belongs to the harness's second run.
+    expect(statuses.filter((status) => status !== "delivered")).toEqual(["refused"]);
+  });
+});

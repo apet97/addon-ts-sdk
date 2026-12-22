@@ -8361,8 +8361,9 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_JOB_PROGRESS, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_JOB_PROGRESS, INVARIANT_REFUSED_MESSAGE, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
+export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
@@ -8626,7 +8627,7 @@ export interface CheckInvariantsOptions {
     settle?(world: InvariantWorld): unknown;
     /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
     readonly faults?: readonly InvariantFault[];
-    /** The chance of injecting a fault before each step. The default is 0.3. */
+    /** The chance of a fault before each step, and of one of an outside service for each message. The default is 0.3. */
     readonly faultRate?: number;
     /** Independent runs, each in a fresh workspace and database. The default is 20. */
     readonly runs?: number;
@@ -8644,9 +8645,8 @@ export interface CheckInvariantsOptions {
      * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
      * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
      * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's.
-     * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
-     * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
-     * allow only recorded answers.
+     * `decisions` defaults to `"model"`: a request no recording covers is answered from the behaviour model's observed
+     * outcomes instead of a local 501. Set `decisions: "recorded"` to allow only recorded answers.
      */
     readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
     /**
@@ -8744,6 +8744,7 @@ export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the i
 export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
+export declare const INVARIANT_REFUSED_MESSAGE = "a job goes on to its other messages when a service refuses one";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -8760,6 +8761,10 @@ export declare function migrationTables(migrations?: readonly SqlMigration[]): s
  * checked before that.
  * With `upgrade`, the first seed also gets a run that installs the earlier release, stores its data and upgrades before
  * the steps.
+ * The outside services fail too. In a run of a job, one message of `ctx.deliver` can be refused with HTTP 422, get
+ * HTTP 503 or 429, or lose its answer. The trace names it, and before `settle` the services recover. When a job had
+ * several messages for a service in one run, the seed comes once more with the first one refused, and the job must
+ * still bring the others.
  * The first failure ends the runs. Its seed then runs again in simpler worlds, and the report gives the simplest one
  * that still fails.
  * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning, also when
@@ -8798,6 +8803,76 @@ export declare function reconcileProjections(world: InvariantWorld, projections:
  * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
  */
 export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
+```
+
+### testing/messages.d.ts
+
+```ts
+/**
+ * The messages that jobs give to `ctx.deliver` in a test, and what the outside services answer to them. A job sends to
+ * many receivers, and one that refuses its message must not keep the others from theirs.
+ */
+import { type CompiledAddon } from "../define/index.js";
+import type { InvariantRandom } from "./invariants.js";
+import type { OutsideAnswer, OutsideReceiver } from "./outside.js";
+/** A message that a run of a job gave to `ctx.deliver`. */
+export interface JobMessage {
+    readonly job: string;
+    /** The number of the run. All runs of all jobs count, from 0. */
+    readonly run: number;
+    readonly service: string;
+    /** The ID of the message. */
+    readonly id: string;
+    /** Whether this run sent it. A message that is final, or that waits, is not sent. */
+    readonly sent: boolean;
+}
+/** What a service answers to a message. `accept` gives the answer of a service that takes it. */
+export type MessageAnswer = (message: JobMessage, accept: () => Promise<OutsideAnswer>) => OutsideAnswer | Promise<OutsideAnswer>;
+/** The first message that a run of a job sent to a service, when it had more for the service after it. */
+export interface FirstMessage {
+    readonly job: string;
+    readonly service: string;
+    readonly run: number;
+    /** Its place among the messages of the run, from 0. */
+    readonly place: number;
+    /** How many other messages the run gave to the service after it. */
+    readonly others: number;
+}
+/** A job that had messages for a service. */
+export interface MessageSender {
+    readonly job: string;
+    readonly service: string;
+    /** Whether it had several in one run. */
+    readonly several: boolean;
+    /** The first message of the first such run that can come again. */
+    readonly first?: FirstMessage;
+}
+export interface WatchedMessages {
+    /** The add-on to start. Its jobs note each message. */
+    readonly addon: CompiledAddon;
+    /** Answer the messages at this receiver. The result is the receiver for the test, which sets its own answers there. */
+    attach(receiver: OutsideReceiver): OutsideReceiver;
+    /** Each job and service that had a message. A run that failed at its only message does not say how many it had. */
+    senders(): MessageSender[];
+    /** Whether the run whose first message was refused has ended. */
+    readonly over: boolean;
+    /** What that run left undone, as a sentence. */
+    leftUndone(): string | undefined;
+}
+/**
+ * Note the messages of the add-on's jobs. `answer` decides what a service says to each. With `refused`, a message of
+ * an earlier test with the same steps, the service refuses this one for good and then takes every other one.
+ */
+export declare function watchMessages(addon: CompiledAddon, answer?: MessageAnswer, refused?: FirstMessage): WatchedMessages;
+/**
+ * Services that fail as a seed chooses. In each run of a job, a message that arrives is hit with the chance `rate`,
+ * until one was: the service refuses it for good, is down for it and for up to two more, asks to wait, or takes it and
+ * loses its answer. After `recover`, the services take everything, also what they refused.
+ */
+export declare function failingServices(randomOf: (run: number) => InvariantRandom, rate: number, note: (line: string) => void): {
+    readonly answer: MessageAnswer;
+    recover(): void;
+};
 ```
 
 ### testing/outside.d.ts

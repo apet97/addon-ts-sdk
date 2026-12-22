@@ -137,8 +137,11 @@ export function tracedJobs(redefineAddon, addon, traffic) {
   });
 }
 
-/** Run the project's add-on in the emulator and record each runtime check. Load resolves packages from the project. */
-export async function main(load, output) {
+/**
+ * Run the project's add-on in the emulator and record each runtime check. Load resolves packages from the project.
+ * `again` does an earlier run once more, with one of the messages of its jobs refused.
+ */
+export async function main(load, output, again) {
   const directory = process.cwd();
   const file = (name) => pathToFileURL(join(directory, name)).href;
   const json = async (name) =>
@@ -188,7 +191,7 @@ export async function main(load, output) {
   keepLocal();
   const [
     { emulateAddon },
-    { exampleDeliveries, fillWorkspace, openTwin },
+    { exampleDeliveries, fillWorkspace, openTwin, watchMessages },
     { redefineAddon },
     { findOperation },
     { addon },
@@ -212,7 +215,8 @@ export async function main(load, output) {
   const errors = [];
   const timings = [];
   // The twin's clock starts at this machine's time, so a handler that reads the machine's clock finds its records too.
-  const now = new Date().toISOString();
+  const now = again?.now ?? new Date().toISOString();
+  const jobs = watchMessages(addon, undefined, again?.first);
   let emulator;
   let unlogged;
   let twin;
@@ -432,6 +436,7 @@ export async function main(load, output) {
         directory,
         fixtures,
         exampleDeliveries,
+        sends: Object.values(spec.outside ?? {}).some(({ sends }) => sends),
         sendRoute: (path, { raw: body, ...options }) => {
           const [route] = path.split("?");
           if (body !== undefined) raw = { path: route, body };
@@ -485,7 +490,7 @@ export async function main(load, output) {
     let refused;
     const { value, calls } = await traffic.during("INSTALLED", () =>
       openTwin({
-        addon: tracedJobs(redefineAddon, addon, traffic),
+        addon: tracedJobs(redefineAddon, jobs.addon, traffic),
         emulate,
         emulator: { now },
         // The probe closes the store itself, after it has looked at the tables.
@@ -513,7 +518,10 @@ export async function main(load, output) {
     if (refused) {
       const missing = unmet(calls);
       installed([`INSTALLED (${refused}${missing && `: ${missing}`})`]);
-    } else await runtimeChecks();
+    } else {
+      jobs.attach(twin.outside);
+      await runtimeChecks();
+    }
   } finally {
     logs.restore();
     await stranger.close();
@@ -562,5 +570,11 @@ export async function main(load, output) {
   );
   // The twin writes a line for each kind of request that the emulator refused the add-on.
   const refusals = logs.lines.filter((line) => line.includes("E_TWIN_REFUSAL"));
-  await writeFile(output, JSON.stringify({ checks, refusals }));
+  const messages = {
+    now,
+    senders: jobs.senders(),
+    over: jobs.over,
+    undone: jobs.leftUndone(),
+  };
+  await writeFile(output, JSON.stringify({ checks, refusals, messages }));
 }

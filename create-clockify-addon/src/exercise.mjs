@@ -7,6 +7,8 @@ import { unmet } from "./traffic.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
 const settleMs = 15_000;
+/** Longer than any schedule waits, so that every scheduled job is due again. */
+const nextScheduleMs = 8 * 24 * 3_600_000;
 const pollMs = 20;
 const shownReason = 100;
 const token = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
@@ -393,9 +395,8 @@ export function createExercise(options) {
     );
   }
 
-  async function scheduledJobs() {
-    const failures = [];
-    const warnings = [];
+  /** Run the scheduled jobs that are due. Returns why one did not start. */
+  async function runSchedules() {
     const refusals = new Map();
     // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
     for (let turn = 0; turn < (schedules?.length ?? 0); turn++) {
@@ -406,6 +407,13 @@ export function createExercise(options) {
         refusals.set(job, refusal);
       if (!outcomes.some(({ status }) => status === "refused")) break;
     }
+    return refusals;
+  }
+
+  async function scheduledJobs() {
+    const failures = [];
+    const warnings = [];
+    const refusals = await runSchedules();
     for (const job of schedules ?? []) {
       // A job that something else started before its time is the same job: its last run counts.
       const last = runs.of(job).at(-1);
@@ -613,6 +621,13 @@ export function createExercise(options) {
     });
   }
 
+  /** The forms gave the add-on an address and a secret, so the next runs of its jobs can send messages. */
+  async function messages() {
+    if (!options.sends) return;
+    await clock.advance(nextScheduleMs);
+    await runSchedules();
+  }
+
   return {
     async run() {
       await runs.settle();
@@ -625,6 +640,7 @@ export function createExercise(options) {
       await wrongInput();
       await outage();
       await typedSecrets();
+      await messages();
       await runs.settle();
       return checks;
     },

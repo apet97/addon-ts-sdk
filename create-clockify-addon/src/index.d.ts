@@ -556,6 +556,11 @@ export interface ScopeReport {
   readonly findings: readonly ScopeFinding[];
   /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
   readonly packages: readonly string[];
+  /** The outside services to which each job sends messages with `ctx.deliver`. */
+  readonly messages: readonly {
+    readonly job: string;
+    readonly service: string;
+  }[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
