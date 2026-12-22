@@ -15,7 +15,6 @@ import { createClockifyClient } from "@apet97/clockify115-sdk";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const WEEK = 7 * 24 * HOUR;
 /** A project with a time budget for good, one with a time budget each week, one with a money budget, one with none. */
 const SITE = "00000000000000000000a001";
 const WEEKLY = "00000000000000000000a002";
@@ -156,8 +155,9 @@ async function configure(world: InvariantWorld) {
   return (await world.finished(recompute.subjectId)) === "succeeded";
 }
 
-/** The instant the current week began in the zone: the last local midnight on the workspace's first day. */
-function weekStarted(world: InvariantWorld) {
+const QUARTER = 15 * MINUTE;
+/** Whether a week begins at an instant in the zone: a local midnight on the workspace's first day. */
+function weekBegins(world: InvariantWorld) {
   const format = new Intl.DateTimeFormat("en-GB", {
     timeZone: runOf(world).zone,
     weekday: "long",
@@ -165,20 +165,33 @@ function weekStarted(world: InvariantWorld) {
     minute: "2-digit",
     hourCycle: "h23",
   });
-  let at = Math.floor(world.now() / (15 * MINUTE)) * 15 * MINUTE;
-  for (;;) {
+  return (at: number) => {
     const parts = new Map(
       format.formatToParts(at).map(({ type, value }) => [type, value]),
     );
-    if (
+    return (
       parts.get("weekday")?.toUpperCase() ===
         world.setting.workspaceWeekStart &&
       parts.get("hour") === "00" &&
       parts.get("minute") === "00"
-    )
-      return at;
-    at -= 15 * MINUTE;
-  }
+    );
+  };
+}
+
+/** The instant the current week began in the zone. */
+function weekStarted(world: InvariantWorld) {
+  const begins = weekBegins(world);
+  let at = Math.floor(world.now() / QUARTER) * QUARTER;
+  while (!begins(at)) at -= QUARTER;
+  return at;
+}
+
+/** The instant the next week begins. A week in which the clocks change is an hour longer or shorter than seven days. */
+function weekAfter(world: InvariantWorld, week: number) {
+  const begins = weekBegins(world);
+  let at = week + 6 * 24 * HOUR;
+  while (!begins(at)) at += QUARTER;
+  return at;
 }
 
 const secondsIn = (
@@ -388,7 +401,9 @@ export const budgetInvariants = defineInvariants({
         run.zone = world.random.pick(ZONES)!;
         const recomputed = await configure(world);
         if (run.zone !== zone)
-          run.since = recomputed ? weekStarted(world) + WEEK : undefined;
+          run.since = recomputed
+            ? weekAfter(world, weekStarted(world))
+            : undefined;
       },
     },
     {
@@ -402,7 +417,9 @@ export const budgetInvariants = defineInvariants({
       name: "the week ends",
       run: (world) =>
         world.advance(
-          weekStarted(world) + WEEK - world.now() + world.random.int(HOUR),
+          weekAfter(world, weekStarted(world)) -
+            world.now() +
+            world.random.int(HOUR),
         ),
     },
     {
@@ -561,8 +578,10 @@ export const budgetInvariants = defineInvariants({
               `${percent} % from ${iso(Number(period_start))}`,
           ),
         );
-        for (let week = since; week <= world.now(); week += WEEK) {
-          const seconds = secondsIn(world, WEEKLY, week, week + WEEK);
+        let week = since;
+        while (week <= world.now()) {
+          const next = weekAfter(world, week);
+          const seconds = secondsIn(world, WEEKLY, week, next);
           for (const percent of THRESHOLDS) {
             const alert = `${percent} % from ${iso(week)}`;
             const over = seconds * 100 >= HOURS[WEEKLY] * 3600 * percent;
@@ -573,6 +592,7 @@ export const budgetInvariants = defineInvariants({
             if (over && !raised.has(alert))
               return `Weekly has ${(seconds / 3600).toFixed(1)} h, but no alert of ${alert}.`;
           }
+          week = next;
         }
       },
     },

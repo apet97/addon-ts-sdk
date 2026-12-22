@@ -46,7 +46,7 @@ import { plantedCheck, plantedVerdict } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { installAdvice } from "./install-advice.mjs";
-import { invariantFindings } from "./invariants-check.mjs";
+import { invariantFindings, loadInvariants } from "./invariants-check.mjs";
 import {
   addonLines,
   overwriteRisks,
@@ -58,8 +58,7 @@ import {
   blocked,
   checkAddonReadiness,
   checkEnvironment,
-  refusalLines,
-  refusalMessage,
+  twinAnswers,
 } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
@@ -291,14 +290,6 @@ function invariantOutline(text, directory) {
   );
   const outline = {
     exported: false,
-    invariants: [],
-    settled: [],
-    upgrade: [],
-    removed: [],
-    steps: [],
-    faults: [],
-    /** What the author says about the steps, faults and records that the harness adds. */
-    defaults: [],
     /** Each named object with its code, for the comparison with the approved invariants. */
     items: [],
   };
@@ -374,28 +365,7 @@ function invariantOutline(text, directory) {
       container.name.text === "upgrade";
     return upgrade && key === "invariants" ? "upgrade" : key;
   };
-  const imported = new Set(
-    source.statements.flatMap((node) => {
-      if (!ts.isImportDeclaration(node)) return [];
-      const names = node.importClause?.namedBindings?.elements ?? [];
-      return node.moduleSpecifier.text === sdk + "/testing"
-        ? names.map(({ name }) => name.text)
-        : [];
-    }),
-  );
-  /** The list that a name of the SDK fills, such as timeEntrySteps, as the whole list or spread into it. */
-  const filled = (node) => {
-    const { parent } = node;
-    if (!ts.isIdentifier(node) || !imported.has(node.text)) return;
-    if (ts.isSpreadElement(parent)) return listOf(parent);
-    if (ts.isPropertyAssignment(parent) && parent.initializer === node)
-      return parent.name.text;
-  };
   source.forEachChild(function visit(node) {
-    const list = filled(node);
-    if (list === "steps")
-      outline.steps.push({ name: `every step of ${node.text}` });
-    if (list === "faults") outline.faults.push(`every fault of ${node.text}`);
     if (
       ts.isVariableStatement(node) &&
       node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
@@ -404,38 +374,20 @@ function invariantOutline(text, directory) {
       )
     )
       outline.exported = true;
-    if (
-      ts.isPropertyAssignment(node) &&
-      node.name.text === "defaults" &&
-      ts.isObjectLiteralExpression(node.initializer)
-    )
-      for (const { name, initializer } of node.initializer.properties)
-        if (name && initializer && ts.isObjectLiteralExpression(initializer))
-          outline.defaults.push({
-            name: name.text,
-            leaveOut: string(value(initializer, "leaveOut")),
-            weight: value(initializer, "weight")?.getText(source),
-          });
     if (ts.isObjectLiteralExpression(node)) {
       const list = listOf(node);
       const name = string(value(node, "name"));
-      const description = string(value(node, "description"));
       if (list === "faults") {
         const kind = string(value(node, "kind"));
         const operation = string(value(node, "operation"));
-        if (kind) {
-          const fault = operation ? `${kind} on ${operation}` : kind;
-          outline.faults.push(fault);
-          keep(list, fault, node);
-        }
+        if (kind)
+          keep(list, operation ? `${kind} on ${operation}` : kind, node);
       } else if (
         name &&
         list &&
         ["invariants", "settled", "upgrade", "removed", "steps"].includes(list)
-      ) {
-        outline[list].push({ name, ...(description && { description }) });
+      )
         keep(list, name, node);
-      }
     }
     node.forEachChild(visit);
   });
@@ -550,7 +502,7 @@ function section(title, lines) {
 }
 
 function renderProposal(parts) {
-  const { request, spec, plan, effects, outline, decisions, changes, tables } =
+  const { request, spec, plan, effects, suite, decisions, changes, tables } =
     parts;
   const { manifest } = plan;
   const reads = effects.filter((row) => !row.write);
@@ -590,30 +542,30 @@ function renderProposal(parts) {
       `Checked by ${code(invariantsTest)} against the Clockify twin with seeded random steps, injected faults, an upgrade with data (if declared) and removal.`,
       "",
       "After every step:",
-      ...outline.invariants.map(rule),
-      ...(outline.settled.length
-        ? ["", "When no work is pending:", ...outline.settled.map(rule)]
+      ...suite.invariants.map(rule),
+      ...(suite.settled.length
+        ? ["", "When no work is pending:", ...suite.settled.map(rule)]
         : []),
-      ...(outline.upgrade.length
-        ? ["", "After an upgrade:", ...outline.upgrade.map(rule)]
+      ...(suite.upgrade.length
+        ? ["", "After an upgrade:", ...suite.upgrade.map(rule)]
         : []),
-      ...(outline.removed.length
-        ? ["", "After removal:", ...outline.removed.map(rule)]
+      ...(suite.removed.length
+        ? ["", "After removal:", ...suite.removed.map(rule)]
         : []),
       "",
-      `Steps: ${outline.steps.map(({ name }) => name).join("; ") || "none"}.`,
-      `Faults: ${outline.faults.join("; ") || "none"}.`,
+      `Steps: ${suite.steps.join("; ")}.`,
+      `Faults: ${suite.faults.join("; ") || "none"}.`,
       ...Object.keys(spec.projections ?? {}).map(
         (name) =>
           `Built in: ${code(name)} equals Clockify's time entries after each run of its hourly job.`,
       ),
       "The harness adds the records of an ordinary workspace, one big workspace, and the steps and faults that follow from the operations, events and jobs of the add-on.",
-      ...outline.defaults.map(({ name, leaveOut, weight }) =>
+      ...suite.defaults.map(({ name, leaveOut, weight }) =>
         weight === undefined
-          ? `- Left out: ${name}. Reason: ${leaveOut ?? "see the file"}`
+          ? `- Left out: ${name}. Reason: ${leaveOut}`
           : `- ${name}: ${weight} times as often.`,
       ),
-      outline.defaults.length ? "" : undefined,
+      suite.defaults.length ? "" : undefined,
       "Built in: every page answers, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, and uninstall removes the installation and every row of the add-on's tables.",
     ]),
     section(
@@ -660,11 +612,18 @@ async function draft(directory) {
     );
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan, asked);
+  const { suite, findings } = await loadInvariants(directory, plan);
+  if (!suite) {
+    const result = { spec, plan, decisions };
+    // The full list comes first: a type error often says why the file does not load.
+    await requireNoFindings(directory, result);
+    refuseFindings(findings, result);
+  }
   // The answers belong in the rules, so the questions come before the rules exist.
   const unwritten =
-    !outline.invariants.length && !outline.settled.length
+    !suite.invariants.length && !suite.settled.length
       ? "Declare at least one business invariant, with a name, that the request implies."
-      : !outline.steps.length &&
+      : !suite.steps.length &&
         "Declare at least one step that exercises the add-on.";
   if (unwritten)
     refuse(
@@ -693,7 +652,7 @@ async function draft(directory) {
         spec,
         plan,
         effects,
-        outline,
+        suite,
         decisions,
         untested,
         changes,
@@ -740,7 +699,7 @@ async function draft(directory) {
     approval,
     reviewed,
     effects,
-    outline,
+    suite,
     spec,
     plan,
     decisions,
@@ -809,7 +768,7 @@ function changesSince(approval, { reviewed, hashes, outline, directory }) {
  * Everything that a later step would refuse and that shows without generated code, as one list. A change to the
  * spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
  */
-async function findingsOf(directory, { spec, plan, outline }) {
+async function findingsOf(directory, { spec, plan }) {
   const rules = [
     planRule(directory, plan.manifest, spec),
     storageRule(spec.store),
@@ -822,26 +781,29 @@ async function findingsOf(directory, { spec, plan, outline }) {
         code: "E_NOT_READY",
         message: `${id}: ${message}`,
       })),
-    ...(await invariantFindings(
-      typescriptFor(directory),
-      directory,
-      plan,
-      outline.defaults,
-    )),
+    ...(await invariantFindings(typescriptFor(directory), directory, plan)),
   ];
 }
 
 /** Refuse files with findings, before a person reads the proposal and again before the approval is recorded. */
 async function requireNoFindings(directory, result) {
   const findings = await findingsOf(directory, result);
-  if (!findings.length) return;
-  const open = result.decisions
+  if (findings.length) refuseFindings(findings, result);
+}
+
+function refuseFindings(findings, { suite, decisions }) {
+  const open = decisions
     .filter((state) => state.open)
-    .map(({ point }) => point.id);
+    .map(({ point }) => point.id)
+    .join(", ");
+  // The answers belong in the rules, so a file that does not load yet comes with the questions themselves.
+  const questions = suite
+    ? open && `The proposal will also ask: ${open}.`
+    : unanswered(decisions);
   refuse(
     "E_WORKFLOW_FINDINGS",
     `${findings.length} finding${findings.length === 1 ? "" : "s"}`,
-    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. ${workflowFiles.proposal} was not updated.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${open.length ? `\n\nThe proposal will also ask: ${open.join(", ")}.` : ""}`,
+    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. ${workflowFiles.proposal} was not updated.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${questions ? `\n\n${questions}` : ""}`,
   );
 }
 
@@ -903,10 +865,10 @@ export async function proposeAddon({ directory = "." } = {}) {
     notAsked: unaskedDecisions(result.decisions),
     untested: result.untested,
     invariants: [
-      ...result.outline.invariants,
-      ...result.outline.settled,
-      ...result.outline.upgrade,
-      ...result.outline.removed,
+      ...result.suite.invariants,
+      ...result.suite.settled,
+      ...result.suite.upgrade,
+      ...result.suite.removed,
     ].map(({ name }) => name),
   };
 }
@@ -1242,7 +1204,7 @@ async function approvedInvariants(directory, state) {
     return {
       id: "invariants",
       ok: result.code === 0,
-      refusals: refusalLines(result.output),
+      output: result.output,
       message:
         result.code === 0
           ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal.`
@@ -1299,7 +1261,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
     });
   // npm scripts run project code, so read the approval again before trusting the files it covers.
   const after = await approvalState(target);
-  const { refusals = [], ...rules } =
+  const { output: ruled, ...rules } =
     after.approved && after.current.digest === state.current.digest
       ? await approvedInvariants(target, after)
       : {
@@ -1308,7 +1270,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
           message: `The approved files changed during verification (${after.changed?.join(", ") || "digest"}).`,
         };
   checks.push(rules);
-  const refused = new Set([...refusalLines(verify.output), ...refusals]);
+  const outputs = [verify.output, ruled];
   const sandbox = offline ?? process.platform === "darwin";
   try {
     const report = await runLocalHost({ directory: target, offline: sandbox });
@@ -1320,8 +1282,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
         : `The local host found a problem. ${report.failures.join(" ")}`,
       report,
     });
-    for (const line of (report.refusals ?? []).flatMap(refusalLines))
-      refused.add(line);
+    outputs.push(...(report.refusals ?? []));
   } catch (error) {
     checks.push({
       id: "host",
@@ -1330,13 +1291,8 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
     });
   }
   // A rule that holds on a refused request proves nothing: the add-on never met Clockify's answer.
-  checks.push({
-    id: "twin",
-    ok: !refused.size,
-    message: refused.size
-      ? refusalMessage([...refused])
-      : "The Clockify emulator had a measured answer for each request of the add-on.",
-  });
+  const { status, message } = twinAnswers(outputs.join("\n"));
+  checks.push({ id: "twin", ok: status !== "fail", message });
   if (code !== (await codeDigest(target)))
     checks.push({
       id: "code",

@@ -183,7 +183,11 @@ export async function openHostSession({
       operation,
       status: measured.decision === "allow" ? "supported" : status,
       evidence: "observed",
-      reason: measured.decision === "varies" ? "depends on the entity" : "",
+      // The record, a setting or a cause that no recording shows can decide it. The SDK does not say which.
+      reason:
+        measured.decision === "varies"
+          ? "the role alone does not decide it"
+          : "",
       source: measured.source,
     };
   });

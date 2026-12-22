@@ -4,6 +4,7 @@ import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import { AddonDefinitionError, defineAddon, defineProjection, webhook } from "../src/define";
 import { InstallationRemoved } from "../src/define/context";
+import { openKit } from "../src/define/kit";
 import {
   decide,
   entryRow,
@@ -13,6 +14,7 @@ import {
   type StoredEntry,
 } from "../src/define/projection-rules";
 import { applyDelivery, migrateProjections, reconcileProjection } from "../src/define/projections";
+import { JobFenceError } from "../src/jobs";
 import { initializeClockifyStores } from "../src/stores/schema";
 import { sql, type SqlDatabase, type SqlStatement } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
@@ -214,6 +216,12 @@ async function workspace(projection = entries) {
       authToken: "installation-fixture",
       webhooks: [],
     });
+  await openKit(
+    db,
+    () => clock,
+    async () => true,
+    () => {},
+  );
   await migrateProjections(db, "projection-test", [projection]);
   const held = new Map<string, ReturnType<typeof entry>>();
   const users = [USER, OTHER_USER];
@@ -278,6 +286,7 @@ async function workspace(projection = entries) {
   const ctx = at("workspace-a");
   return {
     db,
+    users,
     held,
     failing,
     racing,
@@ -603,6 +612,15 @@ describe("a projection applies webhook deliveries", () => {
   });
 });
 
+/** Rows of a person that no list has, as after deletions that sent no event. */
+const unlisted = (count: number, userId: string) =>
+  Array.from({ length: count }, (_, index) =>
+    sql(
+      "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) VALUES ('workspace-a', ?, ?, 0, 1000, NULL, 0, 0, 0)",
+      [idOf(0x1000 + index), userId],
+    ),
+  );
+
 describe("a projection reconciles with complete lists", () => {
   it("adds missed entries, corrects changed ones and removes deleted ones", async () => {
     const { held, deliver, reconcile, rows } = await workspace();
@@ -676,14 +694,7 @@ describe("a projection reconciles with complete lists", () => {
 
   it("reads at most 1,000 missing entries in one run, and the next run reads the rest", async () => {
     const { db, clockify, reconcile, rows } = await workspace();
-    await db.atomic(
-      Array.from({ length: 1_003 }, (_, index) =>
-        sql(
-          "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) VALUES ('workspace-a', ?, ?, 0, 1000, NULL, 0, 0, 0)",
-          [idOf(index), USER],
-        ),
-      ),
-    );
+    await db.atomic(unlisted(1_003, USER));
     const read = clockify.timeEntries.get;
     let reads = 0;
     clockify.timeEntries.get = (request) => {
@@ -691,7 +702,7 @@ describe("a projection reconciles with complete lists", () => {
       return read(request);
     };
     clockAt(NOW);
-    await expect(reconcile()).rejects.toThrow("The next run reads the other 3.");
+    await expect(reconcile()).rejects.toThrow("and 3 are left. The next run reads them.");
     expect(reads).toBe(1_000);
     expect(await rows()).toHaveLength(3);
     clockAt(NOW + 60_000);
@@ -699,7 +710,7 @@ describe("a projection reconciles with complete lists", () => {
     expect(await rows()).toEqual([]);
   });
 
-  it("removes nothing of a user when a read that confirms a deletion fails", async () => {
+  it("removes no entry whose read fails, and ends as failed", async () => {
     const { held, clockify, reconcile, rows } = await workspace();
     for (const index of [1, 2]) held.set(idOf(index), entry(idOf(index)));
     clockAt(NOW);
@@ -713,7 +724,7 @@ describe("a projection reconciles with complete lists", () => {
     };
     clockAt(NOW + 60_000);
     await expect(reconcile()).rejects.toThrow("Access Denied");
-    expect(await rows()).toHaveLength(2);
+    expect(await rows()).toMatchObject([{ id: idOf(2) }]);
   });
 
   it.each([
@@ -728,6 +739,137 @@ describe("a projection reconciles with complete lists", () => {
     clockAt(NOW + 60_000);
     expect(await reconcile()).toMatchObject({ entries: 1, corrected: 1 });
     expect(await rows()).toMatchObject([{ id: ENTRY, userId: to }]);
+  });
+
+  describe("for many people", () => {
+    const people = Array.from({ length: 20 }, (_, index) => idOf(0x100 + index));
+    const down = () => new InternalServerError({ statusCode: 503, message: "Clockify is down." });
+    const refused = () => new ClockifyApiError({ statusCode: 403, message: "Access Denied" });
+    /** Twenty people with one entry each. `failures` says what the list of a person throws. */
+    async function crowd() {
+      const it = await workspace();
+      it.users.splice(0, 2, ...people.toReversed());
+      for (const [index, userId] of people.entries())
+        it.held.set(idOf(index), entry(idOf(index), { userId }));
+      const failures = new Map<string, () => Error>();
+      const list = it.clockify.timeEntries.listForUser;
+      const read: string[] = [];
+      it.clockify.timeEntries.listForUser = async (request) => {
+        read.push(request.userId);
+        const failure = failures.get(request.userId);
+        if (failure) throw failure();
+        return list(request);
+      };
+      clockAt(NOW);
+      return {
+        ...it,
+        failures,
+        /** One reconcile, and the people whose lists it read. */
+        async run() {
+          read.length = 0;
+          const result = await it.reconcile().catch((error: Error) => error.message.split("\n")[0]);
+          const lists = [...read];
+          // The lists that a stopped run had asked for ahead arrive before the next run.
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return { result, read: lists };
+        },
+        stored: async () => (await it.rows()).map(({ userId }) => userId).sort(),
+      };
+    }
+
+    it("stores each step of a run that ends early, and the next run goes on after the last one", async () => {
+      const { failures, run, stored } = await crowd();
+      failures.set(people[9]!, () => new JobFenceError("shutting-down"));
+      expect((await run()).result).toBe("shutting-down");
+      expect(await stored()).toEqual(people.slice(0, 8));
+      failures.clear();
+      clockAt(NOW + 3_600_000);
+      expect(await run()).toEqual({
+        result: { users: 20, entries: 20, corrected: 20 },
+        read: people.slice(8),
+      });
+      expect(await stored()).toEqual(people);
+      clockAt(NOW + 7_200_000);
+      expect(await run()).toEqual({
+        result: { users: 20, entries: 20, corrected: 0 },
+        read: people,
+      });
+    });
+
+    it("begins again when the run that ended early was more than a day ago", async () => {
+      const { failures, held, run, stored } = await crowd();
+      failures.set(people[9]!, () => new JobFenceError("shutting-down"));
+      await run();
+      failures.clear();
+      held.delete(idOf(0));
+      clockAt(NOW + 90_000_000);
+      expect(await run()).toEqual({
+        result: { users: 20, entries: 19, corrected: 13 },
+        read: people,
+      });
+      expect(await stored()).toEqual(people.slice(1));
+    });
+
+    it("goes on past a person whose entries Clockify refuses, keeps their rows, and ends as failed", async () => {
+      const { failures, held, run, stored } = await crowd();
+      await run();
+      held.delete(idOf(3));
+      held.delete(idOf(12));
+      failures.set(people[3]!, refused);
+      for (const expected of [0, 1]) {
+        clockAt(NOW + (expected + 1) * 3_600_000);
+        expect(await run()).toEqual({ result: "Access Denied", read: people });
+        expect(await stored()).toEqual(people.filter((_, index) => index !== 12));
+      }
+      failures.clear();
+      clockAt(NOW + 10_800_000);
+      expect((await run()).result).toEqual({ users: 20, entries: 18, corrected: 1 });
+    });
+
+    it("ends when Clockify does not answer, goes on there, and passes over the same people the second time", async () => {
+      const { failures, run, stored } = await crowd();
+      for (const userId of people.slice(8)) failures.set(userId, down);
+      expect((await run()).result).toBe("Clockify is down.");
+      expect(await stored()).toEqual(people.slice(0, 8));
+      // Eight people whom Clockify never answers about do not hold up the four behind them.
+      for (const userId of people.slice(16)) failures.delete(userId);
+      clockAt(NOW + 3_600_000);
+      expect(await run()).toEqual({ result: "Clockify is down.", read: people.slice(8) });
+      expect(await stored()).toEqual([...people.slice(0, 8), ...people.slice(16)]);
+      // That pass is over, so the next one reads everybody.
+      failures.clear();
+      clockAt(NOW + 7_200_000);
+      expect(await run()).toEqual({
+        result: { users: 20, entries: 20, corrected: 8 },
+        read: people,
+      });
+    });
+
+    it("ends as failed when only an earlier run of the pass met a refusal", async () => {
+      const { failures, run } = await crowd();
+      failures.set(people[3]!, refused);
+      failures.set(people[9]!, () => new JobFenceError("shutting-down"));
+      await run();
+      failures.clear();
+      clockAt(NOW + 3_600_000);
+      expect((await run()).result).toMatch(/an earlier run could not read all entries/);
+      clockAt(NOW + 7_200_000);
+      expect((await run()).result).toEqual({ users: 20, entries: 20, corrected: 1 });
+    });
+
+    it("ends as failed when an earlier run of the pass left missing entries for the next one", async () => {
+      const { db, failures, run, rows } = await crowd();
+      await db.atomic(unlisted(1_003, people[0]!));
+      failures.set(people[9]!, () => new JobFenceError("shutting-down"));
+      expect((await run()).result).toBe("shutting-down");
+      failures.clear();
+      clockAt(NOW + 3_600_000);
+      expect((await run()).result).toMatch(/and 3 are left. The next run reads them\.$/);
+      expect(await rows()).toHaveLength(23);
+      clockAt(NOW + 7_200_000);
+      expect((await run()).result).toEqual({ users: 20, entries: 20, corrected: 3 });
+      expect(await rows()).toHaveLength(20);
+    });
   });
 
   it("does not bring back an entry that was deleted after the list was read", async () => {
