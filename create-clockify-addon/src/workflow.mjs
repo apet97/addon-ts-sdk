@@ -1069,7 +1069,7 @@ export async function generateApprovedAddon({ directory = "." } = {}) {
 }
 
 /** The files of the handlers that nobody wrote yet. */
-async function stubHandlers(directory) {
+export async function stubHandlers(directory) {
   const spec = JSON.parse(await read(directory, workflowFiles.spec));
   const plan = compileSpec(spec, {
     directory,

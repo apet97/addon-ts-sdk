@@ -20,7 +20,7 @@ import {
   skillFiles,
 } from "./project.mjs";
 import { refuse } from "./schema.mjs";
-import { digest, fingerprint, formatted, sameText } from "./text.mjs";
+import { digest, fingerprint, formatted, listed, sameText } from "./text.mjs";
 
 const specName = "addon.spec.json";
 const generated = "src/generated/";
@@ -32,7 +32,6 @@ const owned = (name) =>
   skillFiles.includes(name);
 // The request workflow keeps its request, proposal, approval and invariants in workflow/.
 const kept = new Set([".git", ".gitignore", "node_modules", "workflow"]);
-const foreignListed = 5;
 const ignoreFiles = [".gitignore", ".prettierignore"];
 /** Files that hold project content beside generated content. The generator updates its part and keeps the rest. */
 const merged = new Set([
@@ -508,12 +507,6 @@ async function foreign(directory, output, file, prefix = "") {
   return found;
 }
 
-function listed(paths) {
-  const named = paths.sort().slice(0, foreignListed);
-  const rest = paths.length - named.length;
-  return named.join(", ") + (rest ? ` and ${rest} more` : "");
-}
-
 export async function generateFromSpec(options = {}) {
   for (const option of Object.keys(dependencyOptions))
     if (
@@ -559,7 +552,7 @@ export async function generateFromSpec(options = {}) {
       refuse(
         "E_SPEC_TARGET",
         directory,
-        `Choose an empty directory or an existing spec project, or move ${listed(found)}.`,
+        `Choose an empty directory or an existing spec project, or move ${listed(found.sort())}.`,
       );
   }
   const remove = await drift(directory, output);

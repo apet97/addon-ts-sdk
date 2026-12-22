@@ -1,5 +1,6 @@
 import { redactAddonRequest, type AddonErrorContext } from "../shared/addon";
 import { AddonStorageError } from "../shared/errors";
+import { readFirstOf } from "../shared/unnamed-record";
 import type { AddonMiddleware } from "../shared/handler";
 import { requestId } from "../shared/request-id";
 import { hasAsciiControl } from "../shared/path";
@@ -179,7 +180,8 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
           ? "Clockify request failed (HTTP " + status + ")"
           : "Clockify request failed") +
         (clockifyRoute(data(value, "rawResponse")) || ".") +
-        missingScope(data(value, "body"))
+        missingScope(data(value, "body")) +
+        readFirstOf(value, status)
       : described
         ? value.message
         : safeText(data(value, "message"));
