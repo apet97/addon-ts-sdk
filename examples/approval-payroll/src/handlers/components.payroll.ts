@@ -110,6 +110,23 @@ function steps(period: Period) {
   }
 }
 
+/** Each person's hours in a week that waits for a decision, for the people who decide. */
+function lines(period: Period) {
+  if (period.stage !== "open" && period.stage !== "approved") return [];
+  return [
+    table({
+      caption: `Hours per person, week ${period.start}`,
+      columns: [
+        { label: "Person", value: (line) => line.name, rowHeader: true },
+        { label: "Hours", value: (line) => hours(line.seconds) },
+      ],
+      rows: period.lines,
+      key: (line) => line.userId,
+      empty: "Nobody has time in this week.",
+    }),
+  ];
+}
+
 const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
   const [periods, config] = await Promise.all([
     allPeriods(ctx.storage),
@@ -153,7 +170,10 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
         key: (period) => period.start,
         empty: "No week is prepared yet.",
       }),
-      ...periods.flatMap(steps),
+      ...periods.flatMap((period) => [
+        ...(duties.length ? lines(period) : []),
+        ...steps(period),
+      ]),
       list({
         label: "Who did what",
         items: periods.flatMap((period) =>
