@@ -73,9 +73,13 @@ function context({ id, type, descriptor }) {
   );
 }
 
-function contexts(slots, managed, outside) {
-  const typed = (text) =>
+function contexts(slots, managed, { outside, variables }) {
+  const services = (text) =>
     outside ? `SDK.WithOutside<${text}, Outside>` : text;
+  const typed = (text) =>
+    variables
+      ? `SDK.WithVariables<${services(text)}, Variables>`
+      : services(text);
   return `import type * as SDK from "${define}";
   ${
     slots.some((s) => s.id !== "lifecycle.deleted")
@@ -85,9 +89,11 @@ function contexts(slots, managed, outside) {
   type Settings = SDK.SettingsValues<${managed ? 'typeof import("./settings.js").settings' : "undefined"}>;`
       : ""
   }${
-    outside
-      ? '\n  import type { metadata } from "./operations.js";\n  type Outside = (typeof metadata)["outside"];'
+    outside || variables
+      ? '\n  import type { metadata } from "./operations.js";'
       : ""
+  }${outside ? '\n  type Outside = (typeof metadata)["outside"];' : ""}${
+    variables ? '\n  type Variables = (typeof metadata)["variables"];' : ""
   }
   export interface Context {
     ${slots.map((slot) => `${quote(slot.id)}:${typed(context(slot))};`).join("\n")}
@@ -145,14 +151,18 @@ ${lines.map((line) => `//   ${line}`).join("\n")}
 `;
 }
 
-/** The form field of the kit for each declared body type. A list arrives as one comma-separated text. */
+/**
+ * The form field of the kit for each declared body type. A list arrives as one comma-separated text. An optional
+ * number is a text, because a number field always holds a number. The add-on converts and checks each value.
+ */
 const bodyFields = {
   string: "text",
   date: "date",
+  "date?": "date",
   number: "number",
   integer: "number",
   boolean: "checkbox",
-  "string[]": "text",
+  "boolean?": "checkbox",
 };
 const emptyValues = { number: 0, checkbox: false };
 
@@ -170,13 +180,13 @@ function formsPage(id, forms) {
   const used = new Set();
   const drawn = forms.map((item) => {
     const fields = Object.entries(item.body).map(([name, declared]) => {
-      const make = bodyFields[declared.replace("?", "")];
+      const make = bodyFields[declared] ?? "text";
       used.add(make);
       const list = declared.startsWith("string[]");
       const label = words(name) + (list ? ", separated by commas" : "");
       return `${make}({id:${quote(name)}, name:${quote(label)}, value:${quote(emptyValues[make] ?? "")}${declared.endsWith("?") || make === "checkbox" ? "" : ", required:true"}})`;
     });
-    return `form({id:${quote(item.id)}, action:${quote(item.path)}, fields:[${fields.join(",")}], submit:${quote(words(item.id))}${fields.length ? ", values:{}" : ""}})`;
+    return `form({id:${quote(item.id)}, action:${quote(item.path)}, fields:[${fields.join(",")}], submit:${quote(words(item.label))}${fields.length ? ", values:{}" : ""}})`;
   });
   const settings = [...used].filter((name) => name !== "date").sort();
   return {
@@ -374,7 +384,7 @@ export function sources(plan) {
     "handlers.ts": handlers(handled, managed, handled.length < slots.length),
     "pages.ts": pagesSource(plan),
     ...(handled.length && {
-      "context.ts": contexts(handled, managed, plan.spec.outside),
+      "context.ts": contexts(handled, managed, plan.spec),
     }),
     ...(plan.spec.decisions && {
       "decisions.ts": decisionsSource(plan.spec.decisions),

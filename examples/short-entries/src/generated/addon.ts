@@ -16,6 +16,12 @@ export const addon = defineAddon({
         "CREATE TABLE entry_lengths (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))",
       ],
     },
+    {
+      version: 2,
+      statements: [
+        "ALTER TABLE entry_lengths ADD COLUMN user_name TEXT NOT NULL DEFAULT ''",
+      ],
+    },
   ],
   components: {
     review: handlers.component.sidebar({
@@ -31,6 +37,7 @@ export const addon = defineAddon({
         "NEW_TIME_ENTRY",
         "TIMER_STOPPED",
         "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_SPLIT",
         "TIME_ENTRY_DELETED",
         "TIME_ENTRY_RESTORED",
       ],

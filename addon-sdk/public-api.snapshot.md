@@ -8726,7 +8726,7 @@ export declare function projectionDifference(world: InvariantWorld, projection: 
 ### testing/outside.d.ts
 
 ```ts
-import { type OutsideDeclarations } from "../define/outside.js";
+import { type OutsideDeclarations, type VariableDeclarations } from "../define/outside.js";
 /** A call of the add-on to an outside service, as the receiver got it. */
 export interface OutsideCall {
     readonly method: string;
@@ -8758,8 +8758,8 @@ export interface OutsideReceiver extends AsyncDisposable {
     /** Close the server and every connection that still waits. */
     close(): Promise<void>;
 }
-/** Stand in for every outside service of an add-on on this machine, so that a test sends nothing to the internet. */
-export declare function outsideReceiver(outside: OutsideDeclarations | undefined): Promise<OutsideReceiver>;
+/** Stand in for every outside service of an add-on on this machine, so that a test sends nothing to the internet. `variables` are the declarations of the add-on's own variables. */
+export declare function outsideReceiver(outside: OutsideDeclarations | undefined, variables?: VariableDeclarations): Promise<OutsideReceiver>;
 ```
 
 ## clockify115
@@ -10209,7 +10209,7 @@ export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export { defineProjection, type Projection, type ProjectionChange, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
 export type { ProjectedEntry, ProjectionField } from "./projection-rules.js";
-export { OUTSIDE_LOCAL_ORIGIN, OutsideAddressError, operatorVariables, variableProblems, type OutsideAddress, type OutsideDeclaration, type OutsideDeclarations, type OutsideService, type OutsideServices, type OutsideVariable, type TypedOutsideService, type WithOutside, } from "./outside.js";
+export { OUTSIDE_LOCAL_ORIGIN, OutsideAddressError, operatorVariables, variableProblems, type OutsideAddress, type OutsideDeclaration, type OutsideDeclarations, type OutsideService, type OutsideServices, type OutsideVariable, type TypedOutsideService, type VariableDeclarations, type WithOutside, type WithVariables, } from "./outside.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
@@ -10543,8 +10543,8 @@ export interface ViewerCalendar {
 /**
  * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
  * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
- * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only in the profile. When Clockify does not answer the
- * profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only
+ * in the profile. When Clockify does not answer the profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
  */
 export declare function viewerCalendar(clockify: {
     readonly users: {
@@ -10672,7 +10672,7 @@ export {};
 ```ts
 import type { FencedAtomic } from "../jobs/fence.js";
 import { type SqlDatabase } from "../stores/sql.js";
-import type { OpenedOutside } from "./outside.js";
+import { type OpenedOutside } from "./outside.js";
 /**
  * What the add-on does with a message when the receiver's answer is lost: a 5xx, a broken connection or no answer.
  * `send-again`: send the same message again, so the receiver may get it twice. `leave`: do not send it again, so it
@@ -11150,7 +11150,7 @@ import type { AddonStores, StorageOptions } from "./storage.js";
 import type { RequestBudget, RequestBudgetOptions } from "./budget.js";
 import type { Kit } from "./kit.js";
 import type { AddonEvent, AddonObserver } from "./observe.js";
-import type { OutsideEnv } from "./outside.js";
+import { type OutsideEnv } from "./outside.js";
 export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions, OutsideEnv {
     /** Exact Clockify iframe parent. Required to verify the signed service origins. */
     readonly parentOrigin?: string;
@@ -11225,6 +11225,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     kit: Kit;
     observe: (event: AddonEvent) => void;
     outside: never;
+    variables: Readonly<Record<string, string>>;
 };
 export type Services = ReturnType<typeof services>;
 export {};
@@ -11247,7 +11248,7 @@ import type { LostAnswer } from "./deliver.js";
 import type { Link } from "./links.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
 import { type DeclaredProjection } from "./projections.js";
-import type { OutsideDeclarations } from "./outside.js";
+import type { OutsideDeclarations, Passed, VariableDeclarations } from "./outside.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type Store = "memory" | SqlDialect;
 export declare function checkTarget(runtime?: unknown, store?: Store): void;
@@ -11264,13 +11265,15 @@ export interface DeletedContext {
     /** The add-on's SQL database, or `undefined` with the memory store. */
     readonly db: SqlDatabase | undefined;
     /** The declared outside services, by ID. `WithOutside` types them. */
-    readonly outside: never;
+    readonly outside: unknown;
+    /** The operator's values of the add-on's own `variables`. */
+    readonly variables: Readonly<Record<string, string>>;
 }
 export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerContext<U, S> & {
     /** The verified lifecycle payload. */
     readonly payload: P;
 };
-type Hook<P, U extends Uses, S> = ((ctx: LifecycleContext<P, U, S>) => Result<HandlerResponse>) | (OperationList<U> & {
+type Hook<P, U extends Uses, S> = ((ctx: Passed<LifecycleContext<P, U, S>>) => Result<HandlerResponse>) | (OperationList<U> & {
     handler(ctx: LifecycleContext<P, U, S>): Result<HandlerResponse>;
 });
 type Built<T, F> = T | ((builder: F) => T);
@@ -11305,6 +11308,8 @@ interface Metadata extends PolicyInput {
     readonly delivery?: {
         readonly lostAnswer: LostAnswer;
     };
+    /** The variables that the operator sets for the add-on itself, by name. A handler reads them on `ctx.variables`. */
+    readonly variables?: VariableDeclarations;
     /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
     onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
@@ -11383,6 +11388,7 @@ import type { SqlDatabase } from "../stores/sql.js";
 import { type Collection, type JsonValue } from "./common.js";
 import type { AddonJobs, JobOptions } from "./jobs.js";
 import type { AddonLinks, Link } from "./links.js";
+import type { Passed } from "./outside.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 import type { InputDeclaration, InputValues, PathParams, TimeWindow } from "./inputs.js";
@@ -11400,7 +11406,7 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly claims: ClockifyLifecycleMatchedClaims;
     /** The request: method, path, headers, query and body. */
     readonly request: AddonRequest;
-    /** The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`. */
+    /** The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`. */
     readonly clockify: BridgeWorkspace<U>;
     /** The managed setting values. A field without a saved value has its declared value. */
     readonly settings: S;
@@ -11413,8 +11419,10 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     /** JSON storage confined to this installation. Uninstall deletes it. */
     readonly storage: WorkspaceData;
     /** The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call. */
-    readonly outside: never;
-    /** The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. The operator's values for every installation are the `variables` of a service in `outside`. */
+    readonly outside: unknown;
+    /** The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one. */
+    readonly variables: Readonly<Record<string, string>>;
+    /** The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. A value that the operator sets for every installation is a variable, not one of these. */
     readonly secrets: AddonSecrets;
     /**
      * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
@@ -11432,11 +11440,14 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
     readonly query: Readonly<Record<string, QueryValue | undefined>>;
     /** The `:name` segments of the route path, such as `jobId` for `/api/sweeps/:jobId`. */
     readonly params: Readonly<Record<string, string>>;
-    /** The viewer's IANA time zone from the verified token, or UTC when the token has none. */
+    /**
+     * The IANA time zone that the viewer's token names, or UTC when it names none, as for a workspace owner.
+     * `viewerCalendar` gives the zone of every viewer.
+     */
     readonly timeZone: string;
     /**
-     * The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in the viewer's
-     * time zone, or in `timeZone`. A bad day or `to` before `from` throws HttpError 400.
+     * The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in
+     * `timeZone`, or in `ctx.timeZone` without it. Pass the zone of `viewerCalendar` for the viewer's days. A bad day or `to` before `from` throws HttpError 400.
      */
     days(from: string, to?: string, timeZone?: string): TimeWindow;
 };
@@ -11461,7 +11472,7 @@ type RouteOptions<U extends Uses, P extends string = string, Q = InputDeclaratio
     readonly body?: B;
 };
 type RouteHandler<U extends Uses, S, Body, Reply extends Result, P extends string = string, Q = InputDeclaration, B = InputDeclaration> = RouteOptions<U, P, Q, B> & {
-    readonly handler: (ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> & RouteInputs<NoInfer<P>, NoInfer<Q>, NoInfer<B>>) => Reply;
+    readonly handler: (ctx: Passed<ComponentContext<NoInfer<U>, S, NoInfer<Body>>> & RouteInputs<NoInfer<P>, NoInfer<Q>, NoInfer<B>>) => Reply;
 };
 export type View<U extends Uses, S, Body = unknown, Reply extends Result = Result, P extends string = string, Q = InputDeclaration> = RouteHandler<U, S, Body, Reply, P, Q> & {
     readonly parseBody?: never;
@@ -12032,7 +12043,7 @@ export declare function decide(stored: StoredEntry | undefined, seen: Observatio
 
 ```ts
 import type { Deliver } from "./deliver.js";
-/** One variable that the operator sets for an outside service. */
+/** One variable that the operator sets, for an outside service or for the add-on itself. */
 export interface OutsideVariable {
     /** `secret`: printable ASCII, kept in a secret store. `email`: `a@b.example` or `Name <a@b.example>`. `text`: one line. */
     readonly type: "secret" | "email" | "text";
@@ -12056,15 +12067,17 @@ export interface OutsideDeclaration {
     readonly sends?: readonly string[];
     /** What the add-on reads there. */
     readonly reads?: readonly string[];
-    readonly variables?: Readonly<Record<string, OutsideVariable>>;
+    readonly variables?: VariableDeclarations;
 }
 export type OutsideDeclarations = Readonly<Record<string, OutsideDeclaration>>;
+export type VariableDeclarations = Readonly<Record<string, OutsideVariable>>;
 /** An outside service whose address the author or the operator fixed. */
 export interface OutsideService<V extends string = string> {
     /** The operator's values, checked at startup. Never log a secret one. */
     readonly variables: Readonly<Record<V, string>>;
     /**
-     * Call the service. `path` continues its declared address, and `""` is the address itself. The answer must be
+     * Call the service. `path` continues its declared address, and `""` is the address itself. A query in the declared
+     * address stays in each call. A service without `sends` takes no body. The answer must be
      * complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
      */
     fetch(path: string, init?: RequestInit): Promise<Response>;
@@ -12077,8 +12090,8 @@ export interface TypedOutsideService<V extends string = string> {
     problem(address: string): string | undefined;
     /**
      * Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and
-     * nothing is sent. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is
-     * not followed: its 3xx answer is the result.
+     * nothing is sent. A service without `sends` takes no body. The answer must be complete within 10 seconds, or 30 for a
+     * GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
      */
     fetch(address: string, init?: RequestInit): Promise<Response>;
 }
@@ -12092,17 +12105,26 @@ export type OutsideServices<D> = {
 };
 /** A handler context with `ctx.outside` and a job's `ctx.deliver` typed for the declarations `D`. Each member of a union keeps its own fields. */
 export type WithOutside<C, D> = C extends {
-    readonly deliver: Deliver;
+    readonly deliver: Deliver<never>;
 } ? Omit<C, "outside" | "deliver"> & {
     readonly outside: OutsideServices<D>;
     readonly deliver: Deliver<Extract<keyof D, string>>;
 } : C extends unknown ? Omit<C, "outside"> & {
     readonly outside: OutsideServices<D>;
 } : never;
+/** A handler context with `ctx.variables` typed for the declarations `V`. */
+export type WithVariables<C, V> = C extends unknown ? Omit<C, "variables"> & {
+    readonly variables: Readonly<Record<Extract<keyof V, string>, string>>;
+} : never;
+/** A context as the kit gives it to a handler. `never` fits the typed services of every handler. */
+export type Passed<C> = C & {
+    readonly outside: never;
+    readonly variables: never;
+};
 type VariableNames<D> = D extends {
     readonly variables: infer V;
 } ? Extract<keyof V, string> : never;
-/** The add-on does not call this address, so nothing was sent. */
+/** The add-on does not make this call, so nothing was sent. */
 export declare class OutsideAddressError extends Error {
 }
 /**
@@ -12110,17 +12132,17 @@ export declare class OutsideAddressError extends Error {
  * to an outside service, with the path and query of the real address. Never set it in production.
  */
 export declare const OUTSIDE_LOCAL_ORIGIN = "OUTSIDE_LOCAL_ORIGIN";
-/** Each variable that the operator sets, once, in the order of the declarations. */
-export declare function operatorVariables(outside?: OutsideDeclarations): {
+/** Each variable that the operator sets, once, in the order of the declarations. One without `service` is the add-on's own. */
+export declare function operatorVariables(outside?: OutsideDeclarations, own?: VariableDeclarations): {
     name: string;
     type: OutsideVariable["type"] | "address";
     description: string;
-    service: string;
+    service?: string;
 }[];
 /** Refuse a declaration that contradicts itself. */
-export declare function checkOutside(outside?: OutsideDeclarations): void;
+export declare function checkOutside(outside?: OutsideDeclarations, own?: VariableDeclarations): void;
 /** What is wrong with the operator's variables. A message names the variable and never holds its value. */
-export declare function variableProblems(outside: OutsideDeclarations | undefined, values: Readonly<Record<string, unknown>>): {
+export declare function variableProblems(outside: OutsideDeclarations | undefined, values: Readonly<Record<string, unknown>>, own?: VariableDeclarations): {
     readonly name: string;
     readonly message: string;
 }[];
@@ -12128,19 +12150,23 @@ export declare function variableProblems(outside: OutsideDeclarations | undefine
 export interface OutsideTarget {
     /** The whole address. It can hold a token, so do not store or log it. */
     readonly address: string;
-    /** Why the add-on does not call a typed address. Ask before each call. */
-    problem(): Promise<string | undefined>;
-    call(init?: RequestInit): Promise<Response>;
+    /** Why the add-on does not call a typed address, as far as its text tells. `call` throws it too. */
+    readonly refused: OutsideAddressError | undefined;
+    /** Call it. `leaves` runs directly before the request leaves, so a call that fails without it sent nothing. */
+    call(init?: RequestInit, leaves?: () => void): Promise<Response>;
 }
 export interface OpenedOutside {
     /** `ctx.outside`. Its type is `never`, which fits the typed services of every handler. */
     readonly services: never;
     /**
      * The target that a service's `fetch` calls for the same first argument: a typed address, or a path that continues the
-     * declared one. Throws for a path that leaves it, and for a service that `outside` does not declare.
+     * declared one. Throws for a path that leaves it, for a service that `outside` does not declare, and with a `body` for
+     * one that it declares without `sends`.
      */
-    target(service: string, to: string): OutsideTarget;
+    target(service: string, to: string, body: boolean): OutsideTarget;
 }
+/** The operator's values of the declared variables. */
+export declare function operatorValues(declared?: VariableDeclarations, values?: Readonly<Record<string, unknown>>): never;
 export interface OutsideEnv {
     /** The variables of the process or Worker. `serve` and `worker` pass their own. */
     readonly variables?: Readonly<Record<string, unknown>>;
@@ -12148,7 +12174,7 @@ export interface OutsideEnv {
     readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
 }
 /** Open the outside services. Refuses to start with a missing or malformed operator variable. */
-export declare function openOutside(outside: OutsideDeclarations | undefined, { variables, resolveHost }: OutsideEnv): Promise<OpenedOutside>;
+export declare function openOutside(outside: OutsideDeclarations | undefined, { variables, resolveHost }: OutsideEnv, own?: VariableDeclarations): Promise<OpenedOutside>;
 export {};
 ```
 
@@ -12217,14 +12243,15 @@ import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
-export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "outside" | "secrets" | "now"> & {
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "outside" | "variables" | "secrets" | "now"> & {
     /**
      * Send one message to a service in `outside` of the spec, by its ID: `ctx.deliver("hook", { id, to, body })`. The
      * kit stores the message before the first send, and sends the same text again when it is safe. Each call sends at
      * most once and never waits, so call it for each message that is not final in every scheduled run. The decision
-     * `delivery.lostAnswer` in the spec says what happens after a lost answer.
+     * `delivery.lostAnswer` in the spec says what happens after a lost answer. The generated context names the services
+     * with `WithOutside`; without a declaration there is nothing to send to.
      */
-    readonly deliver: Deliver;
+    readonly deliver: Deliver<never>;
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
         readonly done: number;
@@ -12299,7 +12326,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "secrets" | "outside" | "now">>;
+type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "outside" | "variables" | "secrets" | "now">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 /** The stored ID of a subject: subject IDs are unique within one installation. */
@@ -13039,9 +13066,9 @@ export {};
 
 ```ts
 import { type Html } from "../define/responses.js";
-import type { FormField, FormValues, HiddenField, SecretField } from "./forms.js";
+import type { FileField, FormField, FormValues, HiddenField, SecretField } from "./forms.js";
 export { unsafeHtml, type Html } from "../define/responses.js";
-export { FormError, MAX_TEXT_LENGTH, date, hidden, parseForm, parseQuery, secret, type DateField, type FormField, type FormValues, type HiddenField, type SecretChange, type SecretField, } from "./forms.js";
+export { FormError, MAX_TEXT_LENGTH, date, file, hidden, parseForm, parseQuery, secret, type DateField, type FileField, type FormField, type FormValues, type HiddenField, type SecretChange, type SecretField, } from "./forms.js";
 /** Tables and lists show this many rows on each page when pageSize is not set. */
 export declare const DEFAULT_PAGE_SIZE = 25;
 /** The largest page size of a table or list. */
@@ -13106,7 +13133,7 @@ export interface ListOptions<Item> extends RowOptions<Item> {
 }
 /** A labelled list with an empty state and pages. */
 export declare function list<Item>(options: ListOptions<Item>): Html;
-type Filled<F> = Exclude<F, SecretField | HiddenField>;
+type Filled<F> = Exclude<F, SecretField | HiddenField | FileField>;
 type Present<F extends FormField> = [Filled<F>] extends [never] ? {
     readonly values?: Record<never, never>;
 } : [Extract<F, HiddenField>] extends [never] ? {
@@ -13118,7 +13145,7 @@ type Present<F extends FormField> = [Filled<F>] extends [never] ? {
  * `values` holds what the fields show: the saved values of the record or setting that the form changes. A field that
  * `values` leaves out shows its declared value, which a person would then save over the saved one. So a form with
  * fields to fill in needs `values`: give `{}` only when nothing is saved yet. A form with a hidden field changes the
- * record that the field names, and needs the value of each field. A secret field takes no value.
+ * record that the field names, and needs the value of each field. A secret or file field takes no value.
  */
 export type FormOptions<F extends FormField> = Present<F> & {
     /** Unique on the page. The IDs of the field elements start with it. */
@@ -13129,7 +13156,7 @@ export type FormOptions<F extends FormField> = Present<F> & {
      * which parseQuery reads.
      */
     readonly action?: string;
-    /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden and secret. */
+    /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple, date, file, hidden and secret. */
     readonly fields: readonly F[];
     /** The text of the submit button. */
     readonly submit: string;
@@ -13202,8 +13229,11 @@ import type { ClockifyDropdownSetting, ClockifyTypedSetting } from "../clockify/
 import type { ClockifySetting } from "../clockify/generated/v1_6.js";
 import { type HandlerResult, type Result } from "../define/responses.js";
 import type { ValueFor } from "../define/settings.js";
-/** The maximum number of characters in a text value, after each \r\n becomes \n. */
-export declare const MAX_TEXT_LENGTH = 100000;
+/**
+ * The maximum number of characters in a text value, after each \r\n becomes \n. A request body holds at most this
+ * many bytes unless the runtime sets `maxBodyBytes`, so the form takes what the server takes.
+ */
+export declare const MAX_TEXT_LENGTH: 1048576;
 /** A form field for a saved secret, such as a signing key. Make it with secret. */
 export interface SecretField {
     readonly type: "SECRET";
@@ -13265,19 +13295,38 @@ export declare function hidden<const Id extends string>(options: {
 }): HiddenField & {
     readonly id: Id;
 };
+/** A form field for a text file, such as a CSV file. Make it with file. */
+export interface FileField {
+    readonly type: "FILE";
+    readonly id: string;
+    readonly name: string;
+    readonly description?: string;
+    readonly required?: boolean;
+    /** The files to offer, as in the accept attribute of HTML, such as `.csv,text/csv`. */
+    readonly accept?: string;
+}
+/**
+ * A form field for a text file. The page sends the text of the file, which must be UTF-8. No file gives "".
+ * The whole form can have as many bytes as a request body: 1 MiB unless the runtime sets `maxBodyBytes`.
+ */
+export declare function file<const Id extends string>(options: Omit<FileField, "type"> & {
+    readonly id: Id;
+}): FileField & {
+    readonly id: Id;
+};
 /** What a form adds to a dropdown. Clockify settings do not have it. */
 interface Labels {
     /** The text to show for each allowed value, such as a client's name for its ID. A value without one shows itself. */
     readonly labels?: Readonly<Record<string, string>>;
 }
 /**
- * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden or
- * secret.
+ * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple, date, file,
+ * hidden or secret.
  */
 export type FormField = SecretField | (ClockifyTypedSetting<"TXT", string> & {
     /** Show a text area that keeps line breaks. Only forms use this option. Clockify settings do not. */
     readonly multiline?: boolean;
-}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | DateField | HiddenField | (ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> & Labels) | (ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> & Labels);
+}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | DateField | FileField | HiddenField | (ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> & Labels) | (ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> & Labels);
 /** The checked values of a form submission, keyed by field ID. A secret field gives a SecretChange. */
 export type FormValues<F extends FormField> = {
     -readonly [P in F as P["id"]]: P extends {

@@ -44,8 +44,7 @@
       },
       "dependencies": {
         "@apet97/clockify-addon-sdk": "243ca61ab5bda080",
-        "@apet97/clockify115-sdk": "19f2f1d815a74cc1",
-        "@noble/hashes": "13f6db042c4f59c7"
+        "@apet97/clockify115-sdk": "19f2f1d815a74cc1"
       },
       "devDependencies": {
         "create-clockify-addon": "243ca61ab5bda080",
@@ -59,6 +58,25 @@
       },
       "engines": {
         "node": "a88ae6152b2121a2"
+      },
+      "ignored": {
+        ".gitignore": [
+          "node_modules/",
+          ".env*",
+          ".dev.vars*",
+          ".wrangler*/",
+          "*.sqlite*",
+          "coverage/",
+          "dist/",
+          "workflow/verified.json",
+          ".workflow-invariants-*/",
+          ".planted-*/"
+        ],
+        ".prettierignore": [
+          "package-lock.json",
+          ".workflow-invariants-*/",
+          ".planted-*/"
+        ]
       }
     }
   },

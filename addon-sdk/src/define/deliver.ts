@@ -9,7 +9,7 @@ import {
   type SqlRow,
 } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
-import type { OpenedOutside, OutsideTarget } from "./outside";
+import { OutsideAddressError, type OpenedOutside, type OutsideTarget } from "./outside";
 
 /**
  * What the add-on does with a message when the receiver's answer is lost: a 5xx, a broken connection or no answer.
@@ -201,15 +201,22 @@ function neverConnected(error: unknown): boolean {
 
 type Answer =
   | { readonly status: number; readonly wait: number | undefined }
-  | { readonly status: undefined; readonly error: unknown };
+  /** `sent` is false when the request did not leave the add-on. */
+  | { readonly status: undefined; readonly error: unknown; readonly sent: boolean };
 
 /** Send one request. The status decides: the body of an answer is never read. */
 async function exchange(target: OutsideTarget, init: RequestInit): Promise<Answer> {
   const { parseRetryAfterMs } = await import("@apet97/clockify115-sdk/bounded-fetch");
   let status: number | undefined;
   let retryAfter: string | null = null;
+  let sent = false;
   try {
-    const answer = await target.call({ ...init, signal: AbortSignal.timeout(REQUEST_DEADLINE_MS) });
+    const answer = await target.call(
+      { ...init, signal: AbortSignal.timeout(REQUEST_DEADLINE_MS) },
+      () => {
+        sent = true;
+      },
+    );
     status = answer.status;
     retryAfter = answer.headers.get("retry-after");
     void answer.body?.cancel().catch(() => undefined);
@@ -217,7 +224,7 @@ async function exchange(target: OutsideTarget, init: RequestInit): Promise<Answe
     // An answer with a status that is too large to read is still an answer.
     const answered =
       error instanceof Error && "statusCode" in error ? Number(error.statusCode) : Number.NaN;
-    if (!(answered >= 200)) return { status: undefined, error };
+    if (!(answered >= 200)) return { status: undefined, error, sent };
     status = answered;
   }
   const wait = parseRetryAfterMs(retryAfter);
@@ -228,8 +235,10 @@ async function exchange(target: OutsideTarget, init: RequestInit): Promise<Answe
 }
 
 function classify(answer: Answer): Outcome {
+  if (answer.status === undefined && answer.error instanceof OutsideAddressError)
+    return { kind: "address", reason: answer.error.message };
   if (answer.status === undefined)
-    return neverConnected(answer.error)
+    return !answer.sent || neverConnected(answer.error)
       ? { kind: "later", reason: "The receiver could not be reached.", hold: true }
       : {
           kind: "lost",
@@ -292,8 +301,9 @@ export function deliveries({
       );
     const custom = checkMessage(message);
     const { id, sign, attempt = 1 } = message;
-    const receiver = target(service, message.to);
-    const readBack = message.readBack === undefined ? undefined : target(service, message.readBack);
+    const receiver = target(service, message.to, true);
+    const readBack =
+      message.readBack === undefined ? undefined : target(service, message.readBack, false);
     const maxSends = message.maxSends ?? DEFAULT_MAX_SENDS;
     const content: unknown = message.body;
     if (typeof content !== "object" || content === null)
@@ -400,9 +410,7 @@ export function deliveries({
       const held = hold ? now() + Math.max(wait ?? 0, FIRST_RETRY_MS) : 0;
       let absent = false;
       if (readBack !== undefined) {
-        const status = (await readBack.problem())
-          ? undefined
-          : (await exchange(readBack, { method: "GET", headers: custom })).status;
+        const { status } = await exchange(readBack, { method: "GET", headers: custom });
         if (status === 200)
           return settle(claim, { state: "delivered", reason: null, mayHaveArrived: true });
         absent = status === 404;
@@ -520,8 +528,7 @@ export function deliveries({
               hold,
               "The receiver asked to wait, or it did not answer another message.",
             );
-          const problem = await receiver.problem();
-          if (problem) return waiting(null, `The address is not allowed: ${problem}.`);
+          if (receiver.refused) return waiting(null, receiver.refused.message);
           await send(row, claim);
           acted = true;
           continue;

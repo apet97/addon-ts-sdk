@@ -7,23 +7,31 @@ Lists finished time entries that miss a project, task, tag or description when t
   the add-on received for them.
 - The admin settings page counts the entries of everyone and starts the backfill, which checks the entries that started
   in the last 30 days.
-- After that, webhooks keep the list current. Each delivery makes the add-on read the entry as Clockify has it now, so a
-  repeated or late delivery does no harm.
+- After that, webhooks for created, edited, deleted and restored entries update the list. For each delivery, the add-on
+  reads the entry as Clockify has it now, so a repeated or late delivery does not bring back an older state. When Clockify
+  still returns an entry that a delivery calls deleted, the entry stays listed, and the add-on asks for the delivery again.
 
 ## What it does not do
 
-- It does not notice a change of the required fields by itself: Clockify sends no webhook for that. Run the backfill
-  again. Until then, the list shows what each entry missed when it was last checked.
+- It does not notice by itself that the workspace requires another field: Clockify sends no webhook for that. Run the
+  backfill again. A field that the workspace no longer requires leaves the list at once.
 - For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the
   backfill a minute after the last edit.
 - It does not list a running timer, and it gets no event when a timer stops. Clockify itself refuses to stop a timer that
   misses a required project.
 - It does not check required custom fields.
-- A change counts once however often Clockify sends it. Clockify's webhooks have no change ID, so two changes within two
-  days that leave an entry exactly the same also count once.
+- When a person splits an entry, the new part is not listed until it changes or a backfill runs.
+- When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it
+  does not know, and keeps what it has for an entry that it knows. So a restored entry can stay off the list. The next
+  change of the entry or a backfill corrects this.
+- When entries are deleted while a backfill reads the lists, the backfill can miss an entry that it did not know before.
+  Run it again.
+- An entry older than 30 days is checked only when it changes.
+- The number of changes is approximate: Clockify's deliveries have no event ID. A delivery equal to the last one of the
+  same entry counts as a repeat, and a change that arrives while the same kind of change to that entry is handled may
+  not be counted.
 - It changes no time entry.
 
 ## Tests
 
-[`tests/independent.test.ts`](tests/independent.test.ts) checks this page from outside. Its author wrote it before reading
-the handlers. Set `CLOCKIFY_TEST_POSTGRES_URL` to a test database, then run `npm run verify`.
+[`tests/independent.test.ts`](tests/independent.test.ts) checks this page from outside. Set `CLOCKIFY_TEST_POSTGRES_URL` to a test database, then run `npm run verify`.

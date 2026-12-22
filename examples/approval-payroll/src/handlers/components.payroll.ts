@@ -3,6 +3,7 @@ import {
   form,
   hidden,
   list,
+  MAX_ROWS,
   table,
 } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
@@ -16,7 +17,28 @@ import {
   type Period,
 } from "../lib/periods.js";
 
-const hours = (seconds: number) => (seconds / 3600).toFixed(2);
+/** The page shows hundredths of an hour: 36 seconds each. */
+const UNIT = 36;
+const hours = (seconds: number) =>
+  (Math.round(seconds / UNIT) / 100).toFixed(2);
+
+/**
+ * The seconds to show for each person, in whole hundredths of an hour that add up to those of the week: every line
+ * is rounded down, and the hundredths that are left go to the lines that lost most.
+ */
+function shares(lines: Period["lines"]): Map<string, number> {
+  const sum = lines.reduce((total, line) => total + line.seconds, 0);
+  const lost = lines.reduce((total, line) => total + (line.seconds % UNIT), 0);
+  const left = Math.round(sum / UNIT) - (sum - lost) / UNIT;
+  return new Map(
+    [...lines]
+      .sort((a, b) => (b.seconds % UNIT) - (a.seconds % UNIT))
+      .map(({ userId, seconds }, index) => [
+        userId,
+        seconds - (seconds % UNIT) + (index < left ? UNIT : 0),
+      ]),
+  );
+}
 
 function status(period: Period): string {
   const flag = period.changedAfterExport
@@ -100,21 +122,43 @@ function steps(period: Period) {
   }
 }
 
+/** One table or list holds at most MAX_ROWS rows. More rows go into several, each with its part in the label. */
+function parts<Row, Block>(
+  label: string,
+  rows: readonly Row[],
+  block: (label: string, rows: readonly Row[]) => Block,
+): Block[] {
+  const count = Math.max(1, Math.ceil(rows.length / MAX_ROWS));
+  return Array.from({ length: count }, (_, index) =>
+    block(
+      count === 1 ? label : `${label}, part ${index + 1} of ${count}`,
+      rows.slice(index * MAX_ROWS, (index + 1) * MAX_ROWS),
+    ),
+  );
+}
+
 /** Each person's hours in a week that waits for a decision, for the people who decide. */
 function lines(period: Period) {
   if (period.stage !== "open" && period.stage !== "approved") return [];
-  return [
-    table({
-      caption: `Hours per person, week ${period.start}`,
-      columns: [
-        { label: "Person", value: (line) => line.name, rowHeader: true },
-        { label: "Hours", value: (line) => hours(line.seconds) },
-      ],
-      rows: period.lines,
-      key: (line) => line.userId,
-      empty: "Nobody has time in this week.",
-    }),
-  ];
+  const share = shares(period.lines);
+  return parts(
+    `Hours per person, week ${period.start}`,
+    period.lines,
+    (caption, rows) =>
+      table({
+        caption,
+        columns: [
+          { label: "Person", value: (line) => line.name, rowHeader: true },
+          {
+            label: "Hours",
+            value: (line) => hours(share.get(line.userId) ?? 0),
+          },
+        ],
+        rows,
+        key: (line) => line.userId,
+        empty: "Nobody has time in this week.",
+      }),
+  );
 }
 
 const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
@@ -126,6 +170,15 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
     config.managers.includes(ctx.userId) && "manager",
     config.payroll.includes(ctx.userId) && "payroll officer",
   ].filter(Boolean);
+  const done = periods
+    .flatMap((period) =>
+      period.history.map((transition, index) => ({
+        ...transition,
+        key: `${period.start}-${index}`,
+        start: period.start,
+      })),
+    )
+    .sort((a, b) => b.at - a.at);
   const lastWeek = periodOf(ctx.now() - PERIOD_MS);
   return defineComponent({
     ...page("components.payroll"),
@@ -165,21 +218,17 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
         ...(duties.length ? lines(period) : []),
         ...steps(period),
       ]),
-      list({
-        label: "Who did what",
-        items: periods.flatMap((period) =>
-          period.history.map((transition, index) => ({
-            ...transition,
-            key: `${period.start}-${index}`,
-            start: period.start,
-          })),
-        ),
-        key: (item) => item.key,
-        order: (a, b) => b.at - a.at,
-        empty: "Nothing happened yet.",
-        value: (item) =>
-          `${new Date(item.at).toISOString()}: week ${item.start}, ${item.event} by ${item.by}${item.detail ? ` (${item.detail})` : ""}`,
-      }),
+      ...parts("Who did what", done, (label, items) =>
+        list({
+          label,
+          items,
+          key: (item) => item.key,
+          order: (a, b) => b.at - a.at,
+          empty: "Nothing happened yet.",
+          value: (item) =>
+            `${new Date(item.at).toISOString()}: week ${item.start}, ${item.event} by ${item.by}${item.detail ? ` (${item.detail})` : ""}`,
+        }),
+      ),
     ],
   })(ctx);
 };

@@ -10,11 +10,15 @@ export function period(review: {
   }).formatRange(review.periodStart, review.periodEnd);
 }
 
-/** A moment as a date and a time in a time zone. */
+/** A moment as a date and a time in a time zone, with the name of the zone. */
 export function moment(at: number, timeZone: string) {
   return new Intl.DateTimeFormat("en-US", {
     timeZone,
-    dateStyle: "medium",
-    timeStyle: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
   }).format(at);
 }

@@ -9,8 +9,8 @@ export const decisions = {
   "period.entryTypes": "all",
   /** Are durations rounded? No rounding. The add-on adds the seconds and rounds only the figure that it prints. */
   "period.rounding": "exact",
-  /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? Every person, for their own records only. */
-  "people.viewers": "own",
+  /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? The owner and the admins, for all records. Every other person, for their own records. */
+  "people.viewers": "admins-and-own",
   /** Whose records does the result contain? The records of every person in the workspace. */
   "people.covered": "everyone",
   /** Do deactivated users count? Deactivated users count like everyone else. */

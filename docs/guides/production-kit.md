@@ -155,9 +155,9 @@ public host, no redirect, a deadline and a size limit. A handler has two ways to
   a person waits for.
 - `ctx.deliver("<id>", message)` of a job brings a message there, across runs and restarts.
 
-`npm run verify` refuses every other call to a host outside Clockify, and a message to a service that the
-spec does not declare. The recipe `outside-service.md` in the project's skill shows both ways, who gives each
-value, and how to test them.
+`npm run verify` refuses every other call to a host outside Clockify, a message to a service that the spec
+does not declare, and a body or a message for a service without `sends`. The recipe `outside-service.md` in
+the project's skill shows both ways, who gives each value, and how to test them.
 
 ## Messages that must arrive
 

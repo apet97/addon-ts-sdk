@@ -11,6 +11,7 @@ import {
   type DeliveryMessage,
   type DeliveryResult,
   type LostAnswer,
+  type WithOutside,
 } from "../src/define";
 import { DELIVERY_CLAIM_MS, FIRST_RETRY_MS } from "../src/define/deliver";
 import type { OutsideEnv } from "../src/define/outside";
@@ -26,6 +27,7 @@ const hook = "https://hooks.example.com/hook";
 const outside = {
   hook: { address: { typedBy: "ADMINS" }, sends: ["the hours of each person"] },
   chat: { address: { variable: "CHAT_API_URL" }, sends: ["the hours of each person"] },
+  calendar: { address: { typedBy: "ADMINS" }, reads: ["the holidays"] },
 } as const;
 const postgresUrl = process.env.CLOCKIFY_TEST_POSTGRES_URL;
 
@@ -45,7 +47,8 @@ async function database(store: "sqlite" | "postgres"): Promise<SqlDatabase> {
   return createPostgresDatabase(pool, { schema });
 }
 
-type Run = (ctx: AddonJobContext) => unknown;
+type Context = WithOutside<AddonJobContext, typeof outside>;
+type Run = (ctx: Context) => unknown;
 
 /** An installed add-on with one job that runs what a test gives it, a clock that a test moves, and a receiver. */
 async function bench(
@@ -65,7 +68,7 @@ async function bench(
     store,
     outside,
     ...(lostAnswer && { delivery: { lostAnswer } }),
-    jobs: { send: job({ concurrency: "parallel", run: (ctx) => run(ctx as AddonJobContext) }) },
+    jobs: { send: job({ concurrency: "parallel", run: (ctx) => run(ctx as Context) }) },
   });
   const { manifest } = await addon.compile();
   const clock = emulateAddon({ manifest, handler: (request) => app.fetchHandler(request) });
@@ -91,10 +94,7 @@ async function bench(
   onTestFinished(() => app.shutdown());
   expect((await clock.sendLifecycle("INSTALLED")).ok).toBe(true);
   const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
-  async function start<T>(
-    next: (ctx: AddonJobContext) => T,
-    subjectId: string = crypto.randomUUID(),
-  ) {
+  async function start<T>(next: (ctx: Context) => T, subjectId: string = crypto.randomUUID()) {
     run = next;
     const links = app.links(identity);
     const started = await app.jobs
@@ -105,6 +105,7 @@ async function bench(
         storage: {} as never,
         secrets: {} as never,
         outside: {} as never,
+        variables: {},
         now: () => time,
       }))
       .start("send", { subjectId });
@@ -140,7 +141,7 @@ async function bench(
     /** Why `ctx.deliver` throws for a message. A failed job does not say it. */
     async refusal(fields: Partial<DeliveryMessage> = {}, service = "hook") {
       const done = await start((ctx) =>
-        ctx.deliver(service, message(fields)).then(
+        ctx.deliver(service as "hook", message(fields)).then(
           () => "sent",
           (error: Error) => error.message,
         ),
@@ -383,23 +384,34 @@ describe("ctx.deliver", () => {
     expect(await it.deliver({ id: "w2", to: addresses[0] })).toMatchObject({ status: "delivered" });
   });
 
-  it("gives up on a receiver that never answers after the deadline, once for a run", async () => {
-    const it = await bench();
-    it.receiver.answerNext("no-answer");
+  it("gives up after the deadline on a receiver that never answers and on a name that is never found, once for a run", async () => {
+    const silent = await bench();
+    silent.receiver.answerNext("no-answer");
+    const unresolved = await bench("leave", "sqlite", {
+      variables: { CHAT_API_URL: "https://chat.example.com" },
+      resolveHost: () => new Promise(() => undefined),
+    });
+    const three = ({ start, message }: typeof silent) =>
+      start(async (ctx) => [
+        await ctx.deliver("hook", message({ id: "1" })),
+        await ctx.deliver("hook", message({ id: "2" })),
+        await ctx.deliver("hook", message({ id: "3" })),
+      ]);
+    const held = { status: "waiting", mayHaveArrived: false, sends: 0 };
     const started = performance.now();
-    const done = await it.start(async (ctx) => [
-      await ctx.deliver("hook", it.message({ id: "1" })),
-      await ctx.deliver("hook", it.message({ id: "2" })),
-      await ctx.deliver("hook", it.message({ id: "3" })),
-    ]);
-    expect(done).toMatchObject({
+    const [answered, found] = await Promise.all([three(silent), three(unresolved)]);
+    expect(performance.now() - started).toBeLessThan(15_000);
+    expect(answered).toMatchObject({
+      result: [{ status: "unknown", reason: "The receiver did not answer." }, held, held],
+    });
+    // Nothing left the add-on, so the message is not lost.
+    expect(found).toMatchObject({
       result: [
-        { status: "unknown", reason: "The receiver did not answer." },
-        { status: "waiting", mayHaveArrived: false, sends: 0 },
-        { status: "waiting", mayHaveArrived: false, sends: 0 },
+        { status: "waiting", reason: "The receiver could not be reached.", mayHaveArrived: false },
+        held,
+        held,
       ],
     });
-    expect(performance.now() - started).toBeLessThan(15_000);
   }, 30_000);
 
   it("waits when nothing listens at the address", async () => {
@@ -415,7 +427,7 @@ describe("ctx.deliver", () => {
 
   it("sends to a typed address only when it is https on a public host, and asks for another one", async () => {
     const it = await bench();
-    const refused = { status: "waiting", until: null, mayHaveArrived: false, sends: 0 };
+    const refused = { status: "waiting", until: null, mayHaveArrived: false };
     for (const to of [
       "http://example.com/hook",
       "https://10.0.0.8/hook",
@@ -425,6 +437,7 @@ describe("ctx.deliver", () => {
       expect(await it.deliver({ to })).toMatchObject({
         ...refused,
         reason: expect.stringMatching(/^The address is not allowed: the address /),
+        sends: 0,
       });
     expect(it.receiver.calls).toEqual([]);
     expect(await it.deliver()).toEqual({ status: "delivered", sends: 1 });
@@ -435,7 +448,7 @@ describe("ctx.deliver", () => {
     });
     expect(await inside.deliver()).toMatchObject({
       ...refused,
-      reason: expect.stringContaining("private address"),
+      reason: "The address is not allowed: the name of the host belongs to a private address.",
     });
   });
 
@@ -464,12 +477,16 @@ describe("ctx.deliver", () => {
     expect(it.receiver.calls).toHaveLength(2);
   });
 
-  it("sends only to a service that the add-on declares, and says what to declare", async () => {
+  it("sends only to a service that the add-on declares with `sends`, and says what to declare", async () => {
     const it = await bench();
     for (const service of ["fax", "toString"])
       expect(await it.refusal({}, service)).toMatch(
         new RegExp(`^ctx\\.deliver\\("${service}", .*"outside" of addon\\.spec\\.json.*typedBy`),
       );
+    // The person who approved the add-on read that it only reads there.
+    expect(await it.refusal({}, "calendar")).toMatch(
+      /^outside\.calendar .*Say in sends what it is/,
+    );
     expect(await it.rows()).toEqual([]);
   });
 

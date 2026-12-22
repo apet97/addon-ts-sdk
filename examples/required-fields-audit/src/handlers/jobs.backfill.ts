@@ -3,7 +3,13 @@ import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { JobHandler } from "../generated/handlers.js";
-import { database, forgetUnlisted, recordEntry } from "../lib/entries.js";
+import {
+  database,
+  forget,
+  readEntry,
+  recordEntry,
+  unlisted,
+} from "../lib/entries.js";
 
 const BACKFILL_DAYS = policy.addon.auditWindow;
 const DAY_MS = 86_400_000;
@@ -70,10 +76,28 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
         if (batch.length === PAGE_SIZE) await store();
       }
       await store();
-      await ctx.fence();
-      await db.atomic([
-        forgetUnlisted(ctx.workspaceId, user.id, window, startedAt),
-      ]);
+      // A deletion between two page reads moves an entry to a page that was already read, so read each missing entry.
+      for (const known of await unlisted(
+        db,
+        ctx.workspaceId,
+        user.id,
+        window,
+        startedAt,
+      )) {
+        const entry = await readEntry(
+          () => clockify.timeEntries.get({ timeEntryId: known.id }),
+          known,
+        );
+        await ctx.fence();
+        await db.atomic([
+          entry
+            ? recordEntry(ctx.workspaceId, required, entry, {
+                kind: "listed",
+                startedAt,
+              })
+            : forget(ctx.workspaceId, known.id, startedAt),
+        ]);
+      }
     }
   }
   return { users, entries };

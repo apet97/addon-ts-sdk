@@ -31,6 +31,12 @@ export const addon = defineAddon({
         "UPDATE ledger_entries SET minutes = (seconds + 59) / 60",
       ],
     },
+    {
+      version: 3,
+      statements: [
+        "CREATE TABLE ledger_backfilled (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id))",
+      ],
+    },
   ],
   onInstalled: {
     uses: operations["lifecycle.installed"],
@@ -54,7 +60,14 @@ export const addon = defineAddon({
   },
   webhooks: {
     entries: handlers.webhook({
-      events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+      events: [
+        "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_SPLIT",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED",
+      ],
       mode: "reconcile",
       uses: operations["webhooks.entries"],
       handler: webhooks$entries,

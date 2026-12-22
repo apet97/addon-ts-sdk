@@ -23,6 +23,7 @@ import {
   MAX_ROWS,
   MAX_TEXT_LENGTH,
   date,
+  file,
   form,
   hidden,
   html,
@@ -179,6 +180,9 @@ class FakeElement {
   closest(selector: string): FakeElement | null {
     if (selector === "nav" && this.tagName === "NAV") return this;
     return this.parent?.closest(selector) ?? null;
+  }
+  get firstElementChild() {
+    return this.children[0];
   }
   get lastElementChild() {
     return this.children.at(-1);
@@ -741,7 +745,7 @@ describe("UI blocks", () => {
       rows: "a\n".repeat(MAX_TEXT_LENGTH / 2),
     });
     expect(() => parseForm([rows], { rows: "x".repeat(MAX_TEXT_LENGTH + 1) })).toThrow(
-      expect.objectContaining({ errors: { rows: "Enter at most 100,000 characters." } }),
+      expect.objectContaining({ errors: { rows: "Enter at most 1,048,576 characters." } }),
     );
   });
 
@@ -795,7 +799,7 @@ describe("UI blocks", () => {
         { signing: [saved], "signing:clear": ["true"] },
         "Enter a new secret or clear the saved one, not both.",
       ],
-      [{ signing: saved.repeat(MAX_TEXT_LENGTH) }, "Enter at most 100,000 characters."],
+      [{ signing: saved.repeat(MAX_TEXT_LENGTH) }, "Enter at most 1,048,576 characters."],
       [{ signing: [saved, saved] }, "Enter a value."],
     ] as const)
       try {
@@ -895,6 +899,7 @@ describe("UI block fields for records and long lists", () => {
   };
   const day = date({ id: "day", name: "Day", value: "2026-02-28", required: true });
   const record = hidden({ id: "record", value: 'r"1' });
+  const csv = file({ id: "csv", name: "CSV file", accept: ".csv", required: true });
   const limit = number({ id: "limit", name: "Limit", value: 8 });
   const errors = (run: () => unknown) => {
     try {
@@ -932,6 +937,13 @@ describe("UI block fields for records and long lists", () => {
     expect(() =>
       form({ id: "leak", fields: [secret({ id: "key", name: "Key", set: true })], submit: "Go" }),
     ).toThrow("no action");
+    expect(() => form({ id: "leak", fields: [csv], submit: "Go" })).toThrow("no action");
+    const picker = form({ id: "up", action: "/actions/up", fields: [csv], submit: "Go" }).value;
+    expect(picker).toContain('<input id="up-csv" name="csv" type="file" accept=".csv" required');
+    const many = dropdownMultiple({ id: "ids", name: "IDs", value: [], allowedValues: clients });
+    expect(form({ id: "many", fields: [many], submit: "Show", values: {} }).value).toContain(
+      '<div data-options><div><input id="many-ids-0"',
+    );
     expect(() => date({ id: "day", name: "Day", value: "2026-02-30" })).toThrow(TypeError);
   });
 
@@ -959,6 +971,18 @@ describe("UI block fields for records and long lists", () => {
       day: "Enter a date as YYYY-MM-DD.",
       client: "Select one option.",
     });
+    const long = "x".repeat(MAX_TEXT_LENGTH + 1);
+    expect(errors(() => parseForm([record, csv], { record: long, csv: long }))).toEqual({
+      record: "The form did not send record. Open the page again.",
+      csv: "Enter at most 1,048,576 characters.",
+    });
+    const sent = parseForm([csv], { csv: ["a\r\nb"] });
+    expect(sent).toEqual({ csv: "a\nb" });
+    expectTypeOf(sent).toEqualTypeOf<{ csv: string }>();
+    expect(errors(() => parseForm([csv], { csv: [""] }))).toEqual({
+      csv: "Choose a file that has text.",
+    });
+    expect(parseForm([{ ...csv, required: false }], {})).toEqual({ csv: "" });
   });
 
   it("reads the query of a page: defaults at first, then the checked values", () => {
@@ -974,6 +998,8 @@ describe("UI block fields for records and long lists", () => {
     const read = (query: string) => parseQuery(fields, new URLSearchParams(query));
     const defaults = { day: "2026-02-28", days: ["Mon"], all: true, name: "" };
     expect(parseQuery(fields, undefined)).toEqual(defaults);
+    for (const unsafe of [secret({ id: "key", name: "Key", set: true }), csv])
+      expect(() => parseQuery([unsafe], new URLSearchParams("key=a&csv=b"))).toThrow(TypeError);
     expect(read("auth_token=x")).toEqual(defaults);
     expect(read("day=2026-01-02&days=Mon&days=Tue&all=true&name=a")).toEqual({
       day: "2026-01-02",
@@ -997,6 +1023,9 @@ describe("UI block fields for records and long lists", () => {
     for (const query of ["", "page=0", "page=-1", "page=1.5", "page=x", "page=9999999999"])
       expect(part(query).page).toBe(1);
     expect(() => table({ ...hours, part: part("") })).toThrow("Give total with part");
+    expect(() => table({ ...hours, total: 8, part: { ...part(""), limit: 2 } })).toThrow(
+      "Give at most the 2 rows",
+    );
     const middle = table({ ...hours, total: 8, part: part("page=2") }).value;
     expect(middle).toContain('<nav aria-label="Pages of Hours &amp; users" data-part="page">');
     expect(middle).toContain('data-page="1" aria-disabled="false">Previous page');
@@ -1069,6 +1098,7 @@ describe("UI block requests", () => {
       note: [""],
       hours: ["many"],
       decision: ["Approve"],
+      final: [false],
     });
     expect([output.textContent, output.dataset.outcome]).toEqual([
       "Correct the marked fields and try again.",
@@ -1105,7 +1135,7 @@ describe("UI block requests", () => {
     expect(field("review-note").getAttribute("aria-invalid")).toBe("false");
     expect(field("review-note").getAttribute("aria-describedby")).toBe("review-note-hint");
     expect(field("review-hours").getAttribute("aria-describedby")).toBeNull();
-    expect(form.hasAttribute("aria-busy")).toBe(false);
+    expect(dom.getElementById("review")!.hasAttribute("aria-busy")).toBe(false);
   });
 
   it("pages tables and copies read-only values in the browser", async () => {
@@ -1231,10 +1261,12 @@ describe("UI block requests", () => {
           headers: { "content-type": "application/json" },
         }),
       );
-    reply(400, { errors: { signing: "Use at least 32 characters." } });
+    reply(400, { errors: { signing: "Use at least 32 characters.", plan: "Needs PRO." } });
     field("configure-signing").value = "short";
     await form_.dispatch("submit");
     expect(JSON.parse(String(posted()[0]![1].body))).toEqual({ signing: ["short"] });
+    // The form has no field for the second error, so the form itself says it.
+    expect(form_.querySelector("output")!.textContent).toBe("Needs PRO.");
     expect([field("configure-signing").value, state.textContent, box.hidden]).toEqual([
       "short",
       "Status: not set.",
@@ -1342,18 +1374,17 @@ describe("UI block requests", () => {
     const crash = await emulator.sendFromComponent("/actions/crash", { method: "POST" });
     expect(crash.status).toBe(500);
     const quick = await app.links(ids).url("quick", { subject: "2026-W51" });
-    const long = await fromPage("/links/quick", {
-      method: "POST",
-      headers: {
-        ...headers,
-        "x-addon-link": decodeURIComponent(new URL(quick).hash.slice("#link=".length)),
-      },
-      body: JSON.stringify({ remark: ["x".repeat(MAX_TEXT_LENGTH + 1)] }),
-    });
-    expect([long.status, long.headers.get("cache-control"), await long.json()]).toEqual([
-      400,
-      "no-store",
-      { errors: { remark: "Enter at most 100,000 characters." } },
-    ]);
+    const remark = (value: string) =>
+      fromPage("/links/quick", {
+        method: "POST",
+        headers: {
+          ...headers,
+          "x-addon-link": decodeURIComponent(new URL(quick).hash.slice("#link=".length)),
+        },
+        body: JSON.stringify({ remark: [value] }),
+      });
+    // A form takes what the server takes: a request body of 1 MiB.
+    expect((await remark("x".repeat(MAX_TEXT_LENGTH - 100))).status).toBe(200);
+    expect((await remark("x".repeat(MAX_TEXT_LENGTH))).status).toBe(413);
   });
 });

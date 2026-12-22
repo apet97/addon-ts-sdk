@@ -1,8 +1,6 @@
 /**
- * Acceptance tests of the promise in addon.spec.json: the page lists finished time entries shorter than the admin-set
- * minimum (5 minutes at first), and a changed minimum applies at once. They were written before reading the handlers,
- * except the test of who logged an entry, which comes from workflow/request.md. People change entries in the emulator,
- * and an admin reads the page. Every expected length is worked out by hand.
+ * Acceptance tests of the promises in README.md and workflow/request.md. People change entries in the emulator, and an
+ * admin reads the page. Every expected length is worked out by hand from the entries of the test.
  */
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
@@ -133,12 +131,14 @@ test("Each listed entry shows who logged it and how long it is", async (t) => {
   );
   const rows = await rowsOf(twin);
   assert.equal(rows.length, 2);
-  for (const [userId, length] of [
-    [twin.clock.userId, "3 min 0 s"],
-    [other.userId, "1 min 30 s"],
+  // The emulator's names of the two people.
+  for (const [userId, name, length] of [
+    [twin.clock.userId, "Mock User", "3 min 0 s"],
+    [other.userId, "Other User", "1 min 30 s"],
   ] as const) {
-    const row = rows.find((text) => text.includes(length));
-    assert.ok(row?.includes(userId), `${length} names its person: ${row}`);
+    const user = twin.clock.state.users.find(({ id }) => id === userId);
+    assert.equal(user?.name, name);
+    assert.ok(rows.includes(`${name} · ${length}`), rows.join("; "));
   }
 });
 
@@ -256,6 +256,117 @@ test("A change that arrives late, after Clockify failed, neither gets lost nor u
     ["SUCCEEDED", "SUCCEEDED", "SUCCEEDED"],
   );
   assert.deepEqual(await listed(twin), ["4 min 0 s"]);
+});
+
+test("A webhook without a person's name keeps the name it had, or shows the user ID", async (t) => {
+  const twin = await start(t);
+  const { clock } = twin;
+  const owner = person(twin, clock.fetch);
+  await owner.add("2026-11-02T09:00:00Z", "2026-11-02T09:03:00Z");
+  const event = clock.events.at(-1)!;
+  const nameless = JSON.parse(event.requestBody) as Record<string, unknown>;
+  delete nameless.user;
+  assert.ok((await clock.sendWebhook(event.eventType, nameless)).ok);
+  assert.deepEqual(await rowsOf(twin), ["Mock User · 3 min 0 s"]);
+
+  clock.inject({ kind: "server-error", remaining: 1, caller: "addon" });
+  await owner.add("2026-11-02T10:00:00Z", "2026-11-02T10:01:00Z");
+  const failed = JSON.parse(clock.events.at(-1)!.requestBody) as object;
+  const answer = await clock.sendWebhook("NEW_TIME_ENTRY", {
+    ...failed,
+    user: undefined,
+  });
+  assert.ok(answer.ok);
+  assert.deepEqual(await rowsOf(twin), [
+    `${clock.userId} · 1 min 0 s`,
+    "Mock User · 3 min 0 s",
+  ]);
+});
+
+test("A new entry that Clockify does not show yet is listed", async (t) => {
+  for (const status of [404, 400] as const) {
+    const twin = await start(t);
+    const { clock } = twin;
+    clock.inject({
+      kind: "not-visible",
+      resource: "timeEntries",
+      status,
+      remaining: 1,
+      caller: "addon",
+    });
+    const owner = person(twin, clock.fetch);
+    await owner.add("2026-11-02T09:00:00Z", "2026-11-02T09:03:00Z");
+    assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
+    assert.deepEqual(await listed(twin), ["3 min 0 s"], String(status));
+  }
+});
+
+test("A deletion that arrives again after the entry was restored does not take it off the page", async (t) => {
+  const twin = await start(t);
+  const { clock } = twin;
+  const owner = person(twin, clock.fetch);
+  const id = await owner.add("2026-11-02T09:00:00Z", "2026-11-02T09:03:00Z");
+  await owner.remove(id);
+  assert.deepEqual(await listed(twin), []);
+  const deleted = clock.events.at(-1)!;
+  assert.equal(deleted.eventType, "TIME_ENTRY_DELETED");
+  await clock.act("timeEntries.restore", { timeEntryId: id });
+  const body = JSON.parse(deleted.requestBody) as object;
+  assert.ok((await clock.sendWebhook("TIME_ENTRY_DELETED", body)).ok);
+  assert.deepEqual(await listed(twin), ["3 min 0 s"]);
+});
+
+test("A late deletion that Clockify does not let the add-on check leaves the entry on the page", async (t) => {
+  const twin = await start(t);
+  const { clock } = twin;
+  const owner = person(twin, clock.fetch);
+  const id = await owner.add("2026-11-02T09:00:00Z", "2026-11-02T09:03:00Z");
+  await owner.remove(id);
+  const deleted = clock.events.at(-1)!;
+  await clock.act("timeEntries.restore", { timeEntryId: id });
+  assert.deepEqual(await listed(twin), ["3 min 0 s"]);
+  // Clockify answers 401 to the add-on's read.
+  clock.inject({ kind: "expired-token", remaining: 1, caller: "addon" });
+  const body = JSON.parse(deleted.requestBody) as object;
+  const answer = await clock.sendWebhook("TIME_ENTRY_DELETED", body);
+  assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
+  assert.equal(answer.ok, false);
+  assert.deepEqual(await listed(twin), ["3 min 0 s"]);
+});
+
+test("A split corrects the entry that Clockify names, and the new part is listed when it is next saved", async (t) => {
+  const twin = await start(t);
+  const { clock } = twin;
+  const owner = person(twin, clock.fetch);
+  const short = await owner.add("2026-11-02T11:00:00Z", "2026-11-02T11:04:00Z");
+  const long = await owner.add("2026-11-02T09:00:00Z", "2026-11-02T10:00:00Z");
+  assert.deepEqual(await listed(twin), ["4 min 0 s"]);
+  // 4 minutes become 1 + 3, and an hour becomes 3 + 57.
+  const { record } = await clock.act("timeEntries.split", {
+    timeEntryId: short,
+    at: "2026-11-02T11:01:00Z",
+  });
+  await clock.act("timeEntries.split", {
+    timeEntryId: long,
+    at: "2026-11-02T09:03:00Z",
+  });
+  await clock.advance(0);
+  assert.deepEqual(await listed(twin), ["1 min 0 s", "3 min 0 s"]);
+  // The part from 11:01 to 11:04 is short too. The emulator reports only the first part.
+  const [, part] = record as { id: string }[];
+  await owner.edit(part!.id, "2026-11-02T11:01:00Z", "2026-11-02T11:04:00Z");
+  assert.deepEqual(await listed(twin), ["1 min 0 s", "3 min 0 s", "3 min 0 s"]);
+});
+
+test("An entry of exactly a fractional minimum is not listed", async (t) => {
+  const twin = await start(t);
+  const owner = person(twin, twin.clock.fetch);
+  await setMinimum(twin, 8.3);
+  // 8.3 minutes are 498 s, or 8 min 18 s.
+  await owner.add("2026-11-02T09:00:00Z", "2026-11-02T09:08:18Z");
+  assert.deepEqual(await listed(twin), []);
+  await owner.add("2026-11-02T10:00:00Z", "2026-11-02T10:08:17Z");
+  assert.deepEqual(await listed(twin), ["8 min 17 s"]);
 });
 
 test("Only an owner or admin can open the page", async (t) => {

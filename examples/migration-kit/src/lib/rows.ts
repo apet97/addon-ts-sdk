@@ -24,6 +24,8 @@ export function rowKey(kind: RowKind, sourceId: string): string {
 /** What a row's marker records: the migration that sent it, the source payload hash and what was sent. */
 export interface Marker {
   readonly migrationId: string;
+  /** The start of the migration that sent it. */
+  readonly start?: number;
   readonly hash: string;
   /** The entry that was sent, for the read-back. */
   readonly body?: EntryBody;

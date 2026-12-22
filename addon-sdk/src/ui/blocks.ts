@@ -2,18 +2,20 @@ import { escapeClockifyHtmlText as escape } from "../clockify/clockify-security"
 import { isHtml, unsafeHtml, type Html } from "../define/responses";
 import { assertNever } from "../shared/assert-never";
 import { isCanonicalRequestPath } from "../shared/path";
-import type { FormField, FormValues, HiddenField, SecretField } from "./forms";
+import type { FileField, FormField, FormValues, HiddenField, SecretField } from "./forms";
 
 export { unsafeHtml, type Html } from "../define/responses";
 export {
   FormError,
   MAX_TEXT_LENGTH,
   date,
+  file,
   hidden,
   parseForm,
   parseQuery,
   secret,
   type DateField,
+  type FileField,
   type FormField,
   type FormValues,
   type HiddenField,
@@ -236,7 +238,7 @@ const secretStates = {
 /** A dropdown with more options than this shows as a select list instead of radio buttons. */
 const MAX_RADIOS = 7;
 
-type Filled<F> = Exclude<F, SecretField | HiddenField>;
+type Filled<F> = Exclude<F, SecretField | HiddenField | FileField>;
 type Present<F extends FormField> = [Filled<F>] extends [never]
   ? { readonly values?: Record<never, never> }
   : [Extract<F, HiddenField>] extends [never]
@@ -247,7 +249,7 @@ type Present<F extends FormField> = [Filled<F>] extends [never]
  * `values` holds what the fields show: the saved values of the record or setting that the form changes. A field that
  * `values` leaves out shows its declared value, which a person would then save over the saved one. So a form with
  * fields to fill in needs `values`: give `{}` only when nothing is saved yet. A form with a hidden field changes the
- * record that the field names, and needs the value of each field. A secret field takes no value.
+ * record that the field names, and needs the value of each field. A secret or file field takes no value.
  */
 export type FormOptions<F extends FormField> = Present<F> & {
   /** Unique on the page. The IDs of the field elements start with it. */
@@ -258,7 +260,7 @@ export type FormOptions<F extends FormField> = Present<F> & {
    * which parseQuery reads.
    */
   readonly action?: string;
-  /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden and secret. */
+  /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple, date, file, hidden and secret. */
   readonly fields: readonly F[];
   /** The text of the submit button. */
   readonly submit: string;
@@ -379,6 +381,20 @@ function control(form: string, field: FormField, value: unknown, error: string |
         `<legend>${label}</legend>${notes}${long ? `<div data-options>${options.join("")}</div>` : options.join("")}</fieldset>`
       );
     }
+    case "FILE":
+      return (
+        `<div data-field="${field.id}"><label for="${id}">${label}</label>${notes}<input` +
+        attributes({
+          id,
+          name: field.id,
+          type: "file",
+          accept: field.accept,
+          required: field.required,
+          "aria-invalid": invalid,
+          "aria-describedby": described,
+        }) +
+        "></div>"
+      );
     case "SECRET":
       return (
         `<div data-field="${field.id}" data-secret><label for="${id}">${label}</label>` +
@@ -415,8 +431,11 @@ export function form<const F extends FormField>(options: FormOptions<F>): Html {
     throw new TypeError(
       "Use letters, digits, - and _ in the form ID and a same-origin action path.",
     );
-  if (action === undefined && fields.some(({ type }) => type === "SECRET"))
-    throw new TypeError(`Form ${id} has no action, so its secret would be in the page's query.`);
+  const unsafe = fields.find(({ type }) => type === "SECRET" || type === "FILE");
+  if (action === undefined && unsafe)
+    throw new TypeError(
+      `Form ${id} has no action, so its ${unsafe.type.toLowerCase()} would be in the page's query.`,
+    );
   const ids = new Set(fields.map(({ id }) => id));
   if (!fields.every(({ id }) => token.test(id)) || ids.size !== fields.length)
     throw new TypeError("Give each field a unique ID of letters, digits, - and _.");
@@ -436,7 +455,7 @@ export function form<const F extends FormField>(options: FormOptions<F>): Html {
             field,
             field.type === "SECRET" || field.type === "HIDDEN"
               ? undefined
-              : (values[field.id] ?? field.value),
+              : (values[field.id] ?? ("value" in field ? field.value : undefined)),
             errors[field.id],
           ),
         )
@@ -474,9 +493,11 @@ const refusals = {
 const failures = {
   401: "Your session expired. Open the page again.",
   403: "You do not have access to this action.",
+  413: "The form is larger than the add-on accepts. Choose a smaller file or enter less text.",
   429: "Too many requests. Try again in one minute.",
 };
 const offline = "The add-on did not answer. Check the connection and try again.";
+const unread = "The page could not read the file. Save it as UTF-8 text and choose it again.";
 const lost = "The page could not show the new state. Open the page again.";
 const url = new URL(location.href);
 const linked = document.documentElement.hasAttribute("data-addon-link");
@@ -489,8 +510,9 @@ if (linked) {
   url.searchParams.delete("auth_token");
   history.replaceState(history.state, "", url.href);
 }
-const given = linked ? [] : [...url.searchParams];
-const root = document.getElementById("app") ?? document.body;
+/** A page that does not use defineComponent can have no element with the ID app. */
+const content = (page) => page.getElementById("app") ?? page.body;
+const root = content(document);
 function output() {
   const status = document.createElement("output");
   status.setAttribute("aria-live", "polite");
@@ -539,7 +561,7 @@ async function refusal(reply) {
   const answer = json ? JSON.parse(text) : undefined;
   const errors = reply.status === 400 ? answer?.errors : undefined;
   const message = reply.status !== 401 && typeof answer?.message === "string" ? answer.message : undefined;
-  return { outcome: "failed", errors, text: errors ? "Correct the marked fields and try again." : (message ?? failure(reply.status)) };
+  return { outcome: "failed", status: reply.status, errors, text: errors ? "Correct the marked fields and try again." : (message ?? failure(reply.status)) };
 }
 async function post(path, body) {
   try {
@@ -560,7 +582,8 @@ function focused() {
   const element = document.activeElement;
   if (!element || !drawn.some((node) => node.contains(element))) return () => {};
   const { id } = element;
-  const form = element === submitter(element.form) ? element.form.id : "";
+  // A field with the ID id hides the id property of its form.
+  const form = element === submitter(element.form) ? element.form.getAttribute("id") : "";
   const nav = element.closest("nav");
   const step = nav ? [...nav.children].indexOf(element) : -1;
   const region = label(element.closest("[role=region]"));
@@ -576,11 +599,14 @@ function focused() {
     next.focus({ preventScroll: true });
   };
 }
-/** Keep what a person typed in the other forms of the page. */
-function typed(except) {
+/** The forms that wait for an answer, by ID, and the forms whose content was accepted. */
+const running = new Set();
+const accepted = new Set();
+/** Keep what a person typed in the forms that the add-on has not accepted. */
+function typed() {
   const kept = [];
   for (const form of root.querySelectorAll("form[data-addon-form]")) {
-    if (form === except) continue;
+    if (accepted.has(form.getAttribute("id"))) continue;
     for (const field of form.querySelectorAll("input, select, textarea")) {
       if (!field.id) continue;
       const box = field.type === "checkbox" || field.type === "radio";
@@ -588,14 +614,15 @@ function typed(except) {
         ? ([...field.options].find((option) => option.defaultSelected) ?? field.options[0])?.value
         : field.defaultValue;
       if (box ? field.checked !== field.defaultChecked : field.value !== initial)
-        kept.push([field.id, field.value, field.checked, box]);
+        kept.push([field.id, field.value, field.checked, box, field.files]);
     }
   }
   return () => {
-    for (const [id, value, checked, box] of kept) {
+    for (const [id, value, checked, box, files] of kept) {
       const field = document.getElementById(id);
       if (!field || field.readOnly || field.disabled) continue;
-      if (box) {
+      if (files) field.files = files;
+      else if (box) {
         if (field.value === value) field.checked = checked;
       } else if (!field.options || [...field.options].some((option) => option.value === value)) field.value = value;
     }
@@ -603,29 +630,45 @@ function typed(except) {
 }
 let drawn = [];
 let turn = 0;
+/** The query of the latest request that chooses what the page shows. */
+let wanted = url.search;
+/** Every query parameter that held a page number. */
+const parts = new Set();
+const stale = { outcome: "stale", text: "" };
 /**
  * Ask the page handler for the page and show it. The content changes only when the page answers, and the latest
- * request wins. Returns what went wrong, or undefined.
+ * request wins. The address gets the query of the content that it shows, and never holds the credential.
+ * Returns undefined, stale when a later request took over, or what went wrong.
  */
-async function draw(search, { except, restart } = {}) {
+async function draw(search, restart) {
   const current = ++turn;
-  let fresh;
+  wanted = search;
+  let problem;
+  let fresh = [];
   try {
     const reply = await request(location.pathname + search);
-    if (!reply.ok) return await refusal(reply);
-    const text = await reply.text();
-    if (!/^text\\/html/i.test(reply.headers.get("content-type") ?? "")) fresh = [text];
-    else if (linked) {
-      const content = document.createElement("div");
-      content.innerHTML = text;
-      fresh = [content];
-    } else fresh = [...(new DOMParser().parseFromString(text, "text/html").getElementById("app")?.childNodes ?? [])];
+    if (!reply.ok) problem = await refusal(reply);
+    else {
+      const text = await reply.text();
+      if (!/^text\\/html/i.test(reply.headers.get("content-type") ?? "")) fresh = text ? [text] : [];
+      else if (linked) {
+        const page = document.createElement("div");
+        page.innerHTML = text;
+        fresh = [page];
+      } else fresh = [...content(new DOMParser().parseFromString(text, "text/html")).childNodes];
+      if (!fresh.length) problem = { outcome: "failed", text: lost };
+    }
   } catch {
-    return { outcome: "failed", text: offline };
+    problem = { outcome: "failed", text: offline };
   }
-  if (current !== turn) return;
+  if (current !== turn) return stale;
+  if (problem) {
+    wanted = url.search;
+    accepted.clear();
+    return problem;
+  }
   const focus = focused();
-  const fill = typed(except);
+  const fill = typed();
   const seen = new Map(
     restart ? [] : [...root.querySelectorAll("[data-pages]")].map((block) => [label(block.lastElementChild), block.dataset.page]),
   );
@@ -633,39 +676,53 @@ async function draw(search, { except, restart } = {}) {
   for (const node of drawn) node.remove();
   tools[0].before(...fresh);
   drawn = contents();
+  accepted.clear();
   enhance(root, seen);
   fill();
   focus();
   scrollTo(x, y);
+  if (search !== url.search) {
+    url.search = search;
+    history.replaceState(history.state, "", url.href);
+  }
 }
-/** Draw the page for a new query, and keep the query in the address: the address never holds the credential. */
-async function go(search, options) {
-  const problem = await draw(search, options);
-  if (problem) return problem;
-  url.search = search;
-  history.replaceState(history.state, "", url.href);
+/** A link that works once ends with its action: take away what a person could still press. */
+function close() {
+  for (const node of root.querySelectorAll("form[data-addon-form], nav[data-part]")) node.remove();
+  root.setAttribute("tabindex", "-1");
+  root.focus({ preventScroll: true });
 }
 /** Run an action, then draw the page again. A refusal changes nothing on the page. */
-async function act(path, body, status, form) {
-  show(notice, "done", "");
-  show(status, "pending", "Working…");
+async function act(path, body, accept = () => {}) {
   const answer = await post(path, body);
-  if (answer.outcome === "done") {
-    if (form) emptySecrets(form);
-    const problem = await draw(url.search, { except: form });
-    if (status !== notice) show(status, "done", "");
-    show(notice, "done", problem ? answer.text + " " + lost : answer.text);
-  } else show(status, "failed", answer.text);
+  if (answer.outcome !== "done") return answer;
+  accept();
+  const problem = await draw(wanted);
+  const ended = linked && (problem?.status === 401 || problem?.status === 410);
+  if (ended) close();
+  show(notice, "done", problem && problem !== stale && !ended ? answer.text + " " + lost : answer.text);
   return answer;
 }
-/** The query of a form that chooses what the page shows, with an empty value for a field without one. */
+/**
+ * The query of a form that chooses what the page shows, with an empty value for a field without one. It keeps the
+ * choices of the other forms and starts each long list at its first page.
+ */
 function query(form, entries) {
-  const search = new URLSearchParams(given);
+  const search = new URLSearchParams(url.search);
   const names = new Set([...form.querySelectorAll("input, select, textarea")].map((field) => field.name));
-  for (const name of names) search.delete(name);
+  for (const name of [...names, ...parts]) search.delete(name);
   for (const [name, value] of entries) search.append(name, value);
   for (const name of names) if (name && !search.has(name)) search.append(name, "");
   return search.size ? "?" + search : "";
+}
+/** The JSON body of a form: a list of values for each field, false for a clear box and the text of a file. */
+async function values(form, data) {
+  const body = Object.create(null);
+  for (const [name, value] of data)
+    (body[name] ??= []).push(typeof value === "string" ? value : new TextDecoder("utf-8", { fatal: true }).decode(await value.arrayBuffer()));
+  for (const { dataset, firstElementChild: box } of form.querySelectorAll("[data-field]"))
+    if (box.getAttribute("type") === "checkbox" && !box.disabled) body[dataset.field] ??= [false];
+  return body;
 }
 function mark(form, errors) {
   let first;
@@ -699,40 +756,67 @@ function emptySecrets(form) {
     clear.checked = false;
   }
 }
+function wait(form) {
+  form.setAttribute("aria-busy", "true");
+  show(form.querySelector("output"), "pending", "Working…");
+}
+async function send(form, id) {
+  const data = new FormData(form);
+  for (const field of form.querySelectorAll("[readonly]")) data.delete(field.name);
+  const accept = () => {
+    accepted.add(id);
+    const now = document.getElementById(id);
+    if (now) emptySecrets(now);
+  };
+  const path = form.getAttribute("action");
+  show(notice, "done", "");
+  if (path === null) {
+    accepted.add(id);
+    const problem = await draw(query(form, data), true);
+    if (problem) return problem;
+    show(notice, "done", "The page is up to date.");
+    return { outcome: "done" };
+  }
+  let body;
+  try {
+    body = await values(form, data);
+  } catch {
+    return { outcome: "failed", text: unread };
+  }
+  return act(path, body, accept);
+}
 function enhance(scope, seen = new Map()) {
   for (const form of scope.querySelectorAll("form[data-addon-form]")) {
-    const status = form.querySelector("output");
+    const id = form.getAttribute("id");
+    if (running.has(id)) wait(form);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (form.hasAttribute("aria-busy")) return;
-      form.setAttribute("aria-busy", "true");
-      const data = new FormData(form);
-      for (const field of form.querySelectorAll("[readonly]")) data.delete(field.name);
-      const path = form.getAttribute("action");
-      let answer;
-      if (path === null) {
-        show(notice, "done", "");
-        show(status, "pending", "Working…");
-        answer = await go(query(form, data), { except: form, restart: true });
-        show(status, answer ? "failed" : "done", answer?.text ?? "");
-        if (!answer) show(notice, "done", "The page is up to date.");
-      } else {
-        const body = Object.create(null);
-        for (const [name, value] of data) (body[name] ??= []).push(value);
-        answer = await act(path, body, status, form);
+      if (running.has(id)) return;
+      running.add(id);
+      wait(form);
+      const answer = await send(form, id);
+      running.delete(id);
+      // Another answer can have replaced the content, so find the form again.
+      const now = document.getElementById(id);
+      if (!now) {
+        if (answer.outcome === "failed") show(notice, "failed", answer.text);
+        return;
       }
-      const other = mark(form, answer?.errors ?? {});
-      if (other) show(status, "failed", other);
-      form.removeAttribute("aria-busy");
+      now.removeAttribute("aria-busy");
+      const other = mark(now, answer.errors ?? {});
+      const failed = answer.outcome === "failed";
+      show(now.querySelector("output"), failed ? "failed" : "done", other || (failed ? answer.text : ""));
     });
   }
   for (const nav of scope.querySelectorAll("nav[data-part]")) {
+    parts.add(nav.dataset.part);
     for (const button of nav.querySelectorAll("button")) {
       button.addEventListener("click", async () => {
         if (button.getAttribute("aria-disabled") === "true") return;
         const search = new URLSearchParams(url.search);
         search.set(nav.dataset.part, button.dataset.page);
-        const problem = await go("?" + search);
+        const problem = await draw("?" + search);
+        if (problem === stale) return;
         const shown = same("nav", "aria-label", label(nav))?.querySelector("output").textContent ?? "";
         show(notice, problem ? "failed" : "done", problem?.text ?? shown);
       });
@@ -783,7 +867,9 @@ const tools = (linked ? [] : (pages[location.pathname] ?? [])).map(([name, path]
   button.addEventListener("click", async () => {
     if (button.getAttribute("aria-disabled") === "true") return;
     button.setAttribute("aria-disabled", "true");
-    await act(path, {}, notice);
+    show(notice, "pending", "Working…");
+    const answer = await act(path, {});
+    if (answer.outcome === "failed") show(notice, "failed", answer.text);
     button.removeAttribute("aria-disabled");
   });
   return button;

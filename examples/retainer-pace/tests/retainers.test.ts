@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.reconcile.js";
+import { localDay } from "../src/lib/periods.js";
 import { amountText, type Summary } from "../src/lib/retainers.js";
 import { APP, CLIENT, entry, HOUR, lab, OTHER, SITE, stores } from "./lab.js";
 
@@ -16,6 +17,24 @@ function active(summary: Summary | undefined) {
 }
 
 for (const store of stores) {
+  test(`${store}: the settings form suggests the zone and today's date of the profile when the token names no zone`, async (t) => {
+    const it = await lab(t, store);
+    const { users } = it.clock.state as unknown as {
+      users: { settings: { timeZone: string } }[];
+    };
+    // At any moment, at least one of these two has another date than UTC.
+    for (const timeZone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+      for (const user of users) user.settings.timeZone = timeZone;
+      const html = await (await it.clock.sendComponent("/settings")).text();
+      const today = localDay(Date.now(), timeZone);
+      assert.match(
+        html,
+        new RegExp(`name="timeZone"[^>]* value="${timeZone}"`),
+      );
+      assert.match(html, new RegExp(`name="startDay"[^>]* value="${today}"`));
+    }
+  });
+
   test(`${store}: webhooks count each entry once per version, in any order`, async (t) => {
     const it = await lab(t, store);
     await it.save({ target: "project", id: SITE });

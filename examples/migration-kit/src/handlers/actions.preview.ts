@@ -8,6 +8,9 @@ import {
   saveMigration,
 } from "../lib/store.js";
 
+/** The most rows the page names. */
+const MAX_LEFT_OUT_KEPT = 200;
+
 /** Preview the import: read Clockify, write nothing, and store the digest a start must match. */
 const handler: ActionHandler<"actions.preview"> = async (ctx) => {
   const item = await openMigration(ctx.storage);
@@ -42,6 +45,14 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
       writtenEarlier: plan.writtenEarlier,
       changedSinceImport: plan.changedSinceImport,
       skipped: plan.skipped.length,
+      // The same row twice in a file has one ID, and the page names an ID once.
+      leftOut: [
+        ...new Map(
+          plan.skipped
+            .filter(({ reason }) => reason !== "WRITTEN_EARLIER")
+            .map((row) => [row.id, row]),
+        ).values(),
+      ].slice(0, MAX_LEFT_OUT_KEPT),
       blockers: plan.blockers,
       createProjects: [...plan.createProjects.values()],
       rateStreams: plan.streams.length,

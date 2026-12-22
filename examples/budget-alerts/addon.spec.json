@@ -25,7 +25,6 @@
         "TIME_ENTRY_DELETED",
         "TIME_ENTRY_RESTORED"
       ],
-      "mode": "once",
       "uses": ["timeEntries.get"]
     }
   },
@@ -54,6 +53,10 @@
         "CREATE TABLE thresholds (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, state TEXT NOT NULL CHECK (state IN ('unseen', 'armed', 'crossed', 'baseline')), crossings INTEGER NOT NULL, PRIMARY KEY (workspace_id, project_id, unit, percent))",
         "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, number INTEGER NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, crossing INTEGER NOT NULL, used BIGINT NOT NULL, budget BIGINT NOT NULL, currency TEXT, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'blocked', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, acknowledged_at BIGINT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, number), UNIQUE (workspace_id, project_id, unit, period_start, percent, crossing))"
       ]
+    },
+    {
+      "version": 2,
+      "statements": ["ALTER TABLE budgets ADD COLUMN schedule TEXT"]
     }
   ],
   "outside": {
@@ -94,9 +97,9 @@
       "reason": "The report is read with rounding off and the seconds of each entry are added as logged. Only the printed hours are rounded."
     },
     "people.viewers": {
-      "choice": "admins",
+      "choice": "recipients",
       "by": "defaulted",
-      "reason": "The alerts page is for admins only."
+      "reason": "Only admins open the alerts page. The webhook URL that an admin sets receives each alert."
     },
     "delivery.lostAnswer": {
       "choice": "leave",

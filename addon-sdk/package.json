@@ -263,8 +263,9 @@
     "verify:fast": "npm run type-check && npm run verify:generated && npm run test:replay && npm run build && npm run verify:dist",
     "test": "vitest run",
     "test:node": "vitest run --project node",
-    "test:minimum": "vitest run --project node --project built",
-    "test:coverage": "vitest run --coverage",
+    "test:minimum": "vitest run --project node",
+    "test:creator": "vitest run --project creator --project built",
+    "test:coverage": "vitest run --coverage --project node --project workerd",
     "lint": "eslint .",
     "format:check": "prettier . --check",
     "prepack": "npm run type-check && npm run verify:generated && npm run test && npm run lint && npm run format:check && npm run build && npm run verify:public-api && npm run verify:dist"

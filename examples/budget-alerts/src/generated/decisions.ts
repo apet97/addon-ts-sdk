@@ -11,8 +11,8 @@ export const decisions = {
   "period.entryTypes": "all",
   /** Are durations rounded? No rounding. The add-on adds the seconds and rounds only the figure that it prints. */
   "period.rounding": "exact",
-  /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? The owner and the admins, for all records. Nobody else. */
-  "people.viewers": "admins",
+  /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? The owner and the admins, for all records. Whoever holds a link or gets a message that an admin set up, for what it contains, also a person outside the workspace. */
+  "people.viewers": "recipients",
   /** Which amount or rate does the add-on read, show or set? The billable amount or rate: what the client pays. */
   "money.amount": "billable",
   /** A workspace can bill in more than one currency. Which currency do the amounts have? Every amount is read as one currency: the default of the workspace, or the one a record names. */

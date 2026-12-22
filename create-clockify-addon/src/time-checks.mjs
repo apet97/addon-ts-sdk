@@ -19,6 +19,8 @@ export function timeChecks({
   directory,
   catalog,
   packageOf,
+  program,
+  own,
   callsOf,
 }) {
   const unnamed = unnamedOperations(directory);
@@ -28,7 +30,7 @@ export function timeChecks({
   } catch {
     // An older client has no request schemas. Its updates then go unchecked.
   }
-  const methods = new Map(catalog.map((row) => [row.operation, row.method]));
+  const rows = new Map(catalog.map((row) => [row.operation, row]));
   const inner = (node) => {
     while (ts.isParenthesizedExpression(node)) node = node.expression;
     return node;
@@ -43,7 +45,10 @@ export function timeChecks({
     if (ts.isNumericLiteral(node)) return Number(node.text);
     if (times(node)) {
       const left = constant(node.left, seen);
-      return left === undefined ? undefined : left * constant(node.right, seen);
+      const right = constant(node.right, seen);
+      return left === undefined || right === undefined
+        ? undefined
+        : left * right;
     }
     if (!ts.isIdentifier(node)) return;
     let symbol = checker.getSymbolAtLocation(node);
@@ -65,41 +70,239 @@ export function timeChecks({
     ts.isPropertyAccessExpression(node.expression) &&
     node.expression.expression.getText() === "Math" &&
     names.includes(node.expression.name.text);
-  /** Whether a factor is a whole number by its form: one that the code writes out, a count or a rounded value. */
+  /** The node around an expression, without the parentheses. */
+  const around = (node) => {
+    let outer = node.parent;
+    while (ts.isParenthesizedExpression(outer)) outer = outer.parent;
+    return outer;
+  };
+  const binary = (node, ...kinds) =>
+    ts.isBinaryExpression(node) && kinds.includes(node.operatorToken.kind);
+  const {
+    PlusToken: plus,
+    MinusToken: minus,
+    SlashToken: slash,
+    AsteriskEqualsToken: timesEquals,
+    PlusEqualsToken: plusEquals,
+  } = ts.SyntaxKind;
+  /** The variable that a name stands for, when the code declares it with a value. */
+  const variable = (node) => {
+    if (!ts.isIdentifier(node)) return;
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    return declaration &&
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer
+      ? declaration
+      : undefined;
+  };
+  const isConst = (declaration) =>
+    Boolean(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const);
+  /** Whether a loop counts in whole steps: `for (let i = 0; …; i++)`. */
+  const counts = (declaration) => {
+    const loop = declaration.parent.parent;
+    if (!ts.isForStatement(loop) || !loop.incrementor) return false;
+    const step = loop.incrementor;
+    return (
+      ts.isPostfixUnaryExpression(step) ||
+      ts.isPrefixUnaryExpression(step) ||
+      (binary(step, plusEquals) && whole(step.right))
+    );
+  };
+  /** Whether a number is whole by its form: one that the code writes out, a count or a rounded value. */
   const whole = (input) => {
     const node = inner(input);
+    if (Number.isInteger(constant(node))) return true;
+    if (binary(node, plus, minus) || times(node))
+      return whole(node.left) && whole(node.right);
+    const declaration = variable(node);
+    if (declaration)
+      return (
+        (isConst(declaration) || counts(declaration)) &&
+        whole(declaration.initializer)
+      );
     return (
-      Number.isInteger(constant(node)) ||
       mathCall(node, ["round", "floor", "ceil", "trunc"]) ||
+      (ts.isCallExpression(node) &&
+        ["parseInt", "Number.parseInt"].includes(node.expression.getText())) ||
       (ts.isPropertyAccessExpression(node) && node.name.text === "length")
     );
+  };
+  /** Whether a number is a moment by its form. A moment minus a moment is a length of time. */
+  const instant = (input) => {
+    const node = inner(input);
+    if (binary(node, plus)) return instant(node.left) || instant(node.right);
+    if (binary(node, minus)) return instant(node.left) && !instant(node.right);
+    const declaration = variable(node);
+    if (declaration)
+      return isConst(declaration) && instant(declaration.initializer);
+    if (!ts.isCallExpression(node)) return false;
+    const called = node.expression;
+    return (
+      ["Date.parse", "Date.UTC"].includes(called.getText()) ||
+      (ts.isPropertyAccessExpression(called) &&
+        ["getTime", "now"].includes(called.name.text))
+    );
+  };
+  /** Whether the code rounds a value before it uses it, or adds it to a moment. */
+  const settled = (node) => {
+    let value = node;
+    for (;;) {
+      const outer = around(value);
+      if (mathCall(outer, ["round"])) return true;
+      if (binary(outer, plus, minus)) {
+        const isLeft = inner(outer.left) === inner(value);
+        // A moment has 13 digits, so the sum has no room for the error of the product.
+        if (instant(isLeft ? outer.right : outer.left)) return true;
+      } else if (!binary(outer, slash)) {
+        if (!ts.isVariableDeclaration(outer) || !isConst(outer)) return false;
+        const uses = [];
+        const symbol = checker.getSymbolAtLocation(outer.name);
+        const look = (part) => {
+          if (
+            ts.isIdentifier(part) &&
+            part !== outer.name &&
+            checker.getSymbolAtLocation(part) === symbol
+          )
+            uses.push(part);
+          ts.forEachChild(part, look);
+        };
+        look(outer.parent.parent.parent);
+        return (
+          uses.length > 0 &&
+          uses.every((use) => mathCall(around(use), ["round"]))
+        );
+      }
+      value = outer;
+    }
+  };
+  /** The factors of a whole product: `hours * 60 * 60 * 1000` has four. */
+  const factorsOf = (input) => {
+    const node = inner(input);
+    return times(node) && constant(node) === undefined
+      ? [...factorsOf(node.left), ...factorsOf(node.right)]
+      : [node];
   };
 
   /** A number of hours times the length of an hour, used as a length of time without rounding. */
   function hoursProduct(node) {
-    if (!times(node)) return;
-    const factor = [
-      [node.left, node.right],
-      [node.right, node.left],
-    ].find(([unit]) => hourUnits.includes(constant(unit)))?.[1];
-    if (!factor || whole(factor)) return;
-    let outer = node.parent;
-    while (ts.isParenthesizedExpression(outer)) outer = outer.parent;
-    // An hour of the clock is added to a day. That is a question about the time zone, not about a fraction.
+    const assigns = binary(node, timesEquals);
+    if (!times(node) && !assigns) return;
+    if (!assigns && times(around(node))) return;
+    const factors = assigns
+      ? [node.left, ...factorsOf(node.right)]
+      : [node.left, node.right].flatMap(factorsOf);
+    const values = factors.map((factor) => constant(factor));
+    const number = values.reduce(
+      (product, value) => (Number.isInteger(value) ? product * value : product),
+      1,
+    );
+    const unit = hourUnits.findLast((length) => number % length === 0);
+    // The length of a day in a product of days has the hour in it too.
     if (
-      mathCall(outer, ["round"]) ||
-      (ts.isBinaryExpression(outer) &&
-        [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken].includes(
-          outer.operatorToken.kind,
-        ))
+      !unit ||
+      !(
+        number === unit ||
+        (values.some((value) => hourUnits.includes(value)) &&
+          number % (24 * unit))
+      )
     )
       return;
-    const text = factor.getText();
+    const hours = factors.filter((_, i) => !Number.isInteger(values[i]));
+    if (
+      hours.every((factor, i) => !(assigns && i === 0) && whole(factor)) ||
+      Number.isInteger(constant(node)) ||
+      (!assigns && settled(node))
+    )
+      return;
+    const text = [
+      ...hours.map((factor) => factor.getText()),
+      ...(number === unit ? [] : [number / unit]),
+    ].join(" * ");
+    const advice =
+      unit === 3_600
+        ? `For whole seconds write Math.round(${text} * 3600). For milliseconds use hoursToMilliseconds(${text}) from ${sdk}/define and compare it with entryMilliseconds(entry).`
+        : `Use hoursToMilliseconds(${text}) from ${sdk}/define and compare it with entryMilliseconds(entry).`;
     return {
       code: "E_HOURS_FRACTION",
+      escape: "hours-fraction",
       says: (id, at) =>
-        `${id} multiplies hours by the length of an hour at ${at}. The hours can have a fraction, and 8.2 * 3600000 is 29519999.999999996, so an entry of exactly 8 h 12 min compares wrong. Use hoursToMilliseconds(${text}) from ${sdk}/define and compare it with entryMilliseconds(entry).`,
+        `${id} multiplies hours by the length of an hour at ${at}. The hours can have a fraction, and 8.2 * 3600000 is 29519999.999999996, so an entry of exactly 8 h 12 min compares wrong. ${advice} If the number is always whole or is no number of hours, write a // hours-fraction: <reason> comment above the line.`,
     };
+  }
+
+  /** Each call in the project's code of one of its own functions. */
+  function callsTo(called) {
+    const found = [];
+    const look = (node) => {
+      if (
+        ts.isCallExpression(node) &&
+        checker.getResolvedSignature(node)?.declaration === called
+      )
+        found.push(node);
+      ts.forEachChild(node, look);
+    };
+    for (const file of program.getSourceFiles()) if (own(file)) look(file);
+    return found;
+  }
+  /**
+   * The functions that an argument can hold, through names and through the parameter of a function of the project.
+   * `undefined` in the list is a value that the code does not show.
+   */
+  function functionsOf(input, seen = new Set()) {
+    const node = input && inner(input);
+    if (!node || seen.has(node)) return [undefined];
+    seen.add(node);
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
+      return [node];
+    if (!ts.isIdentifier(node)) return [undefined];
+    let symbol = checker.getSymbolAtLocation(node);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias)
+      symbol = checker.getAliasedSymbol(symbol);
+    const declaration = symbol?.valueDeclaration;
+    if (!declaration || !own(declaration)) return [undefined];
+    if (ts.isFunctionDeclaration(declaration)) return [declaration];
+    if (ts.isVariableDeclaration(declaration) && isConst(declaration))
+      return functionsOf(declaration.initializer, seen);
+    if (!ts.isParameter(declaration)) return [undefined];
+    const index = declaration.parent.parameters.indexOf(declaration);
+    const calls = callsTo(declaration.parent);
+    return calls.length
+      ? calls.flatMap((call) =>
+          functionsOf(call.arguments[index], new Set(seen)),
+        )
+      : [undefined];
+  }
+  /** Whether a write function builds something from the record that it gets. The ID alone is no content. */
+  function usesRecord(write) {
+    const parameter = write?.parameters[0];
+    if (!parameter) return false;
+    let used = false;
+    const look = (node) => {
+      if (ts.isIdentifier(node)) {
+        const symbol = ts.isShorthandPropertyAssignment(node.parent)
+          ? checker.getShorthandAssignmentValueSymbol(node.parent)
+          : checker.getSymbolAtLocation(node);
+        const declared = symbol?.valueDeclaration;
+        const access = node.parent;
+        used ||=
+          Boolean(declared) &&
+          ts.findAncestor(declared, (item) => item === parameter) !==
+            undefined &&
+          !(ts.isPropertyAccessExpression(access) && access.name.text === "id");
+      }
+      ts.forEachChild(node, look);
+    };
+    look(write.body);
+    return used;
+  }
+  /** Whether a write function reads the record that the update changes, by its ID or in the list that holds it. */
+  function readsRecord(sent, operation) {
+    const { path } = rows.get(operation);
+    const list = path.replace(/\/\{\w+\}$/, "");
+    return sent.some((item) => {
+      const row = rows.get(item);
+      return row?.method === "GET" && [path, list].includes(row.path);
+    });
   }
 
   /** An update that replaces a record, sent again after a pause with the body from before the pause. */
@@ -111,23 +314,32 @@ export function timeChecks({
     if (!Object.hasOwn(resenders, from ?? "")) return;
     if (!resenders[from].includes(name)) return;
     const options = node.arguments[1];
-    if (
+    const read =
       name === "writeOnce" &&
       options &&
-      checker.getTypeAtLocation(options).getProperty("read")
-    )
-      return;
-    const sent = callsOf(node.arguments[0]).map(({ operation }) => operation);
-    // A write function that reads the record itself does so before every send.
-    if (sent.some((operation) => methods.get(operation) === "GET")) return;
-    const operation = sent.find((item) => find(item)?.replacedBy);
-    if (!operation) return;
-    return {
-      code: "E_STALE_RESEND",
-      operation,
-      says: (id, at) =>
-        `${id} sends ${operation} through ${name} at ${at} with a body from before the call. After a 429 the send can wait most of a minute, and the old body then overwrites what a person changed meanwhile. Use writeOnce((current) => …, { read }) from ${sdk}/define: read runs before each send and returns the record, or undefined when it no longer needs the write. Build the body from current.`,
-    };
+      checker.getTypeAtLocation(options).getProperty("read");
+    const use = `Use writeOnce((current) => …, { read }) from ${sdk}/define: read runs before each send and returns the record, or undefined when it no longer needs the write. Build the body from current.`;
+    for (const write of functionsOf(node.arguments[0])) {
+      const sent = callsOf(write ?? node.arguments[0]).map(
+        ({ operation }) => operation,
+      );
+      const operation = sent.find((item) => find(item)?.replacedBy);
+      if (!write && (!sent.length || (operation && read)))
+        return {
+          code: "E_STALE_RESEND",
+          says: (id, at) =>
+            `${id} gives ${name} a write at ${at} that the check cannot follow, so an update could be sent again with an old body. Write the function where ${name} is called, or give it by the name of a function of the project.`,
+        };
+      // A write function that reads the record itself does so before every send.
+      if (!operation || readsRecord(sent, operation)) continue;
+      if (read && usesRecord(write)) continue;
+      return {
+        code: "E_STALE_RESEND",
+        operation,
+        says: (id, at) =>
+          `${id} sends ${operation} through ${name} at ${at} with a body from before the call. ${read ? "It has a read, but the write does not use the record that read returns. " : ""}After a 429 the send can wait most of a minute, and the old body then overwrites what a person changed meanwhile. ${use}`,
+      };
+    }
   }
 
   /** A direct call of an operation that changes whichever record is current. */

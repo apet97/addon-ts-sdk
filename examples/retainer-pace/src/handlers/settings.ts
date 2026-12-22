@@ -1,11 +1,14 @@
+import { viewerCalendar } from "@apet97/clockify-addon-sdk/define";
 import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { retainerFields, targetFields } from "../lib/forms.js";
 import { database, retainerColumns, retainers } from "../lib/retainers.js";
 
 const handler: ComponentHandler<"settings"> = async (ctx) => {
+  const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
   const rows = await retainers(database(ctx.db), ctx.workspaceId);
   return defineComponent({
     ...page("settings"),
@@ -25,11 +28,8 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
         fields: retainerFields,
         submit: "Save retainer",
         values: {
-          startDay: new Date(ctx.now()).toISOString().slice(0, 10),
-          timeZone:
-            typeof ctx.claims.timezone === "string"
-              ? ctx.claims.timezone
-              : "UTC",
+          startDay: dayIn(ctx.now(), timeZone),
+          timeZone,
         },
       }),
       form({

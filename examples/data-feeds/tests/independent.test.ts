@@ -1,5 +1,5 @@
-// Acceptance tests written from the README and the page alone, before reading src or the other tests. Every expected
-// number is worked out by hand from the entries above it. Times are UTC; Belgrade is UTC+1 in winter, +2 in summer.
+// Acceptance tests, first written from the README and the page. Three of them were corrected after src was read. Every
+// expected number is worked out by hand from the entries above it. Times are UTC; Belgrade is UTC+1 in winter, +2 in summer.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { addon } from "../src/generated/addon.js";
@@ -265,7 +265,7 @@ test("money in two currencies stays in two lines, and the columns do not change 
   ]);
 });
 
-test("an amount that Clockify hides or gives without a currency is unknown with its reason, never 0", async (t) => {
+test("an amount that Clockify hides, leaves out or gives without a currency is unknown with its reason, never 0", async (t) => {
   const l = await start(t, WORK);
   const { url } = await l.create({ ...NOVEMBER, metrics: "duration,earned" });
   const unknown = async (reason: string) => {
@@ -302,6 +302,15 @@ test("an amount that Clockify hides or gives without a currency is unknown with 
     );
   });
   await unknown("missing-currency");
+  // An empty list of amounts says nothing about the money.
+  l.rewrite(async (_body, answer) =>
+    Response.json(
+      JSON.parse(await (await answer()).text(), (key, value: unknown) =>
+        key === "amounts" ? [] : value,
+      ),
+    ),
+  );
+  await unknown("not-reported");
 });
 
 test("rows by user or by client carry the right names, and a name that looks like a formula stays text", async (t) => {
@@ -442,15 +451,25 @@ test("when Clockify fails or limits a report the pull is an error without number
   const l = await start(t, WORK);
   const { url } = await l.create({ ...NOVEMBER, metrics: "earned,cost" });
   // Earnings arrive, the cost report does not: half an answer must not look like a whole one.
-  l.rewrite((body, answer) =>
-    body.amountShown === "COST"
-      ? Promise.resolve(new Response("Bad gateway", { status: 502 }))
-      : answer(),
-  );
-  await refused(l, url, 500);
+  const answers = [
+    () => new Response("Bad gateway", { status: 502 }),
+    () =>
+      Response.json(
+        { message: "Too many requests!" },
+        { status: 429, headers: { "retry-after": "1" } },
+      ),
+  ];
+  for (const failure of answers) {
+    let sent = 0;
+    l.rewrite((body, answer) => {
+      if (body.amountShown !== "COST") return answer();
+      sent += 1;
+      return Promise.resolve(failure());
+    });
+    await refused(l, url, 500);
+    assert.ok(sent > 0, "The feed asked for no cost report.");
+  }
   l.rewrite(undefined);
-  l.clock.inject({ kind: "clockify-429", remaining: 1, caller: "addon" });
-  await refused(l, url, 500);
   const lines = await csv(l, url);
   assert.deepEqual(lines.slice(-2), [
     "total,,,cost,money,USD,17750,known,",

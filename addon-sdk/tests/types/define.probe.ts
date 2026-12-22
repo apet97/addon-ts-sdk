@@ -3,6 +3,7 @@ import type { WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import { job as presetJob, STANDARD_JOB_STATES } from "../../src/jobs";
 import { callAction, callView, mountClockifyComponent } from "../../src/ui/component";
 import type { BridgeWorkspace } from "../../src/clockify115";
+import type { ClockifyInstalledLifecyclePayload } from "../../src";
 import {
   action as unbound,
   defineAddon,
@@ -14,7 +15,13 @@ import {
   timeEntriesIn,
   writeOnce,
   type AddonDefinition,
+  type AddonJobContext,
   type ComponentContext,
+  type DeliveryMessage,
+  type HandlerContext,
+  type LifecycleContext,
+  type WithOutside,
+  type WithVariables,
 } from "../../src/define";
 
 const settings = managedSettings({
@@ -668,3 +675,49 @@ void writeOnce((entry) => Promise.resolve({ id: entry.id }), {
 void timeEntriesIn(ownEntries, week, { types: "all" });
 // @ts-expect-error The running option names no user, so the helper still needs users.list.
 void timeEntriesIn(entriesOnly, week, { running: true, types: "all" });
+
+// A helper that takes the public context accepts the context of an add-on with services and variables.
+declare const helper: (ctx: HandlerContext) => string;
+declare const declared: WithVariables<
+  WithOutside<
+    ComponentContext,
+    {
+      mail: {
+        address: { url: string };
+        variables: { MAIL_KEY: { type: "secret"; description: string } };
+      };
+    }
+  >,
+  { LICENSE_KEY: { type: "secret"; description: string } }
+>;
+helper(declared);
+expectTypeOf(declared.outside.mail.variables.MAIL_KEY).toEqualTypeOf<string>();
+expectTypeOf(declared.variables.LICENSE_KEY).toEqualTypeOf<string>();
+// @ts-expect-error The spec does not declare this variable.
+void declared.variables.OTHER;
+// The same holds for a job, whose ctx.deliver takes only the declared services.
+declare const jobHelper: (ctx: AddonJobContext) => string;
+declare const message: DeliveryMessage;
+declare const declaredJob: WithOutside<
+  AddonJobContext,
+  { mail: { address: { url: string } }; chat: { address: { typedBy: "ADMINS" } } }
+>;
+jobHelper(declaredJob);
+void declaredJob.deliver("mail", message);
+// @ts-expect-error The spec does not declare this service.
+void declaredJob.deliver("fax", message);
+// @ts-expect-error Without a declaration there is nothing to send to.
+job({ run: (ctx) => ctx.deliver("mail", message) });
+job({ run: (ctx: typeof declaredJob) => jobHelper(ctx) });
+// The kit gives a handler that asks for its services and variables a fitting context.
+action({ handler: (ctx: typeof declared) => ({ ok: helper(ctx) !== "" }) });
+defineAddon({
+  key: "probe",
+  name: "Probe",
+  onInstalled: (
+    ctx: WithOutside<
+      LifecycleContext<ClockifyInstalledLifecyclePayload>,
+      { mail: { address: { url: string } } }
+    >,
+  ) => void helper(ctx),
+});

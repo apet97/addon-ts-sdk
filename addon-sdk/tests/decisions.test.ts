@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -16,6 +17,8 @@ import {
   runWorkflow,
   startAddonRequest,
 } from "create-clockify-addon";
+import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
+import { decisionsOf, summarizeDecisions } from "../../create-clockify-addon/src/decisions.mjs";
 import { decisionRequests } from "./fixtures/decision-requests.js";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -35,6 +38,8 @@ const base = {
   description: "Shows who logged less than expected.",
   runtime: "node",
   store: "sqlite",
+  // The plan that has each operation, so no request here fails for its plan.
+  minimalSubscriptionPlan: "ENTERPRISE",
 };
 
 /** What an author drafts for the request: a weekly report and the list of people, read by a daily job. */
@@ -83,6 +88,28 @@ async function refusal(promise: Promise<unknown>) {
 
 const open = (result: { decisions: readonly { id: string; open: boolean }[] }) =>
   result.decisions.filter((decision) => decision.open).map(({ id }) => id);
+
+/** The proposal of a request and a spec, with the questions that it asks. */
+async function proposed(request: string, spec: object) {
+  const { directory, at } = await started(request, spec);
+  const result = await proposeAddon({ directory });
+  const proposal = await readFile(at("workflow/PROPOSAL.md"), "utf8");
+  return { directory, result, asked: open(result), proposal };
+}
+
+/** The questions that a request and a spec raise. It asks the rules and writes no proposal. */
+function asks(request: string, spec: object) {
+  const states = decisionsOf(spec, compileSpec(spec).slots, request);
+  return open({ decisions: summarizeDecisions(states) });
+}
+
+/** A sidebar page with one view. */
+const viewPage = (uses: readonly string[], accessLevel?: string) => ({
+  ...base,
+  components: {
+    page: { type: "sidebar", ...(accessLevel && { accessLevel }), views: { list: { uses } } },
+  },
+});
 
 describe("the decisions of a request", { timeout: 120_000 }, () => {
   it("asks the period and people questions with examples, and approves only when each has an answer", async () => {
@@ -200,6 +227,21 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     expect((await refusal(proposeAddon({ directory }))).item).toBe(
       "$.decisions.period.rounding.reason",
     );
+    // The text that the refusal prints, and characters that nobody sees, are no reasons.
+    for (const reason of ["<why this reading>", " <the rule> ", "\u200B", "..."]) {
+      await withDecision("period.rounding", { choice: "exact", by: "defaulted", reason });
+      expect((await refusal(proposeAddon({ directory }))).item, JSON.stringify(reason)).toBe(
+        "$.decisions.period.rounding.reason",
+      );
+    }
+    // A choice that means "a rule of its own" answers nothing without the rule.
+    const custom = { choice: "custom", by: "answered" };
+    await withDecision("period.rounding", custom);
+    const ruleless = await refusal(proposeAddon({ directory }));
+    expect(ruleless.item).toBe("$.decisions.period.rounding.reason");
+    expect(ruleless.reason).toContain("`custom` needs a reason that states the rule");
+    await withDecision("period.rounding", { ...custom, reason: "Up to the next six minutes." });
+    await proposeAddon({ directory });
     await withDecision("period.moon", { choice: "full", by: "answered" });
     expect((await refusal(proposeAddon({ directory }))).reason).toContain("Unknown decision");
     await withDecision("people.covered", { choice: "bosses", by: "answered" });
@@ -241,6 +283,48 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     );
   });
 
+  it("asks who may see a page or a link that reads records of people", async () => {
+    const claimed = "Show what each colleague claimed in expenses last quarter.";
+    for (const operation of [
+      "expenses.list",
+      "approvals.list",
+      "invoices.list",
+      "timeOff.list",
+      "scheduling.list",
+      "timeEntries.listForUser",
+    ])
+      expect(asks(claimed, viewPage([operation])), operation).toContain("people.viewers");
+    const link = { ...base, links: { status: { uses: ["approvals.list"] } } };
+    expect(asks("Show the status of a timesheet.", link)).toContain("people.viewers");
+
+    // Tags are no records of people. A question that needs only a word is still visible.
+    const tags = await proposed("Show the tags.", viewPage(["tags.list"]));
+    expect(tags.asked).toEqual([]);
+    expect(tags.proposal).toMatch(/### Not asked[^#]*- `people\.viewers`: /);
+  });
+
+  it("has an answer for a person outside the workspace", async () => {
+    const link = { ...base, links: { hours: { uses: ["reports.summary"] } } };
+    const decisions = {
+      "period.timeZone": { choice: "instants", by: "answered" },
+      "period.runningTimers": { choice: "skipped", by: "answered" },
+      "period.entryTypes": { choice: "work", by: "answered" },
+      "people.viewers": { choice: "recipients", by: "answered" },
+    };
+    const request = "Show our client their hours of this month on a page behind a secret link.";
+    expect((await proposed(request, link)).asked).toEqual(Object.keys(decisions));
+    const answered = await proposed(request, { ...link, decisions });
+    expect(answered.asked).toEqual([]);
+    expect(answered.proposal).toMatch(
+      /- `recipients` \(chosen\): .*outside the workspace.*The client sees/,
+    );
+    // An example that serves a link or sends its result to a URL records that reading.
+    for (const name of ["client-approval", "data-feeds", "budget-alerts", "weekly-report"]) {
+      const spec = JSON.parse(await readFile(join(examples, name, "addon.spec.json"), "utf8"));
+      expect(spec.decisions["people.viewers"].choice, name).toBe("recipients");
+    }
+  });
+
   it("asks about money only when the request is about money", async () => {
     const reads = {
       ...base,
@@ -258,32 +342,108 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     expect(
       await money("Show the amount of time spent on each client. Respect the rate limit."),
     ).toEqual([]);
+    for (const request of [
+      "Show the utilization rate of each person for a date range.",
+      "Show how many minutes each person spent on support tasks.",
+      "Show how much time was spent on each client.",
+    ])
+      expect(await money(request), request).toEqual([]);
+    for (const request of [
+      "Show the hourly rate of each person.",
+      "Show each person's rate.",
+      "Set new rates for the clients.",
+      "Show how much we spent on each client.",
+    ])
+      expect(await money(request), request).toEqual(["money.amount", "money.currency"]);
+  });
+
+  it("knows the common words for money, roles, weeks, rounding and finished projects", () => {
+    const reads = viewPage(["reports.summary", "users.list"]);
+    const asked = (request: string) => asks(request, reads);
+    for (const [id, requests] of Object.entries({
+      "money.amount": [
+        "Show the margin on every client.",
+        "Work out the wages of our contractors for the last pay run.",
+        "Show the salary of each person.",
+        "Show the markup on every project.",
+        "Show the invoice value of each project.",
+        "Show the labour value of each project.",
+        "Show what each client owes us.",
+        "Show the fee of each project.",
+        "Show how much money each project made.",
+      ],
+      "people.covered": [
+        "Email the heads of department the hours their people logged.",
+        "Email each department head the hours of the day.",
+        "Show superiors the hours of the day.",
+        "Show foremen the hours of the day.",
+        "Show team heads the hours of the day.",
+        "Show the hours of my crew.",
+        "Show the hours of my team.",
+        "Show each team lead the hours of the day.",
+        "Show each supervisor the hours of the day.",
+        "Show my boss the hours of the day.",
+        "Show each approver the hours of the day.",
+      ],
+      "period.weekStart": ["Show the hours of each fortnight.", "Send a biweekly summary."],
+      "period.rounding": ["Bill our lawyers' time in six-minute units."],
+      "records.archivedProjects": ["Show the hours of completed projects."],
+    }))
+      for (const request of requests) expect(asked(request), request).toContain(id);
+    // Hours for payroll are hours. A superior result and a single minute are neither a role nor a rounding rule.
+    const plain = asked("Show the hours for payroll in a superior layout, minute by minute.");
+    expect(plain).toEqual([
+      "period.timeZone",
+      "period.runningTimers",
+      "period.entryTypes",
+      "people.viewers",
+      "people.inactiveUsers",
+    ]);
+  });
+
+  it("asks about people who left when a report has their time", async () => {
+    const reads = viewPage(["reports.summary"]);
+    const left = await proposed(
+      "Compare hours this year with last year for everybody, including people who have left.",
+      reads,
+    );
+    expect(left.asked).toContain("people.inactiveUsers");
+    expect((await proposed("Leave out former colleagues.", reads)).asked).toContain(
+      "people.inactiveUsers",
+    );
+    const silent = await proposed("Compare hours this year with last year.", reads);
+    expect(silent.asked).not.toContain("people.inactiveUsers");
+    expect(silent.result.notAsked.map(({ id }) => id)).toContain("people.inactiveUsers");
+  });
+
+  it("names the questions that were not asked where the author and the reviewer look", async () => {
+    const reads = viewPage(["reports.summary"]);
+    const { directory, result } = await proposed("Show the hours of each client.", reads);
+    expect(result.notAsked).toContainEqual({
+      id: "money.amount",
+      question: "Which amount or rate does the add-on read, show or set?",
+    });
+    expect(result.notAsked.map(({ id }) => id)).not.toContain("people.viewers");
+    const bin = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
+    const printed = spawnSync(process.execPath, [bin, directory, "--workflow", "propose"], {
+      encoding: "utf8",
+    });
+    expect(printed.stdout).toContain("Not asked, because the request has no word for them: ");
+    expect(printed.stdout).toMatch(/Not asked.*money\.amount, money\.currency/);
   });
 
   it("asks what each request leaves open, and little else", async () => {
     const asked = new Map<string, readonly string[]>();
     const alarms: string[] = [];
     const misses: string[] = [];
-    const rows = [...decisionRequests.entries()];
-    const proposals: { directory: string; found: string[]; request: string }[] = [];
-    const propose = async (index: number, { task, ...idea }: (typeof decisionRequests)[number]) => {
-      const read = (path: string) => readFile(join(repository, "benchmark", path), "utf8");
+    const read = (path: string) => readFile(join(repository, "benchmark", path), "utf8");
+    for (const { task, open: left, stated, ...idea } of decisionRequests) {
       const request = task ? await read(`tasks/${task}/request.md`) : idea.request!;
       const spec = task
         ? (JSON.parse(await read(`solutions/${task}/platform/addon.spec.json`)) as object)
-        : { ...base, minimalSubscriptionPlan: "PRO", ...idea.spec };
-      const { directory } = await started(request, { ...spec, decisions: {} });
-      const found = open(await proposeAddon({ directory }));
-      proposals[index] = { directory, found, request };
-    };
-    // Each proposal loads its invariants in a process of its own, so a few are written at a time.
-    await Promise.all(
-      Array.from({ length: 4 }, async () => {
-        for (let next = rows.shift(); next; next = rows.shift()) await propose(...next);
-      }),
-    );
-    for (const [index, { task, open: left, stated }] of decisionRequests.entries()) {
-      const { directory, found, request } = proposals[index]!;
+        : { ...base, ...idea.spec };
+      const draft = { ...spec, decisions: {} };
+      const found = asks(request, draft);
       const name = task ?? request.split(".")[0]!;
       asked.set(name, found);
       for (const id of found) if (![...left, ...stated].includes(id)) alarms.push(`${name}: ${id}`);
@@ -291,6 +451,8 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       for (const id of missed) misses.push(`${name}: ${id}`);
       // A question that the kit misses is still in the proposal, among those that were not asked.
       if (missed.length) {
+        const { directory } = await started(request, draft);
+        expect(open(await proposeAddon({ directory })), name).toEqual(found);
         const rest = (await readFile(join(directory, "workflow/PROPOSAL.md"), "utf8")).split(
           "### Not asked",
         )[1];
@@ -365,9 +527,134 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
         );
       })
       .map((row) => row.operation);
+    // Every read of a service whose records belong to people or to a client raises the question of who sees them.
+    const recordReads = catalog
+      .filter(({ operation, addonScope }) => {
+        const [service, name] = operation.split(".") as [string, string];
+        return (
+          addonScope.status !== "unreachable" &&
+          /^(?:approvals|expenses|expenseReport|invoices|invoicePayments|timeOff|balances|balanceAssignment|scheduling|schedulingDeprecated|memberProfiles)$/.test(
+            service,
+          ) &&
+          /^(?:list|get|filter|generate|export|download)/.test(name)
+        );
+      })
+      .map((row) => row.operation);
+    const viewers = decisionPoints.find((point) => point.id === "people.viewers");
+    const seen = viewers?.raisedBy.filter((rule) => rule.pages).flatMap((rule) => rule.uses ?? []);
+    expect(recordReads.length).toBeGreaterThan(15);
+    expect(seen).toEqual(expect.arrayContaining(recordReads));
     const zone = decisionPoints.find((point) => point.id === "period.timeZone");
     const always = zone?.raisedBy.filter((rule) => !rule.words).flatMap((rule) => rule.uses ?? []);
     expect([...(always ?? [])].sort()).toEqual(periodReads.sort());
+  });
+
+  it("records for each example the viewers that its pages have", async () => {
+    // The settings page of the audit shows admins a count for every user, and its sidebar each person their own.
+    for (const name of ["required-fields-audit", "required-fields-audit-pg"]) {
+      const settings = await readFile(join(examples, name, "src/handlers/settings.ts"), "utf8");
+      expect(settings, name).toContain("GROUP BY user_id");
+      const generated = await readFile(join(examples, name, "src/generated/decisions.ts"), "utf8");
+      expect(generated, name).toContain('"people.viewers": "admins-and-own"');
+    }
+  });
+
+  it("raises the time zone, the week and the archived projects from each part that has them", () => {
+    const raised = (request: string, spec: object) => asks(request, { ...base, ...spec });
+    const component = (views: object) => ({ components: { page: { type: "sidebar", views } } });
+    // The spec alone: a view or an input with "week" in its name.
+    expect(raised("Show the tags.", component({ week: {} }))).toEqual(["period.weekStart"]);
+    expect(raised("Show the tags.", component({ list: { query: { weekOf: "string" } } }))).toEqual([
+      "period.weekStart",
+    ]);
+    // The spec and a word: a job, and the list of holidays.
+    const job = { jobs: { remind: { every: "day" } } };
+    expect(raised("Send a reminder each week.", job)).toEqual([
+      "period.timeZone",
+      "period.weekStart",
+    ]);
+    expect(raised("Send a reminder.", job)).toEqual([]);
+    const holidays = component({ list: { uses: ["holidays.list"] } });
+    expect(raised("Show the holidays of the next days.", holidays)).toEqual(["period.timeZone"]);
+    expect(raised("Show the holidays.", holidays)).toEqual([]);
+    const entries = component({ list: { uses: ["timeEntries.listForUser"] } });
+    expect(raised("Show the hours of closed projects.", entries)).toContain(
+      "records.archivedProjects",
+    );
+  });
+
+  it("lists a word that no question covers, and an answer that no webhook can keep, as risks", async () => {
+    const { proposal } = await proposed("Tag entries of archived projects.", {
+      ...base,
+      webhooks: { entries: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_DELETED"] } },
+      decisions: { "records.deletedEntries": { choice: "follow", by: "answered" } },
+    });
+    const risks = proposal.split("## Risks")[1];
+    expect(risks).toContain(
+      'The request says "archived projects", but no part of the spec raises `records.archivedProjects`',
+    );
+    expect(risks).toContain(
+      "`records.deletedEntries` is `follow`, but no webhook receives TIME_ENTRY_RESTORED.",
+    );
+  });
+
+  it("names the recorded viewers that the access level of a page contradicts as a risk", async () => {
+    const risks = async (choice: string, spec: object) => {
+      const decisions = { "people.viewers": { choice, by: "answered" } };
+      const { proposal } = await proposed("Show the hours of each client.", { ...spec, decisions });
+      return proposal
+        .split("## Risks")[1]!
+        .split("\n")
+        .filter((line) => line.includes("`people.viewers`"));
+    };
+    const reads = ["reports.summary"];
+    const openPage = viewPage(reads);
+    const adminPage = viewPage(reads, "ADMINS");
+    for (const choice of ["admins", "recipients"])
+      expect(await risks(choice, openPage), choice).toEqual([
+        expect.stringContaining("every person can open `components.page.views.list`"),
+      ]);
+    expect(await risks("everyone", adminPage)).toEqual([
+      expect.stringContaining("only admins can open the pages"),
+    ]);
+    expect(await risks("own", adminPage)).toHaveLength(1);
+    expect(await risks("admins", adminPage)).toEqual([]);
+    expect(await risks("everyone", openPage)).toEqual([]);
+    expect(await risks("own", openPage)).toEqual([]);
+
+    // A view that is for admins only, in a page without reads that every person can open.
+    const adminView = structuredClone(openPage);
+    Object.assign(adminView.components.page.views.list, { accessLevel: "ADMINS" });
+    expect(await risks("admins", adminView)).toEqual([]);
+
+    // A page that shows the add-on's own records names no operation.
+    const stored = {
+      ...base,
+      components: { page: { type: "sidebar" } },
+      migrations: [
+        { version: 1, statements: ["CREATE TABLE hours (workspace_id TEXT PRIMARY KEY)"] },
+      ],
+    };
+    expect(await risks("admins", stored)).toEqual([
+      expect.stringContaining("every person can open `components.page`"),
+    ]);
+
+    // The holder of a link is not one of the admins.
+    const link = { ...base, links: { hours: { uses: reads } } };
+    expect(await risks("admins", link)).toEqual([
+      expect.stringContaining("whoever holds the link `links.hours` sees what it shows"),
+    ]);
+    expect(await risks("recipients", link)).toEqual([]);
+  });
+
+  it("prints the edit for each open question, with the default and the rule that it needs", async () => {
+    const { proposal } = await proposed("Show the hours, rounded.", viewPage(["reports.summary"]));
+    expect(proposal).toContain(
+      'When the answer is custom, state the rule: "period.rounding": { "choice": "custom", "by": "answered", "reason": "<the rule>" }',
+    );
+    expect(proposal).toContain(
+      'To take the usual default: "period.rounding": { "choice": "exact", "by": "defaulted", "reason": "The request names no rounding rule, so the add-on shows the time as it was logged." }',
+    );
   });
 
   it("leaves no example with an open decision", async () => {
@@ -425,12 +712,45 @@ export default handler;
       return (await checkAddonScopes({ directory })).findings;
     };
 
-    // ctx.days without a zone reads the days in the viewer's time zone.
-    const viewerDays = handler("ctx.days(ctx.query.from, ctx.query.to)");
-    expect(await findings(viewerDays, zone("viewer"))).toEqual([]);
+    const uses = ({ code }: { code: string }) =>
+      !["E_CALL_UNDECLARED", "E_SCOPE_MISSING"].includes(code);
+    /** The page of a viewer, whose zone the handler gets from `viewerCalendar`. */
+    const calendar = (
+      window: string,
+      setup = "const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);",
+    ) =>
+      handler(window)
+        .replace("timeEntriesIn }", "timeEntriesIn, viewerCalendar }")
+        .replace("  const week", `  ${setup}\n  const week`);
+    const right = calendar("ctx.days(ctx.query.from, ctx.query.to, timeZone)");
+    expect((await findings(right, zone("viewer"))).filter(uses)).toEqual([]);
+    expect((await findings(right, zone("fixed"))).filter(uses)).toEqual([
+      expect.objectContaining({ code: "E_DECISION_CONTRADICTED", decision: "period.timeZone" }),
+    ]);
+
+    // The token of a workspace owner names no zone, so ctx.days without one gives the owner UTC days.
+    const tokenDays = handler("ctx.days(ctx.query.from, ctx.query.to)");
     // Without a recorded decision there is nothing to contradict.
-    expect(await findings(viewerDays, {})).toEqual([]);
-    const contradicted = await findings(viewerDays, zone("fixed"));
+    expect(await findings(tokenDays, {})).toEqual([]);
+    for (const wrong of [
+      tokenDays,
+      handler("dayWindow(ctx.query.from, ctx.query.to, ctx.timeZone)"),
+      handler('dayWindow(ctx.query.from, ctx.query.to, String(ctx.timeZone || "UTC"))'),
+      calendar(
+        "ctx.days(ctx.query.from, ctx.query.to, zone)",
+        'const zone = typeof ctx.claims.timezone === "string" ? ctx.claims.timezone : "UTC";',
+      ),
+      calendar("dayWindow(ctx.query.from, ctx.query.to, timeZone)", "const { timeZone } = ctx;"),
+    ]) {
+      const [finding] = await findings(wrong, zone("viewer"));
+      expect(finding, wrong).toMatchObject({
+        code: "E_DECISION_CONTRADICTED",
+        decision: "period.timeZone",
+      });
+      expect(finding!.message).toContain("so that the owner gets UTC");
+      expect(finding!.message).toContain("viewerCalendar(ctx.clockify, ctx.claims)");
+    }
+    const contradicted = await findings(tokenDays, zone("fixed"));
     expect(contradicted).toEqual([
       expect.objectContaining({
         code: "E_DECISION_CONTRADICTED",
@@ -439,10 +759,10 @@ export default handler;
         at: `src/handlers/${view}.ts:5`,
       }),
     ]);
-    expect(contradicted[0]?.message).toContain("the viewer's time zone");
+    expect(contradicted[0]?.message).toContain("the viewer's token");
     expect(contradicted[0]?.message).toContain("`fixed`");
-    expect(await findings(viewerDays, zone("workspace"))).toHaveLength(1);
-    expect(await findings(viewerDays, zone("instants"))).toHaveLength(1);
+    expect(await findings(tokenDays, zone("workspace"))).toHaveLength(1);
+    expect(await findings(tokenDays, zone("instants"))).toHaveLength(1);
 
     // A zone written in the code is the fixed reading, and so is dayWindow's own default, UTC.
     for (const window of [
@@ -456,36 +776,61 @@ export default handler;
         window,
       ).toEqual(["E_DECISION_CONTRADICTED"]);
     }
-    // The viewer's zone passed by name is the viewer reading. A zone from elsewhere proves nothing.
+    // The token's zone passed by name is no other zone. A zone from elsewhere proves nothing.
     const named = handler("dayWindow(ctx.query.from, ctx.query.to, ctx.timeZone)");
-    expect(await findings(named, zone("viewer"))).toEqual([]);
-    expect(await findings(named, zone("user"))).toHaveLength(1);
+    // The two helpers of the client package that take a time zone.
+    const dates = (name: string, window: string) =>
+      `import { ${name} } from "@apet97/clockify115-sdk/dates";\n${handler(window)}`;
+    const single = (zoneText: string) =>
+      dates(
+        "startOfDayIn",
+        `{ start: startOfDayIn(ctx.query.from, ${zoneText}), end: startOfDayIn(ctx.query.to, ${zoneText}) }`,
+      );
+    const period = (zoneText: string) =>
+      dates("localPeriod", `localPeriod(ctx.query.from, { timeZone: ${zoneText} })`);
+    const codes = (found: readonly { code: string }[]) => [
+      ...new Set(found.map(({ code }) => code)),
+    ];
+    for (const source of [single, period]) {
+      expect(await findings(source('"UTC"'), zone("fixed"))).toEqual([]);
+      for (const [zoneText, choice] of [
+        ['"UTC"', "viewer"],
+        ["ctx.timeZone", "viewer"],
+        ["ctx.timeZone", "fixed"],
+      ] as const)
+        expect(
+          codes(await findings(source(zoneText), zone(choice))),
+          `${zoneText} ${choice}`,
+        ).toEqual(["E_DECISION_CONTRADICTED"]);
+    }
+    // This page shows the viewer's own entries, so the viewer's zone is the one of the person who logged the time.
+    expect((await findings(right, zone("user"))).filter(uses)).toEqual([]);
+    const [notLogger, ...more] = await findings(named, zone("user"));
+    expect(more).toEqual([]);
+    expect(notLogger.message).toContain("viewerCalendar(ctx.clockify, ctx.claims)");
     const stored = handler("dayWindow(ctx.query.from, ctx.query.to, String(ctx.query.zone))");
     for (const choice of ["viewer", "user", "workspace", "fixed"])
       expect(await findings(stored, zone(choice)), choice).toEqual([]);
 
     // Listing running timers does not show whether the handler counts them: a handler may list them and count
     // each as zero seconds. So no reading of period.runningTimers comes from the code, and none is contradicted.
-    const running = handler(
-      "ctx.days(ctx.query.from, ctx.query.to)",
-      `{ userId: ctx.userId, running: true, types: ["REGULAR"] }`,
-    );
+    const utcDays = 'ctx.days(ctx.query.from, ctx.query.to, "UTC")';
+    const running = handler(utcDays, `{ userId: ctx.userId, running: true, types: ["REGULAR"] }`);
     const timers = (choice: string) => ({
-      ...zone("viewer"),
+      ...zone("fixed"),
       "period.runningTimers": { choice, by: "answered" },
     });
     for (const choice of ["counted", "skipped"]) {
       expect(await findings(running, timers(choice)), choice).toEqual([]);
-      expect(await findings(viewerDays, timers(choice)), choice).toEqual([]);
+      expect(await findings(handler(utcDays), timers(choice)), choice).toEqual([]);
     }
 
     // The types of entries that the code reads against the answer about breaks, holidays and time off.
     const types = (choice: string) => ({
-      ...zone("viewer"),
+      ...zone("fixed"),
       "period.entryTypes": { choice, by: "answered" },
     });
-    const reads = (value: string) =>
-      handler("ctx.days(ctx.query.from, ctx.query.to)", `{ userId: ctx.userId, types: ${value} }`);
+    const reads = (value: string) => handler(utcDays, `{ userId: ctx.userId, types: ${value} }`);
     for (const [value, choice, others] of [
       ['["REGULAR"]', "work", ["all"]],
       ['"all"', "all", ["work"]],
@@ -502,8 +847,32 @@ export default handler;
           }),
         ]);
     }
+    // The types count where the code gives them by name too.
+    for (const [declared, options, reading] of [
+      ['const types = "all";', "{ userId: ctx.userId, types }", "all"],
+      ['const T = "all";', "{ userId: ctx.userId, types: T }", "all"],
+      ['const options = { types: "all" } as const;', "options", "all"],
+      ['const T = ["REGULAR"] as const;', "{ types: T }", "work"],
+      ['const T = ["REGULAR", "BREAK"] as const;', "{ types: T }", "chosen"],
+    ] as const) {
+      const source = handler(utcDays, options).replace(
+        "\nconst handler",
+        `\n${declared}\nconst handler`,
+      );
+      expect((await findings(source, types(reading))).filter(uses), declared).toEqual([]);
+      const other = reading === "all" ? "work" : "all";
+      const [finding] = (await findings(source, types(other))).filter(uses);
+      expect(finding, declared).toMatchObject({
+        code: "E_DECISION_CONTRADICTED",
+        decision: "period.entryTypes",
+      });
+      if (other === "work")
+        expect(finding!.message).toContain(
+          'timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] })',
+        );
+    }
     // The Clockify SDK's own helper gives every type.
-    const peer = viewerDays
+    const peer = handler(utcDays)
       .replace("json, timeEntriesIn }", "json }")
       .replace(
         /timeEntriesIn\(.*\}\)/,

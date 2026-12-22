@@ -163,25 +163,31 @@ export default handler;
       'await ctx.deliver("chat", { id: "1", to: "/messages", body: {} });',
     );
     expect(unapproved.map(({ code, at }) => [code, at])).toEqual([
-      ["E_OUTSIDE_UNDECLARED", "src/handlers/jobs.send.ts:4"],
+      ["E_OUTSIDE_SENDS", "src/handlers/jobs.send.ts:4"],
     ]);
-    expect(unapproved[0]!.message).toContain("Add `sends` to `outside.chat`");
+    expect(unapproved[0]!.message).toContain("Say in `outside.chat.sends` what it is");
 
-    // A message made in a helper, for one of two services, with an address in the code.
+    // A message made in a helper, for one of two services, with an address that the code writes or builds.
     const { findings: made } = await check(
       outside,
-      'await ctx.deliver(ctx.now() > 1 ? "hook" : "chat", message(ctx.now()));',
+      `const { deliver: bring } = ctx;
+  await bring(ctx.now() > 1 ? "hook" : "chat", message(ctx.now()));
+  await ctx["deliver"]("hook", message(ctx.now()));`,
       `import type { DeliveryMessage } from "@apet97/clockify-addon-sdk/define";
 const to = "https://hooks.example.com/a";
+const base = (host: string) => ["https:/", host].join("/");
 export const message = (now: number): DeliveryMessage =>
   now > 5
     ? { id: "1", to, body: {} }
-    : { id: "1", to: String(now), readBack: \`https://hooks.example.com/\${now}\`, body: {} };
+    : now > 4
+      ? { id: "1", to: String(now), readBack: \`https://hooks.example.com/\${now}\`, body: {} }
+      : { id: "1", to: "https" + "://" + String(now), readBack: \`/\${base("x")}\`, body: {} };
 `,
     );
     expect(made.map(({ code, at }) => [code, at])).toEqual([
-      ["E_OUTSIDE_ADDRESS", "src/lib/report.ts:5"],
-      ["E_OUTSIDE_ADDRESS", "src/lib/report.ts:6"],
+      ["E_OUTSIDE_ADDRESS", "src/lib/report.ts:2"],
+      ["E_OUTSIDE_ADDRESS", "src/lib/report.ts:8"],
+      ["E_OUTSIDE_ADDRESS", "src/lib/report.ts:9"],
     ]);
   });
 

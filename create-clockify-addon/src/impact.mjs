@@ -133,6 +133,24 @@ async function addonImpact(directory, wanted) {
   return { key: spec.key, name: spec.name, uses, declared, unresolved };
 }
 
+/** The facts of each named operation, from the first project whose client knows it. */
+function knownOperations(projects, names) {
+  const facts = new Map();
+  for (const project of projects) {
+    const missing = names.filter((name) => !facts.has(name));
+    if (!missing.length) break;
+    const catalog = catalogFor(project);
+    for (const name of missing)
+      if (catalog.operations.some(({ operation }) => operation === name))
+        facts.set(name, operationFacts(name, catalog));
+  }
+  return new Map(
+    names
+      .filter((name) => facts.has(name))
+      .map((name) => [name, facts.get(name)]),
+  );
+}
+
 /**
  * Find each handler and file line that uses a Clockify operation, in one project or in each project of a folder.
  * A call through a helper of the SDK or the kit counts, as the helper's package lists it. `report` takes the
@@ -154,16 +172,16 @@ export async function findAddonImpact({
   ].sort();
   if (!report && !names.length)
     refuse("E_IMPACT", "--impact", "Name at least one operation.");
-  const catalog = catalogFor(projects[0]);
-  const known = new Set(catalog.operations.map(({ operation }) => operation));
-  const unknown = names.filter((name) => !known.has(name));
-  if (unknown.length)
+  const facts = knownOperations(projects, names);
+  const unknown = names.filter((name) => !facts.has(name));
+  // A name typed by hand is a mistake. A drift report can come from a newer client than the one of the add-ons.
+  if (!report && unknown.length)
     refuse(
       "E_OPERATION_UNKNOWN",
       unknown.join(", "),
       "The Clockify catalog of the installed client has no such operation. Use a name such as projects.create.",
     );
-  const wanted = new Set(names);
+  const wanted = new Set(facts.keys());
   const addons = [];
   // One TypeScript program at a time: each holds the whole project in memory.
   for (const project of wanted.size ? projects : []) {
@@ -183,23 +201,22 @@ export async function findAddonImpact({
         file: report.file,
         verdict: report.verdict,
         unjudged: report.unjudged,
+        unknown,
       },
     }),
-    operations: names.map((name) => {
-      const { operation, request, effect, write, scope } = operationFacts(
-        name,
-        catalog,
-      );
-      const drift = report?.drifted.get(name);
-      return {
-        operation,
-        request,
-        effect,
-        write,
-        scope,
-        ...(drift && { drift }),
-      };
-    }),
+    operations: [...facts.values()].map(
+      ({ operation, request, effect, write, scope }) => {
+        const drift = report?.drifted.get(operation);
+        return {
+          operation,
+          request,
+          effect,
+          write,
+          scope,
+          ...(drift && { drift }),
+        };
+      },
+    ),
     addons,
   };
 }
@@ -211,8 +228,12 @@ export function impactLines({ report, operations, addons }) {
   const lines = [];
   if (report) {
     lines.push(
-      `Drift report ${relative(process.cwd(), report.file)}: ${report.verdict}. Drifted: ${operations.map(({ operation }) => operation).join(", ") || "nothing"}.`,
+      `Drift report ${relative(process.cwd(), report.file)}: ${report.verdict}. Drifted: ${[...operations.map(({ operation }) => operation), ...report.unknown].sort().join(", ") || "nothing"}.`,
     );
+    if (report.unknown.length)
+      lines.push(
+        `Not checked, because the installed client does not know them: ${report.unknown.join(", ")}.`,
+      );
     if (report.unjudged.length)
       lines.push(`Not judged by the report: ${report.unjudged.join(", ")}.`);
   }
@@ -248,7 +269,7 @@ export function impactLines({ report, operations, addons }) {
     }
     for (const { handler: id, operation } of addon.declared)
       lines.push(
-        `  ${id} lists ${operation} in uses, but no code it reaches calls it.`,
+        `  ${id} lists ${operation} in uses, but no call was found. Read the handler.`,
       );
     for (const { handler: id, at } of addon.unresolved)
       lines.push(
@@ -256,9 +277,11 @@ export function impactLines({ report, operations, addons }) {
       );
   }
   const using = addons.filter(({ uses }) => uses?.length).length;
+  const unsure = affected.length - using;
+  const them = operations.length === 1 ? "it" : "them";
   lines.push(
     "",
-    `${using} of ${addons.length} add-ons ${using === 1 ? "uses" : "use"} ${operations.length === 1 ? "it" : "them"}.`,
+    `${using} of ${addons.length} add-ons ${using === 1 ? "uses" : "use"} ${them}.${unsure ? ` ${unsure} more can use ${them}: read the lines above.` : ""}`,
   );
   return lines;
 }

@@ -10,7 +10,8 @@
     "reviews": {
       "type": "approvals.tab",
       "label": "Client approval",
-      "accessLevel": "ADMINS"
+      "accessLevel": "ADMINS",
+      "uses": ["users.getCurrentUser"]
     }
   },
   "settings": { "kind": "hosted", "uses": ["clients.list"] },
@@ -21,17 +22,18 @@
   "webhooks": {
     "approvals": {
       "events": ["NEW_APPROVAL_REQUEST", "APPROVAL_REQUEST_STATUS_UPDATED"],
-      "uses": ["approvals.list"]
+      "uses": ["approvals.list", "approvals.updateStatus"]
     },
     "entries": {
       "events": [
         "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
         "TIME_ENTRY_UPDATED",
         "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED"
+        "TIME_ENTRY_RESTORED",
+        "TIME_ENTRY_SPLIT"
       ],
-      "mode": "once",
-      "uses": ["approvals.list"]
+      "uses": ["approvals.list", "approvals.updateStatus"]
     }
   },
   "links": {
@@ -67,9 +69,9 @@
       "reason": "The review lists every entry of the approval request, whatever its type, and the total adds each finished one."
     },
     "people.viewers": {
-      "choice": "admins",
+      "choice": "recipients",
       "by": "defaulted",
-      "reason": "The reviews page is for admins only. An admin sends one client's review as a signed link."
+      "reason": "Only admins open the reviews page. The holder of a review link sees one client's entries of one period and approves them."
     },
     "records.deletedEntries": {
       "choice": "follow",

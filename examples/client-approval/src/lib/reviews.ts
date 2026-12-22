@@ -15,10 +15,12 @@ import {
   MAX_PAGES,
   OUTCOMES,
   PAGE_SIZE,
+  apply,
   digest,
   entriesOf,
   find,
   submission as pending,
+  type Found,
   type Outcome,
   type Submission,
 } from "./requests.js";
@@ -84,8 +86,8 @@ interface Base {
 }
 
 /**
- * The review of one client's part of one submission. Only an open review has a link that works. A rejection
- * stops the other reviews of its request.
+ * The review of one client's part of one submission. Only an open review has a link that works. A review is stopped
+ * when another client rejects the request, or while the timesheet has no time for its client.
  */
 export type Review = Base &
   (
@@ -107,6 +109,7 @@ const EVENTS = [
   "rejected",
   "waiting",
   "stopped",
+  "removed",
   "applied",
   "not-applied",
   "changed",
@@ -175,6 +178,16 @@ function review(row: SqlRow): Review {
 export function expired(review: Base, now: number) {
   return review.expiresAt - now < MIN_LEFT_SECONDS * 1000;
 }
+
+/**
+ * The reviews that a change in Clockify can still affect: the current ones, and a stopped one whose client can get time
+ * again. After a rejection or an end in Clockify, a stopped review of that submission stays stopped.
+ */
+export const FOLLOWED =
+  "(phase IN ('open', 'decided', 'changed') OR (phase = 'stopped' AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.workspace_id = reviews.workspace_id AND r.request_id = reviews.request_id AND r.submitted_at = reviews.submitted_at AND (r.phase = 'closed' OR r.decision = 'rejected'))))";
+
+const LOCK =
+  "UPDATE reviews SET phase = phase WHERE workspace_id = ? AND request_id = ?";
 
 function logged(
   workspaceId: string,
@@ -284,25 +297,91 @@ export async function trail(
 }
 
 /**
+ * Complete a request whose reviews are all approved. That happens here when the last review that it waited for ended
+ * because its client has no time left, or when the time that no approver checks is gone. One caller applies it.
+ */
+async function complete(
+  ctx: Pick<Context["links.review"], "db" | "workspaceId" | "clockify" | "now">,
+  requestId: string,
+  partial: boolean,
+) {
+  const db = database(ctx.db);
+  const { workspaceId } = ctx;
+  const request = [workspaceId, requestId];
+  const [, completed] = await db.atomic([
+    sql(LOCK, request),
+    sql(
+      `UPDATE reviews SET outcome = 'unconfirmed' WHERE workspace_id = ? AND request_id = ? AND phase = 'decided' AND decision = 'approved' AND outcome IN (${partial ? "'waiting'" : "'waiting', 'partial'"}) AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.workspace_id = reviews.workspace_id AND r.request_id = reviews.request_id AND r.phase IN ('open', 'changed')) RETURNING review_id`,
+      request,
+    ),
+  ]);
+  if (!completed?.length) return;
+  const result = partial
+    ? "partial"
+    : await apply(ctx.clockify, requestId, "APPROVED", "");
+  await settle(db, workspaceId, ctx.now(), requestId, "APPROVED", result);
+}
+
+/**
+ * Whether a read of the timesheet ends a review, takes an approval away or completes the request. An overlapping
+ * delivery can have read a newer timesheet, so this needs a second read.
+ */
+function decisive(
+  reviews: readonly Review[],
+  submission: Submission,
+  partial: boolean,
+) {
+  const live = reviews.filter(
+    (item): item is Current =>
+      item.phase === "open" ||
+      item.phase === "changed" ||
+      (item.phase === "decided" && item.decision === "approved"),
+  );
+  return (
+    live.some(
+      (item) =>
+        !submission.clients.has(item.clientId) || outdated(item, submission),
+    ) ||
+    (live.every(({ phase }) => phase === "decided") &&
+      live.some(
+        (item) =>
+          item.phase === "decided" &&
+          (item.outcome === "waiting" ||
+            (item.outcome === "partial" && !partial)),
+      ))
+  );
+}
+
+/** Whether an approval covers other entries than the timesheet has now for its client. */
+function outdated(item: Review, submission: Submission) {
+  return (
+    item.phase === "decided" &&
+    item.decision === "approved" &&
+    item.digest !== digest(entriesOf(submission, item.clientId))
+  );
+}
+
+/**
  * Bring the reviews of one approval request in line with Clockify. For a pending request, supersede the reviews of
- * older submissions, prepare a review for each named approver and mark approvals whose entries changed. Otherwise
- * close the reviews. Returns the pending submission, if any, and whether some of its time has no approver: time for
- * no client or for a client without one.
+ * older submissions, end the reviews of clients without time in the timesheet, prepare a review for each named
+ * approver, mark approvals whose entries changed, and apply the approvals when no client is left to wait for.
+ * Otherwise close the reviews. Returns the pending submission, if any, and whether some of its time has no approver:
+ * time for no client or for a client without one. `found` is the request as the caller already read it. Only a
+ * `confirmed` read, which follows another one, ends a review, marks an approval as changed or applies the approvals.
  */
 export async function sync(
-  ctx: Pick<
-    Context["webhooks.approvals"],
-    "db" | "workspaceId" | "clockify" | "now"
-  >,
+  ctx: Pick<Context["links.review"], "db" | "workspaceId" | "clockify" | "now">,
   requestId: string,
   ended: EndState,
+  found?: Found,
+  confirmed = false,
 ): Promise<
   { readonly submission: Submission; readonly partial: boolean } | undefined
 > {
   const db = database(ctx.db);
   const { workspaceId } = ctx;
   const now = ctx.now();
-  const found = await find(ctx.clockify, requestId, "PENDING");
+  found ??= await find(ctx.clockify, requestId, "PENDING");
   if (found.kind === "unknown")
     throw new Error(
       `Clockify lists more than ${MAX_PAGES * PAGE_SIZE} pending approval requests.`,
@@ -310,7 +389,7 @@ export async function sync(
   if (found.kind === "unlisted") {
     await audited(db, workspaceId, now, "closed", ENDINGS[ended], (op) => [
       sql(
-        "UPDATE reviews SET phase = 'closed', state = ?, op = ? WHERE workspace_id = ? AND request_id = ? AND phase IN ('open', 'decided', 'changed')",
+        `UPDATE reviews SET phase = 'closed', state = ?, op = ? WHERE workspace_id = ? AND request_id = ? AND ${FOLLOWED}`,
         [ended, op, workspaceId, requestId],
       ),
     ]);
@@ -320,11 +399,34 @@ export async function sync(
   const { submittedAt, ownerId, periodStart } = submission;
   await audited(db, workspaceId, now, "superseded", "", (op) => [
     sql(
-      "UPDATE reviews SET phase = 'superseded', op = ? WHERE workspace_id = ? AND owner_id = ? AND period_start = ? AND submitted_at < ? AND phase IN ('open', 'decided', 'changed')",
+      `UPDATE reviews SET phase = 'superseded', op = ? WHERE workspace_id = ? AND owner_id = ? AND period_start = ? AND submitted_at < ? AND ${FOLLOWED}`,
       [op, workspaceId, ownerId, periodStart, submittedAt],
     ),
   ]);
   const named = await approvers(db, workspaceId);
+  const partial = [...submission.clients].some(
+    (clientId) => clientId === null || !named.has(clientId),
+  );
+  const submitted = sql(
+    "SELECT * FROM reviews WHERE workspace_id = ? AND request_id = ? AND submitted_at = ?",
+    [workspaceId, requestId, submittedAt],
+  );
+  if (
+    !confirmed &&
+    decisive((await db.run(submitted)).map(review), submission, partial)
+  )
+    return sync(ctx, requestId, ended, undefined, true);
+  const present = [...submission.clients].filter((id) => id !== null);
+  const removed = await audited(db, workspaceId, now, "removed", "", (op) =>
+    confirmed
+      ? [
+          sql(
+            `UPDATE reviews SET phase = 'stopped', op = ? WHERE workspace_id = ? AND request_id = ? AND submitted_at = ? AND (phase IN ('open', 'changed') OR (phase = 'decided' AND decision = 'approved'))${present.length ? ` AND client_id NOT IN (${present.map(() => "?").join(", ")})` : ""}`,
+            [op, workspaceId, requestId, submittedAt, ...present],
+          ),
+        ]
+      : [],
+  );
   const clients = new Map(
     submission.entries.flatMap(({ clientId, clientName }) => {
       const approver = named.get(clientId);
@@ -332,10 +434,12 @@ export async function sync(
     }),
   );
   const expiresAt = now + DEFAULT_LINK_EXPIRY_SECONDS * 1000;
-  await audited(db, workspaceId, now, "prepared", "", (op) =>
-    [...clients].map(([clientId, { clientName, approver }]) =>
+  // A new review starts as stopped, so one rule opens it and a review whose client has time again.
+  const prepared = await audited(db, workspaceId, now, "prepared", "", (op) => [
+    sql(LOCK, [workspaceId, requestId]),
+    ...[...clients].flatMap(([clientId, { clientName, approver }]) => [
       sql(
-        "INSERT INTO reviews (workspace_id, review_id, request_id, submitted_at, owner_id, owner_name, time_zone, period_start, period_end, client_id, client_name, approver, phase, subject, expires_at, note, op) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, '', ?) ON CONFLICT (workspace_id, request_id, submitted_at, client_id) DO NOTHING",
+        "INSERT INTO reviews (workspace_id, review_id, request_id, submitted_at, owner_id, owner_name, time_zone, period_start, period_end, client_id, client_name, approver, phase, subject, expires_at, note, op) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', ?, ?, '', '') ON CONFLICT (workspace_id, request_id, submitted_at, client_id) DO NOTHING",
         [
           workspaceId,
           crypto.randomUUID(),
@@ -351,23 +455,33 @@ export async function sync(
           approver,
           crypto.randomUUID(),
           expiresAt,
-          op,
         ],
       ),
-    ),
-  );
-  const rows = await db.run(
-    sql(
-      "SELECT * FROM reviews WHERE workspace_id = ? AND request_id = ? AND phase = 'decided' AND decision = 'approved'",
-      [workspaceId, requestId],
-    ),
-  );
+      sql(
+        `UPDATE reviews SET phase = 'open', approver = ?, subject = ?, expires_at = ?, viewed = NULL, outcome = NULL, op = ? WHERE workspace_id = ? AND request_id = ? AND submitted_at = ? AND client_id = ? AND phase = 'stopped' AND ${FOLLOWED}`,
+        [
+          approver,
+          crypto.randomUUID(),
+          expiresAt,
+          op,
+          workspaceId,
+          requestId,
+          submittedAt,
+          clientId,
+        ],
+      ),
+    ]),
+  ]);
+  const rows = await db.run(submitted);
+  // An overlapping delivery can have read a newer timesheet. Read it again after a change to the set of clients.
+  if (removed.length || (prepared.length && prepared.length < rows.length))
+    return sync(ctx, requestId, ended, undefined, true);
+  if (!confirmed) return { submission, partial };
   await audited(db, workspaceId, now, "changed", "", (op) =>
     rows
       .map(review)
       .flatMap((item) =>
-        item.phase === "decided" &&
-        item.digest !== digest(entriesOf(submission, item.clientId))
+        item.phase === "decided" && outdated(item, submission)
           ? [
               sql(
                 "UPDATE reviews SET phase = 'changed', op = ? WHERE workspace_id = ? AND review_id = ? AND phase = 'decided' AND digest = ?",
@@ -377,12 +491,8 @@ export async function sync(
           : [],
       ),
   );
-  return {
-    submission,
-    partial: [...submission.clients].some(
-      (clientId) => clientId === null || !named.has(clientId),
-    ),
-  };
+  await complete(ctx, requestId, partial);
+  return { submission, partial };
 }
 
 /** Record that the approver saw entries with this digest. */
@@ -422,10 +532,7 @@ export async function decide(
     "EXISTS (SELECT 1 FROM reviews WHERE workspace_id = ? AND op = ?)";
   const approved = verdict.decision === "approved";
   const [, recorded, completed] = await db.atomic([
-    sql(
-      "UPDATE reviews SET phase = phase WHERE workspace_id = ? AND request_id = ?",
-      request,
-    ),
+    sql(LOCK, request),
     sql(
       "UPDATE reviews SET phase = 'decided', decision = ?, note = ?, digest = ?, decided_at = ?, outcome = ?, op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = 'open' AND viewed = ? RETURNING review_id",
       [

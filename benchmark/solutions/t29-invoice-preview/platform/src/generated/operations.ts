@@ -12,6 +12,7 @@ export const metadata = {
 } as const;
 export const operations = {
   "components.preview.views.invoicePreview": [
+    "users.getCurrentUser",
     "workspaces.get",
     "projects.list",
     "users.list",

@@ -3,12 +3,12 @@ import { batch, exportMessage } from "./destination.js";
 import { people } from "./people.js";
 import {
   allPeriods,
+  digestsOf,
   flagChange,
   readPeriod,
   sendAttempted,
   SYSTEM,
   update,
-  type Line,
   type Period,
 } from "./periods.js";
 import { combine, EMPTY, lineOf, linesOf } from "./time.js";
@@ -20,15 +20,15 @@ type Reader = Pick<Context["webhooks.entries"], "clockify" | "storage" | "now">;
 /** Periods older than this many weeks are not checked again. */
 const WATCHED_PERIODS = 26;
 
-/** Compare a period with the time in Clockify now, and flag it if they differ. */
+/** Compare a period with the digests that Clockify's time has now, and flag it if they differ. */
 async function recheck(
   storage: Reader["storage"],
-  start: string,
-  digest: string,
+  before: Period,
+  digests: ReadonlyMap<string, string>,
   now: number,
 ) {
-  return update(storage, start, (current) =>
-    current ? flagChange(current, digest, now) : "gone",
+  return update(storage, before.start, (current) =>
+    current ? flagChange(current, before, digests, now) : "gone",
   );
 }
 
@@ -70,10 +70,11 @@ export async function exportJob(ctx: Job) {
   if (period?.stage !== "confirmed" || period.export?.attempt !== attempt)
     return "stale";
   if (period.export.status === "queued") {
-    const digest = combine(await linesOf(ctx.clockify, start));
+    const lines = await linesOf(ctx.clockify, start);
     await ctx.fence();
-    if (digest !== period.digest) {
-      await recheck(ctx.storage, start, digest, ctx.now());
+    if (combine(lines) !== period.digest) {
+      const digests = digestsOf(period, lines);
+      await recheck(ctx.storage, period, digests, ctx.now());
       return "changed";
     }
     const marked = await update(ctx.storage, start, (current) =>
@@ -157,13 +158,21 @@ export async function exportJob(ctx: Job) {
 
 /** After a time entry event, compare that person's time in the entry's period with the period's line. */
 export async function entryChanged(ctx: Reader, start: string, userId: string) {
-  const period = await readPeriod(ctx.storage, start);
-  if (!period || period.stage === "preparing" || period.stage === "changed")
-    return;
-  const line = await lineOf(ctx.clockify, start, { id: userId, name: "" });
-  const others = period.lines.filter((item) => item.userId !== userId);
-  const lines: Line[] = line.digest === EMPTY ? others : [...others, line];
-  await recheck(ctx.storage, start, combine(lines), ctx.now());
+  let checked: Period | string;
+  // A read that the period has overtaken proves nothing, so it is done again.
+  do {
+    const period = await readPeriod(ctx.storage, start);
+    if (!period || period.stage === "preparing" || period.stage === "changed")
+      return;
+    const line = await lineOf(ctx.clockify, start, { id: userId, name: "" });
+    const digest = line.digest === EMPTY ? "" : line.digest;
+    checked = await recheck(
+      ctx.storage,
+      period,
+      new Map([[userId, digest]]),
+      ctx.now(),
+    );
+  } while (checked === "superseded");
 }
 
 /**
@@ -184,9 +193,12 @@ export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
       continue;
     }
     if (period.stage === "changed") continue;
-    const digest = combine(await linesOf(ctx.clockify, period.start));
+    const digests = digestsOf(
+      period,
+      await linesOf(ctx.clockify, period.start),
+    );
     await ctx.fence();
-    const checked = await recheck(ctx.storage, period.start, digest, ctx.now());
+    const checked = await recheck(ctx.storage, period, digests, ctx.now());
     if (typeof checked !== "string") flagged++;
     const current: Period | undefined =
       typeof checked === "string" ? period : checked;

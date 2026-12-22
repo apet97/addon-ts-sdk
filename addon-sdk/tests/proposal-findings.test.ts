@@ -1,14 +1,17 @@
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   AddonSpecError,
+  approveAddon,
   proposeAddon,
   runWorkflow,
   startAddonRequest,
 } from "create-clockify-addon";
 import { planFacts } from "../../create-clockify-addon/src/spec-rules.mjs";
+import { storedTables } from "../../create-clockify-addon/src/stored-tables.mjs";
 
 /** A spec that every later step accepts. Each test plants one mistake in it or in the invariants. */
 const spec = {
@@ -216,6 +219,58 @@ const kinds = ["save"] as const;`,
     expect(fault).toContain("status must be an integer from 500 to 599.");
   });
 
+  it("refuses numbers and names that make the harness test less than they say", async () => {
+    const message = await refused(
+      spec,
+      suite({
+        options: `length: 0, faultRate: 2, seed: 1.5, faults: [{ kind: "webhook-lost", remaining: -3 }],
+          settled: [{ name: "a rule", imediate: true, check: () => undefined }],
+          steps: [{ name: "slow", wieght: 2, run() {} }, { name: "never", weight: -1, run() {} }, { name: "no number", weight: Number.NaN, run() {} }],`,
+      }).replace(/ {2}steps: \[\{ name: "an admin works".*\n/, ""),
+    );
+    expect(message).toContain("length is 0. Use a whole number from 1.");
+    expect(message).toContain("faultRate is 2. Use a number from 0 to 1.");
+    expect(message).toContain("seed is 1.5. Use a whole number.");
+    expect(message).toMatch(/remaining of the fault .* is -3\. Use a whole number from 1\./);
+    expect(message).toContain('the rule "a rule" has the unknown name "imediate"');
+    expect(message).toContain('the step "slow" has the unknown name "wieght"');
+    expect(message).toContain('weight of the step "never" is -1. Use a number from 0.');
+    expect(message).toContain('weight of the step "no number" is NaN. Use a number from 0.');
+    expect(
+      await refused(spec, suite().replace('name: "an admin works",', "$& weight: 0,")),
+    ).toContain("Give at least one step a positive weight.");
+  });
+
+  it("refuses invariants that throw while they load", async () => {
+    const message = await refused(
+      spec,
+      suite({ before: 'if (Date.now() > 0) throw new Error("no fixture");' }),
+    );
+    expect(message).toContain("E_INVARIANTS_LOAD workflow/invariants.ts does not load: no fixture");
+  });
+
+  it("lets the invariants import what generate writes, before it exists", async () => {
+    const decided = {
+      ...spec,
+      decisions: {
+        "people.viewers": { choice: "admins", by: "defaulted", reason: "Goals are for admins." },
+      },
+    };
+    const before = (key: string) => `import { decisions } from "../src/generated/decisions.js";
+import { tokenCodec } from "../src/generated/codec.js";
+import { addon } from "../src/generated/addon.js";
+if (decisions[${key}] !== "admins" || !addon || !tokenCodec) throw new Error("stale");`;
+    expect(await proposed(decided, suite({ before: before('"people.viewers"') }))).toContain(
+      "# Proposal",
+    );
+    expect(await refused(decided, suite({ before: before('"people.viewer"') }))).toMatch(
+      /E_INVARIANTS_TYPES workflow\/invariants\.ts:\d+ TS\d+ .*people\.viewer/,
+    );
+    expect(
+      await refused(spec, suite({ before: 'import { goal } from "../src/lib/goal.js"; goal();' })),
+    ).toMatch(/TS2307 .*Move other code to workflow\/\./);
+  });
+
   it("refuses a step that calls a part which the spec does not have", async () => {
     const message = await refused(
       spec,
@@ -240,6 +295,133 @@ const kinds = ["save"] as const;`,
     expect(message).toContain("no uses list of addon.spec.json has projects.lst");
   });
 
+  it("reads an unknown part through the usual ways to write a call", async () => {
+    const message = await refused(
+      spec,
+      suite({
+        before: `const PATHS = { save: "/actions/object" };
+const settings = [{ id: "listed", name: "Goal", value: 1 }];
+const base = "/actions/";`,
+        step: `await world.action(base + "sum");
+          await world.action(PATHS.save);
+          await world.action(PATHS["save"].length ? "/actions/either" : "/actions/recount");
+          for (const path of ["/actions/loop", "/actions/recount"]) await world.action(path);
+          for (const { path } of [{ path: "/actions/item" }]) await world.action(path);
+          const { action } = world; await action("/actions/taken");
+          const act = world.action; await act("/actions/alias");
+          await world["action"]("/actions/key");
+          await world.clock.sendWebhook("NEW_PROJECT", {}, { path: "/webhooks/other" });
+          await world.clock.sendLifecycle("SETTINGS_UPDATED", { settings });`,
+      }),
+    );
+    for (const name of ["sum", "object", "either", "loop", "item", "taken", "alias", "key"])
+      expect(message).toContain(`calls the action "/actions/${name}", which the spec does not`);
+    expect(message).not.toContain('the action "/actions/recount"');
+    expect(message).toContain('sends a webhook to "/webhooks/other"');
+    expect(message).toContain('changes the setting "listed"');
+  });
+
+  it("accepts a call whose path the source shows only in part", async () => {
+    const text = await proposed(
+      spec,
+      suite({
+        before: `const go = (world: InvariantWorld, path: string) => { path = \`/actions/\${path}\`; return world.action(path); };
+const send = (world: InvariantWorld, kind: string, name: string, method: "GET" | "POST") =>
+  world.clock.sendFromComponent(\`/\${kind}/\${name}\`, { method });
+const PATHS = { first: "/none" };
+const change = (paths: { first: string }) => { paths.first = "/actions/recount"; };
+const queue = ["/none"];`,
+        step: `let path = ""; if (world.random.chance(0.5)) path = "/actions/recount"; else path = "/api/goals/1/cancel";
+          await world.action(path);
+          let sum = "/actions"; sum += "/recount"; await world.action(sum);
+          await go(world, "recount");
+          await send(world, "actions", "recount", "POST"); await send(world, "views", "rows", "GET");
+          change(PATHS); await world.action(PATHS.first);
+          queue[0] = "/actions/recount"; for (const next of queue) await world.action(next);`,
+      }),
+    );
+    expect(text).toContain("# Proposal: Week goals");
+  });
+
+  it("refuses a request from a page with a method that the route does not take", async () => {
+    const message = await refused(
+      spec,
+      suite({
+        step: `await world.clock.sendFromComponent("/actions/recount");
+          await world.clock.sendFromComponent("/views/rows", { method: "POST" });
+          await world.clock.sendFromComponent("/actions/recount", { method: "POST", body: {} });`,
+      }),
+    );
+    expect(message).toContain('sends GET to "/actions/recount", which takes only POST.');
+    expect(message).toContain('sends POST to "/views/rows", which takes only GET.');
+    expect(message).toContain("2 findings");
+  });
+
+  it("checks the files again before the approval, since the proposal does not show each change", async () => {
+    // The answers to the questions that this spec raises. Without them no approval is possible.
+    const answer = (choice: string) => ({ choice, by: "defaulted", reason: "The usual reading." });
+    const decided = {
+      ...spec,
+      decisions: {
+        "people.viewers": answer("admins"),
+        "people.inactiveUsers": answer("active-only"),
+        "records.archivedProjects": answer("active-only"),
+      },
+    };
+    const { directory } = await project(decided);
+    const file = join(directory, "workflow/invariants.ts");
+    await proposeAddon({ directory });
+    const good = await readFile(file, "utf8");
+    const approve = () => approveAddon({ directory, by: "Reviewer", unattended: true });
+    await writeFile(file, good.replace('world.note("start")', 'world.action("/actions/none")'));
+    await expect(approve()).rejects.toThrow('calls the action "/actions/none"');
+    expect(await runWorkflow({ directory })).toMatchObject({ ok: false, stoppedAt: "proposal" });
+
+    await writeFile(file, good);
+    const later = { version: 2, statements: ["ALTER TABLE goals ADD COLUMN hours REAL"] };
+    const next = { ...decided, migrations: [...spec.migrations, later] };
+    await writeFile(join(directory, "addon.spec.json"), JSON.stringify(next));
+    await expect(approve()).rejects.toThrow("E_MIGRATION_FAILS");
+    await expect(readFile(join(directory, "workflow/approval.json"))).rejects.toThrow("ENOENT");
+
+    await writeFile(join(directory, "addon.spec.json"), JSON.stringify(decided));
+    expect(await approve()).toMatchObject({ approvedBy: "Reviewer" });
+  });
+
+  it("names a place for a missing package that generate accepts", async () => {
+    const { directory } = await project();
+    const place = await realpath(await mkdtemp(join(tmpdir(), "creator-")));
+    made.push(place);
+    const repository = resolve(import.meta.dirname, "../..");
+    const creator = join(place, "creator/node_modules/create-clockify-addon");
+    await cp(join(repository, "create-clockify-addon"), creator, {
+      recursive: true,
+      filter: (path) => !path.includes("node_modules"),
+    });
+    const link = async (folder: string, name: string) => {
+      const at = join(place, folder, "node_modules", name);
+      await mkdir(dirname(at), { recursive: true });
+      await symlink(await realpath(join(repository, "node_modules", name)), at, "dir");
+    };
+    const scope = "@apet97/clockify";
+    for (const name of [`${scope}-addon-sdk`, `${scope}115-sdk`, "prettier", "typescript"])
+      await link("creator", name);
+    const propose = (folder: string) =>
+      spawnSync(
+        process.execPath,
+        [join(creator, "bin/create-clockify-addon.mjs"), directory, "--workflow", "propose"],
+        { cwd: join(place, folder), encoding: "utf8" },
+      );
+    await mkdir(join(place, "run"));
+    expect(propose("run").stderr).toContain("Install tsx beside create-clockify-addon");
+    await link("creator", "tsx");
+    expect(propose("run").stderr).toMatch(
+      /Install @apet97\/clockify115-testkit beside create-clockify-addon, or in another folder and run the command from there\. Do not run npm install in /,
+    );
+    await link("run", `${scope}115-testkit`);
+    expect(propose("run")).toMatchObject({ status: 0, stderr: "" });
+  });
+
   it("shows each POST route and each setting with its description and access level", async () => {
     const text = await proposed();
     expect(text).toContain(
@@ -252,6 +434,45 @@ const kinds = ["save"] as const;`,
       '- `goal` "Goal" (NUMBER, default 40, ADMINS can change it): Hours that a person logs in one week.',
     );
     expect(text).toContain('- `note` "Note" (TXT, default "", EVERYONE can change it)');
+  });
+
+  it("says that anyone with the link can open a link route", async () => {
+    const text = await proposed({
+      ...spec,
+      description: undefined,
+      links: {
+        review: { submit: true, uses: ["projects.list"] },
+        feed: { path: "/f", feed: true },
+      },
+    });
+    expect(text).toContain(
+      "- Route `links.review`, GET `/links/review`, anyone with the link, calls `projects.list`.",
+    );
+    expect(text).toContain(
+      "- Route `links.review.submit`, POST `/links/review`, anyone with the link, calls",
+    );
+    expect(text).toContain("- Route `links.feed`, GET `/f`, anyone with the link.");
+    expect(text).toContain("Add to addon.spec.json: description, iconPath.");
+  });
+
+  it("names who can delete or overwrite a record in Clockify", async () => {
+    const text = await proposed({
+      ...spec,
+      actions: {
+        ...spec.actions,
+        fix: { uses: ["timeEntries.delete", "timeEntries.updateForUser"] },
+      },
+      jobs: { count: { every: "hour", uses: ["projects.update", "tags.create"] } },
+      links: { review: { submit: true, uses: ["approvals.updateStatus"] } },
+      minimalSubscriptionPlan: "STANDARD",
+    });
+    expect(text).toContain(
+      "- `timeEntries.delete` deletes a record in Clockify, which can belong to another person. It runs in `actions.fix` (EVERYONE).",
+    );
+    expect(text).toContain("- `timeEntries.updateForUser` overwrites a record in Clockify");
+    expect(text).toContain("It runs in `jobs.count` (a schedule; `actions.recount`, ADMINS).");
+    expect(text).toContain("`links.review.submit` (anyone with the link)");
+    expect(text).not.toMatch(/`(?:tags\.create|projects\.list)` (?:deletes|overwrites)/);
   });
 
   it("runs the migrations, and shows a table that uninstall cannot empty", async () => {
@@ -267,6 +488,33 @@ const kinds = ["save"] as const;`,
     );
     expect(text).toContain("The table `rates` has no `workspace_id` column");
     expect(text).toContain("Uninstall deletes the workspace's rows from `goals`.");
+  });
+
+  it("lists the tables that the migrations leave", async () => {
+    const statements = [
+      "CREATE TABLE tmp_codes (code TEXT)",
+      "DROP TABLE tmp_codes",
+      "CREATE TABLE goals_new (id TEXT, workspace_id TEXT NOT NULL, PRIMARY KEY (workspace_id, id))",
+      "DROP TABLE goals",
+      "ALTER TABLE goals_new RENAME TO goals",
+      "CREATE TABLE rates (code TEXT, rate REAL) -- shared, no workspace_id",
+      "CREATE TABLE notes (id TEXT, goal TEXT /* a, workspace_id */ DEFAULT ', workspace_id ')",
+      "ALTER TABLE notes ADD COLUMN workspace_id TEXT",
+      "CREATE TABLE months (id TEXT, space TEXT, UNIQUE (id, space))",
+      "ALTER TABLE months RENAME COLUMN space TO workspace_id",
+      "CREATE TABLE codes (id TEXT, space TEXT, FOREIGN KEY (space, id) REFERENCES goals (workspace_id, id))",
+    ];
+    const next = { ...spec, migrations: [...spec.migrations, { version: 2, statements }] };
+    const text = await proposed(next);
+    expect(text).toContain(
+      "- Stored tables: `goals`, `rates`, `notes`, `months`, `codes`. Uninstall deletes the workspace's rows from `goals`, `notes`, `months`.",
+    );
+    expect(text).toContain("The table `rates` has no `workspace_id` column");
+    expect(text).not.toContain("tmp_codes` has");
+    // PostgreSQL has no server here, so its statements are read as text. Both ways give the same tables.
+    const read = (store: string) =>
+      [...storedTables({ ...next, store }, "SELECT 1")].toSorted(([a], [b]) => (a < b ? -1 : 1));
+    expect(read("postgres")).toEqual(read("sqlite"));
   });
 
   it("runs the statements of the add-on's own store", async () => {
@@ -309,6 +557,8 @@ const kinds = ["save"] as const;`,
     for (const part of ["plan: ", "storage: ", "key: ", "E_INVARIANTS_UNKNOWN_PART"])
       expect(message).toContain(part);
     expect(message).toContain("The proposal will also ask: ");
+    // There is no package.json before generate, so no script to run.
+    expect(message).not.toContain("npm run regenerate");
     const { directory } = await project(next);
     expect(await runWorkflow({ directory })).toMatchObject({ ok: false, stoppedAt: "proposal" });
   });

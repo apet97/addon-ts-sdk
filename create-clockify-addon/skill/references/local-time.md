@@ -16,7 +16,7 @@ The first two come from `@apet97/clockify115-sdk/dates`, the others from `@apet9
 
 ## Whose day it is
 
-In a page, a view or an action, `viewerCalendar` gives the time zone and the first day of the week of the viewer. `ctx.timeZone` and `ctx.days(from, to)` hold the zone of the viewer's token, and UTC when the token names none. The one token that was recorded, of a workspace owner, names none. So `viewerCalendar` then asks the profile, and it gets the week start there too, because no token has it. When Clockify does not answer the profile, the page still opens: UTC and Monday stand in, and `assumed` names them. Write the time zone beside the figures. Use a zone the request names instead when it names one. In a job or webhook handler there is no viewer, so read the user's `settings` from `users.list`.
+In a page, a view or an action, `viewerCalendar` gives the time zone and the first day of the week of the viewer. `ctx.timeZone` and `ctx.days(from, to)` hold the zone of the viewer's token, and UTC when the token names none. The one token that was recorded, of a workspace owner, names none. `npm run spec:check` refuses both when the spec records `viewer` for `period.timeZone`. So `viewerCalendar` then asks the profile, and it gets the week start there too, because no token has it. When Clockify does not answer the profile, the page still opens: UTC and Monday stand in, and `assumed` names them. Write the time zone beside the figures. Use a zone the request names instead when it names one. In a job or webhook handler there is no viewer, so read the user's `settings` from `users.list`.
 
 ```json
 {
@@ -100,7 +100,7 @@ Clockify has four types of time entry: `REGULAR`, `BREAK`, `HOLIDAY` and `TIME_O
 
 ## A limit in hours
 
-A setting can hold 8.2 hours, and `8.2 * 3_600_000` is 29519999.999999996. An entry of exactly 8 h 12 min then looks too long. Compare `entryMilliseconds(entry)` with `hoursToMilliseconds(limit)`. `npm run verify` rejects the product with `E_HOURS_FRACTION`.
+A setting can hold 8.2 hours, and `8.2 * 3_600_000` is 29519999.999999996. An entry of exactly 8 h 12 min then looks too long. Compare `entryMilliseconds(entry)` with `hoursToMilliseconds(limit)`. `npm run verify` rejects the product with `E_HOURS_FRACTION`. When the other side is in seconds, write `Math.round(limit * 3600)`. A `// hours-fraction: <reason>` comment above the line accepts a number that is always whole or is no number of hours.
 
 ## Work over midnight, and rest
 

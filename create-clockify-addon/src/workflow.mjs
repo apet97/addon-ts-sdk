@@ -14,24 +14,28 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { compileSpec, peer } from "./compile.mjs";
+import { compileSpec, locate, peer, sdk } from "./compile.mjs";
 import {
   decisionRisks,
   decisionsOf,
   describeOpenDecision,
   renderDecisions,
   summarizeDecisions,
+  unaskedDecisions,
 } from "./decisions.mjs";
 import {
   isWorkerSecret,
   operatorVariables,
   outsideLines,
   outsideRisks,
+  variableLines,
 } from "./outside.mjs";
 import { project, reachedScripts } from "./project.mjs";
+import { installAdvice } from "./install-advice.mjs";
 import { invariantFindings } from "./invariants-check.mjs";
 import {
   addonLines,
+  overwriteRisks,
   planRisks,
   settingLines,
   tableRisks,
@@ -48,6 +52,7 @@ import {
   planRule,
   storageRule,
 } from "./spec-rules.mjs";
+import { storedTables } from "./stored-tables.mjs";
 import { formatted, sameText } from "./text.mjs";
 import {
   unnamedOperations,
@@ -269,19 +274,14 @@ export async function startAddonRequest({ directory, request, key, name }) {
   return { directory: target, files: Object.values(workflowFiles).slice(0, 3) };
 }
 
-/** TypeScript, from the project or beside the creator. */
+/** TypeScript, from the project, beside the creator or from the current folder. */
 function typescriptFor(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("typescript");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
+  const found = locate("typescript", directory);
+  if (found) return found.load(found.file);
   refuse(
     "E_WORKFLOW",
     workflowFiles.invariants,
-    "Install typescript to read the invariants.",
+    installAdvice("typescript", directory),
   );
 }
 
@@ -304,20 +304,46 @@ function invariantOutline(text, directory) {
     /** Each named object with its code, for the comparison with the approved invariants. */
     items: [],
   };
-  const spans = [];
+  const named = new Set();
+  /**
+   * The code of a node as its tokens and comments, without the nodes in `left`. Prettier lays a list out again when an
+   * item comes or goes, so white space, a comma before a closing bracket and the comma of a left item are no code.
+   */
+  const codeOf = (root, left) => {
+    const found = [];
+    let end = root.getStart(source);
+    let afterLeft = false;
+    const add = (node) => {
+      // A comment is the text before the next token.
+      if (ts.isJSDoc(node)) return;
+      if (!left.has(node) && !ts.isToken(node))
+        return node.getChildren(source).forEach(add);
+      const comment = text.slice(end, node.getStart(source)).trim();
+      if (comment) found.push(comment.replace(/\s*\n\s*/g, "\n"));
+      end = node.getEnd();
+      if (left.has(node)) {
+        afterLeft = true;
+        return;
+      }
+      const word = node.getText(source);
+      if (word === "," && afterLeft) return;
+      afterLeft = false;
+      if (/^[)\]}]$/.test(word) && found.at(-1) === ",") found.pop();
+      found.push(word);
+    };
+    add(root);
+    return JSON.stringify(found);
+  };
   const keep = (list, name, node) => {
-    spans.push([node.getStart(source), node.getEnd()]);
-    const about = value(node, "description");
-    const description = string(about);
+    named.add(node);
+    const about = property(node, "description");
+    const description = string(value(node, "description"));
     outline.items.push({
       list,
       name,
       description,
       // The comparison reports a description by its text, so the code leaves it out.
-      code: description
-        ? text.slice(node.getStart(source), about.getStart(source)) +
-          text.slice(about.getEnd(), node.getEnd())
-        : node.getText(source),
+      code: codeOf(node, new Set(description ? [about] : [])),
     });
   };
   const string = (node) =>
@@ -382,15 +408,7 @@ function invariantOutline(text, directory) {
     }
     node.forEachChild(visit);
   });
-  let end = 0;
-  let rest = "";
-  for (const [from, to] of spans) {
-    if (from < end) continue;
-    rest += text.slice(end, from);
-    end = to;
-  }
-  // Without separators, so that a new item in a list is no change of the code around it.
-  outline.rest = (rest + text.slice(end)).replace(/[\s,]+/g, "");
+  outline.rest = codeOf(source, named);
   return outline;
 }
 
@@ -448,10 +466,16 @@ function effectRows(plan, catalog) {
   }));
 }
 
-function risks({ spec, plan, effects, outline, decisions, directory }) {
-  const found = [...decisionRisks(decisions, spec), ...recordRisks(spec)];
-  found.push(...outsideRisks(spec.outside));
-  found.push(...planRisks(directory, plan, effects), ...tableRisks(spec));
+function risks(parts) {
+  const { spec, plan, effects, outline, decisions, directory, tables } = parts;
+  const found = [
+    ...decisionRisks(decisions, spec),
+    ...recordRisks(spec),
+    ...outsideRisks(spec.outside),
+    ...overwriteRisks(spec, plan, effects),
+    ...planRisks(directory, plan, effects),
+    ...tableRisks(spec, tables),
+  ];
   for (const row of effects) {
     if (row.unnamed)
       found.push(
@@ -488,7 +512,8 @@ function section(title, lines) {
 }
 
 function renderProposal(parts) {
-  const { request, spec, plan, effects, outline, decisions, changes } = parts;
+  const { request, spec, plan, effects, outline, decisions, changes, tables } =
+    parts;
   const { manifest } = plan;
   const reads = effects.filter((row) => !row.write);
   const writes = effects.filter((row) => row.write);
@@ -502,9 +527,12 @@ function renderProposal(parts) {
     ...(changes ? [section("Changes since the approval", changes)] : []),
     section("Request", [request]),
     section("Decisions", renderDecisions(decisions)),
-    section("Add-on", addonLines(spec, plan)),
+    section("Add-on", addonLines(spec, plan, tables)),
     section("Settings", settingLines(spec.settings, plan.bindings.settings)),
     section("Outside services", outsideLines(spec.outside)),
+    ...(spec.variables
+      ? [section("Operator variables", variableLines(spec.variables))]
+      : []),
     section("Plan of API effects", [
       effects.length
         ? `Clockify operations the add-on calls: ${effects.length} (${reads.length} read, ${writes.length} write). Effects and retry safety come from the behaviour model in ${code(client + "/behavior")}, with its evidence label.`
@@ -591,6 +619,10 @@ async function draft(directory) {
       "Declare at least one step that exercises the add-on.",
     );
   const effects = effectRows(plan, catalog);
+  const tables = storedTables(
+    spec,
+    peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+  );
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan.slots, asked);
   // The generator rewrites addon.spec.json in its own key order and adds $schema, so the spec is hashed by content.
@@ -608,6 +640,7 @@ async function draft(directory) {
         decisions,
         changes,
         directory,
+        tables,
       }),
     );
     const hashes = Object.fromEntries(
@@ -622,7 +655,7 @@ async function draft(directory) {
       proposal,
       hashes,
       changes,
-      digest: sha256(JSON.stringify(hashes)),
+      digest: digestOf(hashes),
     };
   };
   /** What an approval keeps of this proposal, so that the next proposal can say what changed. */
@@ -656,11 +689,34 @@ async function draft(directory) {
   };
 }
 
-/** The approval record, or undefined when there is none or the file does not hold one. */
+/** The digest that an approval binds: the hash of the hashes of the files that the reviewer saw. */
+const digestOf = (hashes) => sha256(JSON.stringify(hashes));
+
+/**
+ * The hash of what an approval record keeps, so that an edited or half-merged record never explains a change. It is
+ * no signature: a person who writes the whole record again can write this hash again too.
+ */
+export const sealOf = ({ digest, files, changes, approved }) =>
+  sha256(
+    canonical(JSON.parse(JSON.stringify({ digest, files, changes, approved }))),
+  );
+
+/**
+ * The approval record, or undefined when there is none or the file does not hold one. A record keeps its list of
+ * changes and its copy of the approved files only when both are as the approval wrote them.
+ */
 async function readApproval(directory) {
   try {
     const approval = JSON.parse(await read(directory, workflowFiles.approval));
-    return typeof approval?.digest === "string" ? approval : undefined;
+    if (typeof approval?.digest !== "string") return undefined;
+    const { changes, approved, ...record } = approval;
+    return approved &&
+      approval.seal === sealOf(approval) &&
+      approval.digest === digestOf(approval.files) &&
+      sha256(canonical(approved.spec)) === approval.files[workflowFiles.spec] &&
+      sha256(approved.invariants) === approval.files[workflowFiles.invariants]
+      ? { ...record, changes, approved }
+      : record;
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;
@@ -671,14 +727,9 @@ async function readApproval(directory) {
 function changesSince(approval, { reviewed, hashes, outline, directory }) {
   const { approved, files } = approval;
   const by = `The approval by ${approval.approvedBy} on ${approval.approvedAt}`;
-  // A copy that does not match the approved hashes proves nothing about what the reviewer saw.
-  if (
-    !approved ||
-    sha256(canonical(approved.spec)) !== files?.[workflowFiles.spec] ||
-    sha256(approved.invariants) !== files[workflowFiles.invariants]
-  )
+  if (!approved)
     return [
-      `${by} keeps no copy of what it approved, so the changes are unknown. Review the whole proposal.`,
+      `${by} keeps no intact copy of what it approved, so the changes are unknown. Review the whole proposal.`,
     ];
   const changes = reviewChanges(
     {
@@ -716,16 +767,17 @@ async function findingsOf(directory, { spec, plan }) {
   ];
 }
 
-/** Refuse a proposal with findings, before a person reads it. */
-function requireNoFindings(findings, decisions) {
+/** Refuse files with findings, before a person reads the proposal and again before the approval is recorded. */
+async function requireNoFindings(directory, result) {
+  const findings = await findingsOf(directory, result);
   if (!findings.length) return;
-  const open = decisions
+  const open = result.decisions
     .filter((state) => state.open)
     .map(({ point }) => point.id);
   refuse(
     "E_WORKFLOW_FINDINGS",
     `${findings.length} finding${findings.length === 1 ? "" : "s"}`,
-    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. No proposal was written.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${open.length ? `\n\nThe proposal will also ask: ${open.join(", ")}.` : ""}`,
+    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. ${workflowFiles.proposal} was not updated.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${open.length ? `\n\nThe proposal will also ask: ${open.join(", ")}.` : ""}`,
   );
 }
 
@@ -757,7 +809,7 @@ export async function proposeAddon({ directory = "." } = {}) {
       result.missing.join(", "),
       "Write these files first. Start with --workflow start.",
     );
-  requireNoFindings(await findingsOf(target, result), result.decisions);
+  await requireNoFindings(target, result);
   await writeFile(join(target, workflowFiles.proposal), result.proposal);
   return {
     directory: target,
@@ -774,6 +826,7 @@ export async function proposeAddon({ directory = "." } = {}) {
     }),
     effects: result.effects,
     decisions: summarizeDecisions(result.decisions),
+    notAsked: unaskedDecisions(result.decisions),
     invariants: [
       ...result.outline.invariants,
       ...result.outline.settled,
@@ -824,8 +877,8 @@ const approvalMode = (approval) =>
 const unattendedNote = (approval) =>
   `The approval by ${approval.approvedBy} was recorded unattended (--unattended), so no person confirmed it at a terminal.`;
 
-/** Show the digest at the terminal and ask the person to type a one-time code back. */
-async function confirmAtTerminal({ by, digest, target }) {
+/** Show the digest and the questions that were not asked at the terminal, and ask the person to type a one-time code back. */
+async function confirmAtTerminal({ by, digest, notAsked, target }) {
   const marker = agentMarkers.find((name) => process.env[name]);
   if (marker)
     refuse(
@@ -849,6 +902,10 @@ async function confirmAtTerminal({ by, digest, target }) {
     process.stderr.write(
       `Approve ${where.startsWith("..") ? join(target, workflowFiles.proposal) : where} as ${by}.\nProposal digest: ${digest}\n`,
     );
+    if (notAsked.length)
+      process.stderr.write(
+        `Not asked, because the request has no word for them:\n${notAsked.map(({ id, question }) => `- ${id}: ${question}\n`).join("")}If the add-on does one of these things, stop here and have the answer recorded.\n`,
+      );
     const answer = await terminal.question(
       `Type ${challenge} to approve exactly this proposal: `,
     );
@@ -890,10 +947,13 @@ export async function approveAddon({
       workflowFiles.proposal,
       `The proposal is missing or out of date. Run ${command(target, "propose")} and review it again.`,
     );
+  // The text of the proposal does not show every change to the invariants or to a migration.
+  await requireNoFindings(target, state.current);
   if (unattended !== true)
     await confirmAtTerminal({
       by: by.trim(),
       digest: state.current.digest,
+      notAsked: unaskedDecisions(state.current.decisions),
       target,
     });
   const approval = {
@@ -903,14 +963,15 @@ export async function approveAddon({
     digest: state.current.digest,
     files: state.current.hashes,
   };
+  const record = {
+    ...approval,
+    changes: state.current.changes,
+    approved: state.current.reviewed,
+  };
   await put(
     target,
     workflowFiles.approval,
-    JSON.stringify({
-      ...approval,
-      changes: state.current.changes,
-      approved: state.current.reviewed,
-    }),
+    JSON.stringify({ ...record, seal: sealOf(record) }),
   );
   return { directory: target, ...approval };
 }
@@ -1268,7 +1329,7 @@ function freePort() {
 export const placeholderD1 = "00000000-0000-0000-0000-000000000000";
 
 /** Start the Node bundle offline with throwaway settings and compare its served manifest with manifest.json. */
-async function tryNodeBundle(bundle, manifest, { store, outside }) {
+async function tryNodeBundle(bundle, manifest, { store, outside, variables }) {
   const scratch = await mkdtemp(join(tmpdir(), "clockify-preview-"));
   const port = await freePort();
   const env = {
@@ -1295,7 +1356,7 @@ async function tryNodeBundle(bundle, manifest, { store, outside }) {
   const receiver = await peer(
     "@apet97/clockify-addon-sdk/testing",
     join(bundle, ".."),
-  ).outsideReceiver(outside);
+  ).outsideReceiver(outside, variables);
   const child = spawn(process.execPath, [bundle], {
     cwd: scratch,
     env: {
@@ -1420,7 +1481,7 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
     blockers.push(
       `${unattendedNote(state.approval)} Have a person run --workflow approve at a terminal before deploying.`,
     );
-  const variables = operatorVariables(spec.outside, target);
+  const variables = operatorVariables(spec, target);
   let deploy;
   const files = [entry, "manifest.json"];
   await writeFile(
@@ -1550,7 +1611,8 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
         `Write ${state.current.missing.join(", ")}.`,
         command(target, "propose"),
       );
-    if (!state.proposalCurrent && !state.approved) {
+    const proposed = !state.proposalCurrent && !state.approved;
+    if (proposed) {
       await proposeAddon({ directory: target });
       state = await approvalState(target);
     }
@@ -1561,6 +1623,8 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
         command(target, "propose"),
       );
     requireDecisions(state.current.decisions);
+    if (!state.approved && !proposed)
+      await requireNoFindings(target, state.current);
     done("proposal", `${workflowFiles.proposal} is current.`, {
       digest: state.current.digest,
     });

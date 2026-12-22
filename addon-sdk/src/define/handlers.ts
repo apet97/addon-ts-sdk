@@ -10,6 +10,7 @@ import type { SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError, type Collection, type JsonValue } from "./common";
 import type { AddonJobs, JobOptions } from "./jobs";
 import type { AddonLinks, Link } from "./links";
+import type { Passed } from "./outside";
 import type { OperationList, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 import type { InputDeclaration, InputValues, PathParams, TimeWindow } from "./inputs";
@@ -29,7 +30,7 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   readonly claims: ClockifyLifecycleMatchedClaims;
   /** The request: method, path, headers, query and body. */
   readonly request: AddonRequest;
-  /** The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`. */
+  /** The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`. */
   readonly clockify: BridgeWorkspace<U>;
   /** The managed setting values. A field without a saved value has its declared value. */
   readonly settings: S;
@@ -42,8 +43,10 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   /** JSON storage confined to this installation. Uninstall deletes it. */
   readonly storage: WorkspaceData;
   /** The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call. */
-  readonly outside: never;
-  /** The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. The operator's values for every installation are the `variables` of a service in `outside`. */
+  readonly outside: unknown;
+  /** The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one. */
+  readonly variables: Readonly<Record<string, string>>;
+  /** The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. A value that the operator sets for every installation is a variable, not one of these. */
   readonly secrets: AddonSecrets;
   /**
    * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
@@ -65,11 +68,14 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
   readonly query: Readonly<Record<string, QueryValue | undefined>>;
   /** The `:name` segments of the route path, such as `jobId` for `/api/sweeps/:jobId`. */
   readonly params: Readonly<Record<string, string>>;
-  /** The viewer's IANA time zone from the verified token, or UTC when the token has none. */
+  /**
+   * The IANA time zone that the viewer's token names, or UTC when it names none, as for a workspace owner.
+   * `viewerCalendar` gives the zone of every viewer.
+   */
   readonly timeZone: string;
   /**
-   * The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in the viewer's
-   * time zone, or in `timeZone`. A bad day or `to` before `from` throws HttpError 400.
+   * The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in
+   * `timeZone`, or in `ctx.timeZone` without it. Pass the zone of `viewerCalendar` for the viewer's days. A bad day or `to` before `from` throws HttpError 400.
    */
   days(from: string, to?: string, timeZone?: string): TimeWindow;
 };
@@ -111,7 +117,7 @@ type RouteHandler<
   B = InputDeclaration,
 > = RouteOptions<U, P, Q, B> & {
   readonly handler: (
-    ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> &
+    ctx: Passed<ComponentContext<NoInfer<U>, S, NoInfer<Body>>> &
       RouteInputs<NoInfer<P>, NoInfer<Q>, NoInfer<B>>,
   ) => Reply;
 };

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { compileSpec } from "./compile.mjs";
 import { database } from "./probe.mjs";
 import { uses } from "./spec-rules.mjs";
+import { ownMigrations } from "./stored-tables.mjs";
 
 /**
  * Run by `invariantFindings` in a process of its own, since it loads the author's file. It writes the findings as
@@ -46,9 +47,18 @@ function names(value, shape, place) {
   }
 }
 
+const whole = (value, least) => Number.isSafeInteger(value) && value >= least;
+const wrong = (name, value, need) =>
+  report(
+    "E_INVARIANTS_OPTION",
+    `${file}: ${name} is ${typeof value === "number" ? value : JSON.stringify(value)}. Use ${need}.`,
+  );
+
 /** A fault that names an unknown option, or an operation that the add-on never calls, never happens. */
 function checkFault(fault, called) {
   const place = `the fault ${JSON.stringify(fault)}`;
+  if (fault.remaining !== undefined && !whole(fault.remaining, 1))
+    wrong(`remaining of ${place}`, fault.remaining, "a whole number from 1");
   const own = ["webhook-lost", "webhook-repeat"];
   if (own.includes(fault.kind)) {
     names(fault, { props: { kind: {}, remaining: {} } }, place);
@@ -79,15 +89,8 @@ function checkFault(fault, called) {
   return true;
 }
 
-const whole = (value, least) => Number.isSafeInteger(value) && value >= least;
-
 /** The numbers that decide how much the harness tests. A wrong one makes it pass without a test. */
-function checkNumbers({ runs, length, faultRate, seed }) {
-  const wrong = (name, value, need) =>
-    report(
-      "E_INVARIANTS_OPTION",
-      `${file}: ${name} is ${JSON.stringify(value) ?? String(value)}. Use ${need}.`,
-    );
+function checkNumbers({ runs, length, faultRate, seed, steps }) {
   if (runs !== undefined && !whole(runs, 1))
     wrong("runs", runs, "a whole number from 1");
   if (length !== undefined && !whole(length, 1))
@@ -96,6 +99,13 @@ function checkNumbers({ runs, length, faultRate, seed }) {
     wrong("seed", seed, "a whole number");
   if (faultRate !== undefined && !(faultRate >= 0 && faultRate <= 1))
     wrong("faultRate", faultRate, "a number from 0 to 1");
+  for (const { name, weight = 1 } of steps)
+    if (!(Number.isFinite(weight) && weight >= 0))
+      wrong(
+        `weight of the step ${JSON.stringify(name)}`,
+        weight,
+        "a number from 0",
+      );
 }
 
 async function checkSuite(suite, manifest, checkInvariants) {
@@ -143,7 +153,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
   const result = await checkInvariants({
     addon: empty,
     invariants: [],
-    steps: [{ name: "nothing", run() {} }],
+    steps: suite.steps.map(({ name, weight }) => ({ name, weight, run() {} })),
     length: 0,
     runs: each ? suite.runs : 1,
     seed: suite.seed,
@@ -193,16 +203,7 @@ async function checkMigrations({ store, migrations = [] }) {
       await import("@apet97/clockify-addon-sdk/stores/sql");
     // A table of the add-on may reference the installations, which the SDK creates first.
     await storage.db.run(sql(CLOCKIFY_INSTALLATIONS_TABLE_SQL));
-    const sorted = migrations
-      .toSorted((a, b) => a.version - b.version)
-      .map(({ version, statements }) => ({
-        version,
-        statements: statements.map((statement) =>
-          typeof statement === "string"
-            ? statement
-            : (statement.sql ?? statement[store]),
-        ),
-      }));
+    const sorted = ownMigrations({ store, migrations });
     for (const [index, { version }] of sorted.entries())
       try {
         await migrate(storage.db, {
@@ -223,6 +224,8 @@ async function checkMigrations({ store, migrations = [] }) {
 
 const { manifest } = compileSpec(spec, { directory, source: directory });
 await checkMigrations(spec);
+// The invariants test runs in the project's folder.
+process.chdir(directory);
 try {
   const { checkInvariants } =
     await import("@apet97/clockify-addon-sdk/testing");

@@ -9,6 +9,7 @@
     "PROJECT_READ",
     "REPORTS_READ",
     "TIME_ENTRY_READ",
+    "USER_READ",
     "WORKSPACE_READ"
   ],
   "lifecycle": [

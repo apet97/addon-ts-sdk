@@ -60,14 +60,17 @@ A handler calls only a declared service, in one of two ways. The kit gives both 
 | `ctx.deliver("<id>", message)` in a job      | A message that must arrive, such as a report, an alert or an export. The kit stores it before the first send, and sends it again when that is safe. |
 | `ctx.outside.<id>.fetch(…)` in every handler | A read, and a call whose answer a person waits for. After an error the service may have the request, and nothing sends it again.                    |
 
-`npm run verify` rejects a call of `fetch` by itself or of a network module, and a message to a service that the spec does not declare with `sends` (`E_OUTSIDE_UNDECLARED`). It also rejects an address in the code (`E_OUTSIDE_ADDRESS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). It does not look inside an npm package, so do not add a package that calls the service: call its HTTP API.
+`npm run verify` rejects a call of `fetch` by itself or of a network module, and a message to a service that the spec does not declare (`E_OUTSIDE_UNDECLARED`). It also rejects an address in the code (`E_OUTSIDE_ADDRESS`), a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). It does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.
 
 ## Who gives each value
+
+A value of the operator is a variable: it is the same for every installation, and the host keeps it. A secret of a person is in `ctx.secrets`: it belongs to one installation, and the kit keeps it.
 
 | Who gives it                                                                                                                       | Where it is                                               | How a handler gets it                                                           |
 | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | The author, one address for everyone                                                                                               | `address.url` of the service                              | Give the path. The kit adds the address.                                        |
-| The operator, one value for every installation                                                                                     | `address.variable` and `variables` of the service         | The kit adds the address. The other values are in `ctx.outside.<id>.variables`. |
+| The operator, for a service, such as its address or an API key                                                                     | `address.variable` and `variables` of the service         | The kit adds the address. The other values are in `ctx.outside.<id>.variables`. |
+| The operator, for the add-on itself, such as a license key                                                                         | `variables` of the spec                                   | `ctx.variables.<NAME>`                                                          |
 | A person in the add-on, or the add-on itself, and nobody else may see it: a signing secret, a token, an address that holds a token | `ctx.secrets`; a person types it in a `secret` form field | `await ctx.secrets.get(name)`                                                   |
 | A person in the add-on, any other value                                                                                            | `settings`, `ctx.storage` or a table                      | As for each other setting.                                                      |
 
@@ -216,13 +219,13 @@ export default handler;
 For a service with `url` or `variable`, `ctx.outside.<id>` has:
 
 - `variables`: The operator's values, checked at startup. Never log a secret one.
-- `fetch`: Call the service. `path` continues its declared address, and `""` is the address itself. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
+- `fetch`: Call the service. `path` continues its declared address, and `""` is the address itself. A query in the declared address stays in each call. A service without `sends` takes no body. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
 
 For a service with `typedBy`:
 
 - `variables`: The operator's values, checked at startup. Never log a secret one.
 - `problem`: Why the add-on does not call this address, for the person who typed it, or `undefined` for a public https address.
-- `fetch`: Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and nothing is sent. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
+- `fetch`: Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and nothing is sent. A service without `sends` takes no body. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
 
 ## Test it
 

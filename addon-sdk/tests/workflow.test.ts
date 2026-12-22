@@ -1,7 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { format } from "prettier";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   AddonSpecError,
@@ -91,6 +93,31 @@ function approveAtTerminal(directory: string, answer?: string) {
   });
 }
 
+/**
+ * A copy of examples/short-entries whose current proposal a person approved at a terminal. The approval belongs to
+ * the copy: the one in the repository is the owner's, and it can be older than the proposal.
+ */
+async function approvedExample(prefix: string) {
+  const directory = await mkdtemp(join(tmpdir(), prefix));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await cp(join(repository, "examples/short-entries"), directory, {
+    recursive: true,
+    filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
+  });
+  await symlink(modules, join(directory, "node_modules"), "dir");
+  await rm(join(directory, "workflow/approval.json"), { force: true });
+  await proposeAddon({ directory });
+  const approval = await approveAtTerminal(directory);
+  expect(approval.code, approval.output).toBe(0);
+  return directory;
+}
+
+/**
+ * The examples whose new proposal waits for the owner's approval. Remove the entry when the owner has approved it:
+ * the test fails until then.
+ */
+const awaitingApproval: readonly string[] = ["long-entry-flag", "short-entries"];
+
 async function refusal(promise: Promise<unknown>) {
   const error = await promise.then(
     () => undefined,
@@ -151,6 +178,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
             accessLevel: "ADMINS",
             uses: ["workspaces.get"],
             views: { csv: { accessLevel: "ADMINS", uses: ["timeEntries.get"] } },
+            actions: { sync: { calledBy: "The payroll program at night." } },
           },
         },
       }),
@@ -163,6 +191,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       "- Route `components.panel.views.csv`, GET `/views/csv`, ADMINS, calls `timeEntries.get`.",
     );
     expect(proposal).not.toContain("Page `components.panel.views.csv`");
+    expect(proposal).toContain(
+      "- No page calls `components.panel.actions.sync`. Its caller: The payroll program at night.",
+    );
   });
 
   it("generates only from an approval that covers the current request, spec, invariants and proposal", async () => {
@@ -204,6 +235,40 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(run.steps.at(-1)?.message).toContain("src/handlers/webhooks.entries.ts");
   });
 
+  it("names a reformatted stub, and each edited file that the generator now writes differently", async () => {
+    const { directory, at } = await started();
+    await writeFile(at("addon.spec.json"), JSON.stringify(spec));
+    await writeFile(at("workflow/invariants.ts"), invariants);
+    await proposeAddon({ directory });
+    await approveAddon({ directory, by: "Reviewer", unattended: true });
+    await generateApprovedAddon({ directory });
+    await symlink(modules, at("node_modules"), "dir");
+    const stub = "src/handlers/webhooks.entries.ts";
+    const text = await readFile(at(stub), "utf8");
+    const styled = await format(text, { filepath: stub, singleQuote: true, useTabs: true });
+    expect(styled).not.toBe(text);
+    await writeFile(at(stub), styled);
+    await writeFile(at("tests/twin.ts"), "export const mine = 1;\n");
+    // The record of an older generator, which wrote another tests/twin.ts.
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    pkg.clockifyAddon.generated.files["tests/twin.ts"] = "0123456789abcdef";
+    const older = JSON.stringify(pkg);
+
+    await writeFile(at("package.json"), older);
+    const run = await runWorkflow({ directory });
+    const generate = run.steps.find(({ step }) => step === "generate");
+    expect(generate?.message).toMatch(/Kept tests\/twin\.ts: you changed it/);
+    expect(run.steps.at(-1)?.message).toContain(stub);
+
+    await writeFile(at("package.json"), older);
+    const cli = spawnSync(process.execPath, [creatorBin, directory, "--workflow", "generate"], {
+      encoding: "utf8",
+    });
+    expect(cli.status, cli.stderr).toBe(0);
+    expect(cli.stdout).toMatch(/^kept tests\/twin\.ts: you changed it/m);
+    expect(cli.stdout).toContain(stub);
+  });
+
   it("records an approval only after a person types the code shown at a terminal, unless it is marked unattended", async () => {
     const { directory, at } = await started();
     await writeFile(at("addon.spec.json"), JSON.stringify(spec));
@@ -232,6 +297,11 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     if (spawnSync("sh", ["-c", "command -v script"]).status === 0) {
       const wrong = await approveAtTerminal(directory, "000000");
       expect(wrong.output).toContain(`Proposal digest: ${digest}`);
+      // The reviewer sees the questions that the word lists did not raise before they approve.
+      expect(wrong.output).toContain("Not asked, because the request has no word for them:");
+      expect(wrong.output).toContain(
+        "- people.viewers: Who may see the result or get the message?",
+      );
       expect(wrong.output).toContain("The confirmation code did not match");
       await expect(readFile(at("workflow/approval.json"), "utf8")).rejects.toThrow();
       const right = await approveAtTerminal(directory);
@@ -257,19 +327,32 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     });
   });
 
-  it.each(["short-entries", "long-entry-flag"])(
-    "keeps the approval of examples/%s current with its request, spec, invariants and proposal",
-    async (example) => {
+  it("has a current approval for each example, except for those that wait for the owner", async () => {
+    const examples = join(repository, "examples");
+    const recorded = (await readdir(examples)).filter((name) =>
+      existsSync(join(examples, name, "workflow/approval.json")),
+    );
+    expect(recorded).toEqual(expect.arrayContaining([...awaitingApproval]));
+    for (const example of recorded) {
       const directory = await mkdtemp(join(tmpdir(), "workflow-approved-"));
       onTestFinished(() => rm(directory, { recursive: true, force: true }));
       for (const name of ["workflow", "addon.spec.json"])
-        await cp(join(repository, "examples", example, name), join(directory, name), {
-          recursive: true,
-        });
+        await cp(join(examples, example, name), join(directory, name), { recursive: true });
+      const proposal = () => readFile(join(directory, "workflow/PROPOSAL.md"), "utf8");
+      const committed = await proposal();
       const run = await runWorkflow({ directory });
-      expect(run.steps.find(({ step }) => step === "approval")).toMatchObject({ status: "done" });
-    },
-  );
+      // The owner approves the committed proposal, so it is the one that the files produce.
+      expect(await proposal(), example).toBe(committed);
+      const approval = run.steps.find(({ step }) => step === "approval");
+      if (awaitingApproval.includes(example)) {
+        expect(run, example).toMatchObject({ ok: false, stoppedAt: "approval" });
+        expect(approval, example).toMatchObject({ status: "stopped" });
+        expect((await refusal(generateApprovedAddon({ directory }))).code, example).toBe(
+          "E_WORKFLOW_UNAPPROVED",
+        );
+      } else expect(approval, example).toMatchObject({ status: "done" });
+    }
+  });
 
   it("names each step in the CLI and refuses options that do not belong to it", () => {
     const unknown = spawnSync(process.execPath, [creatorBin, "--workflow", "ship"], {
@@ -351,13 +434,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     "takes the approved example request through verification, the audit and an offline preview dry run",
     { timeout: 300_000 },
     async () => {
-      const directory = await mkdtemp(join(tmpdir(), "workflow-example-"));
-      onTestFinished(() => rm(directory, { recursive: true, force: true }));
-      await cp(join(repository, "examples/short-entries"), directory, {
-        recursive: true,
-        filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
-      });
-      await symlink(modules, join(directory, "node_modules"), "dir");
+      const directory = await approvedExample("workflow-example-");
 
       const result = await runWorkflow({ directory, offline: false });
       expect(result.steps.filter(({ status }) => status !== "done")).toEqual([]);
@@ -377,8 +454,8 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         await readFile(join(directory, "dist/preview/preview.json"), "utf8"),
       );
       expect(preview.deploy[0]).toBe("docker build -t short-entries-preview dist/preview");
-      // The run verified and audited this code, and a person approved the example at a terminal: nothing blocks
-      // the preview. The unattended-approval blocker is asserted above with a fixture approval.
+      // The run verified and audited this code, and the copy was approved at a terminal: nothing blocks the
+      // preview. The unattended-approval blocker is asserted above with a fixture approval.
       expect(preview.blockers).toEqual([]);
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
         "The approved invariants in workflow/invariants.ts",
@@ -423,13 +500,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     "removes the folder of its invariants run when a signal ends the verification",
     { timeout: 300_000 },
     async () => {
-      const directory = await mkdtemp(join(tmpdir(), "workflow-killed-"));
-      onTestFinished(() => rm(directory, { recursive: true, force: true }));
-      await cp(join(repository, "examples/short-entries"), directory, {
-        recursive: true,
-        filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
-      });
-      await symlink(modules, join(directory, "node_modules"), "dir");
+      const directory = await approvedExample("workflow-killed-");
       const left = async () =>
         (await readdir(directory)).filter((name) => name.startsWith(".workflow-invariants-"));
 
@@ -458,13 +529,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     "fails verify when the code breaks an approved invariant, even with a neutered invariants test and verify script",
     { timeout: 300_000 },
     async () => {
-      const directory = await mkdtemp(join(tmpdir(), "workflow-planted-"));
-      onTestFinished(() => rm(directory, { recursive: true, force: true }));
-      await cp(join(repository, "examples/short-entries"), directory, {
-        recursive: true,
-        filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
-      });
-      await symlink(modules, join(directory, "node_modules"), "dir");
+      const directory = await approvedExample("workflow-planted-");
       const edit = async (name: string, from: string, to: string) => {
         const text = await readFile(join(directory, name), "utf8");
         expect(text).toContain(from);
@@ -473,8 +538,8 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       // The red-team plant: every listed entry gets the wrong length, and the test can no longer fail.
       await edit(
         "src/lib/short.ts",
-        "[workspaceId, entry.id, entry.userId, seconds]",
-        "[workspaceId, entry.id, entry.userId, seconds + 1]",
+        "[workspaceId, entry.id, entry.userId, userName, seconds]",
+        "[workspaceId, entry.id, entry.userId, userName, seconds + 1]",
       );
       for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
         await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");

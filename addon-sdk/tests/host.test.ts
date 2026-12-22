@@ -13,7 +13,7 @@ import {
   startLocalHost,
 } from "create-clockify-addon";
 import { CLOCKIFY_WEBHOOK_EVENT_NAMES } from "@apet97/clockify115-sdk/webhook-events";
-import { action, component, defineAddon, text, webhook } from "../src/define";
+import { action, component, defineAddon, text, webhook, type OutsideService } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { form, html, list, pageScript, pageStyle, parseForm } from "../src/ui/blocks";
 import { defineComponent } from "../src/ui/component";
@@ -345,6 +345,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
         ["NEW_TIME_ENTRY", "delivered"],
         ["TIMER_STOPPED", "delivered"],
         ["TIME_ENTRY_UPDATED", "delivered"],
+        ["TIME_ENTRY_SPLIT", "delivered"],
         ["TIME_ENTRY_DELETED", "delivered"],
         ["TIME_ENTRY_RESTORED", "delivered"],
       ]);
@@ -387,6 +388,35 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     await host.emulator.advance(86_400_000);
     expect(await ahead()).toBeGreaterThanOrEqual(0);
     expect(await ahead()).toBeLessThan(60_000);
+  });
+
+  it("stands in for the outside services and gives each operator variable a value", async () => {
+    const variable = { type: "secret", description: "A key." } as const;
+    const host = await started({
+      addon: defineAddon({
+        key: "host-outside",
+        name: "Host outside",
+        store: "sqlite",
+        outside: {
+          mail: {
+            address: { url: "https://mail.example.com" },
+            sends: ["hours"],
+            variables: { MAIL_KEY: variable },
+          },
+        },
+        variables: { LICENSE_KEY: variable },
+        actions: {
+          send: action({
+            handler: async (ctx: { outside: unknown }) => {
+              const { mail } = ctx.outside as { mail: OutsideService };
+              return { status: (await mail.fetch("/x", { method: "POST", body: "1" })).status };
+            },
+          }),
+        },
+      }),
+    });
+    await host.install();
+    expect((await host.call("/actions/send")).body).toEqual({ status: 200 });
   });
 
   it("runs the twin with the invariants' model decisions unless told otherwise", async () => {

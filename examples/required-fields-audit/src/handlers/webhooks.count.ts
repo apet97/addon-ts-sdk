@@ -3,6 +3,7 @@ import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { WebhookHandler } from "../generated/handlers.js";
 import {
   database,
+  described,
   pruneReports,
   readEntry,
   recordEntry,
@@ -21,13 +22,13 @@ async function fingerprint(event: string, payload: unknown): Promise<string> {
  */
 const handler: WebhookHandler<"webhooks.count"> = async (ctx) => {
   const { payload, workspaceId } = ctx;
+  const at = ctx.now();
   const { workspaceSettings } = await ctx.clockify.workspaces.get();
   const entry = await readEntry(
     () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
     payload,
   );
   const change = await fingerprint(ctx.event, payload);
-  const at = ctx.now();
   await database(ctx.db).atomic([
     sql(
       "INSERT INTO entry_counts (workspace_id, user_id, received) SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM audited_entries WHERE workspace_id = ? AND entry_id = ? AND last_change = ?) ON CONFLICT (workspace_id, user_id) DO UPDATE SET received = entry_counts.received + 1",
@@ -36,7 +37,7 @@ const handler: WebhookHandler<"webhooks.count"> = async (ctx) => {
     recordEntry(
       workspaceId,
       requiredEntryFields(workspaceSettings),
-      entry ?? payload,
+      entry ?? described(payload),
       { kind: entry ? "reported" : "unread", at },
     ),
     sql(

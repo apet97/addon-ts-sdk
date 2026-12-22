@@ -100,7 +100,7 @@ const handler = (imports: string, body: string) => `${imports}
 import type { ViewHandler } from "../generated/handlers.js";
 
 const handler: ViewHandler<"${view}"> = async (ctx) => {
-  const week = dayWindow("2026-01-05", "2026-01-11", ctx.timeZone);
+  const week = dayWindow("2026-01-05", "2026-01-11", "UTC");
   let hours = 0;
 ${body}
   return json({ hours });
@@ -483,7 +483,8 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           // The questions that a list of time entries raises, each with an answer, as an approval needs.
           decisions: Object.fromEntries(
             Object.entries({
-              "period.timeZone": "viewer",
+              "period.timeZone": "fixed",
+              "people.viewers": "own",
               "period.weekStart": "monday",
               "period.runningTimers": "counted",
               "period.entryTypes": "all",
@@ -594,6 +595,24 @@ describe("a handler that is still the generated stub", () => {
     },
     timeoutMs,
   );
+
+  it(
+    "is still the stub after a change of its format",
+    async () => {
+      const directory = await addon([entryList]);
+      const file = join(directory, `src/handlers/${view}.ts`);
+      const stub = await readFile(file, "utf8");
+      const styled = await format(stub, { filepath: file, singleQuote: true, useTabs: true });
+      expect(styled).not.toBe(stub);
+      await writeFile(file, styled);
+      const { findings } = await checkAddonScopes({ directory });
+      expect(findings.find(({ item }) => item === view)).toMatchObject({
+        code: "E_OPERATION_UNUSED",
+        stub: true,
+      });
+    },
+    timeoutMs,
+  );
 });
 
 describe("a read of the process's own clock in the code a handler reaches", () => {
@@ -628,7 +647,7 @@ export default handler;
       await mkdir(join(directory, "src/lib"), { recursive: true });
       await writeFile(
         join(directory, "src/lib/stamp.ts"),
-        "const read = Date.now;\nexport const stamp = () => read();\n",
+        'const read = Date.now;\nexport const stamp = () => read() - Date["now"]();\n',
       );
       const report = await checkAddonScopes({ directory });
       expect(report.ok).toBe(false);
@@ -636,6 +655,7 @@ export default handler;
         ["E_RAW_CLOCK", view, at(source, "Date.now()")],
         ["E_RAW_CLOCK", view, at(source, "new Date()")],
         ["E_RAW_CLOCK", view, at(source, "performance.timeOrigin")],
+        ["E_RAW_CLOCK", view, "src/lib/stamp.ts:2"],
         ["E_RAW_CLOCK", view, "src/lib/stamp.ts:1"],
       ]);
       const { message } = report.findings[0]!;

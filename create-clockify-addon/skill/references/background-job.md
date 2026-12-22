@@ -37,14 +37,15 @@ The handler type is `JobHandler<"jobs.<id>">`.
 - `settings`: The managed setting values. A field without a saved value has its declared value.
 - `workspaceId`: The workspace ID from the verified Clockify token.
 - `addonId`: The add-on ID from the verified Clockify token.
-- `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
 - `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
+- `variables`: The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
-- `secrets`: The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. The operator's values for every installation are the `variables` of a service in `outside`.
-- `deliver`: Send one message to a service in `outside` of the spec, by its ID: `ctx.deliver("hook", { id, to, body })`. The kit stores the message before the first send, and sends the same text again when it is safe. Each call sends at most once and never waits, so call it for each message that is not final in every scheduled run. The decision `delivery.lostAnswer` in the spec says what happens after a lost answer.
+- `secrets`: The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. A value that the operator sets for every installation is a variable, not one of these.
+- `deliver`: Send one message to a service in `outside` of the spec, by its ID: `ctx.deliver("hook", { id, to, body })`. The kit stores the message before the first send, and sends the same text again when it is safe. Each call sends at most once and never waits, so call it for each message that is not final in every scheduled run. The decision `delivery.lostAnswer` in the spec says what happens after a lost answer. The generated context names the services with `WithOutside`; without a declaration there is nothing to send to.
 - `progress`: Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run.
 - `subjectId`: The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run.
 - `kind`: The kind given to `start`, else the job's own kind.
@@ -59,7 +60,13 @@ import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { JobHandler } from "../generated/handlers.js";
-import { database, forgetUnlisted, recordEntry } from "../lib/entries.js";
+import {
+  database,
+  forget,
+  readEntry,
+  recordEntry,
+  unlisted,
+} from "../lib/entries.js";
 
 const BACKFILL_DAYS = policy.addon.auditWindow;
 const DAY_MS = 86_400_000;
@@ -126,10 +133,28 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
         if (batch.length === PAGE_SIZE) await store();
       }
       await store();
-      await ctx.fence();
-      await db.atomic([
-        forgetUnlisted(ctx.workspaceId, user.id, window, startedAt),
-      ]);
+      // A deletion between two page reads moves an entry to a page that was already read, so read each missing entry.
+      for (const known of await unlisted(
+        db,
+        ctx.workspaceId,
+        user.id,
+        window,
+        startedAt,
+      )) {
+        const entry = await readEntry(
+          () => clockify.timeEntries.get({ timeEntryId: known.id }),
+          known,
+        );
+        await ctx.fence();
+        await db.atomic([
+          entry
+            ? recordEntry(ctx.workspaceId, required, entry, {
+                kind: "listed",
+                startedAt,
+              })
+            : forget(ctx.workspaceId, known.id, startedAt),
+        ]);
+      }
     }
   }
   return { users, entries };

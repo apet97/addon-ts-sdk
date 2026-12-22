@@ -36,7 +36,7 @@ import type { LostAnswer } from "./deliver";
 import type { Link } from "./links";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy";
 import { withProjections, type DeclaredProjection } from "./projections";
-import type { OutsideDeclarations } from "./outside";
+import type { OutsideDeclarations, Passed, VariableDeclarations } from "./outside";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
 export type Store = "memory" | SqlDialect;
@@ -73,7 +73,9 @@ export interface DeletedContext {
   /** The add-on's SQL database, or `undefined` with the memory store. */
   readonly db: SqlDatabase | undefined;
   /** The declared outside services, by ID. `WithOutside` types them. */
-  readonly outside: never;
+  readonly outside: unknown;
+  /** The operator's values of the add-on's own `variables`. */
+  readonly variables: Readonly<Record<string, string>>;
 }
 
 export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerContext<U, S> & {
@@ -82,7 +84,7 @@ export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerCon
 };
 
 type Hook<P, U extends Uses, S> =
-  | ((ctx: LifecycleContext<P, U, S>) => Result<HandlerResponse>)
+  | ((ctx: Passed<LifecycleContext<P, U, S>>) => Result<HandlerResponse>)
   | (OperationList<U> & { handler(ctx: LifecycleContext<P, U, S>): Result<HandlerResponse> });
 
 type Built<T, F> = T | ((builder: F) => T);
@@ -118,6 +120,8 @@ interface Metadata extends PolicyInput {
   readonly outside?: OutsideDeclarations;
   /** How `ctx.deliver` treats a message to one of these services. */
   readonly delivery?: { readonly lostAnswer: LostAnswer };
+  /** The variables that the operator sets for the add-on itself, by name. A handler reads them on `ctx.variables`. */
+  readonly variables?: VariableDeclarations;
   /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
   onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }

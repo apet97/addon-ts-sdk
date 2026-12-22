@@ -72,6 +72,7 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
     writtenEarlier: 0,
     changedSinceImport: 0,
     skipped: 0,
+    leftOut: [],
     blockers: [],
     createProjects: [],
     rateStreams: pairs.size,

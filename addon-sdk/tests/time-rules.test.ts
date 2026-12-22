@@ -1,5 +1,5 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { RateLimitError } from "@apet97/clockify115-sdk/errors";
+import { NotFoundError, RateLimitError } from "@apet97/clockify115-sdk/errors";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
 import { BridgeGuardError } from "../src/clockify115";
@@ -293,6 +293,12 @@ describe("stopping a timer", () => {
   };
   const old = { id: "old", userId: "u1", ...span("2026-01-12T08:00:00Z", null) } as Entry;
   const end = Date.parse("2026-01-12T20:00:00Z");
+  const noTimer = () =>
+    new NotFoundError({
+      statusCode: 404,
+      body: { message: "No timer runs.", code: 404 },
+      rawResponse: new Response(null),
+    });
   /** One person's entries. Clockify's stop ends whichever timer runs, and answers 404 without one. */
   function person(entries: Entry[], before: (send: number) => void = () => {}) {
     let sends = 0;
@@ -305,7 +311,7 @@ describe("stopping a timer", () => {
         updateForUser: async (request: { end: string }) => {
           before(++sends);
           const running = entries.find((entry) => !entry.timeInterval.end);
-          if (!running) throw new Error("No timer runs.");
+          if (!running) throw noTimer();
           running.timeInterval = { ...running.timeInterval, end: request.end };
           return running;
         },
@@ -354,6 +360,50 @@ describe("stopping a timer", () => {
       status: "other-stopped",
       entry: { id: "new" },
     });
+  });
+
+  it("knows another timer with the same start by its ID", async () => {
+    const entries = [structuredClone(old)];
+    const world = person(entries, () => {
+      entries[0]!.timeInterval.end = "2026-01-12T19:59:00Z";
+      entries.push({ ...structuredClone(old), id: "new" });
+    });
+    expect(await stopTimer(world, old, { end })).toMatchObject({
+      status: "other-stopped",
+      entry: { id: "new" },
+    });
+  });
+
+  /** Run without the pauses between the reads after an unclear answer. */
+  const unpaused = () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setTimerTickMode("nextTimerAsync");
+    onTestFinished(() => void vi.useRealTimers());
+  };
+
+  it("says that no timer runs when the person deletes it before the write", async () => {
+    unpaused();
+    const entries = [structuredClone(old)];
+    const world = person(entries, () => void entries.splice(0));
+    expect(await stopTimer(world, old, { end })).toEqual({ status: "not-running" });
+    expect(world.sends()).toBe(1);
+  });
+
+  it("reads the entry back after a lost answer, and tells its own end from another", async () => {
+    unpaused();
+    for (const [stored, status] of [
+      ["2026-01-12T20:00:00.000Z", "stopped"],
+      // The person stopped the timer a minute before.
+      ["2026-01-12T19:59:00Z", "not-running"],
+    ] as const) {
+      const entries = [structuredClone(old)];
+      const world = person(entries, () => {
+        entries[0]!.timeInterval.end = stored;
+        throw new TypeError("fetch failed");
+      });
+      expect(await stopTimer(world, old, { end }), stored).toMatchObject({ status });
+      expect(world.sends()).toBe(1);
+    }
   });
 
   it("stops an overdue timer of the emulated Clockify, once", async () => {

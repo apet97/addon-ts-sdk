@@ -21,15 +21,6 @@ type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 
 async function observe(ctx: Context): Promise<Observed | undefined> {
   const { event, payload } = ctx;
-  if (event === "TIME_ENTRY_DELETED")
-    return {
-      id: payload.id,
-      state: "deleted",
-      projectId: payload.projectId,
-      billable: payload.billable,
-      startedAt: Date.parse(payload.timeInterval.start),
-      seconds: 0,
-    };
   try {
     const { projectId, billable, timeInterval } =
       await ctx.clockify.timeEntries.get({ timeEntryId: payload.id });
@@ -45,8 +36,17 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
       seconds: end ? Math.round((Date.parse(end) - startedAt) / 1000) : 0,
     };
   } catch (error) {
-    if (classifyClockifyError(error)?.retryable === false) return;
-    throw error;
+    if (classifyClockifyError(error)?.retryable !== false) throw error;
+    // Only the event says that an entry was deleted: a new entry can be missing for a short time too.
+    if (event !== "TIME_ENTRY_DELETED") return;
+    return {
+      id: payload.id,
+      state: "deleted",
+      projectId: payload.projectId,
+      billable: payload.billable,
+      startedAt: Date.parse(payload.timeInterval.start),
+      seconds: 0,
+    };
   }
 }
 
@@ -85,18 +85,21 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const config = await configOf(db, workspaceId);
   const raised = [];
   for (const projectId of touched)
-    for (const budget of await budgets(db, workspaceId, projectId))
-      if (budget.unit === "time")
+    for (const budget of await budgets(db, workspaceId, projectId)) {
+      // Only a recompute, which reads the entries of the period, changes the zone of a budget.
+      const { unit, timeZone } = budget;
+      if (unit === "time" && timeZone !== null)
         raised.push(
           ...(await evaluate(
             db,
             workspaceId,
             budget,
-            config,
-            periodOf(budget, config.timeZone, now),
+            { ...config, timeZone },
+            periodOf(budget, timeZone, now),
             now,
           )),
         );
+    }
   if (raised.some(({ pending }) => pending)) await deliverAlerts(ctx.jobs);
 };
 export default handler;

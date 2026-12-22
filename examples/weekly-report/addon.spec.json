@@ -14,7 +14,7 @@
       "uses": []
     }
   },
-  "settings": { "kind": "hosted", "uses": [] },
+  "settings": { "kind": "hosted", "uses": ["users.getCurrentUser"] },
   "actions": {
     "save": {
       "accessLevel": "ADMINS",
@@ -80,9 +80,9 @@
       "reason": "The report request sets rounding to false and the code adds the seconds of each row. Only the printed hours are rounded."
     },
     "people.viewers": {
-      "choice": "admins",
+      "choice": "recipients",
       "by": "defaulted",
-      "reason": "The reports page is for admins only."
+      "reason": "Only admins open the reports page. The webhook URL that an admin sets receives each report."
     },
     "people.covered": {
       "choice": "everyone",

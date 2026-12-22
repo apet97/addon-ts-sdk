@@ -233,6 +233,15 @@ for (const store of stores) {
     await using run = await lab({ store, projects: [TWIN] });
     const blank = await run.page("/settings", "Asia/Tokyo");
     assert.match(blank, /<input[^>]* name="timeZone"[^>]* value="Asia\/Tokyo"/);
+    // The token of a workspace owner names no zone. The profile then does.
+    const { users } = run.clock.state as unknown as {
+      users: { settings: { timeZone: string } }[];
+    };
+    for (const user of users) user.settings.timeZone = "Pacific/Auckland";
+    assert.match(
+      await run.page("/settings"),
+      /<input[^>]* name="timeZone"[^>]* value="Pacific\/Auckland"/,
+    );
     assert.match(blank, /Save the settings to start\./);
     assert.doesNotMatch(blank, /name="secret"/);
     assert.deepEqual(

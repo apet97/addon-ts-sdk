@@ -1,8 +1,10 @@
 /**
  * What the code of a handler does outside Clockify: a call that goes around `ctx.outside` and `ctx.deliver`, a read of
- * an operator variable from the process, a use of a service and an address written in the code. The scope check walks
- * the code and asks `read` about each node.
+ * an operator variable from the process, a use of a service, a message, an address written in the code and a package
+ * whose code nobody checked. The scope check walks the code and asks `read` about each node. The rules follow what a
+ * name stands for, not how it is written.
  */
+import { isBuiltin } from "node:module";
 
 const networkGlobal = new Set([
   "fetch",
@@ -17,54 +19,134 @@ const networkModule =
 const offline = /^(?:isIP(?:v[46])?|BlockList|STATUS_CODES|METHODS)$/;
 const environmentModule = /^(?:(?:node:)?process|cloudflare:workers)$/;
 const absolute = /^[a-z][a-z0-9+.-]*:\/\//i;
+/** Methods that keep the start of the text that they are called on. */
+const keepsStart = new Set([
+  "concat",
+  "join",
+  "padEnd",
+  "replace",
+  "replaceAll",
+  "toString",
+  "trim",
+  "trimEnd",
+  "trimStart",
+]);
+/** More ways to start than this are not told apart. */
+const MAX_STARTS = 64;
 
-export function outsideReader({ ts, checker, bare, packageOf, own, packages }) {
+/** What a handler uses in place of a variable that the runtime reads itself. */
+const insteadOf = {
+  ADDON_KEY:
+    "ctx.links signs links with it, and the kit encrypts tokens with it. Declare a key of your own under another name in `variables`.",
+  CLOCKIFY_PARENT_ORIGIN: "Read ctx.parentOrigin.",
+  DATABASE_PATH: "Use ctx.db.",
+  DATABASE_URL: "Use ctx.db.",
+  DB: "Use ctx.db.",
+  DEVELOPER_MODE: "ctx.clockify calls the right Clockify by itself.",
+  PUBLIC_BASE_URL:
+    "Read ctx.publicOrigin, or make a link to the add-on with ctx.links.url.",
+  ALLOW_EPHEMERAL_STORAGE: "A handler does not need it.",
+  ALLOW_LOCAL_REQUEST_ORIGIN: "A handler does not need it.",
+  OUTSIDE_LOCAL_ORIGIN:
+    "ctx.outside.<id>.fetch and ctx.deliver follow it by themselves.",
+  PORT: "A handler does not need it.",
+};
+
+export function outsideReader({
+  ts,
+  program,
+  checker,
+  bare,
+  packageOf,
+  own,
+  packages,
+}) {
   const inType = (node) => {
     for (let at = node; at && !ts.isStatement(at); at = at.parent)
       if (ts.isTypeNode(at) && !ts.isExpressionWithTypeArguments(at))
         return true;
     return false;
   };
-  const isGlobalObject = (node) =>
-    ts.isIdentifier(node) && ["globalThis", "self"].includes(node.text);
   const textOf = (node) =>
     node && ts.isStringLiteralLike(node) ? node.text : undefined;
-  /** The name of a type that the kit declares. */
-  const kitType = (type) => {
-    const symbol = type?.getSymbol();
-    return symbol?.declarations?.some(
-      (item) => packageOf(item.getSourceFile().fileName) === packages.sdk,
-    )
-      ? symbol.name
-      : undefined;
-  };
-  const isService = (node) =>
-    ["OutsideService", "TypedOutsideService"].includes(
-      kitType(checker.getTypeAtLocation(node)),
+  const typeOf = (node) => checker.getTypeAtLocation(node);
+  const parts = (type) =>
+    type.isUnionOrIntersection() ? type.types.flatMap(parts) : [type];
+  const resolved = (symbol) =>
+    symbol && symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+  const isGlobalObject = (node) =>
+    parts(typeOf(node)).some(
+      (part) => part.getSymbol()?.escapedName === "globalThis",
+    ) ||
+    (ts.isIdentifier(node) && ["globalThis", "self"].includes(node.text));
+  const isEnvironment = (type) =>
+    parts(type).some((part) => part.getSymbol()?.name === "ProcessEnv");
+
+  /** Those of these names that a type holds and the kit declares. */
+  const kitTypes = (type, ...names) =>
+    parts(type)
+      .map((part) => part.getSymbol())
+      .filter(
+        (symbol) =>
+          names.includes(symbol?.name) &&
+          symbol.declarations.some(
+            (item) => packageOf(item.getSourceFile().fileName) === packages.sdk,
+          ),
+      )
+      .map(({ name }) => name);
+  /** The kinds of outside service that a type holds. */
+  const serviceTypes = (type) =>
+    kitTypes(type, "OutsideService", "TypedOutsideService");
+  /** Whether a type is that of `ctx.outside`. */
+  const holdsServices = (type) =>
+    parts(type).some((part) =>
+      part
+        .getSymbol()
+        ?.declarations?.some(
+          ({ parent }) =>
+            parent &&
+            ts.isTypeAliasDeclaration(parent) &&
+            parent.name.text === "OutsideServices" &&
+            packageOf(parent.getSourceFile().fileName) === packages.sdk,
+        ),
     );
-  /** The texts that a value can be. Empty when its type does not say. */
-  const textsOf = (node) => {
-    // The type of `to` in `{ to }` is that of the variable, not of the property.
-    const type = ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getTypeOfSymbolAtLocation(
-          checker.getShorthandAssignmentValueSymbol(node.parent),
-          node,
-        )
-      : checker.getTypeAtLocation(node);
-    const parts = type.isUnion() ? type.types : [type];
-    return parts.every((part) => part.isStringLiteral())
-      ? parts.map(({ value }) => value)
-      : [];
-  };
-  /** An address that the code writes where the kit takes one. */
-  const address = (node) => {
-    const texts = ts.isTemplateExpression(node)
-      ? [node.head.text]
-      : textsOf(node);
-    return texts.some((text) => absolute.test(text))
-      ? { kind: "address" }
+  /** Every ID that an index can be, or undefined when its type does not list them. */
+  const literals = (node) => {
+    const types = parts(typeOf(node));
+    return types.every((type) => type.isStringLiteral())
+      ? types.map(({ value }) => value)
       : undefined;
   };
+  const allOf = (type) => type.getProperties().map(({ name }) => name);
+  const nameOf = (element) => {
+    const name = element.propertyName ?? element.name;
+    return ts.isIdentifier(name) ? name.text : textOf(name.expression ?? name);
+  };
+  const outer = (node) => {
+    let at = node;
+    while (at.parent && bare(ts, at.parent) !== at.parent) at = at.parent;
+    return at;
+  };
+  const isMember = (node) => {
+    const at = outer(node);
+    return (
+      (ts.isPropertyAccessExpression(at.parent) ||
+        ts.isElementAccessExpression(at.parent)) &&
+      at.parent.expression === at
+    );
+  };
+  /** Whether the value only gets a name here, whose own uses are read too. */
+  const isRenamed = (node) => {
+    const at = outer(node);
+    return (
+      ts.isVariableDeclaration(at.parent) &&
+      at.parent.initializer === at &&
+      !at.parent.type
+    );
+  };
+
   /** The module and the name that an import gives to an identifier. */
   const imported = (symbol) => {
     const from = symbol?.declarations?.[0];
@@ -80,117 +162,416 @@ export function outsideReader({ ts, checker, bare, packageOf, own, packages }) {
       }
     );
   };
-  /** The name of the variable in `env.NAME` or `env["NAME"]`. */
-  const variable = (environment) => {
-    const { parent } = environment;
-    const name = ts.isPropertyAccessExpression(parent)
-      ? parent.name.text
-      : ts.isElementAccessExpression(parent)
-        ? textOf(parent.argumentExpression)
-        : undefined;
-    return { kind: "variable", name };
+  /** The module at whose top level a declaration is: "" for the global scope, undefined inside a class or interface. */
+  const moduleOf = (declaration) => {
+    let at = declaration;
+    if (ts.isVariableDeclaration(at)) at = at.parent.parent;
+    const scope =
+      ts.isSourceFile(at) || ts.isModuleDeclaration(at) ? at : at.parent;
+    const module =
+      scope && ts.isModuleBlock(scope) ? scope.parent : (scope ?? at);
+    if (ts.isModuleDeclaration(module))
+      return ts.isStringLiteral(module.name)
+        ? module.name.text
+        : module.name.text === "global"
+          ? ""
+          : undefined;
+    if (!ts.isSourceFile(module)) return;
+    return ts.isExternalModule(module) ? packageOf(module.fileName) : "";
   };
+  /** The call that a name stands for, when it is a part of the platform or of the client that opens a connection. */
+  function network(input, at) {
+    const symbol = resolved(input);
+    for (const declaration of symbol?.declarations ?? []) {
+      if (own(declaration)) continue;
+      const module = moduleOf(declaration);
+      const whole =
+        ts.isSourceFile(declaration) || ts.isModuleDeclaration(declaration);
+      if (module === "" && networkGlobal.has(symbol.name))
+        return { kind: "call", how: symbol.name };
+      if (
+        networkModule.test(module ?? "") &&
+        (whole ? !isMember(at) : !offline.test(symbol.name))
+      )
+        return {
+          kind: "call",
+          how: whole ? module : `${symbol.name} from ${module}`,
+        };
+      if (module === packages.client && symbol.name === "boundedFetch")
+        return { kind: "call", how: `${symbol.name} from ${module}` };
+    }
+  }
+  const outsidePackage = (module) =>
+    /^[./#]/.test(module) || isBuiltin(module) || module.includes(":")
+      ? undefined
+      : [module.split("/", module.startsWith("@") ? 2 : 1).join("/")].find(
+          (name) => name !== packages.sdk && name !== packages.client,
+        );
 
-  function identifier(node) {
+  /** What a member of an object is: a part of the global object, of a module, or of the environment. */
+  function member(node, object, name, property) {
+    const symbol = property ?? (name && typeOf(object).getProperty(name));
+    if (isEnvironment(typeOf(object))) return { kind: "variable", name };
+    if (isGlobalObject(object) && networkGlobal.has(name))
+      return { kind: "call", how: name };
+    return symbol && network(symbol, node);
+  }
+
+  /** Whether an identifier only names a declaration, a property or a type. */
+  const isName = (node) => {
     const { parent } = node;
-    if (
+    return (
       (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
       (ts.isPropertyAssignment(parent) && parent.name === node) ||
+      (ts.isBindingElement(parent) && parent.initializer !== node) ||
+      ((ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
+        parent.name === node) ||
       ts.isImportSpecifier(parent) ||
       ts.isImportClause(parent) ||
       ts.isNamespaceImport(parent) ||
       inType(node)
-    )
-      return;
+    );
+  };
+
+  function identifier(node) {
+    const { parent } = node;
     const symbol = ts.isShorthandPropertyAssignment(parent)
       ? checker.getShorthandAssignmentValueSymbol(parent)
       : checker.getSymbolAtLocation(node);
+    const called = network(symbol, node);
+    if (called) return called;
     const source = imported(symbol);
+    const target = resolved(symbol);
     if (source) {
-      if (environmentModule.test(source.module) && source.name === "env")
-        return variable(node);
-      const member =
+      const { module } = source;
+      const name =
         source.name ??
         (ts.isPropertyAccessExpression(parent) ? parent.name.text : "");
-      return (networkModule.test(source.module) && !offline.test(member)) ||
-        (source.module === packages.client + "/bounded-fetch" &&
-          source.name === "boundedFetch")
-        ? { kind: "call", how: `${node.text} from ${source.module}` }
+      if (environmentModule.test(module) && name === "env") {
+        const environment = source.name ? node : parent;
+        return isEnvironment(typeOf(environment)) && isMember(environment)
+          ? undefined
+          : {
+              kind: "variable",
+              name:
+                ts.isPropertyAccessExpression(environment.parent) &&
+                isMember(environment)
+                  ? environment.parent.name.text
+                  : undefined,
+            };
+      }
+      // Without the types of the module, only the import says what the name is.
+      if (
+        !target?.declarations &&
+        networkModule.test(module) &&
+        !offline.test(name)
+      )
+        return { kind: "call", how: `${node.text} from ${module}` };
+      const from = /^[./#]/.test(module)
+        ? target?.declarations?.find((item) => !own(item))
         : undefined;
+      const external = outsidePackage(
+        from ? (moduleOf(from) ?? "./") || "./" : module,
+      );
+      if (external) return { kind: "package", name: external };
     }
-    if (networkGlobal.has(node.text) && !(symbol?.declarations ?? []).some(own))
+    if (networkGlobal.has(node.text) && !symbol?.declarations)
       return { kind: "call", how: node.text };
   }
 
+  /** An expression that holds the environment or `ctx.outside` as a whole. */
+  function whole(node) {
+    if (isMember(node)) return;
+    const type = typeOf(node);
+    if (isEnvironment(type) && !isRenamed(node)) return { kind: "variable" };
+    if (holdsServices(type) && !isRenamed(node))
+      return { kind: "use", services: allOf(type) };
+  }
+
+  /** The declaration that gives a name its one value. */
+  const valueOf = (node) => {
+    const symbol = resolved(
+      ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node),
+    );
+    return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  };
+  /** The IDs of the services that an expression can be, or undefined when the code does not show them. */
+  function servicesOf(input) {
+    const node = bare(ts, input);
+    if (
+      ts.isPropertyAccessExpression(node) ||
+      ts.isElementAccessExpression(node)
+    )
+      return holdsServices(typeOf(node.expression))
+        ? ts.isPropertyAccessExpression(node)
+          ? [node.name.text]
+          : literals(node.argumentExpression)
+        : undefined;
+    if (!ts.isIdentifier(node)) return;
+    const from = valueOf(node);
+    if (from && ts.isBindingElement(from) && holdsServices(typeOf(from.parent)))
+      return [nameOf(from)];
+    if (from && ts.isVariableDeclaration(from) && from.initializer)
+      return servicesOf(from.initializer);
+  }
+
+  let given;
+  /** What the project's code gives a declaration after its start: the arguments of a parameter, the values assigned to a variable. */
+  function givenTo(declaration) {
+    if (!given) {
+      given = new Map();
+      const add = (to, value) =>
+        to && value && given.set(to, [...(given.get(to) ?? []), value]);
+      const look = (node) => {
+        if (ts.isCallExpression(node))
+          checker
+            .getResolvedSignature(node)
+            ?.declaration?.parameters?.forEach(
+              (parameter, index) =>
+                own(parameter) && add(parameter, node.arguments[index]),
+            );
+        else if (
+          ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isIdentifier(node.left)
+        )
+          add(valueOf(node.left), node.right);
+        ts.forEachChild(node, look);
+      };
+      for (const file of program.getSourceFiles()) if (own(file)) look(file);
+    }
+    return given.get(declaration) ?? [];
+  }
+
+  /** The texts that an expression can start with. `whole` says that the text ends there and what follows it counts. */
+  function starts(input, seen = []) {
+    const node = bare(ts, input);
+    const unknown = [{ text: "", whole: false }];
+    if (seen.includes(node)) return unknown;
+    const of = (part) => (part ? starts(part, [...seen, node]) : unknown);
+    const any = (...options) => options.flatMap(of).slice(0, MAX_STARTS);
+    const join = (first, ...rest) =>
+      rest.reduce(
+        (before, part) =>
+          before
+            .flatMap((left) =>
+              left.whole && !absolute.test(left.text)
+                ? (Array.isArray(part) ? part : of(part)).map((right) => ({
+                    text: left.text + right.text,
+                    whole: right.whole,
+                    from: left.from,
+                  }))
+                : [left],
+            )
+            .slice(0, MAX_STARTS),
+        first,
+      );
+    const text = (value) => [{ text: value, whole: true, from: node }];
+    if (ts.isStringLiteralLike(node)) return text(node.text);
+    if (ts.isTemplateExpression(node))
+      return join(
+        text(node.head.text),
+        ...node.templateSpans.flatMap(({ expression, literal }) => [
+          expression,
+          text(literal.text),
+        ]),
+      );
+    if (ts.isConditionalExpression(node))
+      return any(node.whenTrue, node.whenFalse);
+    if (ts.isAwaitExpression(node)) return of(node.expression);
+    if (ts.isArrayLiteralExpression(node)) return of(node.elements[0]);
+    if (ts.isBinaryExpression(node))
+      switch (node.operatorToken.kind) {
+        case ts.SyntaxKind.PlusToken:
+          return join(of(node.left), node.right);
+        case ts.SyntaxKind.QuestionQuestionToken:
+        case ts.SyntaxKind.BarBarToken:
+          return any(node.left, node.right);
+        case ts.SyntaxKind.AmpersandAmpersandToken:
+          return of(node.right);
+        default:
+          return unknown;
+      }
+    if (ts.isNewExpression(node))
+      return node.expression.getText() === "URL"
+        ? any(...(node.arguments ?? []))
+        : unknown;
+    if (ts.isCallExpression(node)) {
+      const callee = bare(ts, node.expression);
+      const body = checker.getResolvedSignature(node)?.declaration;
+      if (body && own(body) && body.body) return any(...returned(body.body));
+      if (ts.isPropertyAccessExpression(callee))
+        return keepsStart.has(callee.name.text)
+          ? of(callee.expression)
+          : unknown;
+      return callee.getText() === "String" ? of(node.arguments[0]) : unknown;
+    }
+    const type = typeOf(node);
+    if (type.isStringLiteral()) return text(type.value);
+    const from =
+      ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)
+        ? valueOf(ts.isIdentifier(node) ? node : node.name)
+        : undefined;
+    if (from && own(from) && !ts.isBindingElement(from))
+      return any(
+        ts.isShorthandPropertyAssignment(from) ? from.name : from.initializer,
+        ...givenTo(from),
+      );
+    return ts.isPropertyAccessExpression(node) &&
+      ["href", "origin"].includes(node.name.text)
+      ? of(node.expression)
+      : unknown;
+  }
+  /** What a function of the project gives back. */
+  function returned(body) {
+    if (!ts.isBlock(body)) return [body];
+    const found = [];
+    const look = (node) => {
+      if (ts.isFunctionLike(node)) return;
+      if (ts.isReturnStatement(node) && node.expression)
+        found.push(node.expression);
+      ts.forEachChild(node, look);
+    };
+    look(body);
+    return found;
+  }
+
+  /** The service that a call of `ctx.outside.<id>.fetch`, or of that function under another name, goes to. */
+  function calledService(callee) {
+    if (ts.isPropertyAccessExpression(callee))
+      return callee.name.text === "fetch"
+        ? {
+            types: serviceTypes(typeOf(callee.expression)),
+            ids: servicesOf(callee.expression),
+          }
+        : undefined;
+    const from = ts.isIdentifier(callee) ? valueOf(callee) : undefined;
+    if (!from || !ts.isBindingElement(from) || nameOf(from) !== "fetch") return;
+    const { parent } = from.parent;
+    return {
+      types: serviceTypes(typeOf(from.parent)),
+      ids: ts.isBindingElement(parent)
+        ? holdsServices(typeOf(parent.parent))
+          ? [nameOf(parent)]
+          : undefined
+        : parent.initializer && servicesOf(parent.initializer),
+    };
+  }
+  /** The text in the code that makes this value an address, or undefined. */
+  const addressIn = (value) =>
+    starts(value).find(({ text }) => absolute.test(text))?.from ??
+    (parts(typeOf(value)).some(
+      (type) => type.isStringLiteral() && absolute.test(type.value),
+    )
+      ? value
+      : undefined);
+  function call(node) {
+    const [address, init] = node.arguments;
+    if (
+      node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === "require")
+    ) {
+      const module = textOf(address) ?? "./";
+      const name = outsidePackage(module);
+      return networkModule.test(module)
+        ? { kind: "call", how: module }
+        : name && { kind: "package", name };
+    }
+    if (!address) return;
+    const callee = bare(ts, node.expression);
+    if (kitTypes(typeOf(callee), "Deliver").length)
+      return { kind: "message", services: literals(address) };
+    const service = calledService(callee);
+    if (!service?.types.length) return;
+    const written = addressIn(address);
+    if (written)
+      return {
+        kind: "address",
+        node: written,
+        typed: service.types.includes("TypedOutsideService"),
+      };
+    const body = init && typeOf(init).getProperty("body");
+    if (
+      service.ids &&
+      body?.declarations?.some(own) &&
+      !(
+        checker.getTypeOfSymbolAtLocation(body, init).flags &
+        (ts.TypeFlags.Undefined | ts.TypeFlags.Null)
+      )
+    )
+      return { kind: "body", services: service.ids };
+  }
+
   return function read(node) {
-    if (ts.isIdentifier(node)) return identifier(node);
+    if (ts.isIdentifier(node))
+      return isName(node) ? undefined : (identifier(node) ?? whole(node));
     if (
       ts.isPropertyAccessExpression(node) ||
       ts.isElementAccessExpression(node)
     ) {
       const target = bare(ts, node.expression);
-      const name = ts.isPropertyAccessExpression(node)
-        ? node.name.text
-        : textOf(node.argumentExpression);
-      if (isGlobalObject(target) && networkGlobal.has(name))
-        return { kind: "call", how: name };
-      if (
-        ts.isIdentifier(target) &&
-        target.text === "process" &&
-        name === "env"
-      )
-        return variable(node);
-      return name && isService(node)
-        ? { kind: "use", services: [name] }
-        : undefined;
+      const dotted = ts.isPropertyAccessExpression(node);
+      if (holdsServices(typeOf(target)))
+        return {
+          kind: "use",
+          services: dotted
+            ? [node.name.text]
+            : (literals(node.argumentExpression) ?? allOf(typeOf(target))),
+        };
+      const name = dotted ? node.name.text : textOf(node.argumentExpression);
+      return (
+        member(
+          node,
+          target,
+          name,
+          dotted ? checker.getSymbolAtLocation(node.name) : undefined,
+        ) ?? whole(node)
+      );
     }
-    if (ts.isBindingElement(node)) {
-      const name = (node.propertyName ?? node.name).getText();
-      const { initializer } = node.parent.parent;
-      if (initializer && isGlobalObject(bare(ts, initializer)))
-        return networkGlobal.has(name)
-          ? { kind: "call", how: name }
-          : undefined;
-      return isService(node.name)
-        ? { kind: "use", services: [name] }
-        : undefined;
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const type = typeOf(node.parent);
+      const name = node.dotDotDotToken ? undefined : nameOf(node);
+      if (holdsServices(type))
+        return { kind: "use", services: name ? [name] : allOf(type) };
+      return member(node, node.parent, name);
     }
+    if (ts.isCallExpression(node)) return call(node);
     // A message for ctx.deliver, wherever the code makes it.
     if (
       (ts.isPropertyAssignment(node) ||
         ts.isShorthandPropertyAssignment(node)) &&
-      ["to", "readBack"].includes(node.name.text) &&
-      kitType(checker.getContextualType(node.parent)) === "DeliveryMessage"
-    )
-      return address(node.initializer ?? node.name);
-    if (!ts.isCallExpression(node)) return;
-    const [argument] = node.arguments;
-    if (
-      node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-      (ts.isIdentifier(node.expression) && node.expression.text === "require")
-    )
-      return networkModule.test(textOf(argument) ?? "")
-        ? { kind: "call", how: textOf(argument) }
-        : undefined;
-    if (!argument) return;
-    const callee = bare(ts, node.expression);
-    if (kitType(checker.getTypeAtLocation(callee)) === "Deliver")
-      return { kind: "message", services: textsOf(argument) };
-    if (
-      ts.isPropertyAccessExpression(callee) &&
-      callee.name.text === "fetch" &&
-      isService(callee.expression)
-    )
-      return address(argument);
+      ["to", "readBack"].includes(nameOf(node))
+    ) {
+      const message = checker.getContextualType(node.parent);
+      const written =
+        message &&
+        kitTypes(message, "DeliveryMessage").length &&
+        addressIn(node.initializer ?? node.name);
+      if (written) return { kind: "address", node: written };
+    }
   };
 }
 
-/** The finding for one thing that `read` saw in the code of a handler. `outside` is that block of the spec. */
+/** The finding for one thing that `read` saw in the code of a handler. `outside` is the block of the spec. */
 export function outsideFinding(
   item,
-  { kind, how, name, services, at },
+  { kind, how, name, typed, services, at },
   outside = {},
 ) {
+  /** The finding for data that goes to a service whose declaration does not say so. */
+  const unsaid = (data) => {
+    const silent = services.find((id) => !outside[id]?.sends?.length);
+    return (
+      silent && {
+        code: "E_OUTSIDE_SENDS",
+        item,
+        at,
+        message: `${item} sends ${data} to outside.${silent} at ${at}, and the spec does not say that the add-on sends anything there. Say in \`outside.${silent}.sends\` what it is, for the person who approves the add-on.`,
+      }
+    );
+  };
   switch (kind) {
     case "call":
       return {
@@ -200,20 +581,17 @@ export function outsideFinding(
         message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…), or send it a message from a job with ctx.deliver("<id>", …). Clockify itself is on ctx.clockify.`,
       };
     case "message": {
-      const unsaid = services.find((id) => !outside[id]?.sends?.length);
-      if (services.length && unsaid === undefined) return;
-      const unseen = "so nobody who approves the add-on sees where data goes";
+      const undeclared = services?.find((id) => !Object.hasOwn(outside, id));
+      if (services && undeclared === undefined) return unsaid("a message");
       return {
         code: "E_OUTSIDE_UNDECLARED",
         item,
         at,
-        message: `${item} sends a message with ctx.deliver at ${at}${
-          unsaid === undefined
-            ? ", and the check cannot see to which service. Write the ID of the service in the call"
-            : Object.hasOwn(outside, unsaid)
-              ? `, and the spec says only what the add-on reads there, ${unseen}. Add \`sends\` to \`outside.${unsaid}\` in addon.spec.json: what the add-on sends there, in words`
-              : `, and the spec does not declare the service ${unsaid}, ${unseen}. Add "${unsaid}" to \`outside\` in addon.spec.json: whose address it is, what the add-on sends there, and its operator variables. Then run npm run regenerate`
-        }.`,
+        message: `${item} sends a message with ctx.deliver at ${at}, and ${
+          services
+            ? `the spec does not declare the service ${undeclared}, so nobody who approves the add-on sees where data goes. Add "${undeclared}" to \`outside\` in addon.spec.json: whose address it is, what the add-on sends there, and its operator variables. Then run npm run regenerate.`
+            : "the check cannot see to which service. Write the ID of the service in the call."
+        }`,
       };
     }
     case "address":
@@ -221,14 +599,26 @@ export function outsideFinding(
         code: "E_OUTSIDE_ADDRESS",
         item,
         at,
-        message: `${item} writes the address of an outside service in the code at ${at}. The address belongs in \`outside\` in addon.spec.json, as address.url. Then pass only the path that continues it. When a person types the address, pass the stored one.`,
+        message: `${item} writes the address of an outside service in the code at ${at}. ${
+          typed === undefined
+            ? "The address belongs in `outside` in addon.spec.json, as address.url. Then pass only the path that continues it. When a person types the address, pass the stored one."
+            : typed
+              ? "Its spec entry says that a person types the address. Pass the stored address, or declare this one as address.url in `outside`."
+              : "Its address is in `outside` in addon.spec.json. Pass only the path that continues it."
+        }`,
       };
+    case "body":
+      return unsaid("a body");
     case "variable":
       return {
         code: "E_VARIABLE_UNDECLARED",
         item,
         at,
-        message: `${item} reads ${name ? `the variable ${name}` : "a variable"} from the environment at ${at}. The deploy command, the generated documents and the start-up check do not know it. Declare it in \`outside.<id>.variables\` in addon.spec.json and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`, and a secret that a person types in ctx.secrets.`,
+        message: `${item} reads ${name ? `the variable ${name}` : "a variable"} from the environment at ${at}. ${
+          Object.hasOwn(insteadOf, name ?? "")
+            ? `The runtime reads this variable itself. ${insteadOf[name]}`
+            : `The deploy command, the generated documents and the start-up check do not know it. Declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}. When it belongs to an outside service, declare it in \`outside.<id>.variables\` and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`, and a secret that a person types in ctx.secrets.`
+        }`,
       };
   }
 }

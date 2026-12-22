@@ -13,13 +13,14 @@ import {
   rename,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { Ajv } from "ajv";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import schema from "../../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
+import { digest } from "../../create-clockify-addon/src/text.mjs";
 import {
   scaffoldClockifyAddon,
   generateFromSpec,
@@ -799,6 +800,7 @@ describe("spec project ownership", () => {
     jobs: { backfill: { concurrency: "one-per-workspace" } },
     settings: { kind: "hosted", actions: { start: { start: "backfill" } } },
   } as const;
+  const worker = { ...project, runtime: "worker", store: "d1" } as const;
 
   it(
     "runs the CLI in place, repairs drift and leaves handler bytes and timestamps alone",
@@ -1252,7 +1254,252 @@ describe("spec project ownership", () => {
       "studio",
     );
     await checkGeneratedAddon({ directory });
+    // Nobody knows who wrote these, so each regeneration says it again.
+    expect((await generateFromSpec({ directory })).kept).toEqual(kept);
+  });
+
+  it("knows the text of an older generator again after the edit is undone", async () => {
+    const { directory, at } = await fixture();
+    const generator = await otherGenerator(olderFiles);
+    await generator.generateFromSpec({ directory, spec: project });
+    const older = await contents(at, ["tests/twin.ts", "package.json"]);
+    const pkg = async () => JSON.parse(await readFile(at("package.json"), "utf8"));
+    const edited = await pkg();
+    edited.scripts.dev = "node my-dev.js";
+    await writeFile(at("package.json"), JSON.stringify(edited));
+    await writeFile(at("tests/twin.ts"), `// my note\n${older["tests/twin.ts"]}`);
+    const { kept } = await generateFromSpec({ directory });
+    expect(kept.map(({ item }) => item)).toEqual(["package.json script dev", "tests/twin.ts"]);
     expect((await generateFromSpec({ directory })).kept).toEqual([]);
+
+    const undone = await pkg();
+    undone.scripts.dev = JSON.parse(older["package.json"]!).scripts.dev;
+    await writeFile(at("package.json"), JSON.stringify(undone));
+    await writeFile(at("tests/twin.ts"), older["tests/twin.ts"]!);
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: "tests/twin.ts, package.json script dev",
+    });
+    expect((await generateFromSpec({ directory })).kept).toEqual([]);
+    expect(await readFile(at("tests/twin.ts"), "utf8")).not.toContain("older");
+    expect((await pkg()).scripts.dev).toContain("node --import tsx");
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("deletes a file that the generator no longer writes, unless a person edited it", async () => {
+    const { directory, at } = await fixture();
+    const generator = await otherGenerator((files) => {
+      files["tests/gone.test.ts"] = "export const gone = 1;\n";
+      files["tests/mine.test.ts"] = "export const mine = 1;\n";
+      const pkg = JSON.parse(files["package.json"]!);
+      pkg.scripts.gone = "node gone.js";
+      files["package.json"] = JSON.stringify(pkg);
+    });
+    await generator.generateFromSpec({ directory, spec: project });
+    await writeFile(at("tests/mine.test.ts"), "export const mine = 2;\n");
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    pkg.scripts.gone = "node mine.js";
+    // A record is project content. It cannot name a file outside the project.
+    const outside = `${directory}-outside.txt`;
+    onTestFinished(() => rm(outside, { force: true }));
+    await writeFile(outside, "outside\n");
+    pkg.clockifyAddon.generated.files[`../${basename(outside)}`] = digest("outside\n");
+    await writeFile(at("package.json"), JSON.stringify(pkg));
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: "tests/gone.test.ts",
+    });
+
+    const { kept } = await generateFromSpec({ directory });
+    expect(kept.map(({ item }) => item)).toEqual([
+      "package.json script gone",
+      "tests/mine.test.ts",
+    ]);
+    for (const { message } of kept) expect(message).toContain("no longer writes it");
+    const tests = await readdir(at("tests"));
+    expect(tests).not.toContain("gone.test.ts");
+    expect(tests).toContain("mine.test.ts");
+    expect(await readFile(outside, "utf8")).toBe("outside\n");
+    expect(JSON.parse(await readFile(at("package.json"), "utf8")).scripts.gone).toBe(
+      "node mine.js",
+    );
+    await checkGeneratedAddon({ directory });
+    expect((await generateFromSpec({ directory })).kept).toEqual([]);
+
+    // Without the edit it is the generator's text again.
+    await writeFile(at("tests/mine.test.ts"), "export const mine = 1;\n");
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      item: "tests/mine.test.ts",
+    });
+    await generateFromSpec({ directory });
+    expect(await readdir(at("tests"))).not.toContain("mine.test.ts");
+  });
+
+  it.each([
+    ["wrangler.toml", worker, project],
+    ["src/index.ts", project, worker],
+  ] as const)("refuses to switch the target over an edited %s", async (name, from, to) => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: from });
+    const edited = `${await readFile(at(name), "utf8")}\n${name.endsWith("ts") ? "//" : "#"} mine\n`;
+    await writeFile(at(name), edited);
+    const before = await contents(at, ["package.json", "tsconfig.json", "addon.spec.json"]);
+    await expect(generateFromSpec({ directory, spec: to })).rejects.toMatchObject({
+      code: "E_SPEC_TARGET",
+      item: name,
+      reason: expect.stringContaining(`You changed ${name}.`),
+    });
+    expect(await readFile(at(name), "utf8")).toBe(edited);
+    expect(await contents(at, Object.keys(before))).toEqual(before);
+    await unlink(at(name));
+    await generateFromSpec({ directory, spec: to });
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("fails the check once on a file that the record lacks", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: project });
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    delete pkg.clockifyAddon.generated.files["tests/twin.ts"];
+    await writeFile(at("package.json"), JSON.stringify(pkg));
+    await writeFile(at("tests/twin.ts"), "export const unknown = 1;\n");
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: "tests/twin.ts",
+    });
+    const { kept } = await generateFromSpec({ directory });
+    expect(kept).toEqual([
+      { item: "tests/twin.ts", message: expect.stringContaining("no record") },
+    ]);
+    expect(await readFile(at("tests/twin.ts"), "utf8")).toBe("export const unknown = 1;\n");
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("takes reformatted generated files without a package.json for its own", async () => {
+    const { format } = await import("prettier");
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: project });
+    await unlink(at("package.json"));
+    for (const name of ["src/index.ts", "src/generated/addon.ts", "eslint.config.mjs"])
+      await writeFile(
+        at(name),
+        await format(await readFile(at(name), "utf8"), {
+          filepath: name,
+          singleQuote: true,
+          useTabs: true,
+        }),
+      );
+    await generateFromSpec({ directory });
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("fails the check on an ignore file that lacks a line of a newer generator", async () => {
+    const { directory, at } = await fixture();
+    const lines = { ".gitignore": "coverage/\n", ".prettierignore": "package-lock.json\n" };
+    const generator = await otherGenerator((files) => {
+      for (const [name, line] of Object.entries(lines))
+        files[name] = files[name]!.replace(line, "");
+    });
+    await generator.generateFromSpec({ directory, spec: project });
+    // A person removed this line. The record has it, so it is not news.
+    const ignore = await readFile(at(".gitignore"), "utf8");
+    await writeFile(at(".gitignore"), ignore.replace("dist/\n", "").replaceAll("\n", "\r\n"));
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: ".gitignore line coverage/, .prettierignore line package-lock.json",
+    });
+    await generateFromSpec({ directory });
+    for (const [name, line] of Object.entries(lines))
+      expect(await readFile(at(name), "utf8")).toContain(line);
+    expect((await readFile(at(".gitignore"), "utf8")).match(/node_modules/g)).toHaveLength(1);
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("still knows an old file after the spec stops producing it and produces it again", async () => {
+    const { directory, at } = await fixture();
+    const generator = await otherGenerator((files) => {
+      olderFiles(files);
+      if (files["tests/routes.test.ts"]) files["tests/routes.test.ts"] += "\n// older\n";
+    });
+    await generator.generateFromSpec({ directory, spec: project });
+    await writeFile(at("tests/twin.ts"), "export const mine = 1;\n");
+    const { components: _, webhooks: __, settings: ___, ...plain } = project;
+    const { kept } = await generateFromSpec({ directory, spec: plain });
+    expect(kept.map(({ item }) => item)).toEqual(["tests/twin.ts"]);
+    expect(await readdir(at("tests"))).not.toContain("routes.test.ts");
+
+    // The unused handler stub stayed. It is still the older generator's.
+    const again = await generateFromSpec({ directory, spec: project });
+    expect(again.kept.map(({ item }) => item)).toEqual(["tests/twin.ts"]);
+    expect(again.kept[0]!.message).toContain("you changed it");
+    expect(await readFile(at("tests/twin.ts"), "utf8")).toBe("export const mine = 1;\n");
+    for (const name of ["src/handlers/components.audit.ts", "tests/routes.test.ts"])
+      expect(await readFile(at(name), "utf8"), name).not.toContain("older");
+    await checkGeneratedAddon({ directory });
+  });
+
+  /** Takes the record out of package.json, as a project from before the record has it. */
+  async function forgetRecord(at: (name: string) => string) {
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    delete pkg.clockifyAddon.generated;
+    await writeFile(at("package.json"), JSON.stringify(pkg));
+  }
+  it.each([
+    ["worker to node", worker, project],
+    ["node to worker", project, worker],
+    ["sqlite to postgres", project, { ...project, store: "postgres" }],
+  ] as const)(
+    "switches an untouched project without a record from %s",
+    async (_, from, to) => {
+      const { directory, at } = await fixture();
+      const current = await fixture();
+      await generateFromSpec({ directory, spec: from });
+      await generateFromSpec({ directory: current.directory, spec: to });
+      await forgetRecord(at);
+      expect((await generateFromSpec({ directory, spec: to })).kept).toEqual([]);
+      await checkGeneratedAddon({ directory });
+      expect((await readdir(directory)).sort()).toEqual((await readdir(current.directory)).sort());
+      const names = ["src/index.ts", "tsconfig.json", "AGENTS.md"];
+      expect(await contents(at, names)).toEqual(await contents(current.at, names));
+      const pkg = async (file: string) => JSON.parse(await readFile(file, "utf8"));
+      expect(await pkg(at("package.json"))).toEqual(await pkg(current.at("package.json")));
+    },
+    childProcessTimeoutMs,
+  );
+
+  it("says that it does not know who wrote a file when it refuses to switch a project without a record", async () => {
+    const { directory, at } = await fixture();
+    const generator = await otherGenerator(olderFiles);
+    await generator.generateFromSpec({ directory, spec: worker });
+    await forgetRecord(at);
+    const refused = async () => {
+      const error = await generateFromSpec({ directory, spec: project }).then(
+        () => undefined,
+        (reason: { code: string; item: string; reason: string }) => reason,
+      );
+      expect(error).toMatchObject({ code: "E_SPEC_TARGET" });
+      // It names all files at once, and does not claim an edit that nobody made.
+      expect(error!.item.split(", ").sort()).toEqual([
+        "AGENTS.md",
+        "llms.txt",
+        "src/index.ts",
+        "tests/addon.e2e.test.ts",
+        "tests/twin.ts",
+        "tsconfig.json",
+      ]);
+      expect(error!.reason).toContain("no record of whether you changed ");
+      expect(error!.reason).toContain("Move them away, regenerate");
+      expect(error!.reason).not.toContain("You changed");
+      return error!.item.split(", ");
+    };
+    await refused();
+    // A regeneration for the old target does not turn an unknown author into a person.
+    await generateFromSpec({ directory });
+    for (const name of await refused()) await unlink(at(name));
+    await generateFromSpec({ directory, spec: project });
+    expect(await readFile(at("src/index.ts"), "utf8")).toContain("/runtime/node");
+    expect(await readdir(directory)).not.toContain("wrangler.toml");
+    await checkGeneratedAddon({ directory });
   });
 
   it("keeps user dependencies and only installs a hash implementation for once mode", async () => {
@@ -1456,7 +1703,6 @@ describe("spec project ownership", () => {
   it("finishes an interrupted target switch on retry", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: project });
-    const worker = { ...project, runtime: "worker", store: "d1" } as const;
     const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (String(to).endsWith("/src/index.ts"))
@@ -1839,7 +2085,7 @@ describe("spec project ownership", () => {
             createElement: element,
           },
           DOMParser: class {
-            parseFromString = () => ({ getElementById: () => ({ childNodes: [] }) });
+            parseFromString = () => ({ getElementById: () => ({ childNodes: ["New"] }) });
           },
           scrollX: 0,
           scrollY: 0,

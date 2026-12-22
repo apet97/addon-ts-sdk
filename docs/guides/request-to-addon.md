@@ -44,7 +44,8 @@ Other requests raise `period.rounding`, `money.amount`, `money.currency`, `recor
 `records.deletedEntries` or `delivery.lostAnswer`. Each question shows fixed example data and what each option does to it.
 The spec raises most questions. Some need a word of the request too, so that a request about hours
 gets no question about money. No word answers or removes a question. The words are English: the
-proposal lists the questions that only lack the word under "Not asked".
+proposal lists the questions that only lack the word under "Not asked", and `propose` and `approve`
+print them.
 
 Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
 it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.
@@ -57,7 +58,7 @@ A correction after the approval needs a second approval. So `propose` checks eve
 step would refuse and that needs no generated code: the plan that each operation needs, the store,
 the key, the migrations, the types and options of `workflow/invariants.ts`, and each action, view,
 page, webhook and setting that its steps name. It refuses with `E_WORKFLOW_FINDINGS`, gives every
-finding with its advice in one list, and writes no proposal. The
+finding with its advice in one list, and writes no proposal. `approve` checks the files again. The
 [creator README](../../create-clockify-addon/README.md#request-workflow) lists the findings.
 
 ## What the reviewer approves
@@ -75,17 +76,19 @@ matches them. It shows:
   reads or writes, the scope it needs, and whether a retry is safe, each claim with its evidence
   label from the behaviour model in `@apet97/clockify115-sdk/behavior`
 - the invariants, the steps that exercise them and the faults injected between steps
-- risks: writes that a retry could apply twice, operations without evidence of add-on access,
+- risks: each operation that deletes or overwrites a record in Clockify, with who can start it,
+  writes that a retry could apply twice, operations without evidence of add-on access,
   fields that need a higher plan than the lowest plan of the add-on, tables that uninstall does not
-  empty, and a missing description or icon
+  empty, a page that is open to other people than the recorded viewers, and a missing description or icon
 - after an earlier approval, the changes since then: scopes, operations, webhooks, handlers, job
   states, migrations, invariants, decisions and each other field of the spec
 
 The list of changes compares the files with the copy that `workflow/approval.json` keeps of what was
 approved. It also names a migration that the change needs: for another store, for a dropped job state,
 and for an approved migration whose statements changed. The digest covers the list, so the approval of
-an old proposal does not approve a new one. When the record has no copy, or a copy that does not match
-the approved hashes, the proposal says that the changes are unknown and asks for a full review. When
+an old proposal does not approve a new one. The record holds a hash of its digest, its list and its copy. When it
+has no copy, or when one of these was edited, the proposal says that the changes are unknown and asks for
+a full review. The hash finds an edit; it is no signature. When
 nothing changed, `propose` prints one line and says so.
 
 The approval records the reviewer's name and a digest of the request, the spec, the invariants
@@ -93,7 +96,7 @@ and the proposal. If any of them changes afterwards, `generate`, `verify`, `audi
 refuse with `E_WORKFLOW_UNAPPROVED` until the new proposal is approved. When an invariant turns out
 to be wrong during the build, change it and get a new approval rather than weakening it.
 
-`approve` shows the proposal digest and asks the reviewer to type a one-time code back, and it
+`approve` shows the proposal digest and the questions that were not asked. It asks the reviewer to type a one-time code back, and it
 records `mode: "attended"`. It refuses with `E_WORKFLOW_APPROVAL` when stdin or stderr is not an
 interactive terminal, or when a variable that coding agents or CI set is present (`CLAUDECODE`,
 `CLAUDE_CODE_ENTRYPOINT`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_THREAD_ID`,

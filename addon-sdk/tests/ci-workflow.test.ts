@@ -22,8 +22,8 @@ const jobs = Object.values(workflow.jobs).flatMap((job) =>
     commands: commandsOf(job, entry.script),
   })),
 );
-// Node 22.13 repeats a part of the suite. Its job is not a part of ci:verify.
-const parts = jobs.filter(({ script }) => script !== "ci:minimum");
+// The jobs on Node 22.13 repeat a part of the suite. They are not parts of ci:verify.
+const parts = jobs.filter((job) => job["node-version"] === "24.x");
 const build = "npm run build";
 const shards = ciSteps("ci:verify").filter((step) => step.startsWith("npm run verify:examples"));
 
@@ -85,10 +85,38 @@ describe("the ci:verify gate and the CI jobs", () => {
     expect(workflow.permissions).toEqual({ contents: "read" });
   });
 
-  it("runs ci:minimum on Node 22.13.0 and every other script on Node 24", () => {
-    for (const { script, "node-version": version } of jobs)
-      expect(version, script).toBe(script === "ci:minimum" ? "22.13.0" : "24.x");
-    expect(jobs.map(({ script }) => script)).toContain("ci:minimum");
+  it("runs every test project and every shard, and repeats all but workerd on Node 22.13.0", () => {
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
+      scripts: Record<string, string | undefined>;
+    };
+    /** The shares of the test projects that the commands run, for example "creator 1/2". */
+    const shares = (commands: readonly string[]) =>
+      commands.flatMap((command) => {
+        const line = rootScripts[command.replace("npm run ", "")]?.replace("npm run build && ", "");
+        const match =
+          /^npm run (test:\S+) -w @apet97\/clockify-addon-sdk(?: -- --shard=(\S+))?$/.exec(
+            line ?? "",
+          );
+        const run = scripts[match?.[1] ?? ""] ?? "";
+        return [...run.matchAll(/--project (\S+)/g)].map(
+          ([, project]) => `${project} ${match?.[2] ?? "1/1"}`,
+        );
+      });
+    const projects = [...readFileSync("vitest.config.mts", "utf8").matchAll(/ name: "(\w+)"/g)].map(
+      ([, project]) => project!,
+    );
+    const all = projects.flatMap((project) =>
+      ["creator", "built"].includes(project)
+        ? [`${project} 1/2`, `${project} 2/2`]
+        : [`${project} 1/1`],
+    );
+    expect(projects).toHaveLength(4);
+    expect(shares(ciSteps("ci:verify")).toSorted()).toEqual(all.toSorted());
+    const oldest = jobs.filter((job) => job["node-version"] !== "24.x");
+    expect(new Set(oldest.map((job) => job["node-version"]))).toEqual(new Set(["22.13.0"]));
+    expect(shares(oldest.flatMap(({ commands }) => commands)).toSorted()).toEqual(
+      all.filter((share) => share !== "workerd 1/1").toSorted(),
+    );
     for (const { steps } of Object.values(workflow.jobs))
       expect(
         steps
@@ -98,7 +126,9 @@ describe("the ci:verify gate and the CI jobs", () => {
   });
 
   it("verifies each example in exactly one shard", () => {
+    // Other tests make projects in examples/ while this one runs, in folders that start with a dot.
     const examples = readdirSync(resolve(repoRoot, "examples"))
+      .filter((folder) => !folder.startsWith("."))
       .map((folder) => resolve(repoRoot, "examples", folder, "package.json"))
       .filter((file) => existsSync(file))
       .map((file) => (JSON.parse(readFileSync(file, "utf8")) as { name: string }).name);
@@ -124,7 +154,8 @@ describe("the ci:verify gate and the CI jobs", () => {
       scripts: { prepack: string };
     };
     const covered = ciSteps("ci:verify");
+    // The tests of the prepack chain run as test:coverage and the shards of test:creator.
     for (const step of scripts.prepack.split(" && "))
-      expect(covered).toContain(step === "npm run test" ? "npm run test:coverage" : step);
+      if (step !== "npm run test") expect(covered).toContain(step);
   });
 });

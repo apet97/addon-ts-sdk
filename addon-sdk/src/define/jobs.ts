@@ -42,6 +42,7 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     | "links"
     | "storage"
     | "outside"
+    | "variables"
     | "secrets"
     | "now"
   > & {
@@ -49,9 +50,10 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
      * Send one message to a service in `outside` of the spec, by its ID: `ctx.deliver("hook", { id, to, body })`. The
      * kit stores the message before the first send, and sends the same text again when it is safe. Each call sends at
      * most once and never waits, so call it for each message that is not final in every scheduled run. The decision
-     * `delivery.lostAnswer` in the spec says what happens after a lost answer.
+     * `delivery.lostAnswer` in the spec says what happens after a lost answer. The generated context names the services
+     * with `WithOutside`; without a declaration there is nothing to send to.
      */
-    readonly deliver: Deliver;
+    readonly deliver: Deliver<never>;
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
       readonly done: number;
@@ -144,7 +146,7 @@ type Bind = (
 ) => Promise<
   Pick<
     AddonJobContext<Uses>,
-    "settings" | "clockify" | "links" | "storage" | "secrets" | "outside" | "now"
+    "settings" | "clockify" | "links" | "storage" | "outside" | "variables" | "secrets" | "now"
   >
 >;
 

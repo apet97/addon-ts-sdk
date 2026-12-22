@@ -185,7 +185,8 @@ function rowOf(entry: Entry): ReportRow {
     billable,
     timeInterval,
   } = entry;
-  // The exact earned amount: Clockify rounds only the total, so a sum of the rounded amounts of the rows differs from it.
+  // The exact earned amount. Clockify rounds the amount of each row, so the add-on adds the exact ones and rounds each
+  // line once, as Clockify does for its groups.
   const earned = detailedAmount(entry, "EARNED", "EARNED");
   const seconds = timeInterval?.duration;
   if (

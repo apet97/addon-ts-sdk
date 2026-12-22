@@ -38,7 +38,7 @@ import { addonSecrets } from "./secrets";
 import type { RequestBudget, RequestBudgetOptions } from "./budget";
 import type { Kit } from "./kit";
 import type { AddonEvent, AddonObserver } from "./observe";
-import type { OutsideEnv } from "./outside";
+import { operatorValues, type OutsideEnv } from "./outside";
 
 export interface RuntimeEnv
   extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions, OutsideEnv {
@@ -120,6 +120,7 @@ export function services(
   declared: object,
 ) {
   const outside = declared as never;
+  const variables = operatorValues(definition.variables, env.variables);
   const { key } = definition;
   const { publicKey, parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin } = env;
   const parser = env.parser ?? createClockifySignatureParser(key, { publicKey });
@@ -214,6 +215,7 @@ export function services(
         storage,
         secrets: addonSecrets(storage, workspaceId, addonId, env.codec, stores.db !== undefined),
         outside,
+        variables,
         now,
       };
     };
@@ -355,6 +357,7 @@ export function services(
     kit,
     observe,
     outside,
+    variables: variables as Readonly<Record<string, string>>,
   };
 }
 

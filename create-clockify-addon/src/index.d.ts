@@ -42,7 +42,10 @@ export type AddonSpecErrorCode =
   | "E_WORKFLOW"
   | "E_WORKFLOW_UNAPPROVED"
   | "E_WORKFLOW_UNDECIDED"
-  | "E_WORKFLOW_FINDINGS";
+  | "E_WORKFLOW_FINDINGS"
+  | "E_WORKFLOW_APPROVAL"
+  | "E_SCOPE_CHECK_UNAVAILABLE"
+  | "E_DEPLOY";
 
 export class AddonSpecError extends Error {
   constructor(code: AddonSpecErrorCode, item: string, reason: string);
@@ -75,7 +78,13 @@ type Route = Hook & {
   readonly accessLevel?: "EVERYONE" | "ADMINS";
 };
 type Pages = {
-  readonly actions?: Named<Route & { readonly start?: string }>;
+  readonly actions?: Named<
+    Route & {
+      readonly start?: string;
+      /** Who calls the action when no page of the add-on does. The proposal shows it. */
+      readonly calledBy?: string;
+    }
+  >;
   readonly views?: Named<Route>;
 };
 type Component = Route &
@@ -243,6 +252,8 @@ interface Spec extends Pages {
   readonly decisions?: Readonly<Record<string, SpecDecision>>;
   /** Each service outside Clockify that the add-on talks to, by ID. */
   readonly outside?: Named<OutsideService>;
+  /** The variables that the operator sets for the add-on itself, by name. */
+  readonly variables?: Named<OperatorVariable>;
   readonly components?: Named<Component>;
   readonly webhooks?: Named<
     Hook & {
@@ -274,10 +285,13 @@ export interface OutsideService {
     | { readonly typedBy: "ADMINS" | "EVERYONE" };
   readonly sends?: readonly string[];
   readonly reads?: readonly string[];
-  readonly variables?: Named<{
-    readonly type: "secret" | "email" | "text";
-    readonly description: string;
-  }>;
+  readonly variables?: Named<OperatorVariable>;
+}
+
+/** A variable that the operator sets. The add-on does not start while it is missing or malformed. */
+export interface OperatorVariable {
+  readonly type: "secret" | "email" | "text";
+  readonly description: string;
 }
 
 /** One recorded answer. A default is the author's choice, not the requester's, and needs a reason. */
@@ -336,6 +350,8 @@ export interface DecisionPoint {
     readonly id: string;
     readonly label: string;
     readonly example: string;
+    /** The choice says nothing without a `reason`, also when the requester gave it. */
+    readonly needsReason?: true;
   }[];
   /** The default that an author can take when the requester did not answer, where one is defensible. */
   readonly suggestion?: { readonly choice: string; readonly reason: string };
@@ -418,7 +434,7 @@ export interface AddonSpecReport {
   };
 }
 
-/** A generated file or package.json entry that the project keeps, although the generator now writes it differently. */
+/** A generated file or package.json entry that the project keeps, although the generator now writes it differently or no longer writes it. */
 export interface KeptItem {
   /** The file name, or for example `package.json script dev`. */
   readonly item: string;
@@ -482,9 +498,12 @@ export interface ScopeFinding {
     | "E_OUTSIDE_UNDECLARED"
     | "E_OUTSIDE_ADDRESS"
     | "E_OUTSIDE_UNUSED"
+    | "E_OUTSIDE_SENDS"
     | "E_VARIABLE_UNDECLARED"
     | "E_DELIVERY_UNDECIDED"
     | "E_DELIVERY_UNSCHEDULED"
+    | "E_ACTION_UNREACHABLE"
+    | "E_ROWS_CUT"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /** The handler slot, the scope for a scope finding, or the part of the spec for a delivery finding. */
@@ -519,12 +538,15 @@ export interface ScopeReport {
     >
   >;
   readonly findings: readonly ScopeFinding[];
+  /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
+  readonly packages: readonly string[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
-   * process's clock that a `// raw-clock: <reason>` comment accepts.
+   * process's clock that a `// raw-clock: <reason>` comment accepts, and each product of hours that a
+   * `// hours-fraction: <reason>` comment accepts.
    */
   readonly escapes: readonly {
-    readonly code: "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK";
+    readonly code: "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK" | "E_HOURS_FRACTION";
     readonly item: string;
     /** The operation of a time-window call. */
     readonly operation?: string;
@@ -538,8 +560,8 @@ export interface ScopeReport {
  * Compare the Clockify calls that the code in src reaches from each handler, through helpers, aliases and casts,
  * with the operations its spec declares, and the scopes those calls need with the manifest scopes. An operation
  * that a called kit or SDK helper uses counts, as that package's helper-operations.json lists it. A resource passed
- * to a function of the project counts as the resource that the call passes. A call on a resource that the check
- * cannot name is the finding E_CALL_UNFOLLOWED. A direct call
+ * to a function of the project counts as the resource that the call passes. A resource that the check
+ * cannot name, or cannot follow to the call of a declared operation, is the finding E_CALL_UNFOLLOWED. A direct call
  * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.
@@ -547,8 +569,9 @@ export interface ScopeReport {
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
  * and the entry types that `timeEntriesIn` reads against `period.entryTypes`.
  * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
- * does not declare with `sends`, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a
- * declared service without a use E_OUTSIDE_UNUSED, and a variable read from the environment E_VARIABLE_UNDECLARED.
+ * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
+ * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, and a variable read
+ * from the environment E_VARIABLE_UNDECLARED.
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
  */
@@ -571,11 +594,12 @@ export interface AddonImpact {
   readonly directory: string;
   /** False when a project could not be checked. Its `error` says why. */
   readonly ok: boolean;
-  /** The drift report that named the operations. `unjudged` lists the operations with an inconclusive check. */
+  /** The drift report that named the operations. `unjudged` lists the operations with an inconclusive check, `unknown` the drifted ones that the installed client does not know. */
   readonly report?: {
     readonly file: string;
     readonly verdict: string;
     readonly unjudged: readonly string[];
+    readonly unknown: readonly string[];
   };
   readonly operations: readonly {
     readonly operation: string;
@@ -601,7 +625,7 @@ export interface AddonImpact {
           /** True when the helper calls the operation only for some inputs. */
           readonly may: boolean;
         })[];
-        /** Operations in a handler's `uses` that no code it reaches calls. */
+        /** Operations in a handler's `uses` of which the tool found no call. Read the handler: it can still call them. */
         readonly declared: readonly {
           readonly handler: string;
           readonly operation: string;
@@ -1079,14 +1103,20 @@ export function proposeAddon(options?: {
   readonly effects: readonly WorkflowEffect[];
   /** The questions that the spec and the request raise, with the recorded answers. An open one blocks the approval. */
   readonly decisions: readonly DecisionReport[];
+  /** The questions that only lack a word in the request. They block nothing. */
+  readonly notAsked: readonly {
+    readonly id: string;
+    readonly question: string;
+  }[];
   readonly invariants: readonly string[];
 }>;
 
 /**
  * Record a person's approval of the current proposal in workflow/approval.json. It refuses with
  * E_WORKFLOW_UNDECIDED while a question has no entry in `decisions`; the reason
- * lists each open question, its options and the spec edit that answers it. It shows the
- * proposal digest and asks for a one-time code at an interactive terminal, and refuses with
+ * lists each open question, its options and the spec edit that answers it. It refuses with
+ * E_WORKFLOW_FINDINGS what proposeAddon refuses, since the files can change after it. It shows the
+ * proposal digest and the questions that were not asked, asks for a one-time code at an interactive terminal, and refuses with
  * E_WORKFLOW_APPROVAL without a TTY or when an agent or CI variable (such as CLAUDECODE,
  * CODEX_SANDBOX or CI) is set. `unattended: true` skips the confirmation and records
  * `mode: "unattended"`, which the audit reports as a warning and the preview as a blocker.

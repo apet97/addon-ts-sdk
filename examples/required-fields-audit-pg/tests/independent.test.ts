@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { startTwin } from "./twin.js";
 
-// These tests check the promise of the add-on (its pages, spec and README) from outside. They were
-// written before their author read the handlers.
+// These tests check the promise of the add-on (its pages, spec and README) from outside.
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -26,7 +25,7 @@ function seeded(
   fields: { projectId?: string; tagIds?: string[] } = {},
 ) {
   return {
-    id: number.toString(16).padStart(24, "a"),
+    id: "a" + number.toString(16).padStart(23, "0"),
     workspaceId: "000000000000000000000001",
     userId,
     description,
@@ -49,17 +48,79 @@ function seeded(
   };
 }
 
+/**
+ * The entry of a recorded TIME_ENTRY_UPDATED delivery (time-entry-updated.json in the Clockify SDK's evidence), with this
+ * workspace's IDs. A delivery holds the tags and the task as objects, and neither `tagIds` nor `taskId`.
+ */
+const recorded = (fields: object) => ({
+  id: "65f7c3a4b8e8a30000001010",
+  description: "Recorded",
+  userId: ME,
+  billable: true,
+  projectId: JOINED,
+  timeInterval: {
+    start: iso(Date.now() - 3 * HOUR),
+    end: iso(Date.now() - 2 * HOUR),
+    duration: "PT1H",
+  },
+  workspaceId: "000000000000000000000001",
+  isLocked: false,
+  hourlyRate: null,
+  costRate: null,
+  customFieldValues: [],
+  type: "REGULAR",
+  currentlyRunning: false,
+  task: null,
+  tags: [],
+  ...fields,
+});
+const RECORDED_TAG = { id: "65f7c3a4b8e8a30000001007", name: "zz-tag" };
+const RECORDED_TASK = { id: "65f7c3a4b8e8a30000001005", name: "zz-task" };
+
+type Twin = Awaited<ReturnType<typeof startTwin>>;
 type Seed = ReturnType<typeof seeded>;
+
+/**
+ * The add-on's way to the emulator. The emulator has no recording of an add-on's read of an entry deleted through its API
+ * and answers 501. Clockify answers 400, as for an entry it never had (the Clockify SDK's api-behavior.md, "Deleted
+ * entry"). `during` runs while the answer to a request is on its way, and can give another answer.
+ */
+const notFound = () =>
+  Response.json(
+    { code: 501, message: "Time entry doesn't belong to Workspace" },
+    { status: 400 },
+  );
+const clockifyFetch =
+  (during?: (request: Request) => unknown) =>
+  (clock: Pick<Twin["clock"], "fetch">): typeof fetch =>
+  async (input, init) => {
+    const request = new Request(input, init);
+    const response = await clock.fetch(request.clone());
+    const other = await during?.(request);
+    if (other instanceof Response) return other;
+    if (
+      response.status !== 501 ||
+      !(await response.clone().text()).includes("read of a deleted record")
+    )
+      return response;
+    return notFound();
+  };
 
 async function open(
   t: TestContext,
   entries: Seed[],
-  options: { timeZone?: string } = {},
+  {
+    during,
+    ...options
+  }: Parameters<typeof startTwin>[1] & {
+    during?: Parameters<typeof clockifyFetch>[0];
+  } = {},
 ) {
   // The add-on reads the real clock, so the emulator starts at the same instant.
   const twin = await startTwin(t, {
     now: new Date().toISOString(),
     seed: { entries },
+    transport: clockifyFetch(during),
     ...options,
   });
   const { clock, user, call, server } = twin;
@@ -75,11 +136,29 @@ async function open(
       ([, text = ""]) => text,
     );
   };
+  /** Switch the workspace's required fields, as an admin does in Clockify's settings. */
+  const require = (settings: Record<string, boolean>) =>
+    clock.configure({ settings });
+  /** Clockify fails for the add-on while `change` is delivered, so that delivery comes again later. */
+  const delayed = async (change: () => Promise<void>) => {
+    clock.inject({ kind: "expired-token", caller: "addon", remaining: 1000 });
+    await change();
+    clock.clearFaults();
+    assert.equal(clock.events.at(-1)?.status, "RETRYING");
+  };
   return {
     ...twin,
-    /** Switch the workspace's required fields, as an admin does in Clockify's settings. */
-    require: (settings: Record<string, boolean>) =>
-      clock.configure({ settings }),
+    require,
+    delayed,
+    /**
+     * Save before the workspace requires `field`, and let the add-on hear of it a minute later: Clockify refuses to save
+     * an entry that misses a required field.
+     */
+    before: async (field: string, change: () => Promise<void>) => {
+      require({ [field]: false });
+      await delayed(change);
+      require({ [field]: true });
+    },
     settingsPage: () => paragraphs("/settings"),
     page: (viewer = {}) => paragraphs("/components/audit", viewer),
     /** The entries on a viewer's audit page as "description: missing fields". */
@@ -122,7 +201,7 @@ async function open(
     /** Save an entry in Clockify's editor, which sends every field. */
     save: async (
       entry: Seed,
-      change: { description?: string; tagIds?: string[] },
+      change: { description?: string; tagIds?: string[]; projectId?: string },
     ) => {
       const { status, body } = await user("PUT", "/time-entries/" + entry.id, {
         start: entry.timeInterval.start,
@@ -139,13 +218,6 @@ async function open(
         (await user("DELETE", "/time-entries/" + entry.id)).status,
         204,
       ),
-    /** Clockify fails for the add-on while `change` is delivered, so that delivery comes again later. */
-    delayed: async (change: () => Promise<void>) => {
-      clock.inject({ kind: "server-error", caller: "addon", remaining: 1000 });
-      await change();
-      clock.clearFaults();
-      assert.equal(clock.events.at(-1)?.status, "RETRYING");
-    },
   };
 }
 
@@ -203,7 +275,8 @@ test("Saving an entry with the missing field takes it off the list, and clearing
   twin.require({ forceTags: true });
   // The second round sends exactly the same entry as the first.
   for (const round of [1, 2]) {
-    await twin.save(entry, { tagIds: [] });
+    await twin.before("forceTags", () => twin.save(entry, { tagIds: [] }));
+    await twin.clock.advance(61_000);
     assert.deepEqual(await twin.listed(), ["Call: tag"], `round ${round}`);
     await twin.save(entry, { tagIds: [TAG] });
     assert.deepEqual(await twin.listed(), [], `round ${round}`);
@@ -223,11 +296,110 @@ test("A deleted entry leaves the list and a restored one returns, each time", as
   }
 });
 
-test("A webhook that Clockify sends twice counts as one change", async (t) => {
+test("A deletion that arrives late or again does not hide an entry that was restored", async (t) => {
   const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
   const twin = await open(t, [entry]);
   twin.require({ forceProjects: true });
-  await twin.save(entry, { description: "Call Ann" });
+  await twin.backfill();
+  await twin.delayed(() => twin.remove(entry));
+  const deletion = twin.clock.events.at(-1);
+  assert.equal(deletion?.eventType, "TIME_ENTRY_DELETED");
+  await twin.clock.act("timeEntries.restore", { timeEntryId: entry.id });
+  await twin.clock.advance(61_000);
+  assert.deepEqual(await twin.listed(), ["Call: project"]);
+  // The 503 asks Clockify for the delivery again.
+  const again = await twin.clock.sendWebhook(
+    "TIME_ENTRY_DELETED",
+    JSON.parse(deletion.requestBody),
+  );
+  assert.equal(again.status, 503);
+  assert.deepEqual(await twin.listed(), ["Call: project"]);
+  await twin.remove(entry);
+  assert.deepEqual(await twin.listed(), []);
+});
+
+/** `arm(act)` does `act` once, during the next read of `entry`. */
+function onNextRead(entry: Seed) {
+  let armed: (() => unknown) | undefined;
+  return {
+    arm: (act: () => unknown) => {
+      armed = act;
+    },
+    armed: () => armed !== undefined,
+    during: ({ method, url }: Request) => {
+      if (!armed || method !== "GET" || !url.endsWith("/" + entry.id)) return;
+      const act = armed;
+      armed = undefined;
+      return act();
+    },
+  };
+}
+
+test("An entry that Clockify still returns after its deletion leaves the list with the second delivery", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const trailing = onNextRead(entry);
+  const twin = await open(t, [entry], { during: trailing.during });
+  twin.require({ forceProjects: true });
+  await twin.backfill();
+  trailing.arm(() => Response.json(entry));
+  await twin.remove(entry);
+  assert.equal(trailing.armed(), false);
+  assert.deepEqual(await twin.listed(), ["Call: project"]);
+  await twin.clock.advance(61_000);
+  assert.deepEqual(await twin.listed(), []);
+});
+
+test("An entry that Clockify does not return right after its restore is listed by the next backfill", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const trailing = onNextRead(entry);
+  const twin = await open(t, [entry], { during: trailing.during });
+  twin.require({ forceProjects: true });
+  await twin.backfill();
+  await twin.remove(entry);
+  trailing.arm(notFound);
+  await twin.clock.act("timeEntries.restore", { timeEntryId: entry.id });
+  assert.equal(trailing.armed(), false);
+  assert.deepEqual(await twin.listed(), []);
+  // A webhook outranks a backfill for one minute (see the README).
+  const real = Date.now.bind(Date);
+  t.mock.method(Date, "now", () => real() + 61_000);
+  await twin.backfill();
+  assert.deepEqual(await twin.listed(), ["Call: project"]);
+});
+
+test("A restored entry that Clockify does not return and that has a tag is not reported without one", async (t) => {
+  const twin = await open(t, []);
+  twin.require({ forceTags: true });
+  const reply = await twin.clock.sendWebhook(
+    "TIME_ENTRY_RESTORED",
+    recorded({ tags: [RECORDED_TAG] }),
+  );
+  assert.equal(reply.status, 204);
+  assert.deepEqual(await twin.listed(), []);
+});
+
+test("An entry that is deleted while the add-on reads it for a restore is not listed", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const overlap = onNextRead(entry);
+  const twin = await open(t, [entry], { during: overlap.during });
+  twin.require({ forceProjects: true });
+  await twin.backfill();
+  await twin.remove(entry);
+  overlap.arm(async () => {
+    // The deletion comes some milliseconds after the restore.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await twin.remove(entry);
+  });
+  await twin.clock.act("timeEntries.restore", { timeEntryId: entry.id });
+  assert.equal(overlap.armed(), false);
+  assert.deepEqual(await twin.listed(), []);
+});
+
+test("A webhook that Clockify sends twice counts as one change", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const twin = await open(t, [entry]);
+  twin.require({ forceTags: true });
+  await twin.save(entry, { description: "Call Ann", tagIds: [TAG] });
   const sent = twin.clock.events.at(-1);
   assert.ok(sent);
   const again = await twin.clock.sendWebhook(
@@ -237,14 +409,77 @@ test("A webhook that Clockify sends twice counts as one change", async (t) => {
   );
   assert.equal(again.status, 204);
   assert.equal((await twin.page())[1], "Entry changes received for you: 1.");
-  assert.deepEqual(await twin.listed(), ["Call Ann: project"]);
+  assert.deepEqual(await twin.listed(), []);
+});
+
+test("A webhook that Clockify repeats after a backfill counts as one change", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const twin = await open(t, [entry]);
+  twin.require({ forceTags: true });
+  await twin.save(entry, { description: "Call Ann", tagIds: [TAG] });
+  const sent = twin.clock.events.at(-1);
+  assert.ok(sent);
+  // A webhook outranks a backfill for one minute (see the README).
+  const real = Date.now.bind(Date);
+  t.mock.method(Date, "now", () => real() + 61_000);
+  await twin.backfill();
+  const again = await twin.clock.sendWebhook(
+    "TIME_ENTRY_UPDATED",
+    JSON.parse(sent.requestBody),
+  );
+  assert.equal(again.status, 204);
+  assert.equal((await twin.page())[1], "Entry changes received for you: 1.");
+  assert.deepEqual(await twin.listed(), []);
+});
+
+test("A repeated webhook of an entry that a backfill found deleted does not count and does not list the entry", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const twin = await open(t, [entry]);
+  await twin.before("forceTags", () => twin.save(entry, { tagIds: [] }));
+  await twin.clock.advance(61_000);
+  assert.deepEqual(await twin.listed(), ["Call: tag"]);
+  const sent = twin.clock.events.at(-1);
+  assert.ok(sent);
+  // The entry goes from Clockify without a webhook.
+  const { entries } = twin.clock.state;
+  entries.splice(
+    entries.findIndex(({ id }) => id === entry.id),
+    1,
+  );
+  const real = Date.now.bind(Date);
+  t.mock.method(Date, "now", () => real() + 122_000);
+  await twin.backfill();
+  assert.deepEqual(await twin.listed(), []);
+  await twin.clock.sendWebhook(
+    "TIME_ENTRY_UPDATED",
+    JSON.parse(sent.requestBody),
+  );
+  assert.equal((await twin.page())[1], "Entry changes received for you: 1.");
+  assert.deepEqual(await twin.listed(), []);
+});
+
+test("A change back to an earlier state counts, and so does the repeat of a delivery that is not the last one", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const twin = await open(t, [entry]);
+  await twin.save(entry, { description: "A" });
+  const first = twin.clock.events.at(-1);
+  assert.ok(first);
+  await twin.save(entry, { description: "B" });
+  await twin.save(entry, { description: "A" });
+  assert.equal((await twin.page())[1], "Entry changes received for you: 3.");
+  await twin.save(entry, { description: "B" });
+  await twin.clock.sendWebhook(
+    "TIME_ENTRY_UPDATED",
+    JSON.parse(first.requestBody),
+  );
+  // Four changes and one repeat of an older delivery: the README calls the number approximate.
+  assert.equal((await twin.page())[1], "Entry changes received for you: 5.");
 });
 
 test("An older change that arrives after a newer one does not replace it", async (t) => {
   const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
   const twin = await open(t, [entry]);
-  twin.require({ forceTags: true });
-  await twin.delayed(() => twin.save(entry, { tagIds: [] }));
+  await twin.before("forceTags", () => twin.save(entry, { tagIds: [] }));
   await twin.save(entry, { tagIds: [TAG] });
   assert.deepEqual(await twin.listed(), []);
   await twin.clock.advance(61_000);
@@ -255,26 +490,57 @@ test("An older change that arrives after a newer one does not replace it", async
 test("A change that arrives after the entry was deleted does not bring it back", async (t) => {
   const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
   const twin = await open(t, [entry]);
-  twin.require({ forceTags: true });
-  await twin.delayed(() => twin.save(entry, { description: "Call Ann" }));
-  // The emulator answers 501 when the add-on reads an entry deleted through its API. Clockify answers 400, "Time entry
-  // doesn't belong to Workspace", as the emulator does for an entry it never had. So drop the entry and send the event.
-  const [late] = twin.clock.events;
-  assert.ok(late);
-  const { entries } = twin.clock.state;
-  entries.splice(
-    entries.findIndex(({ id }) => id === entry.id),
-    1,
+  await twin.before("forceTags", () =>
+    twin.save(entry, { description: "Call Ann" }),
   );
-  const event = await twin.clock.sendWebhook(
-    "TIME_ENTRY_DELETED",
-    JSON.parse(late.requestBody),
-  );
-  assert.equal(event.status, 204);
+  await twin.remove(entry);
   assert.deepEqual(await twin.listed(), []);
   await twin.clock.advance(61_000);
   assert.equal(twin.clock.events[0]?.status, "SUCCEEDED");
   assert.deepEqual(await twin.listed(), []);
+});
+
+test("An entry that is deleted while the add-on reads it for an edit is not listed", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  let deleteNow: (() => Promise<void>) | undefined;
+  const twin = await open(t, [entry], {
+    during: async ({ url }) => {
+      if (deleteNow && url.endsWith("/time-entries/" + entry.id)) {
+        const act = deleteNow;
+        deleteNow = undefined;
+        await act();
+      }
+    },
+  });
+  await twin.before("forceTags", () =>
+    twin.save(entry, { description: "Call Ann" }),
+  );
+  let deleted = 0;
+  deleteNow = async () => {
+    // The deletion comes some milliseconds after the edit.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await twin.remove(entry);
+    deleted += 1;
+  };
+  await twin.clock.advance(61_000);
+  assert.equal(deleted, 1);
+  assert.ok(twin.clock.events.every(({ status }) => status === "SUCCEEDED"));
+  assert.deepEqual(await twin.listed(), []);
+});
+
+test("An entry that Clockify does not return yet is judged by the tags and the task of its delivery", async (t) => {
+  const twin = await open(t, []);
+  twin.require({ forceTags: true, forceTasks: true });
+  const send = async (id: string, fields: object) => {
+    // The emulator does not have the entry and answers the add-on's read with Clockify's 400 for a missing entry.
+    const body = recorded({ id: id.padStart(24, "d"), ...fields });
+    const reply = await twin.clock.sendWebhook("TIME_ENTRY_UPDATED", body);
+    assert.equal(reply.status, 204);
+  };
+  await send("1", { tags: [RECORDED_TAG], task: RECORDED_TASK });
+  assert.deepEqual(await twin.listed(), []);
+  await send("2", { description: "Tag only", tags: [RECORDED_TAG] });
+  assert.deepEqual(await twin.listed(), ["Tag only: task"]);
 });
 
 test("After the workspace changes its required fields, a backfill checks every entry again", async (t) => {
@@ -291,10 +557,11 @@ test("After the workspace changes its required fields, a backfill checks every e
   // A webhook outranks a backfill for one minute (see the README), so the admin presses the button after that.
   const real = Date.now.bind(Date);
   t.mock.method(Date, "now", () => real() + 61_000);
+  assert.deepEqual(await twin.listed(), []);
   await twin.backfill();
   assert.deepEqual(await twin.listed(), ["Call: project"]);
+  // A field that the workspace no longer requires leaves the list without a backfill.
   twin.require({ forceProjects: false });
-  await twin.backfill();
   assert.deepEqual(await twin.listed(), []);
   assert.equal(
     (await twin.settingsPage())[1],
@@ -321,7 +588,10 @@ test("A running timer is not listed, neither by a backfill nor after a change", 
   twin.require({ forceProjects: true });
   await twin.backfill();
   assert.deepEqual(await twin.listed(), []);
-  await twin.save(timer, { description: "Still running" });
+  await twin.before("forceProjects", () =>
+    twin.save(timer, { description: "Still running" }),
+  );
+  await twin.clock.advance(61_000);
   assert.equal((await twin.page())[1], "Entry changes received for you: 1.");
   assert.deepEqual(await twin.listed(), []);
 });
@@ -366,4 +636,50 @@ test("A backfill that Clockify interrupts keeps the earlier result, and the next
   await twin.backfill();
   assert.deepEqual(await twin.listed(), ["Mine: project"]);
   assert.deepEqual(await twin.listed({ user: OTHER }), ["Theirs: project"]);
+});
+
+test("A backfill keeps an entry that moves to an earlier page while it reads, and drops the one that was deleted", async (t) => {
+  const now = Date.now();
+  // One entry for each hour, newest first: entries 1 to 200 are page 1, and entries 201 to 251 are page 2.
+  const entries = Array.from({ length: 251 }, (_, i) =>
+    seeded(i + 1, ME, `Entry ${i + 1}`, now - (i + 2) * HOUR, 1),
+  );
+  let shift = false;
+  const twin = await open(t, entries, {
+    during: async ({ url }) => {
+      if (shift && url.includes(`/user/${ME}/time-entries`)) {
+        shift = false;
+        await twin.remove(entries[0]!);
+      }
+    },
+  });
+  twin.require({ forceProjects: true });
+  await twin.backfill();
+  assert.equal((await twin.settingsPage()).at(-1), `User ${ME}: 251`);
+  shift = true;
+  await twin.backfill();
+  assert.equal(shift, false);
+  assert.equal((await twin.settingsPage()).at(-1), `User ${ME}: 250`);
+});
+
+test("A backfill keeps an entry that is restored while the backfill reads it", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const restore = onNextRead(entry);
+  const twin = await open(t, [entry], { during: restore.during });
+  twin.require({ forceProjects: true });
+  await twin.backfill();
+  // The entry goes from Clockify without a webhook.
+  const { entries } = twin.clock.state;
+  entries.splice(
+    entries.findIndex(({ id }) => id === entry.id),
+    1,
+  );
+  restore.arm(async () => {
+    twin.clock.state.entries.push(entry);
+    const reply = await twin.clock.sendWebhook("TIME_ENTRY_RESTORED", entry);
+    assert.equal(reply.status, 204);
+  });
+  await twin.backfill();
+  assert.equal(restore.armed(), false);
+  assert.deepEqual(await twin.listed(), ["Call: project"]);
 });

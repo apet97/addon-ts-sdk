@@ -1,6 +1,6 @@
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 
-/** The time entry fields read from a webhook payload. */
+/** The time entry fields that the add-on reads from Clockify. */
 export interface EntryFields {
   readonly id: string;
   readonly userId: string;
@@ -12,7 +12,8 @@ export interface EntryFields {
 
 export interface ShortEntry {
   readonly entryId: string;
-  readonly userId: string;
+  /** The person's name, or their user ID when no webhook named them. */
+  readonly person: string;
   readonly seconds: number;
 }
 
@@ -31,18 +32,19 @@ function secondsOf(entry: EntryFields): number | undefined {
   );
 }
 
-/** Keep the length of a finished entry, and forget a running one. Safe to repeat. */
+/** Keep the length of a finished entry, and forget a running one. Without a name, the stored name stays. Safe to repeat. */
 export async function record(
   db: SqlDatabase,
   workspaceId: string,
   entry: EntryFields,
+  userName = "",
 ): Promise<void> {
   const seconds = secondsOf(entry);
   if (seconds === undefined) return forget(db, workspaceId, entry.id);
   await db.run(
     sql(
-      "INSERT INTO entry_lengths (workspace_id, entry_id, user_id, seconds) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET user_id = excluded.user_id, seconds = excluded.seconds",
-      [workspaceId, entry.id, entry.userId, seconds],
+      "INSERT INTO entry_lengths (workspace_id, entry_id, user_id, user_name, seconds) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET user_id = excluded.user_id, user_name = CASE WHEN excluded.user_name = '' THEN entry_lengths.user_name ELSE excluded.user_name END, seconds = excluded.seconds",
+      [workspaceId, entry.id, entry.userId, userName, seconds],
     ),
   );
 }
@@ -60,21 +62,24 @@ export async function forget(
   );
 }
 
-/** The finished entries shorter than the minimum, shortest first. */
+/** At most `limit` finished entries shorter than the minimum, shortest first. */
 export async function shortEntries(
   db: SqlDatabase,
   workspaceId: string,
   minimumMinutes: number,
+  limit: number,
 ): Promise<ShortEntry[]> {
+  // 8.3 * 60 is 498.00000000000006, so cut off what lies behind the sixth decimal.
+  const minimumSeconds = Number((minimumMinutes * 60).toFixed(6));
   const rows = await db.run(
     sql(
-      "SELECT entry_id, user_id, seconds FROM entry_lengths WHERE workspace_id = ? AND seconds < ? ORDER BY seconds, entry_id",
-      [workspaceId, minimumMinutes * 60],
+      "SELECT entry_id, user_id, user_name, seconds FROM entry_lengths WHERE workspace_id = ? AND seconds < ? ORDER BY seconds, entry_id LIMIT ?",
+      [workspaceId, minimumSeconds, limit],
     ),
   );
   return rows.map((row) => ({
     entryId: String(row.entry_id),
-    userId: String(row.user_id),
+    person: String(row.user_name) || String(row.user_id),
     seconds: Number(row.seconds),
   }));
 }

@@ -13,7 +13,9 @@ describe("tooling configuration", () => {
     const rootPackageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
     const config = readFileSync(resolve(packageRoot, "vitest.config.mts"), "utf8");
 
-    expect(packageJson.scripts["test:coverage"]).toBe("vitest run --coverage");
+    expect(packageJson.scripts["test:coverage"]).toBe(
+      "vitest run --coverage --project node --project workerd",
+    );
     expect(rootPackageJson.scripts["test:coverage"]).toBe(
       "npm run test:coverage -w @apet97/clockify-addon-sdk",
     );
@@ -147,9 +149,7 @@ describe("tooling configuration", () => {
     expect(rootPackageJson.scripts["test:minimum"]).toBe(
       "npm run build && npm run test:minimum -w @apet97/clockify-addon-sdk",
     );
-    expect(sdkPackageJson.scripts["test:minimum"]).toBe(
-      "vitest run --project node --project built",
-    );
+    expect(sdkPackageJson.scripts["test:minimum"]).toBe("vitest run --project node");
     expect(dependabot).toContain('        update-types:\n          - "minor"\n          - "patch"');
     expect(dependabot).toMatch(
       /dependency-name: "@types\/node"[\s\S]*?update-types:[\s\S]*?"version-update:semver-major"/,

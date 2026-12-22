@@ -1,5 +1,4 @@
-import { text } from "@apet97/clockify-addon-sdk/define";
-import { MAX_TEXT_LENGTH } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { file } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { inputLimitRefusal } from "@apet97/clockify115-sdk/input-limits";
 import { matchByName } from "@apet97/clockify115-sdk/resolve";
@@ -28,16 +27,13 @@ type Column = (typeof COLUMNS)[number];
 
 /** The field of the preview form. The preview action reads the same field from JSON. */
 export const PREVIEW_FIELDS = [
-  {
-    ...text({
-      id: "csv",
-      name: "CSV text",
-      value: "",
-      required: true,
-      description: `Open the CSV file in a text editor, copy all of its text and paste it here. The page cannot open files. The file can have a maximum of ${MAX_ROWS} rows and ${MAX_TEXT_LENGTH.toLocaleString("en-US")} characters. Use these columns: ${COLUMNS.join(", ")}. A time without an offset is in the time zone of the user.`,
-    }),
-    multiline: true,
-  },
+  file({
+    id: "csv",
+    name: "CSV file",
+    accept: ".csv,text/csv",
+    required: true,
+    description: `Save the file as UTF-8 text. It can have a maximum of ${MAX_ROWS} rows and about 1 MB. Use these columns: ${COLUMNS.join(", ")}. A time without an offset is in the time zone of the user.`,
+  }),
 ];
 
 /** The time entry that one row creates: the body of timeEntries.createForUser. */
@@ -194,6 +190,7 @@ function instantOf(
 function durationOf(text: string): number | undefined {
   const clock = CLOCK_DURATION.exec(text);
   const [, hours = 0, minutes = 0, rest = 0] = clock ?? [];
+  // hours-fraction: the pattern of a clock duration takes only digits before the colon
   const seconds = clock
     ? Number(hours) * 3_600 + Number(minutes) * 60 + Number(rest)
     : HOURS_DURATION.test(text)
@@ -346,6 +343,8 @@ export async function readRow(
     finish = end ?? (duration === undefined ? undefined : start + duration);
     if (finish !== undefined && finish <= start)
       problems.push("The end must be after the start.");
+    else if (finish !== undefined && Number.isNaN(new Date(finish).getTime()))
+      problems.push("The duration is too long.");
     else if (
       end !== undefined &&
       duration !== undefined &&

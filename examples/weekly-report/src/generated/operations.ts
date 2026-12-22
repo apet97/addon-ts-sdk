@@ -24,7 +24,7 @@ export const metadata = {
 export const operations = {
   "actions.save": ["projects.list", "projects.get"],
   "components.reports": [],
-  settings: [],
+  settings: ["users.getCurrentUser"],
   "jobs.report": [
     "workspaces.get",
     "projects.list",

@@ -8,6 +8,7 @@ import { InstallationRemoved, type Services } from "./context";
 import { response } from "./responses";
 import type { LifecycleContext } from "./definition";
 import type { Result } from "./handlers";
+import type { Passed } from "./outside";
 import type { OperationList, Uses } from "./policy";
 import { assertNever } from "../shared/assert-never";
 import { settingValues, type Values } from "./settings";
@@ -16,13 +17,13 @@ import { reportAddonError } from "../shared/addon";
 
 export type Router = ClockifyAddon<AddonPlan["manifest"]>;
 
-type Callback<P> = (context: LifecycleContext<P, Uses>) => Result;
+type Callback<P> = (context: Passed<LifecycleContext<P, Uses>>) => Result;
 
 export function registerLifecycle(router: Router, services: Services) {
   const { definition, plan, stores, verification, env, verifyOrigins, context, kit, observe } =
     services;
   const { installations, settings, db } = stores;
-  const { outside } = services;
+  const { outside, variables } = services;
   const { managed } = plan;
   const now = env.now ?? Date.now;
 
@@ -51,7 +52,7 @@ export function registerLifecycle(router: Router, services: Services) {
         }),
     });
     if (status && !(await status())) return { status: 409 };
-    return response(handler({ ...ctx, payload }));
+    return response(handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
   }
 
   const upgrade = (workspaceId: string, addonId: string) =>
@@ -146,7 +147,15 @@ export function registerLifecycle(router: Router, services: Services) {
           };
           const purged = await purge();
           const result = await response(
-            definition.onDeleted?.({ workspaceId, addonId, claims, payload, db, outside }),
+            definition.onDeleted?.({
+              workspaceId,
+              addonId,
+              claims,
+              payload,
+              db,
+              outside,
+              variables,
+            }),
           );
           // onDeleted may have removed the rows that blocked the purge. If data still remains, answer
           // 500 so the failure is visible and a redelivery purges again; startup and the next
