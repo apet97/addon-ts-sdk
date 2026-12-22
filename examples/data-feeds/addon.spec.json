@@ -53,7 +53,7 @@
     "people.covered": {
       "choice": "everyone",
       "by": "defaulted",
-      "reason": "No role filter on the data. The user list is read only to check that the admin who defined the feed is still an active owner or admin."
+      "reason": "No role filter on the data. The user list is read only to check that the admin who defined the feed is still an active owner or admin, and to name that admin on the page."
     },
     "people.inactiveUsers": {
       "choice": "included",
