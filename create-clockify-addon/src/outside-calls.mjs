@@ -5,6 +5,7 @@
  * name stands for, not how it is written.
  */
 import { isBuiltin } from "node:module";
+import { returned } from "./syntax.mjs";
 
 const networkGlobal = new Set([
   "fetch",
@@ -399,7 +400,7 @@ export function outsideReader({
     if (ts.isCallExpression(node)) {
       const callee = bare(ts, node.expression);
       const body = checker.getResolvedSignature(node)?.declaration;
-      if (body && own(body) && body.body) return any(...returned(body.body));
+      if (body && own(body) && body.body) return any(...returned(ts, body));
       if (ts.isPropertyAccessExpression(callee))
         return keepsStart.has(callee.name.text)
           ? of(callee.expression)
@@ -421,19 +422,6 @@ export function outsideReader({
       ["href", "origin"].includes(node.name.text)
       ? of(node.expression)
       : unknown;
-  }
-  /** What a function of the project gives back. */
-  function returned(body) {
-    if (!ts.isBlock(body)) return [body];
-    const found = [];
-    const look = (node) => {
-      if (ts.isFunctionLike(node)) return;
-      if (ts.isReturnStatement(node) && node.expression)
-        found.push(node.expression);
-      ts.forEachChild(node, look);
-    };
-    look(body);
-    return found;
   }
 
   /** The kinds of outside service whose `fetch` a function is, under any name. */
