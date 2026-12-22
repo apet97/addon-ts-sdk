@@ -66,7 +66,7 @@ it(
       expect(message).toContain("without an answer");
       expect(named).toEqual(proposed.map(({ id }) => id));
       expect([...message.matchAll(/ "choice" is (.+)\.$/gm)].map(([, values]) => values)).toEqual(
-        proposed.map(({ options }) => options.map(({ id }) => id).join(" | ")),
+        proposed.map(({ options }) => options.map(({ id }: { id: string }) => id).join(" | ")),
       );
     }
     expect(bare.named).toEqual(["period.runningTimers", "settings.zero"]);
