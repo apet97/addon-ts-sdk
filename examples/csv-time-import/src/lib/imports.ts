@@ -9,7 +9,9 @@ import {
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { Entry, Mapping, ReadRow } from "./rows.js";
 
-const ROWS_PER_INSERT = 100;
+const VALUES_PER_ROW = 9;
+/** D1 takes at most 100 values in one statement. */
+const ROWS_PER_INSERT = Math.floor(100 / VALUES_PER_ROW);
 
 export type ImportStatus =
   "previewed" | "importing" | "completed" | "cancelled" | "failed";

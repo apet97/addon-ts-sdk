@@ -615,6 +615,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
+  statement had up to 900 values, and D1 takes at most 100.
 - The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says
   that a time that the clock change repeats is the first of the two.
 - `workspaceCurrency` from `/define` gives an empty text when the workspace names no currency. It said "USD", which nobody

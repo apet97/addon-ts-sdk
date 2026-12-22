@@ -5,6 +5,7 @@ import {
   createClockifyEmulator,
   emulatorSettings,
 } from "@apet97/clockify115-testkit/emulator";
+import { storePreview } from "../src/lib/imports.js";
 import { MAX_ROWS } from "../src/lib/rows.js";
 import {
   csv,
@@ -86,6 +87,29 @@ test("sends a tag once that a row names twice", async () => {
   assert.deepEqual(shown?.outcome === "pending" && shown.tags, [MOCK_TAG]);
   const [stored] = await run.db.run(sql("SELECT entry FROM csv_import_rows"));
   assert.deepEqual(JSON.parse(String(stored?.entry)).tagIds, [MOCK_TAG.id]);
+});
+
+test("binds at most 100 values in one statement, as D1 allows, and stores each row once", () => {
+  const rows = Array.from({ length: MAX_ROWS }, (_, index) => ({
+    row: index + 2,
+    outcome: "invalid" as const,
+    problem: "Give a user email or name.",
+  }));
+  const statements = storePreview(
+    { workspaceId: "w", addonId: "a", importId: "i" },
+    { createdAt: 0, previewedBy: "Ann" },
+    rows,
+  );
+  assert.ok(statements.every(({ params }) => params.length <= 100));
+  const numbers = statements
+    .filter(({ sql }) => sql.includes("INTO csv_import_rows"))
+    .flatMap(({ params }) =>
+      params.filter((value) => typeof value === "number"),
+    );
+  assert.deepEqual(
+    numbers,
+    rows.map(({ row }) => row),
+  );
 });
 
 test("names the problem of each row that cannot be imported", async () => {
