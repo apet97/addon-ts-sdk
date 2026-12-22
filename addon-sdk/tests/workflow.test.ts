@@ -64,10 +64,10 @@ async function started() {
 }
 
 /**
- * The examples whose new proposal waits for the owner's approval. Remove the entry when the owner has approved it:
- * the test fails until then.
+ * The examples whose proposal waits for the owner's approval, the first one or a new one. Remove the entry when the
+ * owner has approved it: the test fails until then.
  */
-const awaitingApproval: readonly string[] = ["long-entry-flag", "short-entries"];
+const awaitingApproval: readonly string[] = ["approval-nudges", "long-entry-flag", "short-entries"];
 
 async function refusal(promise: Promise<unknown>) {
   const error = await promise.then(
@@ -395,14 +395,15 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
   it("has a current approval for each example, except for those that wait for the owner", async () => {
     const examples = join(repository, "examples");
     const recorded = (await readdir(examples)).filter((name) =>
-      existsSync(join(examples, name, "workflow/approval.json")),
+      existsSync(join(examples, name, "workflow/PROPOSAL.md")),
     );
     expect(recorded).toEqual(expect.arrayContaining([...awaitingApproval]));
     for (const example of recorded) {
       const directory = await mkdtemp(join(tmpdir(), "workflow-approved-"));
       onTestFinished(() => rm(directory, { recursive: true, force: true }));
-      for (const name of ["workflow", "addon.spec.json"])
-        await cp(join(examples, example, name), join(directory, name), { recursive: true });
+      for (const name of ["workflow", "addon.spec.json", "icon.svg"])
+        if (existsSync(join(examples, example, name)))
+          await cp(join(examples, example, name), join(directory, name), { recursive: true });
       const proposal = () => readFile(join(directory, "workflow/PROPOSAL.md"), "utf8");
       const committed = await proposal();
       const run = await runWorkflow({ directory });
