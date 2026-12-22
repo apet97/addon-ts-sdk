@@ -662,7 +662,7 @@ it(
 
 const invariants = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "it answers", check: () => undefined }],
+  invariants: [{ name: "it answers", check: (world) => world.compared(1, "an answer") }],
   steps: [{ name: "a user opens the page", run: () => undefined }],
 });
 `;

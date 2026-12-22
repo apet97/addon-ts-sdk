@@ -38,6 +38,8 @@ interface TwinEntry {
 interface Row {
   readonly user: TwinUser;
   readonly project: boolean;
+  /** The zone of the user when the admin previewed the file. */
+  readonly zone: string;
   /** As the file writes it: local time in the zone of the user. */
   readonly start: string;
   readonly minutes: number;
@@ -96,6 +98,8 @@ async function ended(world: InvariantWorld, importId: string) {
   throw new Error("The import job does not end.");
 }
 
+const zoneOf = (user: TwinUser) => user.settings?.timeZone ?? "UTC";
+
 function file(world: InvariantWorld) {
   const { random } = world;
   const { rows } = runOf(world);
@@ -111,7 +115,13 @@ function file(world: InvariantWorld) {
     const start = `${day} ${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`;
     const minutes = 15 * (1 + random.int(12));
     const description = `Row ${rows.size}`;
-    rows.set(description, { user, project, start, minutes });
+    rows.set(description, {
+      user,
+      project,
+      zone: zoneOf(user),
+      start,
+      minutes,
+    });
     lines.push(
       [
         random.chance(0.5) ? user.email : user.name,
@@ -126,11 +136,9 @@ function file(world: InvariantWorld) {
   return lines.join("\n");
 }
 
-/** An instant as the file would write it for this user. */
-const local = (instant: string, user: TwinUser) =>
-  new Date(instant)
-    .toLocaleString("sv-SE", { timeZone: user.settings?.timeZone ?? "UTC" })
-    .slice(0, 16);
+/** An instant as the file would write it in this zone. */
+const local = (instant: string, timeZone: string) =>
+  new Date(instant).toLocaleString("sv-SE", { timeZone }).slice(0, 16);
 
 export const importInvariants = defineInvariants({
   // Twelve seeds have each plan, zone, currency and role at least once.
@@ -152,8 +160,15 @@ export const importInvariants = defineInvariants({
       entries: [],
     },
   },
-  // The twin has entries of its own, which no file has.
-  setup: (world) => void (world.clock.state.entries as unknown[]).splice(0),
+  setup(world) {
+    // The twin has entries of its own, which no file has.
+    const entries = world.clock.state.entries as { id: string }[];
+    entries.splice(
+      0,
+      Infinity,
+      ...entries.filter(({ id }) => world.everyday(id)),
+    );
+  },
   steps: [
     {
       name: "an admin previews a file",
@@ -167,8 +182,12 @@ export const importInvariants = defineInvariants({
     {
       name: "an admin previews the last file again",
       run(world) {
-        const { file: csv } = runOf(world);
-        return csv && act(world, "/actions/preview", { csv });
+        const { file: csv, rows } = runOf(world);
+        // After a move of the user the same file means other instants.
+        const moved = [...rows.values()].some(
+          ({ user, zone }) => zoneOf(user) !== zone,
+        );
+        return csv && !moved && act(world, "/actions/preview", { csv });
       },
     },
     {
@@ -227,6 +246,9 @@ export const importInvariants = defineInvariants({
       check(world) {
         const seen = new Set<string>();
         for (const entry of entriesOf(world)) {
+          // A person logged it in Clockify.
+          if (world.everyday(entry.id)) continue;
+          world.compared(1, "an entry that an import created");
           const name = entry.description ?? "";
           const row = runOf(world).rows.get(name);
           if (!row) return `No file has the entry "${name}".`;
@@ -236,7 +258,7 @@ export const importInvariants = defineInvariants({
           const minutes = (Date.parse(end!) - Date.parse(start)) / 60_000;
           if (
             entry.userId !== row.user.id ||
-            local(start, row.user) !== row.start ||
+            local(start, row.zone) !== row.start ||
             minutes !== row.minutes ||
             (entry.projectId ?? null) !== (row.project ? PROJECT : null)
           )
@@ -273,6 +295,7 @@ export const importInvariants = defineInvariants({
           // The add-on looked for the entry of this row and did not find it, so Clockify must not hold it.
           const outcome = notFound.has(number!) ? "waiting" : shown;
           if (outcome !== "created" && outcome !== "waiting") continue;
+          world.compared(1, "a row of an import that was sent");
           const held = starts.has(`${user} ${Date.parse(start!)}`);
           if (held !== (outcome === "created"))
             return `The page shows ${cells.join(", ")}, but Clockify ${held ? "holds" : "does not hold"} the entry.`;

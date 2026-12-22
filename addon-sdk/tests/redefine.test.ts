@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type CompiledAddon, defineAddon, defineProjection, redefineAddon } from "../src/define";
 import { sql } from "../src/stores/sql";
 import { checkInvariants, formatInvariantReport, type InvariantWorld } from "../src/testing";
+import { bareWorld } from "./bare-world";
 
 const projection = defineProjection({ name: "entries", source: "timeEntries", running: false });
 const addon = defineAddon({
@@ -18,6 +19,7 @@ const addon = defineAddon({
 
 /** One short run. checkInvariants adds the rule that the table of the projection equals the entries in Clockify. */
 const run = {
+  ...bareWorld,
   runs: 1,
   length: 1,
   steps: [{ name: "nothing happens", run: () => undefined }],
@@ -89,8 +91,11 @@ describe("an add-on with a projection, defined again", { timeout: 60_000 }, () =
         invariants: [
           {
             name: "the note of the earlier release is there",
-            check: async (world) =>
-              expect(await notes(world)).toMatchObject([{ body: "kept", author: "nobody" }]),
+            check: async (world) => {
+              const kept = await notes(world);
+              world.compared(kept.length, "a note of the earlier release");
+              expect(kept).toMatchObject([{ body: "kept", author: "nobody" }]);
+            },
           },
         ],
       },

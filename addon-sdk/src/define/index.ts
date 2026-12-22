@@ -70,6 +70,7 @@ export type {
   DeliveryResult,
   LostAnswer,
 } from "./deliver";
+export { forEachRecord } from "./each";
 export {
   planImport,
   type ImportPiece,

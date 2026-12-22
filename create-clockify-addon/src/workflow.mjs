@@ -123,8 +123,9 @@ const starterInvariants = `import {
 
 /**
  * The business rules of this add-on, as the reviewer approves them in workflow/PROPOSAL.md.
- * Each check returns a message (or false) when the rule is broken. Steps are what users,
- * Clockify and the schedule do to the add-on; the twin injects the faults between them.
+ * Each check returns a message (or false) when the rule is broken, and says with world.compared how many records it
+ * looked at: a rule that never had one fails the run. Steps are what users, Clockify and the schedule do to the
+ * add-on; the twin injects the faults between them. The harness adds steps, records and faults of its own.
  * A twin fault such as { kind: "clockify-429" } hits only the add-on's own requests, so a step
  * that calls world.userFetch may treat any error as a broken test.
  * See node_modules/create-clockify-addon/skill/references/request-workflow.md, and
@@ -191,6 +192,7 @@ export const invariants = defineInvariants({
     //   name: "every saved entry carries the tag",
     //   check(world) {
     //     const entries = twinEntries(world);
+    //     world.compared(run(world).saved.size, "a saved entry");
     //     for (const id of run(world).saved) {
     //       const entry = entries.get(id);
     //       if (entry && !(entry.tagIds ?? []).length) return \`Entry \${id} has no tag.\`;
@@ -202,8 +204,7 @@ export const invariants = defineInvariants({
     {
       name: "a user saves a finished entry",
       async run(world) {
-        const users = world.clock.state.users as { id: string }[];
-        const userId = world.random.pick(users.map(({ id }) => id))!;
+        const userId = world.random.pick(world.people())!;
         // One slot per entry, so entries never overlap.
         const start = Date.UTC(2026, 0, 1) + run(world).saved.size * 2 * HOUR;
         // The twin answers a create only with a description, as its recordings have one.
@@ -296,6 +297,8 @@ function invariantOutline(text, directory) {
     removed: [],
     steps: [],
     faults: [],
+    /** What the author says about the steps, faults and records that the harness adds. */
+    defaults: [],
     /** Each named object with its code, for the comparison with the approved invariants. */
     items: [],
   };
@@ -401,6 +404,18 @@ function invariantOutline(text, directory) {
       )
     )
       outline.exported = true;
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.text === "defaults" &&
+      ts.isObjectLiteralExpression(node.initializer)
+    )
+      for (const { name, initializer } of node.initializer.properties)
+        if (name && initializer && ts.isObjectLiteralExpression(initializer))
+          outline.defaults.push({
+            name: name.text,
+            leaveOut: string(value(initializer, "leaveOut")),
+            weight: value(initializer, "weight")?.getText(source),
+          });
     if (ts.isObjectLiteralExpression(node)) {
       const list = listOf(node);
       const name = string(value(node, "name"));
@@ -592,11 +607,18 @@ function renderProposal(parts) {
       "",
       `Steps: ${outline.steps.map(({ name }) => name).join("; ") || "none"}.`,
       `Faults: ${outline.faults.join("; ") || "none"}.`,
-      "Built in: uninstall removes the installation and every row of the add-on's tables.",
       ...Object.keys(spec.projections ?? {}).map(
         (name) =>
           `Built in: ${code(name)} equals Clockify's time entries after each run of its hourly job.`,
       ),
+      "The harness adds the records of an ordinary workspace, one big workspace, and the steps and faults that follow from the operations, events and jobs of the add-on.",
+      ...outline.defaults.map(({ name, leaveOut, weight }) =>
+        weight === undefined
+          ? `- Left out: ${name}. Reason: ${leaveOut ?? "see the file"}`
+          : `- ${name}: ${weight} times as often.`,
+      ),
+      outline.defaults.length ? "" : undefined,
+      "Built in: every page answers, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, and uninstall removes the installation and every row of the add-on's tables.",
     ]),
     section(
       "Risks to review",
@@ -791,7 +813,7 @@ function changesSince(approval, { reviewed, hashes, outline, directory }) {
  * Everything that a later step would refuse and that shows without generated code, as one list. A change to the
  * spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
  */
-async function findingsOf(directory, { spec, plan }) {
+async function findingsOf(directory, { spec, plan, outline }) {
   const rules = [
     planRule(directory, plan.manifest, spec),
     storageRule(spec.store),
@@ -804,7 +826,12 @@ async function findingsOf(directory, { spec, plan }) {
         code: "E_NOT_READY",
         message: `${id}: ${message}`,
       })),
-    ...(await invariantFindings(typescriptFor(directory), directory, plan)),
+    ...(await invariantFindings(
+      typescriptFor(directory),
+      directory,
+      plan,
+      outline.defaults,
+    )),
   ];
 }
 
@@ -1043,13 +1070,15 @@ ${harness.open}
 // --workflow verify runs these invariants itself, from the approved file, so they do not run twice.
 const skip = process.env.${workflowRunsInvariants} !== undefined;
 
-test("the approved invariants hold across seeded runs with faults and removal", { skip }, async () => {
+test("the approved invariants hold across seeded runs with faults and removal", { skip }, async (t) => {
   const report = await checkInvariants({
     addon,
     ${harness.options}
     ...invariants,
   });
-  assert.ok(report.ok, formatInvariantReport(report));
+  const text = formatInvariantReport(report);
+  t.diagnostic(text);
+  assert.ok(report.ok, text);
 });
 `;
 }
@@ -1220,7 +1249,7 @@ async function approvedInvariants(directory, state) {
       refusals: refusalLines(result.output),
       message:
         result.code === 0
-          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal and ${state.current.outline.faults.length ? "faults" : "no fault, because the file declares none"}.`
+          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal and faults.`
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
