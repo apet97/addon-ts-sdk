@@ -2,109 +2,98 @@
 
 ## The three owners
 
-| Owner              | Responsibility                                                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| Clockify           | Reads the manifest, embeds components, sends lifecycle events and webhooks, and issues tokens.                                 |
-| SDK                | Builds and validates the manifest, routes requests, verifies Clockify context, enforces limits, and provides runtime helpers.  |
-| Add-on application | Hosts the endpoint, persists installation credentials, implements UI and business logic, calls Clockify, and performs cleanup. |
+| Owner              | Responsibility                                                                                                                         |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Clockify           | Reads the manifest, shows components, sends lifecycle events and webhooks, and issues tokens.                                          |
+| SDK                | Builds and validates the manifest, routes requests, verifies what Clockify signs, enforces limits and gives runtime helpers.           |
+| Add-on application | Hosts the endpoint, keeps the installation credentials, holds the UI and business logic, calls Clockify and cleans up after uninstall. |
 
-The SDK secures and normalizes the add-on boundary. It does not deploy the application, choose its
-database, or implement its business behavior.
+The SDK guards the boundary of the add-on. It does not deploy the application, choose its database or
+hold its business logic. With `defineAddon`, the SDK also keeps the installations and removes their rows.
 
 ## The request lifecycle
 
-1. Scaffold a Node or Worker project.
-2. Configure the public base URL, Clockify parent origin, and durable installation storage.
-3. Build a manifest (schema 1.5 by default) and register components, lifecycle handlers, and webhooks.
-4. Serve `/manifest`, keeping descriptors and executable routes aligned.
-5. Verify `INSTALLED` and persist installation and webhook credentials.
-6. Verify a component's `auth_token`, return iframe-safe HTML, and use the exact parent origin.
-7. Verify a webhook, claim an idempotency lease, process it, then complete or release the lease.
-8. Call Clockify with stored add-on credentials and service URLs from verified claims.
-9. Handle `DELETED` cleanup while accounting for the real payload's lack of a generation identifier.
-10. Deploy with explicit public-origin configuration and durable encrypted storage.
+1. Clockify reads `GET /manifest`. The manifest names the routes. Its schema is `1.2`, `1.3`, `1.4`,
+   `1.5`, `1.5.1` or `1.6`; a spec and `defineAddon` use `1.6` by default.
+2. At installation, Clockify sends `INSTALLED`. Verify it and save the installation and webhook credentials.
+3. To show a component, Clockify opens its URL with an `auth_token`. Verify the token, then return HTML
+   for the frame, with the exact parent origin.
+4. For a change, Clockify sends a webhook. Verify it. [Do its work once](guides/webhooks-and-idempotency.md),
+   although Clockify can send it again.
+5. Call Clockify from the server, with the stored credential and the service URLs of the verified claims.
+6. At uninstall, Clockify sends `DELETED`. Delete what the add-on keeps for that workspace.
+
+`defineAddon` does the verification and the storage in steps 2 to 6. You write the handlers.
 
 ## Routes and credentials
 
-| Boundary          | Route or wire value                                    | Contract                                                                                                |
-| ----------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| Manifest          | `GET /manifest`                                        | Publicly serves the validated manifest that tells Clockify which routes exist.                          |
-| Component         | `auth_token` query value                               | Clockify-signed user context; verify it before returning component HTML.                                |
-| Lifecycle         | `X-Addon-Lifecycle-Token` header                       | Clockify-signed installation context; verify it and match lifecycle payload IDs to the claims.          |
-| Webhook           | `clockify-signature` and `clockify-webhook-event-type` | Verify the signature, expected event, installation context, and stored webhook token before processing. |
-| Outbound API call | `X-Addon-Token` header                                 | Send the stored installation credential only from the server to a claim-derived Clockify service URL.   |
+| Boundary          | Route or wire value                                    | Contract                                                                                              |
+| ----------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Manifest          | `GET /manifest`                                        | Public. Serves the validated manifest.                                                                |
+| Component         | `auth_token` query value                               | User context that Clockify signs. Verify it before you return the HTML.                               |
+| Lifecycle         | `X-Addon-Lifecycle-Token` header                       | Installation context that Clockify signs. Verify it, and match the IDs of the payload to its claims.  |
+| Webhook           | `clockify-signature` and `clockify-webhook-event-type` | Verify the signature, the event, the installation and the stored webhook token before you process it. |
+| Outbound API call | `X-Addon-Token` header                                 | Send the installation credential only from the server, and only to a Clockify URL of the claims.      |
 
-Clockify places the component `auth_token` transiently in the iframe query URL. Verify it before
-returning component content; it must not be logged, persisted, or re-emitted in HTML, links, or
-redirects.
+Clockify places the component `auth_token` transiently in the iframe query URL. Verify it before you
+return the content. It must not be logged, persisted, or re-emitted in HTML, links or redirects.
 
-Installation and webhook credentials remain server-side. Send the stored installation credential
-outbound only as `X-Addon-Token`; do not log or copy these values into browser storage, documentation,
-error messages, or unrelated services.
+Installation and webhook credentials remain server-side. Do not copy them into logs, browser storage,
+documents, error messages or other services.
 
 ## Storage lifecycle
 
-After a verified `INSTALLED` request, the add-on application persists the installation record for
-the matching workspace and add-on. That record includes the installation credential, payload `apiUrl`, signed `backendUrl` when supplied, application user context, an application-assigned `installedAt`, and any per-route webhook
-tokens supplied by Clockify.
+The installation record of a workspace and add-on holds the installation credential, the `apiUrl` of
+the payload, the signed `backendUrl` when there is one, the ID of the add-on user, the time of the
+installation (`installedAt`, which your side sets) and the webhook token of each route.
 
-Webhook verification should look up the expected token by verified workspace and add-on context,
-then narrow it to the declared event and path before processing. Durable stores should be wrapped
-with `wrapClockifyInstallationStoreWithEncryption`, which encrypts the installation token and
-nested webhook token copies at rest.
+To verify a webhook, look up the expected token by the verified workspace and add-on, then by event
+and path. A spec project with a database encrypts the tokens with `ADDON_KEY`. Around your own
+durable store, put `wrapClockifyInstallationStoreWithEncryption`.
 
-The store's generation guard applies only when the caller supplies `installedAt`. Clockify's real
-`DELETED` payload does not include that generation, so the generated uninstall path deletes the
-matching workspace/add-on record unconditionally. If an application has its own trusted generation
-correlation, it may supply `installedAt`; otherwise it must not invent one from the payload.
+A store deletes by generation only when the caller gives `installedAt`. Clockify's `DELETED` payload
+has no generation, so `defineAddon` deletes the record of that workspace and add-on without one. Do not
+make an `installedAt` from the payload.
 
 ## Runtime boundary
 
-The generated `src/addon.ts` owns the shared `createAddon` function and all manifest and route
-registration. The runtime-specific `src/index.ts` is deliberately small:
+In a spec project, `src/generated/addon.ts` holds the `defineAddon` definition, and `src/index.ts`
+starts it: `serve` of `runtime/node`, or the export of `runtime/worker`. It does not start without
+`CLOCKIFY_PARENT_ORIGIN`.
 
-- Node passes the add-on to `createNodeHttpAddonServer`.
-- Fetch/Worker passes each standard `Request` to `handleFetchRequest`.
-- Express applications pass requests through `createExpressAddonHandler`, but the host owns body
-  parsing and its body-size limit.
-
-This keeps manifest, routing, and verification behavior shared while leaving process startup and
-framework middleware with the host application.
+An add-on that you build without `defineAddon` goes to `createNodeHttpAddonServer`, to
+`handleFetchRequest` or to `createExpressAddonHandler`. With Express, the host parses bodies and limits
+their size.
 
 ## Failure model
 
-Canonical HTTP-status table for the SDK's own failure responses; each guide's own "Failure
-behavior" section adds detail specific to that guide's topic rather than repeating this table.
+These are the statuses that the SDK itself answers. A guide adds only the details of its topic.
 
-- `400 Bad Request`: the Node adapter rejects a malformed declared content length, and the Fetch
-  adapter rejects request-body read failures before routing.
-- `401 Unauthorized`: verified component, lifecycle, and webhook wrappers reject missing, duplicate,
-  invalid, or context-mismatched credentials. Missing expected webhook tokens return this response
-  before the scaffold handler runs.
-- `404 Not Found`: no route is registered for the requested path.
-- `405 Method Not Allowed`: the path exists but not for the requested method; the router includes an
-  `Allow` header.
-- `413 Payload Too Large`: the Node and Fetch adapters reject bodies above their configured limit
-  before dispatch. Express body limits remain the host application's responsibility.
-- `500 Internal Server Error`: the router contains handler or middleware failures, and the Node and
-  Fetch adapters contain unexpected adapter failures.
-- `503 Service Unavailable` with `Retry-After`: Clockify limited or did not answer a call of a `/define` page, action,
-  link or feed. See [When Clockify fails in a route](guides/production-kit.md#when-clockify-fails-in-a-route).
-- `503 Service Unavailable`: the generated component and lifecycle handlers fail closed when required
-  iframe parent-origin or installation storage is absent.
+- `400 Bad Request`: an adapter cannot read the request, such as its target, its length or its body.
+  Also a signed webhook whose body does not fit its event.
+- `401 Unauthorized`: the credential of a component, lifecycle or webhook request is missing, duplicate,
+  invalid or of another context. Missing expected webhook tokens give this answer before the handler runs.
+- `403 Forbidden`: a `defineAddon` webhook, page or action of an installation that is not active, or a
+  route for admins that a member calls.
+- `404 Not Found`: no route has the path.
+- `405 Method Not Allowed`: the path has no route for the method. The answer has an `Allow` header.
+- `413 Payload Too Large`: the body is above the limit of the Node or Fetch adapter.
+- `500 Internal Server Error`: a handler, a middleware or an adapter failed.
+- `503 Service Unavailable` with `Retry-After`: Clockify limited or did not answer a call of a
+  `defineAddon` page, action, link or feed. See
+  [When Clockify fails in a route](guides/production-kit.md#when-clockify-fails-in-a-route).
+- `503 Service Unavailable`: a `defineAddon` add-on shuts down, or Clockify must send a delivery again.
 
-See [Routing and Middleware](../addon-sdk/docs/routing.md) for dispatch and adapter details and
-[Token Signature Verification](../addon-sdk/docs/token-validation.md) for the credential contracts.
+See [Routing and Middleware](../addon-sdk/docs/routing.md) for dispatch and adapters, and
+[Token Signature Verification](../addon-sdk/docs/token-validation.md) for the credentials.
 
 ## Next steps
 
+- [Start a project](getting-started.md)
 - [Build and register the manifest](guides/manifest-and-registration.md)
-- [Persist installation state safely](guides/installation-and-storage.md)
-- [Serve a verified component UI](guides/components-and-ui.md)
-- [Verify and deduplicate webhooks](guides/webhooks-and-idempotency.md)
+- [Keep the installation state](guides/installation-and-storage.md)
+- [Serve a verified component](guides/components-and-ui.md)
+- [Verify webhooks and do their work once](guides/webhooks-and-idempotency.md)
 - [Call Clockify from the server](guides/calling-clockify.md)
 - [Deploy and operate the add-on](guides/deployment-and-operations.md)
-- [Troubleshoot by boundary](guides/troubleshooting.md)
-- [Documentation index](README.md)
-- [SDK package reference](../addon-sdk/README.md)
-- [Creator package reference](../create-clockify-addon/README.md)
+- [Find a failure by its boundary](guides/troubleshooting.md)
