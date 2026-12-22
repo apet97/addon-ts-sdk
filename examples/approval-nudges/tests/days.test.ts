@@ -157,6 +157,9 @@ test("a day off is a whole working day of approved time off", () => {
     [undefined, onMonday("10:00", "14:00"), hours],
     ["Time off", onMonday("10:00", "14:00"), hours, onMonday("14:00", "16:00")],
     [undefined, request("2026-12-21T23:00:00Z", "2026-12-22T22:59:59Z")],
+    // Monday and Tuesday, booked in Kolkata before a move to Belgrade. Tuesday begins at 19:30 on Monday now.
+    ["Time off", request("2026-12-20T18:30:00Z", "2026-12-21T18:29:59Z")],
+    [undefined, request("2026-12-21T18:30:00Z", "2026-12-22T18:29:59Z")],
     // A record that cannot be read is no day off, and it does not stop the plan of the others.
     [undefined, request(start, "")],
     [undefined, request("", end, { timeUnit: "HOURS" })],

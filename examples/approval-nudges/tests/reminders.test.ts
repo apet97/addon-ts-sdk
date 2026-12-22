@@ -331,10 +331,14 @@ test("the settings of the workspace count where a profile names nothing", async 
     timeOffPeriod: { period: { start: "2026-12-21T09:00:00Z", end } },
   });
   const { runs, slack, tab } = await startOffice(t, {
-    settings: {
-      weekStart: "WEDNESDAY",
-      workingDays: ["MONDAY"],
-      workCapacity: "PT4H30M",
+    settings: { weekStart: "WEDNESDAY", workCapacity: "PT4H30M" },
+    // No recording has a person without own days in such a workspace, so the emulator refuses it.
+    transport: async (request, next) => {
+      const answer = await next(request);
+      if (!/\/workspaces\/\w+$/.test(request.url)) return answer;
+      const workspace = (await answer.json()) as { workspaceSettings: object };
+      Object.assign(workspace.workspaceSettings, { workingDays: ["MONDAY"] });
+      return Response.json(workspace);
     },
     seed: {
       users: [manager(1, OTHER), ...people(3).slice(1)],
