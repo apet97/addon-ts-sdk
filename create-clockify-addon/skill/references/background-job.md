@@ -209,6 +209,6 @@ The subject ID is the job ID: when Clockify sends the installation again, one ru
 
 A run that throws is tried again in the same way: first after about 5 minutes, then after pauses that double, at most once a day, until a run succeeds or the add-on is removed. A run that returns has finished the set-up, so throw when something is still missing, such as a write that `writeOnce` could not apply. After a missing scope or plan feature the next try comes a day later.
 
-When the installation also stores something of its own, store it at the start of the job. Only a handler gets the payload of the installation. For that, leave out `start`, write the handler, and start the job in it with `ctx.jobs.start("setup", { subjectId: "setup" })`.
+When the installation also stores something of its own, store it at the start of the job. Only a handler gets the payload of the installation. For that, leave out `start`, write the handler, and start the job in it with `ctx.jobs.start("setup", { subjectId: "setup" })`. The SDK does not start that run again when it fails or stops. So give the job `every` too: with `hour` it runs again an hour later.
 
 The signed test starts each job and waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.
