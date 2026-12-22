@@ -2,10 +2,13 @@ import { redefineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { withOwnErrors } from "../shared/own-errors";
 import { aimFaults, answeredOnly, emulatorRefusals, letPeopleWait } from "./emulator";
+import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
 import { progressReads } from "./job-progress";
+import { failingServices, watchMessages, type FirstMessage } from "./messages";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { formatRefusal, refusalLog, type TwinRefusal } from "./refusals";
@@ -304,7 +307,7 @@ export interface CheckInvariantsOptions {
   settle?(world: InvariantWorld): unknown;
   /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
   readonly faults?: readonly InvariantFault[];
-  /** The chance of injecting a fault before each step. The default is 0.3. */
+  /** The chance of a fault before each step, and of one of an outside service for each message. The default is 0.3. */
   readonly faultRate?: number;
   /** Independent runs, each in a fresh workspace and database. The default is 20. */
   readonly runs?: number;
@@ -427,6 +430,8 @@ export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installat
 export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
+export const INVARIANT_REFUSED_MESSAGE =
+  "a job goes on to its other messages when a service refuses one";
 /** The name a report gives to a run that ended with an error instead of a broken rule. */
 const RUN_COMPLETES = "the run completes";
 /** Its message: the error, and what was going on. The same error at another step is the same failure. */
@@ -561,10 +566,6 @@ export function migrationTables(migrations: readonly SqlMigration[] = []): strin
   return [...tables];
 }
 
-const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
-const text = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(jwt, "[token]");
-
 /** What was going on when a run ended with an error: the phase, and words for the message. */
 interface Doing {
   readonly phase: InvariantPhase;
@@ -622,6 +623,10 @@ function unrecorded(clock: InvariantEmulator): string[] {
  * checked before that.
  * With `upgrade`, the first seed also gets a run that installs the earlier release, stores its data and upgrades before
  * the steps.
+ * The outside services fail too. In a run of a job, one message of `ctx.deliver` can be refused with HTTP 422, get
+ * HTTP 503 or 429, or lose its answer. The trace names it, and before `settle` the services recover. When a job had
+ * several messages for a service in one run, the seed comes once more with the first one refused, and the job must
+ * still bring the others.
  * The first failure ends the runs. Its seed then runs again in simpler worlds, and the report gives the simplest one
  * that still fails.
  * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning, also when
@@ -648,13 +653,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     ...(typeof manifest.settings === "string" ? [manifest.settings] : []),
   ];
 
-  /** One run of a seed in one world. Returns the first violation. */
+  /** One run of a seed in one world, up to the first violation. With `refused`, it ends with that job's run. */
   const attempt = async (
     seed: number,
     drawn: InvariantSetting,
     upgrade: InvariantUpgrade | undefined,
     watch: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch,
-  ): Promise<InvariantFailure | undefined> => {
+    refused?: FirstMessage,
+  ) => {
     let failure: InvariantFailure | undefined;
     const random = seededRandom(seed);
     const trace: string[] = [];
@@ -715,11 +721,17 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       workspaceWeekStart,
       processTimeZone: zone.timeZone,
     };
+    const services = failingServices(
+      // Its own random sources, so the steps a seed chooses do not depend on the messages.
+      (run) => seededRandom((seed * 1_009 + run) ^ 0x6f757473),
+      rate,
+      (line) => trace.push(line),
+    );
+    const jobs = watchMessages(options.addon, services.answer, refused);
     // What stays open is opened last, so that a wrong option above leaves nothing behind.
     const storage = await open();
-    const outside = await outsideReceiver(
-      options.addon.definition.outside,
-      options.addon.definition.variables,
+    const outside = jobs.attach(
+      await outsideReceiver(options.addon.definition.outside, options.addon.definition.variables),
     );
     const db = databaseOn(time, storage.db);
     let later = 0;
@@ -751,8 +763,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           events.push(event);
           observe?.(event);
         },
-        onError: (error, context) =>
-          errors.push(reasons.explain(`${context.source}: ${text(error)}`)),
+        onError: withOwnErrors((error, context) => {
+          errors.push(reasons.explain(`${context.source}: ${reportedText(error)}`));
+        }),
       });
     const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
     const world: InvariantWorld = {
@@ -811,7 +824,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         // Only the add-on's clock moves: the twin's credentials keep their own time.
         later += laterMs;
         trace.push(`${crash ? "crash" : "restart"}${laterMs ? ` ${laterMs} ms later` : ""}`);
-        app = await start(options.addon);
+        app = await start(jobs.addon);
       },
       finished: (subjectId) => finishedJob(world.app, time, identity, subjectId),
     };
@@ -838,7 +851,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       };
       throw new Violation(message);
     };
+    /** End the run when the job whose message was refused has ended, because nothing later is to be shown. */
+    const endWithRefused = (phase: InvariantPhase) => {
+      if (!jobs.over) return;
+      const undone = jobs.leftUndone();
+      if (undone) fail(INVARIANT_REFUSED_MESSAGE, phase, undone);
+      throw new Violation("The job went on.");
+    };
     const verify = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
+      endWithRefused(phase);
       for (const rule of rules) {
         checks++;
         let outcome: unknown;
@@ -924,6 +945,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (status >= 300) throw new Error(`${what} returned ${status}.`);
     };
 
+    /** Install the add-on, and wait for the job that its installation starts. */
+    const install = async () => {
+      await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+      const { onInstalled } = options.addon.definition;
+      if (typeof onInstalled === "object" && onInstalled.start)
+        await world.finished(onInstalled.start);
+    };
+
     const prepare = async () => {
       if (!options.setup) return;
       const before = doing;
@@ -934,14 +963,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
 
     const play = async () => {
       if (upgrade) {
-        app = await start(earlier(options.addon, upgrade.from));
+        app = await start(earlier(jobs.addon, upgrade.from));
         trace.push(`install release with migrations up to ${upgrade.from}`);
-        await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        await install();
         doing = { phase: "upgrade", what: "upgrade.before" };
         await upgrade.before?.(world);
         doing = { phase: "upgrade", what: "the upgrade" };
         await app.shutdown();
-        app = await start(options.addon);
+        app = await start(jobs.addon);
         trace.push("upgrade");
         await prepare();
         await builtIn(INVARIANT_UPGRADE_INSTALLATION, "upgrade", async () =>
@@ -951,9 +980,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         );
         await settled([...(upgrade.invariants ?? []), ...options.invariants], "upgrade");
       } else {
-        app = await start(options.addon);
+        app = await start(jobs.addon);
         trace.push("install");
-        await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        await install();
         await prepare();
         await settled(options.invariants, "install");
       }
@@ -979,6 +1008,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         await settled(options.invariants, "step");
       }
       step = undefined;
+      services.recover();
       doing = { phase: "settled", what: "the end of the steps" };
       if (options.settle) {
         await clock.advance(STEP_MS);
@@ -1047,7 +1077,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       await verify(options.removed ?? [], "uninstall");
     };
     try {
-      await time.run(play);
+      await time.run(() =>
+        play().catch((error: unknown) => {
+          // A step can complain about the refused message itself.
+          endWithRefused(doing.phase);
+          throw error;
+        }),
+      );
     } catch (error) {
       if (!(error instanceof Violation)) {
         const message = reasons.explain(text(error));
@@ -1070,7 +1106,34 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       await storage.close?.();
       zone.leave();
     }
-    return failure;
+    return { failure, jobs };
+  };
+
+  /** Each job and service that had a message, and whether the job was seen to go on after a refused one. */
+  const senders = new Map<string, { several: boolean; wentOn: boolean }>();
+  /**
+   * One seed in one world. When a job had several messages for a service, the seed comes once more with the first one
+   * refused. Returns the first violation.
+   */
+  const violation = async (
+    seed: number,
+    drawn: InvariantSetting,
+    upgrade: InvariantUpgrade | undefined,
+    watch: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch,
+  ): Promise<InvariantFailure | undefined> => {
+    const { failure, jobs } = await attempt(seed, drawn, upgrade, watch);
+    if (failure) return failure;
+    for (const { job, service, several, first } of jobs.senders()) {
+      const sender = senders.get(`${job} ${service}`) ?? { several, wentOn: false };
+      senders.set(`${job} ${service}`, sender);
+      sender.several ||= several;
+      if (!first || sender.wentOn) continue;
+      const again = await attempt(seed, drawn, upgrade, (fetch) => fetch, first);
+      if (again.failure) return again.failure;
+      if (again.jobs.over) checks++;
+      sender.wentOn = again.jobs.over;
+    }
+    return undefined;
   };
 
   /** The same seed in simpler worlds: all parts plain at once, then each part by itself. */
@@ -1084,7 +1147,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     );
     const passes = checks;
     const again = async (world: InvariantSetting) => {
-      const failure = await attempt(found.seed, world, upgrade, (fetch) => fetch);
+      const failure = await violation(found.seed, world, upgrade, (fetch) => fetch);
       return failure?.invariant === found.invariant &&
         // Another error in a simpler world is another failure.
         (found.invariant !== RUN_COMPLETES || endedWith(failure) === endedWith(found))
@@ -1125,7 +1188,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     for (const upgrade of run === 0 && options.upgrade
       ? [undefined, options.upgrade]
       : [undefined]) {
-      const found = await attempt(seed, drawn, upgrade, log.watch);
+      const found = await violation(seed, drawn, upgrade, log.watch);
       if (found) return report([await simplest(found, drawn, upgrade)]);
     }
   }
@@ -1143,6 +1206,18 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     console.log(
       `checkInvariants: ${rules} ${rules === 1 ? "rule" : "rules"} held in ${runs} ${runs === 1 ? "run" : "runs"}.`,
     );
+  // It looks for these too. A job has no line when its run could not come again with a refused message.
+  for (const [sender, { several, wentOn }] of senders) {
+    const [job, service] = sender.split(" ");
+    if (wentOn)
+      console.log(
+        `checkInvariants: the job ${job} went on to its other messages when ${service} refused one.`,
+      );
+    else if (!several)
+      console.log(
+        `checkInvariants: the job ${job} never had two messages for ${service} in one run.`,
+      );
+  }
   return report([]);
 }
 

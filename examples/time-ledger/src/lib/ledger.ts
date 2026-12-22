@@ -10,17 +10,19 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-/** Create the workspace's row once. A repeated installation keeps its minimum. No code reads the two backfill columns. */
+/**
+ * Create the workspace's row once. A repeated installation keeps its minimum. No code reads the name and the two
+ * backfill columns.
+ */
 export function open(
   db: SqlDatabase,
   workspaceId: string,
-  name: string,
   minimumMinutes: number,
 ): Promise<unknown> {
   return db.run(
     sql(
-      "INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, ?, 1, ?, 0, 0) ON CONFLICT (workspace_id) DO UPDATE SET name = excluded.name, active = 1",
-      [workspaceId, name, minimumMinutes],
+      "INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, '', 1, ?, 0, 0) ON CONFLICT (workspace_id) DO UPDATE SET active = 1",
+      [workspaceId, minimumMinutes],
     ),
   );
 }

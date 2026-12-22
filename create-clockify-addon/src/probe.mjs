@@ -5,16 +5,16 @@ import { inspect, isDeepStrictEqual } from "node:util";
 import { addonTables, cleanupCheck, tableTexts } from "./cleanup.mjs";
 import { compileSpec } from "./compile.mjs";
 import { createExercise } from "./exercise.mjs";
+import { acceptedForeign, refused } from "./foreign-requests.mjs";
 import { operatorSecrets } from "./outside.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
 const keyBytes = 32;
-const refused = new Set([401, 403]);
-const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
-/** What openTwin says when the add-on refuses its installation. */
-const refusedInstallation = /^INSTALLED answered (\d+)\.$/;
+const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/;
+/** What openTwin says when the add-on refuses its installation: the status, and why. */
+const refusedInstallation = /^INSTALLED answered (\d+)\.(?: (.*))?$/s;
 /** Longer than the second in which the kit counts the requests to Clockify, so that no request waits for an earlier one. */
 const betweenRequestsMs = 2_000;
 /** Signals after which a local add-on process closes its store before it ends. */
@@ -137,8 +137,11 @@ export function tracedJobs(redefineAddon, addon, traffic) {
   });
 }
 
-/** Run the project's add-on in the emulator and record each runtime check. Load resolves packages from the project. */
-export async function main(load, output) {
+/**
+ * Run the project's add-on in the emulator and record each runtime check. Load resolves packages from the project.
+ * `again` does an earlier run once more, with one of the messages of its jobs refused.
+ */
+export async function main(load, output, again) {
   const directory = process.cwd();
   const file = (name) => pathToFileURL(join(directory, name)).href;
   const json = async (name) =>
@@ -188,7 +191,7 @@ export async function main(load, output) {
   keepLocal();
   const [
     { emulateAddon },
-    { exampleDeliveries, fillWorkspace, openTwin },
+    { exampleDeliveries, fillWorkspace, openTwin, watchMessages },
     { redefineAddon },
     { findOperation },
     { addon },
@@ -212,7 +215,8 @@ export async function main(load, output) {
   const errors = [];
   const timings = [];
   // The twin's clock starts at this machine's time, so a handler that reads the machine's clock finds its records too.
-  const now = new Date().toISOString();
+  const now = again?.now ?? new Date().toISOString();
+  const jobs = watchMessages(addon, undefined, again?.first);
   let emulator;
   let unlogged;
   let twin;
@@ -256,12 +260,6 @@ export async function main(load, output) {
         timings.push({ label, ms: worked + clock() - paused });
     }
   };
-  const stranger = emulateAddon({
-    manifest,
-    role: "owner",
-    now,
-    handler: (request) => twin.app.fetchHandler(request),
-  });
   const installed = (failures) =>
     check(
       "lifecycle.installed",
@@ -327,47 +325,20 @@ export async function main(load, output) {
       "These routes answer unsigned requests:",
     );
     installed([]);
-    const foreign = [];
-    if (!refused.has((await stranger.sendLifecycle("INSTALLED")).status))
-      foreign.push("INSTALLED");
-    for (const { path } of pages)
-      if (!refused.has((await stranger.sendComponent(path)).status))
-        foreign.push(path);
-    for (const { event, path, payload } of fixtures.webhookExamples)
-      if (
-        !refused.has(
-          (
-            await stranger.sendWebhook(
-              event,
-              { ...payload, workspaceId: stranger.workspaceId },
-              { path },
-            )
-          ).status,
-        )
-      )
-        foreign.push(path);
-    // Signed for this installation, but naming another workspace in the payload.
-    const elsewhere = clock.workspaceId.replace(/.$/, (last) =>
-      last === "0" ? "1" : "0",
-    );
-    for (const { event, path, payload } of fixtures.webhookExamples)
-      if (
-        !refused.has(
-          (
-            await clock.sendWebhook(
-              event,
-              { ...payload, workspaceId: elsewhere },
-              { path },
-            )
-          ).status,
-        )
-      )
-        foreign.push(`${path} (another workspace)`);
     check(
       "auth.foreign",
-      foreign,
-      "Requests signed by another key, or naming another workspace, are refused.",
-      "These routes accept another signing key or workspace:",
+      await acceptedForeign({
+        emulateAddon,
+        clock,
+        manifest,
+        now,
+        handler: (request) => app.fetchHandler(request),
+        pages,
+        routes: fixtures.routes,
+        webhookExamples: fixtures.webhookExamples,
+      }),
+      "Requests signed by another key, for another add-on or with another workspace are refused.",
+      "The add-on accepts requests that are not for it:",
     );
     const rendered = [];
     const headers = [];
@@ -432,6 +403,7 @@ export async function main(load, output) {
         directory,
         fixtures,
         exampleDeliveries,
+        sends: Object.values(spec.outside ?? {}).some(({ sends }) => sends),
         isWrite: (operation) => findOperation(operation)?.effect !== "read",
         sendRoute: (path, { raw: body, ...options }) => {
           const [route] = path.split("?");
@@ -482,11 +454,13 @@ export async function main(load, output) {
   }
 
   const logs = capture();
+  /** Why the add-on refused its installation. */
+  let why;
   try {
     let refused;
     const { value, calls } = await traffic.during("INSTALLED", () =>
       openTwin({
-        addon: tracedJobs(redefineAddon, addon, traffic),
+        addon: tracedJobs(redefineAddon, jobs.addon, traffic),
         emulate,
         emulator: { now },
         // The probe closes the store itself, after it has looked at the tables.
@@ -498,14 +472,19 @@ export async function main(load, output) {
           ),
         env: {
           codec,
-          onError: (error, context) =>
+          onError: (error, context) => {
+            const place = errors.length;
             errors.push({
               text: inspect({ error, context }, { depth: 8 }),
-              summary: `${context.source}: ${error instanceof Error ? error.message : String(error)}`,
-            }),
+              // This copy hides a text with a word such as "key". The emulator notes the text of the same error.
+              get summary() {
+                return twin ? twin.errors[place] : why;
+              },
+            });
+          },
         },
       }).catch((error) => {
-        [, refused] = refusedInstallation.exec(error.message) ?? [];
+        [, refused, why] = refusedInstallation.exec(error.message) ?? [];
         if (!refused) throw error;
       }),
     );
@@ -514,10 +493,12 @@ export async function main(load, output) {
     if (refused) {
       const missing = unmet(calls);
       installed([`INSTALLED (${refused}${missing && `: ${missing}`})`]);
-    } else await runtimeChecks();
+    } else {
+      jobs.attach(twin.outside);
+      await runtimeChecks();
+    }
   } finally {
     logs.restore();
-    await stranger.close();
     await twin?.close();
     await storage.close?.();
   }
@@ -553,7 +534,7 @@ export async function main(load, output) {
       ? {
           id: "errors",
           status: "warn",
-          message: `The add-on reported ${unexpected.length} errors. First: ${unexpected[0].summary.replace(jwt, "[token]")}`,
+          message: `The add-on reported ${unexpected.length} errors. First: ${unexpected[0].summary}`,
         }
       : {
           id: "errors",
@@ -563,5 +544,11 @@ export async function main(load, output) {
   );
   // The twin writes a line for each kind of request that the emulator refused the add-on.
   const refusals = logs.lines.filter((line) => line.includes("E_TWIN_REFUSAL"));
-  await writeFile(output, JSON.stringify({ checks, refusals }));
+  const messages = {
+    now,
+    senders: jobs.senders(),
+    over: jobs.over,
+    undone: jobs.leftUndone(),
+  };
+  await writeFile(output, JSON.stringify({ checks, refusals, messages }));
 }

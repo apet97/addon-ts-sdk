@@ -11,6 +11,6 @@ export const metadata = {
   scopes: ["TAG_READ", "TAG_WRITE"],
 } as const;
 export const operations = {
-  "lifecycle.installed": ["tags.list", "tags.create", "tags.update"],
   "lifecycle.settingsUpdated": ["tags.list", "tags.create", "tags.update"],
+  "jobs.setup": ["tags.list", "tags.create", "tags.update"],
 } as const;

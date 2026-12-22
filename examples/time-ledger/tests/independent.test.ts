@@ -32,7 +32,6 @@ async function start(t: TestContext) {
   const twin = await startTwin(t, {
     now,
     timeZone: "America/New_York",
-    decisions: "model",
   });
   const { clock, app } = twin;
   const other = clock.asUser(otherUser, {

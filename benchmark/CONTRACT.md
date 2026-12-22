@@ -48,6 +48,8 @@ makes in the workspace and what its pages, views and actions return. They do not
 
 - Send the installation token or the viewer token in `X-Addon-Token` to the service URL from the
   token. Never use another host.
+- Clockify refuses the installation token with 401 and code 4017 until your add-on has answered `INSTALLED`. It accepts
+  the token 1 to 2 ms after the answer.
 - The local Clockify answers what it has recorded behaviour for. For anything else it answers
   HTTP 501 with code `emulator_unknown`; try another endpoint that gives the same result. It can
   also answer 429 (rate limited). Treat a write that got a 429 as real Clockify requires. A 429

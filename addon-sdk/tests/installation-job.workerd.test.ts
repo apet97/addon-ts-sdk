@@ -1,0 +1,113 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { build } from "esbuild";
+import { convertV4MiniflareOptions, Miniflare, Response as WorkerResponse } from "miniflare";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { DEFAULT_JOB_LEASE_MS } from "../src/jobs/options";
+import { setupAddon } from "./installation-worker";
+
+it.each(["the next event", "the cron trigger"])(
+  "finishes a set-up whose Worker ended while it waited for the token, at %s",
+  { timeout: 60_000 },
+  async (at) => {
+    const { manifest } = await setupAddon.compile();
+    const resourcePersistencePath = await mkdtemp(join(tmpdir(), "installation-job-"));
+    let refused = 0;
+    let works = false;
+    let runtime: Miniflare | undefined;
+    const emulator = emulateAddon({
+      manifest,
+      async handler(request) {
+        const response = await runtime!.dispatchFetch(request.url, {
+          method: request.method,
+          headers: Object.fromEntries(request.headers),
+          body: request.body && (await request.arrayBuffer()),
+        });
+        return new Response(response.body && (await response.arrayBuffer()), {
+          status: response.status,
+          headers: Object.fromEntries(response.headers),
+        });
+      },
+    });
+    onTestFinished(async () => {
+      await runtime?.dispose();
+      await emulator.close();
+      await rm(resourcePersistencePath, { recursive: true, force: true });
+    });
+    const bundle = await build({
+      bundle: true,
+      format: "esm",
+      write: false,
+      target: "es2022",
+      external: ["cloudflare:workers"],
+      stdin: {
+        resolveDir: import.meta.dirname,
+        contents: `import { env } from "cloudflare:workers";
+          import { worker } from "../src/runtime/worker";
+          import { setupAddon } from "./installation-worker";
+          const now = () => Date.now() + env.LATER;
+          export default worker(setupAddon, { publicKey: env.PUBLIC_KEY, now });`,
+      },
+    });
+    /** A new Worker on the same database, with its clock this much later. */
+    const start = (later: number) =>
+      new Miniflare(
+        convertV4MiniflareOptions({
+          modules: true,
+          script: bundle.outputFiles[0].text,
+          compatibilityDate: "2026-08-01",
+          bindings: {
+            PUBLIC_BASE_URL: manifest.baseUrl,
+            CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
+            PUBLIC_KEY: emulator.publicKeyPem,
+            LATER: later,
+          },
+          d1Databases: { DB: "installation-job" },
+          resourcePersistencePath,
+          unsafeTriggerHandlers: true,
+          async outboundService(request) {
+            if (!works) {
+              refused++;
+              return WorkerResponse.json(
+                { code: 4017, message: "Token is not valid" },
+                { status: 401 },
+              );
+            }
+            const answer = await emulator.fetch(request.url, {
+              headers: Object.fromEntries(request.headers),
+            });
+            return WorkerResponse.json(await answer.json(), { status: answer.status });
+          },
+        }),
+      );
+    const receipts = async () => {
+      const db = await runtime!.getD1Database("DB");
+      const { results } = await db
+        .prepare("SELECT status FROM clockify_job_receipts ORDER BY started_at")
+        .all<{ status: string }>();
+      return results.map(({ status }) => status);
+    };
+
+    runtime = start(0);
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    await vi.waitFor(() => expect(refused).toBeGreaterThan(0), { timeout: 10_000 });
+    expect(await receipts()).toEqual(["running"]);
+    // The Worker ends without a word, and the run stays open until its lease is over.
+    await runtime.dispose();
+    works = true;
+    runtime = start(DEFAULT_JOB_LEASE_MS + 1_000);
+    if (at === "the cron trigger")
+      expect((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status).toBe(
+        200,
+      );
+    else
+      expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(
+        204,
+      );
+    await vi.waitFor(async () => expect(await receipts()).toEqual(["interrupted", "succeeded"]), {
+      timeout: 10_000,
+    });
+  },
+);

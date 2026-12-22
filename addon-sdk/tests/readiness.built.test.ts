@@ -51,6 +51,7 @@ it(
       webhooks: "pass",
       "jobs.schedules": "pass",
       "jobs.work": "pass",
+      "work.seen": "pass",
       "lists.complete": "pass",
       "input.wrong": "pass",
       // The page lets Clockify's error through, and the kit answers with a page that says what happened.
@@ -63,6 +64,7 @@ it(
       errors: "pass",
       // The generated project has no rules of its own yet.
       invariants: "warn",
+      "jobs.messages": "skip",
       "twin.refusals": "pass",
     });
     expect(node.report.ready).toBe(true);
