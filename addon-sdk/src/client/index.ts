@@ -4,6 +4,15 @@ import { addon, errors } from "../generated/behavior-policy";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { ClockifyInstallationRecord } from "../clockify/clockify-installation-store";
 import type { ClockifySettings } from "../clockify/clockify-models";
+import { once } from "../shared/once";
+
+/** The SDK is an optional peer. A client without it never sends a refused write again. */
+const loadWriteOutcome = /* @__PURE__ */ once(() =>
+  import("@apet97/clockify115-sdk/write-outcome").catch(() => undefined),
+);
+const loadErrors = /* @__PURE__ */ once(() =>
+  import("@apet97/clockify115-sdk/errors").catch(() => undefined),
+);
 
 export type ClockifyStructuredSettingsResponse = ClockifySettings;
 
@@ -261,10 +270,7 @@ export class ClockifyAddonClient {
       ArrayBuffer.isView(body);
     if (repeatsAfterFailure((options.method ?? "GET").toUpperCase()) || !resendable)
       return this.sendOnce(segments, options, consume);
-    const [resend, sdkErrors] = await Promise.all([
-      import("@apet97/clockify115-sdk/write-outcome").catch(() => undefined),
-      import("@apet97/clockify115-sdk/errors").catch(() => undefined),
-    ]);
+    const [resend, sdkErrors] = await Promise.all([loadWriteOutcome(), loadErrors()]);
     if (!resend || !sdkErrors) return this.sendOnce(segments, options, consume);
     const signals = [this.signal, options.signal].filter(
       (signal): signal is AbortSignal => signal !== undefined && signal !== null,

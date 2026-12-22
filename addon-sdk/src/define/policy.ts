@@ -10,6 +10,9 @@ import {
   type ManifestScopeGuard,
 } from "../clockify115";
 import { AddonDefinitionError } from "./common";
+import { once } from "../shared/once";
+
+const loadScopes = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/addon-scopes"));
 
 type OperationsWith<Status extends string> = {
   [K in AddonScopeOperationName]: OperationPolicy[K]["status"] extends Status ? K : never;
@@ -123,7 +126,7 @@ export function compilePolicies(
   );
   if (operations || (!requested.size && !input.acceptUnverifiedOperations?.length))
     return policies(input, handlers, operations ?? [], requested);
-  return import("@apet97/clockify115-sdk/addon-scopes").then((peer) =>
+  return loadScopes().then((peer) =>
     policies(input, handlers, peer.ADDON_SCOPE_OPERATIONS, requested),
   );
 }
