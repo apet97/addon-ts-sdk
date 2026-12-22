@@ -573,7 +573,7 @@ test("An edit back to an earlier value counts, and so does a second deletion", a
     ["14:00", "6.0 h (60 %)"],
     ["09:00", "1.0 h (10 %)"],
     ["14:00", "6.0 h (60 %)"],
-  ]) {
+  ] as const) {
     await edit(id, { ...work, end: at(4, end) });
     assert.equal(await used("Site"), shown);
   }

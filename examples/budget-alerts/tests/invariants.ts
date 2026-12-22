@@ -190,7 +190,7 @@ async function rows(world: InvariantWorld) {
 
 const cell = (all: readonly string[][], name: string, unit: string) => {
   const row = all.find(
-    ([first, budget]) =>
+    ([first, budget = ""]) =>
       first === name && budget.includes("h") === (unit === "time"),
   );
   if (!row) throw new Error(`The page has no ${unit} budget for ${name}.`);

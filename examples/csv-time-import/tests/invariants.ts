@@ -253,7 +253,7 @@ export const importInvariants = defineInvariants({
             ([, cell]) => cell!,
           );
           const [, outcome, user, , , , start] = cells;
-          if (!["created", "waiting"].includes(outcome)) continue;
+          if (outcome !== "created" && outcome !== "waiting") continue;
           const held = starts.has(`${user} ${Date.parse(start!)}`);
           if (held !== (outcome === "created"))
             return `The page shows ${cells.join(", ")}, but Clockify ${held ? "holds" : "does not hold"} the entry.`;

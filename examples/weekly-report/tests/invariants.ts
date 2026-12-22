@@ -209,7 +209,7 @@ export const reportInvariants = defineInvariants({
       async check(world) {
         const { compared } = runOf(world);
         const page = await rows(world);
-        for (const [week, status, time, billed, amount] of page) {
+        for (const [week = "", status, time, billed, amount] of page) {
           const [, first, last, zone] = WEEK.exec(week) ?? [];
           if (!first || !last || !zone || status !== "Ready") continue;
           if (compared.has(first)) continue;
@@ -235,7 +235,8 @@ export const reportInvariants = defineInvariants({
           if ([time, billed, shown].join() !== expected.join())
             return `${week} shows ${time}, ${billed}, ${amount}, but Clockify holds ${expected.join(", ")}.`;
           // The page lists the lines of the newest report only.
-          if (page.find(([cell]) => WEEK.test(cell))?.[0] !== week) continue;
+          if (page.find(([cell = ""]) => WEEK.test(cell))?.[0] !== week)
+            continue;
           for (const [name, projectId] of [
             ["Site", SITE],
             ["App", APP],
@@ -257,7 +258,7 @@ export const reportInvariants = defineInvariants({
     {
       name: "a report covers one week from the workspace's first day",
       async check(world) {
-        for (const [cell] of await rows(world)) {
+        for (const [cell = ""] of await rows(world)) {
           const [, first, last] = WEEK.exec(cell) ?? [];
           if (!first || !last) continue;
           const weekday = new Date(first)
@@ -276,9 +277,11 @@ export const reportInvariants = defineInvariants({
     {
       name: "the page shows a report of one of the last two weeks, or why it has none",
       async check(world) {
-        const newest = (await rows(world)).find(([cell]) => WEEK.test(cell));
+        const newest = (await rows(world)).find(([cell = ""]) =>
+          WEEK.test(cell),
+        );
         if (!newest) return "The page has no report.";
-        const [week, status] = newest;
+        const [week = "", status = ""] = newest;
         const last = WEEK.exec(week)?.[2];
         if (!last || Date.parse(last) < world.now() - 15 * DAY)
           return `The newest report is ${newest.join(", ")}.`;
