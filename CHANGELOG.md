@@ -1330,6 +1330,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The generated test of a Worker with D1 runs the scheduled jobs every three hours for a week. It ran them once, at the
+  time of the machine, so a job that works on Mondays ended well on a Tuesday without having done anything. The test
+  prints what each job returned, and says when no run sent anything to an outside service. `clockedWorker` and
+  `scheduledWeek` do this in a test of your own.
 - `dayOff(day, person, { timeOff, holidays, groups })` says why a person does not work on a day: approved time off for the
   whole working day, a holiday or a free day of the week. Each add-on that sends reminders had to write this, and took a half
   day for a whole one or counted the same hours in two requests twice.

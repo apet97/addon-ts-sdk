@@ -4,6 +4,8 @@ import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import {
   exampleDeliveries,
   fillWorkspace,
+  clockedWorker,
+  scheduledWeek,
   outsideReceiver,
   refusalLog,
   watchUpdates,
@@ -56,16 +58,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     write: false,
     target: "es2022",
     external: ["cloudflare:workers"],
-    stdin: {
-      resolveDir: process.cwd(),
-      contents: [
-        'import {env} from "cloudflare:workers";',
-        'import {worker} from "@apet97/clockify-addon-sdk/runtime/worker";',
-        'import {addon} from "./src/generated/addon.ts";',
-        'import {tokenCodec} from "./src/generated/codec.ts";',
-        "export default worker(addon,{publicKey:env.PUBLIC_KEY,codec:tokenCodec(env.ADDON_KEY)});",
-      ].join("\n"),
-    },
+    stdin: { resolveDir: process.cwd(), contents: clockedWorker },
   });
   const twinFetch = refusalLog().watch(clock.fetch);
   const runtime = new Miniflare(
@@ -223,6 +216,18 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     }
     for (const job of schedules) assert.equal(ended.get(job), "succeeded", job);
   }
+  // A job with a rule about days or hours can have nothing to do now, so the Worker's clock goes through a week.
+  const week = await scheduledWeek({
+    clock,
+    db,
+    start: (at) =>
+      runtime.dispatchFetch(
+        "http://localhost/cdn-cgi/local/scheduled?time=" + at,
+      ),
+    outside,
+  });
+  for (const line of week.lines) t.diagnostic(line);
+  assert.deepEqual(week.failed, []);
   for (const { type } of manifest.lifecycle ?? []) {
     if (type === "STATUS_CHANGED")
       assert.ok(

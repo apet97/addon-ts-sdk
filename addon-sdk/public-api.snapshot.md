@@ -8390,6 +8390,7 @@ export type { TwinEmulator } from "./emulator.js";
 export type { NewPerson } from "./new-person.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
 export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1.js";
+export { clockedWorker, scheduledWeek, type ScheduledWeek, type ScheduledWeekOptions, } from "./worker-week.js";
 export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWorkspace, } from "./workspace.js";
 ```
 
@@ -9606,6 +9607,49 @@ export declare const localD1Options: {
  * so tests with many queries take about three times as long with it.
  */
 export declare function localD1(runtime: LocalD1Runtime): D1DatabaseLike;
+```
+
+### testing/worker-week.d.ts
+
+```ts
+/**
+ * The entry of a Worker with D1 whose clock a test sets, for `stdin` of esbuild in the folder of the project. Each start
+ * of the cron trigger sets the clock to its `?time=`. Until then it is the clock of this machine.
+ */
+export declare const clockedWorker: string;
+export interface ScheduledWeekOptions {
+    /** The clock of the emulator. It ends a week later. */
+    readonly clock: {
+        now(): number;
+        advance(ms: number): unknown;
+    };
+    /** The D1 database of the Worker. */
+    readonly db: {
+        prepare(query: string): {
+            all(): PromiseLike<{
+                readonly results: unknown[];
+            }>;
+        };
+    };
+    /** Starts the cron trigger of a `clockedWorker` at an instant, and waits for the answer. */
+    start(at: number): PromiseLike<unknown>;
+    /** The stand-in for the outside services, when the add-on has one. */
+    readonly outside?: {
+        readonly calls: readonly unknown[];
+    };
+}
+export interface ScheduledWeek {
+    /** What each job did, in words. A job that had nothing to do on any day shows it here. */
+    readonly lines: readonly string[];
+    /** The runs that failed, with their time. */
+    readonly failed: readonly string[];
+}
+/**
+ * Starts the scheduled jobs of a built Worker every three hours for a week. A job with a rule about days or hours does
+ * nothing at most times, so one run at the time of the test says little: it ends well on a day when the job has no work.
+ */
+export declare function scheduledWeek({ clock, db, start, outside, }: ScheduledWeekOptions): Promise<ScheduledWeek>;
+export {};
 ```
 
 ### testing/workspace.d.ts

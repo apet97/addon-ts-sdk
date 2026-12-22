@@ -68,4 +68,6 @@ The clock does not run by itself. When the add-on waits (`ctx.sleep`, a pause af
 
 The add-on runs in Node here on every runtime. For a Worker, `tests/addon.e2e.test.ts` runs it in workerd, and `npm run verify` refuses a Node global that Workers do not have, such as `Buffer` (`E_WORKER_GLOBAL`).
 
+A scheduled job of a Worker with D1 runs there every three hours for a week. The test fails when one of these runs fails, and it prints what the job returned and when, such as `56 × {"sent":0}`. A job that returned the same each time had nothing to do in the seeded workspace, so nobody has seen it work in the built Worker. Then write a test of your own with the records that the job needs: `clockedWorker` and `scheduledWeek` from `@apet97/clockify-addon-sdk/testing` are the two parts of the generated one.
+
 For the generated end-to-end test, the records and clock of the emulator, faults and HTTP 501 answers, read `emulator.md`. For rules that must hold whatever people do, read `invariants.md`.

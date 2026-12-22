@@ -60,6 +60,12 @@ export type { NewPerson } from "./new-person";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps";
 export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1";
 export {
+  clockedWorker,
+  scheduledWeek,
+  type ScheduledWeek,
+  type ScheduledWeekOptions,
+} from "./worker-week";
+export {
   exampleDeliveries,
   fillWorkspace,
   type ExampleDelivery,

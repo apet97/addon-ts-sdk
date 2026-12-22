@@ -13,6 +13,7 @@ function receiver({ outside, variables }) {
         env: "env:outside.variables,",
         bindings: "...outside.variables,",
         fetch: "(request.url.startsWith(outside.origin) ? fetch : twinFetch)",
+        outside: outside ? ",outside" : "",
       }
     : {
         testing: "refusalLog",
@@ -21,6 +22,7 @@ function receiver({ outside, variables }) {
         env: "env:{},",
         bindings: "",
         fetch: "twinFetch",
+        outside: "",
       };
 }
 
@@ -106,20 +108,25 @@ function node(postgres, memory, local, installJob) {
   };
 }
 
-function worker(d1, local, installJob) {
+function worker(d1, local, installJob, week) {
   return {
+    testing: week ? "clockedWorker,scheduledWeek," : "",
     imports: `import {build} from "esbuild";
       import {Miniflare, convertV4MiniflareOptions, Response as WorkerResponse} from "miniflare";
       ${d1 ? 'import {setTimeout as delay} from "node:timers/promises";' : ""}`,
     setup: `const bundle = await build({
       bundle:true, format:"esm", write:false, target:"es2022",external:["cloudflare:workers"],
-      stdin: { resolveDir:process.cwd(), contents:[
+      stdin: { resolveDir:process.cwd(), contents:${
+        week
+          ? "clockedWorker"
+          : `[
         'import {env} from "cloudflare:workers";',
         'import {worker} from "@apet97/clockify-addon-sdk/runtime/worker";',
         'import {addon} from "./src/generated/addon.ts";',
         ${d1 ? `'import {tokenCodec} from "./src/generated/codec.ts";',` : ""}
         'export default worker(addon,{publicKey:env.PUBLIC_KEY${d1 ? ",codec:tokenCodec(env.ADDON_KEY)" : ""}});'
-      ].join("\\n") }
+      ].join("\\n")`
+      } }
     });
     const twinFetch = refusalLog().watch(clock.fetch);
     const runtime = new Miniflare(convertV4MiniflareOptions({
@@ -180,6 +187,14 @@ function worker(d1, local, installJob) {
           ended = await settled(now=>all(now) || now.size>size);
         }
         for (const job of schedules) assert.equal(ended.get(job),"succeeded",job);
+      }${
+        week
+          ? `
+      // A job with a rule about days or hours can have nothing to do now, so the Worker's clock goes through a week.
+      const week = await scheduledWeek({clock,db,start:at=>runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled?time="+at)${local.outside}});
+      for (const line of week.lines) t.diagnostic(line);
+      assert.deepEqual(week.failed,[]);`
+          : ""
       }`
       : "",
   };
@@ -193,9 +208,10 @@ export function e2e({ spec, kept, slots }) {
   )?.start;
   const services = receiver({ outside, variables });
   const memory = store === "memory";
+  const every = Object.values(spec.jobs ?? {}).some((job) => job.every);
   const local =
     runtime === "worker"
-      ? worker(store === "d1", services, installJob)
+      ? worker(store === "d1", services, installJob, store === "d1" && every)
       : node(store === "postgres", memory, services, installJob);
   /** What the SDK calls to keep a projection stands in no handler's uses. */
   const own = kept.flatMap(({ uses }) =>
@@ -208,7 +224,7 @@ export function e2e({ spec, kept, slots }) {
   const saves =
     Boolean(spec.lifecycle?.settingsUpdated) &&
     spec.settings?.kind === "managed" &&
-    !Object.values(spec.jobs ?? {}).some(({ every }) => every);
+    !every;
   /** The settings event may have started a job. A database has the table of the job runs only when the add-on has one. */
   const wait =
     !memory && (kept.length || slots.some(({ type }) => type === "Job"))
@@ -220,7 +236,7 @@ export function e2e({ spec, kept, slots }) {
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
-    import {exampleDeliveries,fillWorkspace,${saves ? "limitedSettings," : ""}${services.testing},watchUpdates} from "@apet97/clockify-addon-sdk/testing";
+    import {exampleDeliveries,fillWorkspace,${saves ? "limitedSettings," : ""}${local.testing ?? ""}${services.testing},watchUpdates} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import {routes, ${memory ? "" : "schedules, "}webhookExamples} from "../src/generated/fixtures.js";
     import {${services.metadata}operations} from "../src/generated/operations.js";
