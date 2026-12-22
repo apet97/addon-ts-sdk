@@ -8376,7 +8376,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_REFUSED_MESSAGE, INVARIANT_NAMES, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_OWN_CHANGE, INVARIANT_REFUSED_MESSAGE, INVARIANT_NAMES, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
@@ -8473,6 +8473,7 @@ export interface InvariantEmulator {
     readonly events?: readonly {
         readonly id: string;
         readonly eventType: string;
+        readonly requestBody: string;
         readonly status: string;
         readonly attempts: readonly unknown[];
         readonly dueAt?: number;
@@ -8611,7 +8612,7 @@ export interface InvariantWorld {
     compared(count: number, what: string): void;
 }
 /** A step, a fault or a group of records that the harness adds to every suite. */
-export type DefaultName = "the ordinary records of a workspace" | "one big workspace" | "a person logs an entry" | "a person starts a timer and stops it" | "a person deletes an entry and restores it" | "a person splits an entry" | "a person edits an entry to nothing and back" | "a person duplicates an entry" | "a person moves an entry to another project and day" | "a person logs an entry over midnight" | "an admin sets a project's rate to 0 or back" | "the installing user changes the time zone and the week start" | "a week passes" | "a month passes" | "a year passes" | "the add-on is down for three weeks" | "one operation fails while the others work" | "the requests of one record fail" | "Clockify refuses a write" | "Clockify hangs on a read" | "a delivery comes late" | "a delivery comes twice" | "a delivery never comes" | "two deliveries come in the wrong order" | "two deliveries come at the same time" | "a new entry is not found at first" | "a person edits the entry while its delivery is on the way" | "a person edits the entry while a 429 is waited out" | "a record goes while a list is read" | "the process stops in the middle of a job" | "an outside service refuses a message" | "an outside service is down" | "an outside service asks to wait" | "the answer of an outside service gets lost" | "an outside service refuses the first of several messages";
+export type DefaultName = "the ordinary records of a workspace" | "one big workspace" | "a person logs an entry" | "a person starts a timer and stops it" | "a person deletes an entry and restores it" | "a person splits an entry" | "a person edits an entry to nothing and back" | "a person duplicates an entry" | "a person moves an entry to another project and day" | "a person logs an entry over midnight" | "an admin sets a project's rate to 0 or back" | "an admin saves the settings without a change" | "a project loses its client, its task and its members" | "a new member joins and logs time" | "the installing user changes the time zone and the week start" | "a week passes" | "a month passes" | "a year passes" | "the add-on is down for three weeks" | "one operation fails while the others work" | "the requests of one record fail" | "Clockify refuses a write" | "Clockify limits the rate of writes for a second" | "Clockify hangs on a read" | "a delivery comes late" | "a delivery comes twice" | "a delivery never comes" | "two deliveries come in the wrong order" | "two deliveries come at the same time" | "a new entry is not found at first" | "a person edits the entry while its delivery is on the way" | "a person edits the entry while a 429 is waited out" | "a person edits the entry after a write whose answer got lost" | "a record goes while a list is read" | "a record goes while a list is read, and the second look fails" | "the process stops in the middle of a job" | "an outside service refuses a message" | "an outside service is down" | "an outside service asks to wait" | "the answer of an outside service gets lost" | "a person changes an entry while an outside service answers" | "an outside service refuses the first of several messages";
 /** What an author says about a default step or fault: how often it comes, or why it never does. */
 export type DefaultChoice = {
     /** How often it comes for each time that another default comes: a whole number from 1. */
@@ -8691,6 +8692,11 @@ export interface CheckInvariantsOptions {
     readonly defaults?: {
         readonly [Name in DefaultName]?: DefaultChoice;
     };
+    /**
+     * Why no run makes a write that a handler declares in `uses`, by the handler and the operation:
+     * `{ "jobs.close timeEntries.update": "The emulator has no answer to it." }`. Without the reason the check fails.
+     */
+    readonly untriedWrites?: Readonly<Record<string, string>>;
     /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
     setup?(world: InvariantWorld): unknown;
     /**
@@ -8836,6 +8842,13 @@ export interface InvariantReport {
         readonly invariant: string;
         readonly missing: string;
     }[];
+    /** How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`. */
+    readonly writes: Readonly<Record<string, number>>;
+    /**
+     * The writes that no run made, without those that the suite names in `untriedWrites`. A write that the suite names and
+     * a run made is here too. With one, `ok` is false.
+     */
+    readonly untried: readonly string[];
 }
 /** Built-in rules, also reported by name. */
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
@@ -8843,6 +8856,7 @@ export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's 
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
 export declare const INVARIANT_KEPT_FIELDS = "an update keeps the fields that it does not name";
+export declare const INVARIANT_OWN_CHANGE = "a change of the add-on does not lead to the next one without end";
 export declare const INVARIANT_REFUSED_MESSAGE = "a job goes on to its other messages when a service refuses one";
 export declare const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults.js";
@@ -8918,6 +8932,11 @@ export interface FaultContext {
     onSchedule(): boolean;
     /** End the process of the add-on. The harness starts a new one after the step. */
     crash(): void;
+    /**
+     * Do the work while each database call and each request of the add-on takes a millisecond. Without it nothing in this
+     * process takes time, so of two deliveries that come together one is done before the other begins.
+     */
+    slowly<T>(work: () => Promise<T>): Promise<T>;
 }
 export interface EverydayFault {
     readonly name: DefaultName;
@@ -8998,8 +9017,8 @@ export interface JobMessage {
     /** Whether this run sent it. A message that is final, or that waits, is not sent. */
     readonly sent: boolean;
 }
-/** What a service answers to a message. `accept` gives the answer of a service that takes it. */
-export type MessageAnswer = (message: JobMessage, accept: () => Promise<OutsideAnswer>) => OutsideAnswer | Promise<OutsideAnswer>;
+/** What a service answers to a message with this body. `accept` gives the answer of a service that takes it. */
+export type MessageAnswer = (message: JobMessage, accept: () => Promise<OutsideAnswer>, body: string) => OutsideAnswer | Promise<OutsideAnswer>;
 /** The first message that a run of a job sent to a service, when it had more for the service after it. */
 export interface FirstMessage {
     readonly job: string;
@@ -9016,7 +9035,7 @@ export interface MessageSender {
     readonly service: string;
     /** Whether it had several in one run. */
     readonly several: boolean;
-    /** The first message of the first such run that can come again. */
+    /** The first message of the first such run that can come again. A run during which a person changed something cannot. */
     readonly first?: FirstMessage;
 }
 export interface WatchedMessages {
@@ -9024,6 +9043,8 @@ export interface WatchedMessages {
     readonly addon: CompiledAddon;
     /** Answer the messages at this receiver. The result is the receiver for the test, which sets its own answers there. */
     attach(receiver: OutsideReceiver): OutsideReceiver;
+    /** A person changes something now. The change can give the runs at this time more messages, or fewer. */
+    changes(): void;
     /** Each job and service that had a message. A run that failed at its only message does not say how many it had. */
     senders(): MessageSender[];
     /** Whether the run whose first message was refused has ended. */
@@ -9045,6 +9066,8 @@ interface Meeting {
     tell(what: string): void;
     /** Let the service answer HTTP 503 to this many messages after this one. */
     stayDown(messages: number): void;
+    /** Let a person change the entry that the message names, or another one, and say what they did. */
+    change(): Promise<string | undefined>;
 }
 /** What goes wrong at an outside service when a message of a job arrives. */
 export interface ServiceFault {
@@ -9063,7 +9086,7 @@ export declare const FIRST_REFUSED: {
  * Services that fail as a seed chooses. In each run of a job, a message that arrives meets one of `faults` with the
  * chance `rate`, until one did. After `recover` the services take everything, until `failAgain`.
  */
-export declare function failingServices(faults: readonly ServiceFault[], randomOf: (run: number) => InvariantRandom, rate: number, met: (name: DefaultName, line: string) => void): {
+export declare function failingServices(faults: readonly ServiceFault[], randomOf: (run: number) => InvariantRandom, rate: number, met: (name: DefaultName, line: string) => void, change: (random: InvariantRandom, about: string) => Promise<string | undefined>): {
     readonly answer: MessageAnswer;
     recover(): void;
     failAgain(): void;
@@ -9077,6 +9100,8 @@ export {};
 import { type OutsideDeclarations, type VariableDeclarations } from "../define/outside.js";
 /** A call of the add-on to an outside service, as the receiver got it. */
 export interface OutsideCall {
+    /** The ID of the service in `outside`. A call that the add-on did not make has none. */
+    readonly service?: string;
     readonly method: string;
     /** The path and query of the service's address, without its host. */
     readonly path: string;
@@ -9103,7 +9128,8 @@ export interface OutsideReceiver extends AsyncDisposable {
     answerNext(...answers: OutsideAnswer[]): void;
     /**
      * How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200
-     * with `{"ok":true}`, which is also what the Slack Web API says about a message that it took.
+     * with the example in `answers` of the service, or with `{"ok":true}`, which is also what the Slack Web API says about
+     * a message that it took.
      */
     answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
     /** Close the server and every connection that still waits. */
@@ -9185,6 +9211,8 @@ export {};
 import type { TwinEmulator } from "./emulator.js";
 /** A write of the add-on to Clockify. A report is read with POST. */
 export declare const isWrite: ({ method, url }: Request) => boolean;
+/** What Clockify answers while an add-on is over its rate limit. */
+export declare const limited: () => Response;
 export interface LimitedSettings {
     /** Whether Clockify refused a write. Otherwise `lost` says nothing about the add-on. */
     readonly refused: boolean;
@@ -9369,9 +9397,9 @@ type Emulator = TwinEmulator & {
 export declare function reasonOf(response: Response): Promise<string>;
 /**
  * A person's fetch that throws when the emulator has no measured answer. Such a request changes nothing, so a step that
- * goes on checks less than its suite says.
+ * goes on checks less than its suite says. `about` adds what it knows about the record in the path.
  */
-export declare const answeredOnly: (send: typeof fetch) => typeof fetch;
+export declare const answeredOnly: (send: typeof fetch, about?: (_path: string) => string) => typeof fetch;
 /** Why requests to the emulator got no usable answer, for the lines a test prints. */
 export declare function emulatorRefusals(clock: Emulator): {
     /**
@@ -11743,7 +11771,10 @@ export interface DeliveryMessage {
      * declared address (`""` is the address itself). Read a typed address again for each call, so that a corrected one counts.
      */
     readonly to: string;
-    /** The body, sent as JSON. The first call stores its exact text, and each send posts that text, whatever a later call gives. */
+    /**
+     * The body, sent as JSON of at most 1 MiB: a larger message is `refused`. The first call stores its exact text, and
+     * each send posts that text, whatever a later call gives.
+     */
     readonly body: object;
     /** More request headers, such as `authorization`. */
     readonly headers?: Readonly<Record<string, string>>;
@@ -11783,7 +11814,10 @@ export type DeliveryResult =
     readonly status: "delivered";
     readonly sends: number;
 }
-/** The receiver refused this message for good, and it does not have it. Only a higher `attempt` sends it again. */
+/**
+ * The receiver refused this message for good, or it is too large to send. The receiver does not have it. Only a
+ * higher `attempt` sends it again.
+ */
  | {
     readonly status: "refused";
     readonly reason: string;
@@ -11791,8 +11825,9 @@ export type DeliveryResult =
 }
 /**
  * Not delivered yet. Keep the message and call `ctx.deliver` for it in each later run: the call sends it when it is
- * due. `until` is the time of the next send. `null` waits for a person: the address or a repeat was refused, or the
- * limit of sends is reached. Correct the address or raise `attempt`.
+ * due, or at once when its address changed. `until` is the time of the next send. `null` waits for a person: a typed
+ * address is not allowed, the receiver refused a repeat, or the limit of sends is reached. Correct the address or
+ * raise `attempt`.
  */
  | {
     readonly status: "waiting";
@@ -13359,6 +13394,11 @@ export interface OutsideDeclaration {
     readonly sends?: readonly string[];
     /** What the add-on reads there. */
     readonly reads?: readonly string[];
+    /**
+     * Example answers for the tests and the local host: text or JSON, by a part of the path of a call. The longest part
+     * that the path holds counts, and `""` is for every other path.
+     */
+    readonly answers?: Readonly<Record<string, unknown>>;
     readonly variables?: VariableDeclarations;
 }
 export type OutsideDeclarations = Readonly<Record<string, OutsideDeclaration>>;
@@ -13424,6 +13464,8 @@ export declare class OutsideAddressError extends Error {
  * to an outside service, with the path and query of the real address. Never set it in production.
  */
 export declare const OUTSIDE_LOCAL_ORIGIN = "OUTSIDE_LOCAL_ORIGIN";
+/** The header that names the service to the receiver at `OUTSIDE_LOCAL_ORIGIN`. It never goes to a service. */
+export declare const OUTSIDE_SERVICE_HEADER = "x-addon-outside-service";
 /** Each variable that the operator sets, once, in the order of the declarations. One without `service` is the add-on's own. */
 export declare function operatorVariables(outside?: OutsideDeclarations, own?: VariableDeclarations): {
     name: string;
