@@ -32,7 +32,6 @@ const {
   plantedLines,
   proposeAddon,
   runWorkflow,
-  scaffoldClockifyAddon,
   startAddonRequest,
   startAddonStudio,
   runLocalHost,
@@ -44,8 +43,9 @@ const { nextSteps } = await import("../src/next-steps.mjs");
 const { openLine, openQuestions } = await import("../src/open-questions.mjs");
 const { shapes } = await import("../src/shapes.mjs");
 const { counted } = await import("../src/text.mjs");
+const { waysToStart } = await import("../src/ways-to-start.mjs");
 
-const HELP = `Usage: create-clockify-addon <directory> [options]
+const HELP = `Usage: create-clockify-addon <directory> --request <text|@file> [--key <key>] [--name <name>]
        create-clockify-addon <directory> --shape <shape> [--request <text|@file>] [--key <key>] [--name <name>]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check [--strict] | --doctor]
        create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
@@ -56,8 +56,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
        create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--trigger <event>]... [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
-       create-clockify-addon <directory> --workflow start --request <text|@file> [--key <key>] [--name <name>]
-       create-clockify-addon [directory] --workflow <propose|approve|generate|verify|audit|preview|run> [--by <name>] [--unattended] [--dry-run] [--no-offline] [--json]
+       create-clockify-addon [directory] --workflow <start|propose|approve|generate|verify|audit|preview|run> [--by <name>] [--unattended] [--dry-run] [--no-offline] [--json]
 
 Options:
   --shape <shape>              Create a working add-on of one kind, with its spec, handlers, page, invariants and
@@ -124,23 +123,20 @@ ${shapes.map(({ name, take }) => `                               ${name}: ${take
                                          --dry-run also starts it offline. It fails until verify and audit have passed
                                          for the current code. It never deploys.
                                run       run the steps in order and report where it stopped (never approves or deploys)
-  --request <text|@file>       With --shape or --workflow start: the feature request in plain language, or @ and a file.
+  --request <text|@file>       The feature request in plain language, or @ and a file. Alone it is --workflow start.
   --by <name>                  With --workflow approve: the person who reviewed the proposal.
   --unattended                 With --workflow approve: record the approval without the terminal confirmation, for
                                runs with no person present. The record says unattended; audit and preview report it.
   --dry-run                    With --workflow preview: check the bundle offline.
   --port <port>                Studio port on 127.0.0.1. Default: 4747. With --tunnel, the local port the
                                tunnel serves (default 8788); the add-on listens on the next one.
-  --runtime <node|worker>       Runtime bootstrap to generate. Default: node.
-  --features <all|minimal>     Include lifecycle and webhook routes. Default: all.
-  --schema-version <1.5|1.5.1|1.6>  Manifest schema. Default: 1.5.
   --key <key>                  Manifest key assigned to your add-on.
   --name <name>                Add-on display name.
-  --plan <plan>                FREE, BASIC, STANDARD, PRO or ENTERPRISE. Default: BASIC.
   -h, --help                   Show this help.`;
 
 /** The options that generate, check or run a spec project, whose tests need the newer Node version. */
 const projectOptions = [
+  "request",
   "shape",
   "spec",
   "regenerate",
@@ -258,7 +254,8 @@ async function workflow(values, positionals) {
         : []),
       ...(open.length
         ? [
-            `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal shows each question with an example and the spec edit that answers it.`,
+            `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal is long. This command shows one question, with its example and the spec edit that answers it. Run it for each ID:`,
+            `  awk '/^##/ { p = /^### .${open[0].id}.:/ } p' '${result.proposal.replaceAll("'", `'\\''`)}'`,
             "Ask the requester, write the answers in addon.spec.json, then propose again. The approval is refused until then.",
           ]
         : [
@@ -329,10 +326,8 @@ async function workflow(values, positionals) {
   }
 }
 
-function choice(name, value, allowed) {
-  if (allowed.includes(value)) return value;
-  throw new Error(`${name} must be one of: ${allowed.join(", ")}.`);
-}
+/** The options for a new project. The creator before 2.0 had more, and the answer to them names their new place. */
+const newProjectOptions = ["request", "key", "name"];
 
 try {
   const { values, positionals } = parseArgs({
@@ -659,31 +654,16 @@ try {
           ].join("\n"),
         );
     }
+  } else if (
+    values.request !== undefined &&
+    Object.keys(values).every((name) => newProjectOptions.includes(name))
+  ) {
+    await workflow({ ...values, workflow: "start" }, positionals);
   } else {
-    if (positionals.length !== 1) {
-      throw new Error(
-        "Exactly one target directory positional argument is required.",
-      );
-    }
-    const runtime = choice("runtime", values.runtime ?? "node", [
-      "node",
-      "worker",
-    ]);
-    const features = choice("features", values.features ?? "all", [
-      "all",
-      "minimal",
-    ]);
-    const directory = positionals[0];
-    await scaffoldClockifyAddon({
-      directory,
-      runtime,
-      features,
-      key: values.key,
-      name: values.name,
-      plan: values.plan?.toUpperCase(),
-      schemaVersion: values["schema-version"],
-    });
-    console.log(`Created Clockify add-on in ${directory}`);
+    console.error(
+      waysToStart(positionals[0] ?? "<directory>", Object.keys(values)),
+    );
+    process.exitCode = 1;
   }
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

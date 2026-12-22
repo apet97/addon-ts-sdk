@@ -28,7 +28,7 @@
     "verify:package-consumer": "npm run verify:package-consumer -w @apet97/clockify-addon-sdk",
     "verify:registry": "node scripts/verify-registry-consumer.mjs",
     "verify:quick-start": "node scripts/verify-registry-consumer.mjs --packed",
-    "verify:scaffolds": "node create-clockify-addon/scripts/verify-scaffolds.mjs",
+    "verify:scaffolds": "node create-clockify-addon/scripts/verify-spec-scaffolds.mjs",
     "verify:examples": "npm run verify:examples:1 && npm run verify:examples:2",
     "verify:examples:1": "node scripts/verify-examples.mjs verify 1/2",
     "verify:examples:2": "node scripts/verify-examples.mjs verify 2/2",

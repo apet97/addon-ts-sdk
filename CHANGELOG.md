@@ -8,6 +8,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Breaking
 
+- `create-clockify-addon` has one generator. The first command of its README made a project without a spec, tests, a scope
+  check or `verify`, so whoever took it worked without the checks of this kit. `create-clockify-addon <directory>` alone,
+  or with `--runtime`, `--features`, `--schema-version` or `--plan`, now makes nothing and shows the two ways to start:
+  `--shape <shape>` or `--request <text|@file>`. `--request` alone does what `--workflow start` does. The function
+  `scaffoldClockifyAddon` and its types `CreateClockifyAddonOptions`, `ScaffoldClockifyAddonOptions` and
+  `ClockifyAddonFeatureSet` are gone. Migration: start with a shape or a request, and write the runtime, the schema version
+  and the plan in `addon.spec.json`. In code, call `createFromShape`, `startAddonRequest` or `generateFromSpec`. A project
+  that the old generator made stays as it is: it uses only the SDK.
 - A handler of `installed` has no Clockify client. Clockify refuses the new installation token until the add-on has
   answered `INSTALLED`, so an add-on that called Clockify there could not be installed. `create-clockify-addon` refuses
   `uses` on `lifecycle.installed` with `E_HANDLER_INSTALL_CLOCKIFY`, and `defineAddon` refuses it on `onInstalled`.
@@ -681,6 +689,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   column `sending` before it sends the write, and the next run compares. `updated` and `removed` count only the changes
   that Clockify applied. An add-on that has the old table needs a migration: `sending TEXT` is new, and a create without
   an answer has an empty `entry_id` and its content in `sending`.
+- `--workflow propose` prints a command that shows one open question of `workflow/PROPOSAL.md`, with its options and the
+  spec edit that answers it. The whole file can have 20 KB, and an agent often sees only the start of an output.
+- `--spec` and `--regenerate` write `tests/invariants.test.ts` when the project has `workflow/invariants.ts`. Only
+  `--workflow generate` and `--shape` did, so the rules of another project never ran, and `--ready` said that it had none.
+  An existing test stays as it is. `--ready` warns when the rules file has no rule yet.
+- `--workflow start` refuses a key or a name that a spec cannot have, before it writes a file. It wrote the project, and the
+  next step refused it.
 - `twin.finished("typo")` says that no job has this subject ID, and names the IDs that there are. Before, it said that the
   job did not end in 2 hours.
 - `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
@@ -1213,6 +1228,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `verify:scaffolds` starts each spec project and checks what it answers without a signature: a valid manifest, 404 for an
+  unknown path, 401 for each page, and no service without `PUBLIC_BASE_URL`. Only the old templates had these checks.
+  `npm run local:new` needs `--request`, `--shape`, `--spec` or `--workflow`.
 - `npm run release:preflight` refuses a version on the line of the last release when this changelog has breaking
   changes, and a creator whose range does not accept the SDK. Before, it accepted 1.4.0 with all of them.
 - `ci:sdk` runs `pair:test` and `harness:test`, which no CI job ran. A test fails when a `:test` script of the root is in

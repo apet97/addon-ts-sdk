@@ -5,12 +5,13 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { approvalFinding } from "./approval.mjs";
+import { approvalFinding, workflowFiles } from "./approval.mjs";
 import { cronAdvice } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
 import { testedRule } from "./decision-proofs.mjs";
 import { decisionsRule } from "./open-questions.mjs";
+import { invariantsTest } from "./e2e.mjs";
 import { againCheck, outsideCheck, packageCheck } from "./outside.mjs";
 import { watchTests } from "./own-tests.mjs";
 import { plantedCheck } from "./planted/report.mjs";
@@ -79,7 +80,6 @@ const checklist = docs + "publish/development-checklist.html";
 const publishing = docs + "publish/publishing-and-guidelines.html";
 const manifestDocs = docs + "build/manifest/index.html";
 /** The invariant test that the generator writes and the examples keep under the same name. */
-const invariantsTest = "tests/invariants.test.ts";
 /** The published Marketplace guidance that each check enforces. A local budget is marked as local. */
 export const readinessGuidance = {
   spec: manifestDocs,
@@ -381,17 +381,25 @@ const projectTests = (directory, files, timeout, signal, env) =>
     env,
   );
 
+/** Whether the text of workflow/invariants.ts is still without a rule, as `--request` writes it. In doubt it has one. */
+export function withoutRule(text = "") {
+  const code = text.replace(/^\s*(?:\/\/|\/?\*).*$/gm, "");
+  return /\binvariants:\s*\[\s*\]/.test(code) && !/\bcheck\b/.test(code);
+}
+
 /** Run the project's own rules in random workspaces, from its invariant test. */
 async function invariants(directory, signal, env) {
-  if (!existsSync(join(directory, invariantsTest)))
+  if (!existsSync(join(directory, invariantsTest))) {
+    const rules = existsSync(join(directory, workflowFiles.invariants));
     return {
       check: {
         id: "invariants",
         status: "warn",
-        message: `The project has no ${invariantsTest}, so no rule of the add-on was checked in other plans, roles, currencies and time zones. Declare rules with defineInvariants and check them there with checkInvariants.`,
+        message: `The project has no ${invariantsTest}, so no rule of the add-on was checked in other plans, roles, currencies and time zones. ${rules ? "" : `Declare rules with defineInvariants in ${workflowFiles.invariants}. `}Run npm run regenerate, which writes the test for ${workflowFiles.invariants}.`,
       },
       output: "",
     };
+  }
   const child = await projectTests(
     directory,
     [invariantsTest],
@@ -403,15 +411,24 @@ async function invariants(directory, signal, env) {
   const ended = child.status === "exited with code 0";
   // A skipped or empty test also exits with 0.
   const passed = ended && rulesHeld.test(output);
+  const none =
+    passed &&
+    withoutRule(
+      await readFile(join(directory, workflowFiles.invariants), "utf8").catch(
+        () => undefined,
+      ),
+    );
   return {
     check: {
       id: "invariants",
-      status: passed ? "pass" : "fail",
-      message: passed
-        ? `The rules in ${invariantsTest} hold.`
-        : ended
-          ? `${invariantsTest} ran no rule. Check the rules of the add-on there with checkInvariants, and skip no test.`
-          : `${invariantsTest} ${child.status}. ${failureText(output)}`,
+      status: none ? "warn" : passed ? "pass" : "fail",
+      message: none
+        ? `${workflowFiles.invariants} has no rule yet, so only the rules hold that checkInvariants has for every add-on. Write one rule for each promise of the request.`
+        : passed
+          ? `The rules in ${invariantsTest} hold.`
+          : ended
+            ? `${invariantsTest} ran no rule. Check the rules of the add-on there with checkInvariants, and skip no test.`
+            : `${invariantsTest} ${child.status}. ${failureText(output)}`,
     },
     output,
   };

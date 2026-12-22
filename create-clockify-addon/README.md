@@ -1,34 +1,34 @@
 # create-clockify-addon
 
-Scaffold a fail-closed Node or Fetch/Worker Clockify add-on project using
-`@apet97/clockify-addon-sdk`.
+Start a Clockify add-on for Node or Cloudflare Workers from a request, a shape or a spec. The project has
+typed handlers, the exact scopes, a signed offline test and `npm run verify`.
 
 ## Quick start
 
 > Until version 2 is on npm, the `npm create` and `npx` commands on this page fetch 1.3.1, which has
-> no `--key`, `--shape`, `--spec` or `--workflow`. Build the packages from source as the
+> no `--key`, `--shape`, `--spec`, `--request` or `--workflow`. Build the packages from source as the
 > [repository README](https://github.com/apet97/addon-ts-sdk#build-your-first-add-on) shows
 > (`npm run local:setup`, then `npm run build`), and start a project with `npm run local:new`.
 
-Create the default Node project with a component, lifecycle routes, and a webhook route:
+Say what the add-on should do:
 
-```bash quick-start=default
-npm create clockify-addon@latest ./my-addon -- --key team-time
-cd ./my-addon
-npm install
-# Configure PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN as described below, then start.
-npm start
+```bash quick-start=request
+npm create clockify-addon@latest ./my-addon -- --request "Tag time entries that have no project" --key team-time
 ```
 
-The default is `--runtime node --features all`. Give the key of your add-on in the Developer Portal
-in place of `team-time`. Without `--key`, the manifest key is the placeholder
-`replace-with-your-unique-addon-key`. Set your key before you install the add-on.
+This writes `workflow/request.md`, a starter `addon.spec.json` and `workflow/invariants.ts`, and prints the
+shapes. If a shape fits the request, start from it instead: see the next section. If not, fill in the spec and the
+rules, then follow the [request workflow](#request-workflow).
+
+Give the key of your add-on in the Developer Portal in place of `team-time`. Without `--key`, the key comes
+from the name of the directory. A directory without `--request`, `--shape` or `--spec` makes nothing: the
+command prints the ways to start.
 
 ## Start from a shape
 
 A shape is a small working add-on of one kind. Use it when a request asks for that kind:
 
-```bash
+```bash quick-start=shape
 npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./team-hours --shape team-report --request "<what the add-on should do>"
 cd team-hours
 npm install
@@ -52,9 +52,8 @@ ones the author may decide and which ones only the requester knows. `npm run rea
 
 `--workflow start` lists the same rows. Choose the row that fits the request, or start without a shape.
 
-A shape is a spec project, and there is no `--template` option. `--shape` takes no `--runtime`, `--features` or
-`--plan`: change those in the spec. The command without `--shape` or `--spec` makes the plain project of the quick
-start, which has no spec.
+A shape is a spec project, and there is no `--template` option. The runtime and the minimum plan are fields of
+`addon.spec.json`: change them there.
 
 ## Generate from a spec
 
@@ -63,7 +62,7 @@ handler together. The compiler reads the add-on definition API from
 `@apet97/clockify-addon-sdk` and the operation and event catalogs from
 `@apet97/clockify115-sdk`. Install compatible builds of both beside
 `create-clockify-addon`, in the project or in the directory that runs the CLI.
-The original templates do not need them.
+`--request` alone does not need them.
 
 The generator writes some files once and then leaves them to you: `src/index.ts`,
 the handler stubs, `tests/twin.ts`, `tests/addon.e2e.test.ts`,
@@ -80,6 +79,9 @@ an edit:
 | was edited by you, or removed from `package.json` | passes                                                     | keeps it, and prints a `kept` line for each newer version once |
 | was edited by you, and is no longer generated     | passes                                                     | keeps it, and prints a `kept` line once                        |
 | differs and has no record                         | fails with `E_GENERATED_DRIFT` until the next regeneration | keeps it, and prints a `kept` line each time                   |
+
+When the project has `workflow/invariants.ts`, each generation also writes `tests/invariants.test.ts`, which runs its
+rules, unless that test exists.
 
 `npm run regenerate` deletes an unedited file or entry that the generator no longer
 writes, except a handler. Until then `npm run spec:check` fails.
@@ -977,85 +979,48 @@ replaces the current one on regeneration.
 
 ## CLI options
 
-Pass creator options after npm's `--` separator. Separated values work:
+Pass creator options after npm's `--` separator. `--option value` and `--option=value` both work. Run
+`npm create clockify-addon@latest -- --help` for all of them. An unknown option, a wrong value or a second
+directory ends with an error and a nonzero exit code, and the creator writes nothing into a directory that holds
+files of another project.
 
-```bash quick-start=separated
-npm create clockify-addon@latest ./my-addon -- --runtime node --features all --key team-time
-```
+| A new project      | Makes                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------- |
+| `--request <text>` | The request, a starter spec and starter rules, as `--workflow start` does. `@file` reads it. |
+| `--shape <shape>`  | A working add-on of one kind. Add `--request` to keep the request in the project.            |
+| `--spec <file>`    | A project from a spec that you have.                                                         |
 
-Equals forms work too:
-
-```bash quick-start=equals
-npm create clockify-addon@latest ./my-addon -- --runtime=worker --features=minimal --key=team-time
-```
-
-| Runtime  | Features  | Generated project                                                            |
-| -------- | --------- | ---------------------------------------------------------------------------- |
-| `node`   | `all`     | Node HTTP bootstrap, component, `INSTALLED`/`DELETED`, and webhook routes    |
-| `node`   | `minimal` | Node HTTP bootstrap, component, and readiness route                          |
-| `worker` | `all`     | Fetch/Worker bootstrap, component, `INSTALLED`/`DELETED`, and webhook routes |
-| `worker` | `minimal` | Fetch/Worker bootstrap and component route only                              |
-
-Set `--schema-version` to `1.5` (default), `1.5.1`, or `1.6`. Use `--key` for the unique
-manifest key, `--name` for its display name, and `--plan` for the minimum subscription plan. The CLI accepts `FREE`, `BASIC`
-(default), `STANDARD`, `PRO`, or `ENTERPRISE`, case-insensitively. Keys are 2–50 characters
-and display names are 1–50 characters. Both must contain a non-whitespace character.
-
-Run `npm create clockify-addon@latest -- --help` for the complete usage. Unknown flags, missing or
-unsupported option values, and missing or extra target directories exit non-zero and print usage.
-The creator also refuses to overwrite a non-empty target directory.
-
-## Generated project
-
-The four template variants use this layout.
-
-```text
-my-addon/
-├── .gitignore
-├── .env.example
-├── README.md
-├── package.json
-├── tsconfig.json
-├── wrangler.toml   (worker runtime only)
-└── src/
-    ├── addon.ts
-    └── index.ts
-```
-
-- `src/addon.ts` builds the manifest for the selected schema and registers the routes shared by both runtimes.
-- `src/index.ts` starts the Node HTTP server or exports the Fetch/Worker handler.
-- `wrangler.toml` (worker runtime only) sets `main`, `compatibility_date`, and the project name so
-  `npm start` (`wrangler dev`) and `wrangler deploy` work without extra flags.
-- `package.json` installs the published SDK and provides `typecheck` and `start` scripts.
-- The generated README explains the selected runtime, request flow, and production checklist.
+`--key` and `--name` set the manifest key and the display name for `--request` and `--shape`. Keys have 2 to 50
+characters, display names 1 to 50. The runtime (`runtime`), the storage (`store`), the manifest schema
+(`schemaVersion`) and the minimum plan (`minimalSubscriptionPlan`) stand in `addon.spec.json`.
 
 ## Configuration
 
-For local Node development, copy `.env.example` to `.env` once, then edit the copy. The host
-can also supply the variables directly. The generated `.gitignore` excludes local environment
-files. Configure the manifest key with `--key` or edit `src/addon.ts`.
+The project reads these variables from the host. For local development, put them in `.env` on Node and in
+`.dev.vars` in a Worker project. The generated `.gitignore` excludes both.
 
-| Variable                     | Purpose                                                                                 |
-| ---------------------------- | --------------------------------------------------------------------------------------- |
-| `PUBLIC_BASE_URL`            | Public HTTPS origin used in the generated manifest                                      |
-| `CLOCKIFY_PARENT_ORIGIN`     | Exact Clockify origin that embeds the component; no wildcard or path                    |
-| `ALLOW_LOCAL_REQUEST_ORIGIN` | Allows request-derived canonical loopback origins for explicit local Worker development |
-| `ALLOW_EPHEMERAL_STORAGE`    | Enables the generated in-memory all-features store for local development only           |
+| Variable                     | Purpose                                                                             |
+| ---------------------------- | ----------------------------------------------------------------------------------- |
+| `PUBLIC_BASE_URL`            | The public HTTPS origin, which the manifest names                                   |
+| `CLOCKIFY_PARENT_ORIGIN`     | The exact Clockify origin that embeds the pages; no wildcard or path                |
+| `ADDON_KEY`                  | 32 random bytes in base64, which encrypt stored tokens. Not with the `memory` store |
+| `DATABASE_PATH`              | The SQLite file (`sqlite`)                                                          |
+| `DATABASE_URL`               | The PostgreSQL database (`postgres`)                                                |
+| `ALLOW_LOCAL_REQUEST_ORIGIN` | `true` takes the origin from a local request. Local development only                |
+| `ALLOW_EPHEMERAL_STORAGE`    | `true` keeps the data in memory when no database is set. Local development only     |
 
 Use `https://developer.clockify.me` as the parent origin for a developer workspace and
-`https://app.clockify.me` for the production Clockify app.
+`https://app.clockify.me` for the production Clockify app. Without its origin or its database, a Node project does
+not start, and a Worker project answers 503.
 
 ## Runtime commands
 
-After installing dependencies and supplying the environment:
+- Node projects run `npm start`, which listens on `PORT` or `8080`. `PORT` must be an integer from `0` through
+  `65535`; `0` asks the OS for a free port.
+- Worker projects run `npm start`, which runs `wrangler dev` with the generated `wrangler.toml`.
 
-- Node projects run `npm start`, which executes `node --import tsx src/index.ts` and listens on `PORT` or `8080`.
-  `PORT` must be a decimal integer from `0` through `65535`; `0` asks the OS for an available port.
-- Worker projects run `npm start`, which executes `wrangler dev` using the generated `wrangler.toml`.
-  Put local Worker bindings in `.dev.vars`.
-
-Node also serves `GET /healthz` and drains active connections for up to ten seconds on
-`SIGTERM` or `SIGINT`. Request `GET /manifest` at the local URL printed by the runtime before configuring Clockify.
+Both serve `GET /manifest` and `GET /healthz`. On `SIGTERM` or `SIGINT`, Node waits for active requests and jobs
+before it ends.
 
 ## Programmatic usage
 
@@ -1066,49 +1031,23 @@ npm install create-clockify-addon
 ```
 
 ```ts
-import { scaffoldClockifyAddon } from "create-clockify-addon";
+import { createFromShape, startAddonRequest } from "create-clockify-addon";
 
-await scaffoldClockifyAddon({
+await startAddonRequest({
   directory: "./my-addon",
-  runtime: "worker",
-  features: "minimal",
-  schemaVersion: "1.5.1",
+  request: "Tag time entries that have no project.",
   key: "team-time",
-  name: "Team Time",
-  plan: "BASIC",
+});
+await createFromShape({
+  directory: "./team-hours",
+  shape: "team-report",
+  request: "Show the hours of the team.",
 });
 ```
 
-`CreateClockifyAddonOptions` describes these inputs. `ScaffoldClockifyAddonOptions` is a type
-alias for the same shape. Use uppercase plan values in programmatic calls.
-
-Importing `create-clockify-addon` leaves the project untouched. The optional
-`sdkSpec` field lets repository tooling substitute a packed SDK. Generated
-templates use `^2.0.0` by default, the range of the creator's own peer dependency.
-
-## Before production
-
-The generated factory accepts `createAddon(environment, dependencies?, requestUrl?)`. To
-supply dependencies at startup, use `startNodeAddon(environment, dependencies)` on Node or
-`createWorker(dependencies)` on Workers. A test can inject a `signatureParser` for its test
-keys. Node also accepts an optional `readinessCheck`.
-
-For an all-features deployment, supply:
-
-- `installationStore` backed by durable encrypted storage. The installed handler saves the
-  credential, webhook tokens, payload `apiUrl`, and signed `backendUrl` together.
-- `idempotencyStore` with an atomic `claimState` operation and owner-checked completion and release.
-- `onWebhook(payload, claims)` to finish or durably enqueue work within the 30-second lease.
-  Every delivery runs it, also a repeated one, so make that work safe to repeat. Both events can repeat an
-  earlier body for a new change: a timer can run again and stop at the same end, and an undone deletion sends
-  `NEW_TIME_ENTRY` with the old ID. A delivery for an entry whose work is still in progress gets 503.
-- Optional `onDeleted(payload, claims)` for repeatable cleanup after the installation row is deleted.
-
-Keep `ALLOW_EPHEMERAL_STORAGE=false` in production. Set it to `true` only for local
-development where restarting the process or Worker isolate can discard the records and leases.
-
-Minimal projects do not generate lifecycle or webhook routes. Follow the same storage and
-idempotency requirements if you add those routes later.
+`generateFromSpec` makes a project from a spec: see [Generate from a spec](#generate-from-a-spec). It and
+`createFromShape` take `sdkSpec`, so that a tool can write another version or a `file:` tarball of the SDK.
+Importing `create-clockify-addon` changes no file.
 
 ## Builder guides
 
@@ -1126,14 +1065,9 @@ The repository guides own the complete installation, UI, lifecycle, webhook, and
 From a repository checkout, run the creator directly with:
 
 ```bash
-node ./create-clockify-addon/bin/create-clockify-addon.mjs ./my-addon
+node ./create-clockify-addon/bin/create-clockify-addon.mjs ./my-addon --request "<what the add-on should do>"
 ```
 
-Repository verification packs both packages, imports the installed creator artifact, generates all
-four variants, installs the packed SDK, executes the Node scaffolds and real local `workerd` routes,
-and separately Wrangler-dry-runs both Worker entry points. Generated projects do not rely on
-monorepo source imports.
-
-With the built client and testkit that `npm run local:setup` links, the
-same gate also packs both peers and exercises all five spec targets. The
-PostgreSQL run requires a PostgreSQL 16 test database.
+`npm run verify:scaffolds` packs both packages and the client and testkit that `npm run local:setup` links. From
+these packages it makes a project of each shape and of each runtime with each store, starts the Node projects,
+and runs the Worker bundles in `workerd`. It needs a PostgreSQL 16 test database.

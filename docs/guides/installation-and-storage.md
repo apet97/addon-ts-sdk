@@ -87,7 +87,7 @@ On PostgreSQL, a delete locks the installation's job leases first, then its job 
 ## Failure behavior
 
 - Missing, duplicate, invalid, expired or context-mismatched lifecycle credentials get `401`.
-- The generated all-features scaffold returns `503` after verification when it has no installation store and ephemeral storage is off.
+- A generated project without its database does not start on Node, and answers `503` in a Worker, unless ephemeral storage is on.
 - With a store, the deletion handler deletes the record, then awaits your optional `onDeleted`.
 - A failed save or a handler exception gives `500`. Never return `204` before the save commits.
 

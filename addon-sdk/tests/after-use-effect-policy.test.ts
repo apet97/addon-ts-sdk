@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { scaffoldClockifyAddon } from "../../create-clockify-addon/src/index.mjs";
+import { generateFromSpec } from "../../create-clockify-addon/src/index.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const rule = "repo/no-after-use-effect";
@@ -117,14 +117,24 @@ describe("afterUseEffect policy", { timeout: projectTimeout }, () => {
   });
 
   it.each([
-    ["node", "minimal"],
-    ["node", "all"],
-    ["worker", "minimal"],
-    ["worker", "all"],
-  ])("checks the rendered %s %s TypeScript", async (runtime, features) => {
+    ["node", "sqlite"],
+    ["worker", "d1"],
+  ] as const)("checks the generated %s %s TypeScript", async (runtime, store) => {
     const directory = await mkdtemp(join(tmpdir(), "addon-policy-"));
+    const spec = {
+      specVersion: 2,
+      key: "policy",
+      name: "Policy",
+      runtime,
+      store,
+      components: { page: { type: "sidebar", views: { rows: {} } } },
+      actions: { save: {} },
+      webhooks: { invoices: { events: "NEW_INVOICE" } },
+      lifecycle: { installed: {}, deleted: {} },
+      jobs: { sync: { concurrency: "one-per-workspace", every: "hour" } },
+    } as const;
     try {
-      await scaffoldClockifyAddon({ directory, runtime, features });
+      await generateFromSpec({ directory, spec });
       const files = globSync("**/*.{ts,tsx,mts,cts}", { cwd: directory });
       expect(files.length).toBeGreaterThan(0);
       for (const file of files) {

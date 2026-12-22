@@ -10,13 +10,16 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
+import {
+  freePort,
+  packPeer,
+  verifyOpenRoutes,
+} from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
 import { signalGroup } from "../create-clockify-addon/src/process-group.mjs";
 import { placeholderKey } from "../create-clockify-addon/src/spec-rules.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";
@@ -83,12 +86,12 @@ function verifyConsumerImports(workspace) {
     `import assert from "node:assert/strict";
 import { ClockifyAddon, validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import { handleFetchRequest } from "@apet97/clockify-addon-sdk/adapters/fetch";
-import { scaffoldClockifyAddon } from "create-clockify-addon";
+import { createFromShape } from "create-clockify-addon";
 
 assert.equal(typeof ClockifyAddon, "function");
 assert.equal(typeof validateClockifyManifest, "function");
 assert.equal(typeof handleFetchRequest, "function");
-assert.equal(typeof scaffoldClockifyAddon, "function");
+assert.equal(typeof createFromShape, "function");
 `,
     "utf8",
   );
@@ -129,13 +132,13 @@ function verifyTypeScriptConsumer(workspace) {
     `import { ClockifyAddon, validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import { handleFetchRequest } from "@apet97/clockify-addon-sdk/adapters/fetch";
 import { createNodeHttpAddonServer } from "@apet97/clockify-addon-sdk/adapters/node";
-import { scaffoldClockifyAddon } from "create-clockify-addon";
+import { createFromShape } from "create-clockify-addon";
 
 void ClockifyAddon;
 void validateClockifyManifest;
 void handleFetchRequest;
 void createNodeHttpAddonServer;
-void scaffoldClockifyAddon;
+void createFromShape;
 `,
     "utf8",
   );
@@ -159,64 +162,26 @@ function verifyCreatorCli(workspace, creatorPackage) {
     );
   }
 
-  run(
-    "npm",
-    [
-      "create",
-      `clockify-addon@${creatorPackage.version}`,
-      "./generated",
-      "--",
-      "--runtime",
-      "node",
-      "--features",
-      "minimal",
-    ],
-    {
-      cwd: workspace,
-      env: { ...process.env, npm_config_yes: "true" },
-    },
-  );
-}
-
-function runtimeProbeSource() {
-  return `import assert from "node:assert/strict";
-import { once } from "node:events";
-
-import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-
-const { startNodeAddon } = await import("./src/index.ts");
-assert.equal(typeof startNodeAddon, "function");
-assert.throws(() => startNodeAddon({ PORT: "0" }), /PUBLIC_BASE_URL/);
-
-const server = startNodeAddon({
-  PORT: "0",
-  PUBLIC_BASE_URL: "https://registry-generated.example",
-  CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
-  ALLOW_LOCAL_REQUEST_ORIGIN: "false",
-  ALLOW_EPHEMERAL_STORAGE: "false",
-});
-if (!server.listening) await once(server, "listening");
-const address = server.address();
-assert.ok(address && typeof address === "object");
-
-try {
-  const request = (path) => fetch(\`http://127.0.0.1:\${address.port}\${path}\`);
-  const manifestResponse = await request("/manifest");
-  assert.equal(manifestResponse.status, 200);
-  const manifest = await manifestResponse.json();
-  const validation = validateClockifyManifest(manifest);
-  assert.equal(validation.ok, true, JSON.stringify(validation));
-  assert.equal(manifest.components?.length ?? 0, 1);
-  assert.equal(manifest.lifecycle?.length ?? 0, 0);
-  assert.equal(manifest.webhooks?.length ?? 0, 0);
-  assert.equal((await request("/missing")).status, 404);
-  assert.equal((await request("/component")).status, 401);
-} finally {
-  await new Promise((resolve, reject) => {
-    server.close((error) => (error ? reject(error) : resolve()));
-  });
-}
-`;
+  const create = (directory, ...options) =>
+    run(
+      "npm",
+      [
+        "create",
+        `clockify-addon@${creatorPackage.version}`,
+        directory,
+        "--",
+        ...options,
+        "--request",
+        "Show the hours of the team",
+      ],
+      {
+        cwd: workspace,
+        env: { ...process.env, npm_config_yes: "true" },
+      },
+    );
+  create("./requested");
+  readJson(join(workspace, "requested", "addon.spec.json"));
+  create("./generated", "--shape", "team-report");
 }
 
 export function pinGeneratedSdk(manifest, sdkPackage) {
@@ -242,15 +207,10 @@ function verifyGeneratedProject(workspace, sdkPackage) {
   run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
     cwd: generated,
   });
-  run("npm", ["run", "typecheck"], { cwd: generated });
   assertInstalledVersion(generated, sdkPackage);
-
-  writeFileSync(
-    join(generated, "verify-runtime.mjs"),
-    runtimeProbeSource(),
-    "utf8",
-  );
-  run("npm", ["exec", "--", "tsx", "verify-runtime.mjs"], { cwd: generated });
+  // The signed test installs the add-on, opens its pages and removes it, all with the packages from the registry.
+  for (const script of ["verify:fast", "test"])
+    run("npm", ["run", script], { cwd: generated });
 }
 
 /** Read the fenced blocks marked quick-start=<flow> or quick-start=<flow>:<file>, in document order. */
@@ -397,15 +357,6 @@ async function stop({ child }) {
   }
 }
 
-async function freePort() {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address();
-  server.close();
-  await once(server, "close");
-  return port;
-}
-
 const probe = (url) =>
   fetch(url, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
 
@@ -460,6 +411,9 @@ async function startProject(project, servers, served) {
   );
   if (problems.length)
     throw new Error(`${url}/manifest in ${project}: ${problems.join(" ")}`);
+  // The generator promises these answers. A server that a page writes by hand has its own routes.
+  if (existsSync(spec))
+    await verifyOpenRoutes((path) => probe(url + path), project);
   const health = await probe(`${url}/healthz`);
   if (
     health.status !== 404 &&
@@ -613,8 +567,9 @@ function printHelp() {
        npm run verify:quick-start
 
 Install the exact SDK and creator workspace versions from the configured npm
-registry, exercise ESM/CommonJS/TypeScript consumers, and execute a generated
-Node minimal add-on. This command performs registry network requests.
+registry, exercise ESM/CommonJS/TypeScript consumers, start a project from a
+request and from a shape, and run the checks and the signed test of the second.
+This command performs registry network requests.
 
 With --packed (npm run verify:quick-start), pack the SDK, the creator and the
 built client and testkit of the clockify-ts-sdk checkout that npm run
@@ -682,12 +637,16 @@ function verifyConsumer(packages, workspace) {
   writeJson(join(workspace, "package.json"), {
     private: true,
     type: "module",
-    dependencies: Object.fromEntries(
-      packages.map((releasePackage) => [
-        releasePackage.name,
-        releasePackage.version,
-      ]),
-    ),
+    dependencies: {
+      // The creator reads its operations from the Clockify client, an optional peer.
+      ...creatorPackage.manifest.peerDependencies,
+      ...Object.fromEntries(
+        packages.map((releasePackage) => [
+          releasePackage.name,
+          releasePackage.version,
+        ]),
+      ),
+    },
     devDependencies: {
       "@types/node": nodeTypesVersion,
       typescript: typescriptVersion,

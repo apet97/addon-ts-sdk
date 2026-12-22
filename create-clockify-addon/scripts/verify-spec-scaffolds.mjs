@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -12,8 +14,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { format } from "prettier";
+import { inspectRuntimeJavaScript } from "../../scripts/javascript-runtime-inspection.mjs";
 import schema from "../addon.spec.schema.json" with { type: "json" };
 import { WRANGLER_COMPATIBILITY_DATE } from "../src/wrangler-date.mjs";
 
@@ -32,6 +39,7 @@ const entryEvents = [
   "TIME_ENTRY_DELETED",
   "TIME_ENTRY_RESTORED",
 ];
+const root = fileURLToPath(new URL("../..", import.meta.url));
 const read = (path) => readFileSync(path, "utf8");
 const install = [
   "install",
@@ -287,41 +295,212 @@ async function postgresCheck(url) {
   }
 }
 
-async function bundledWorker(bundle, spec) {
-  const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
-  const mf = new Miniflare(
-    convertV4MiniflareOptions({
-      compatibilityDate: WRANGLER_COMPATIBILITY_DATE,
-      modules: true,
-      script: read(join(bundle, "index.js")),
-      bindings: {
-        PUBLIC_BASE_URL: "https://probe.example",
-        CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
-        ADDON_KEY: randomBytes(32).toString("base64"),
-      },
-      ...(spec.store === "d1" && { d1Databases: ["DB"] }),
-    }),
+function filesRecursively(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const fullPath = join(directory, entry.name);
+    return entry.isDirectory() ? filesRecursively(fullPath) : [fullPath];
+  });
+}
+
+function verifyWorkerBundle(bundleDirectory, variant) {
+  const javascriptFiles = filesRecursively(bundleDirectory).filter((file) =>
+    file.endsWith(".js"),
   );
-  try {
-    const result = await mf.dispatchFetch("https://probe.example/manifest");
-    assert.equal(result.status, 200);
-    assert.equal((await result.json()).key, spec.key);
-    assert.equal(
-      (await mf.dispatchFetch("https://probe.example/healthz")).status,
-      200,
+  if (javascriptFiles.length === 0) {
+    throw new Error(
+      `${variant.name}: Wrangler dry-run did not emit a JavaScript bundle.`,
     );
+  }
+  for (const file of javascriptFiles) {
+    const findings = inspectRuntimeJavaScript(readFileSync(file, "utf8"));
+    if (findings.length > 0) {
+      const details = findings
+        .map(
+          (finding) =>
+            `${finding.kind} at ${finding.line}:${finding.column + 1} (${finding.message})`,
+        )
+        .join(", ");
+      throw new Error(
+        `${variant.name}: bundled Worker contains forbidden runtime syntax in ${file}: ${details}.`,
+      );
+    }
+  }
+  console.log(
+    `${variant.name}: bundled Worker contains no runtime AJV compiler or string eval.`,
+  );
+}
+
+/** Build the Worker as `wrangler deploy` would, without a deployment. Returns the folder of the bundle. */
+export function verifyWrangler(directory, variant) {
+  const wranglerToml = readFileSync(join(directory, "wrangler.toml"), "utf8");
+  assert.match(wranglerToml, /^main = "src\/index\.ts"$/m);
+  assert.equal(
+    /^compatibility_date = "([^"]+)"$/m.exec(wranglerToml)?.[1],
+    WRANGLER_COMPATIBILITY_DATE,
+  );
+  const bundleDirectory = join(directory, ".wrangler-verify-bundle");
+  execFileSync(
+    "npm",
+    [
+      "exec",
+      "--",
+      "wrangler",
+      "deploy",
+      "--outdir",
+      bundleDirectory,
+      "--dry-run",
+    ],
+    {
+      cwd: directory,
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+      stdio: "inherit",
+    },
+  );
+  verifyWorkerBundle(bundleDirectory, variant);
+  return bundleDirectory;
+}
+
+export async function freePort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
+/**
+ * What a started project must answer to a request without a signature, whatever runs it: a manifest that the installed
+ * SDK accepts, 404 for an unknown path and 401 for each page. `request` takes a path. Returns the manifest.
+ */
+export async function verifyOpenRoutes(request, directory) {
+  const { validateClockifyManifest } = createRequire(
+    join(directory, "package.json"),
+  )("@apet97/clockify-addon-sdk");
+  const served = await request("/manifest");
+  assert.equal(served.status, 200);
+  const manifest = await served.json();
+  const validation = validateClockifyManifest(manifest);
+  assert.equal(validation.ok, true, JSON.stringify(validation));
+  const paths = (manifest.components ?? []).map(({ path }) => [path, 401]);
+  for (const [path, status] of [["/missing", 404], ...paths]) {
+    const response = await request(path);
+    await response.body?.cancel();
+    assert.equal(response.status, status, path);
+  }
+  return manifest;
+}
+
+const publicOrigin = "https://probe.example";
+const operatorSettings = () => ({
+  PUBLIC_BASE_URL: publicOrigin,
+  CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
+  ADDON_KEY: randomBytes(32).toString("base64"),
+});
+
+async function bundledWorker(bundle, spec, directory) {
+  const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
+  const started = async (bindings, check) => {
+    const mf = new Miniflare(
+      convertV4MiniflareOptions({
+        compatibilityDate: WRANGLER_COMPATIBILITY_DATE,
+        modules: true,
+        script: read(join(bundle, "index.js")),
+        bindings,
+        ...(spec.store === "d1" && { d1Databases: ["DB"] }),
+      }),
+    );
+    try {
+      await check((path) => mf.dispatchFetch(publicOrigin + path));
+    } finally {
+      await mf.dispose();
+    }
+  };
+  await started(operatorSettings(), async (request) => {
+    const manifest = await verifyOpenRoutes(request, directory);
+    assert.equal(manifest.key, spec.key);
+    assert.equal(manifest.baseUrl, publicOrigin);
+    assert.equal((await request("/healthz")).status, 200);
+  });
+  const { PUBLIC_BASE_URL: _origin, ...incomplete } = operatorSettings();
+  await started(incomplete, async (request) =>
+    assert.equal((await request("/manifest")).status, 503),
+  );
+}
+
+/** Start the project as its start script does: it refuses without its public origin, and serves with it. */
+async function startedNode(directory, spec) {
+  const args = ["--import", "tsx", "src/index.ts"];
+  const port = await freePort();
+  const env = {
+    ...process.env,
+    ...operatorSettings(),
+    ALLOW_EPHEMERAL_STORAGE: "true",
+    PORT: String(port),
+  };
+  const refused = spawnSync(process.execPath, args, {
+    cwd: directory,
+    encoding: "utf8",
+    env: { ...env, PUBLIC_BASE_URL: undefined },
+    timeout: 60_000,
+  });
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(
+    refused.stderr,
+    /Set PUBLIC_BASE_URL to the public HTTPS origin/,
+  );
+  const child = spawn(process.execPath, args, {
+    cwd: directory,
+    env,
+    stdio: "inherit",
+  });
+  const exit = once(child, "exit");
+  const request = (path) =>
+    fetch(`http://127.0.0.1:${port}${path}`, {
+      signal: AbortSignal.timeout(5_000),
+    });
+  try {
+    const deadline = Date.now() + 60_000;
+    while (
+      !(await request("/healthz").then(
+        ({ ok }) => ok,
+        () => false,
+      ))
+    ) {
+      assert.equal(child.exitCode, null, "The project stopped at its start.");
+      assert.ok(Date.now() < deadline, "The project did not start.");
+      await sleep(100);
+    }
+    const manifest = await verifyOpenRoutes(request, directory);
+    assert.equal(manifest.key, spec.key);
+    assert.equal(manifest.baseUrl, publicOrigin);
   } finally {
-    await mf.dispose();
+    child.kill("SIGTERM");
+    await exit;
   }
 }
 
-export async function verifySpecScaffolds({
-  root,
-  temp,
-  tarball,
-  creatorTarball,
-  verifyWrangler,
-}) {
+function packWorkspace(workspace, temp) {
+  const output = execFileSync(
+    "npm",
+    [
+      "pack",
+      "--ignore-scripts",
+      "--pack-destination",
+      temp,
+      "--json",
+      "-w",
+      workspace,
+    ],
+    { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const [{ filename } = {}] = JSON.parse(output);
+  if (!filename)
+    throw new Error(`Packed ${workspace} tarball was not created.`);
+  return join(temp, filename);
+}
+
+async function verifySpecScaffolds(temp) {
   const linked = join(root, "node_modules/@apet97/clockify115-sdk");
   assert.ok(
     existsSync(linked),
@@ -334,10 +513,14 @@ export async function verifySpecScaffolds({
     url,
     "Set CLOCKIFY_TEST_POSTGRES_URL to an isolated PostgreSQL 16 test database.",
   );
+  const tarball = packWorkspace("@apet97/clockify-addon-sdk", temp);
+  const creatorTarball = packWorkspace("create-clockify-addon", temp);
   const client = packPeer(sdk, temp, "wrapper");
   const testkit = packPeer(sdk, temp, "testkit");
   const runner = join(temp, "creator-runner");
-  execFileSync("npm", [...install, tarball, client], {
+  mkdirSync(runner);
+  writeFileSync(join(runner, "package.json"), '{ "private": true }\n');
+  execFileSync("npm", [...install, creatorTarball, tarball, client], {
     cwd: runner,
     stdio: "inherit",
   });
@@ -484,11 +667,26 @@ export async function verifySpecScaffolds({
       assert.equal(read(generated), source);
     }
     if (runtime === "worker")
-      await bundledWorker(verifyWrangler(directory, { name: spec.key }), spec);
+      await bundledWorker(
+        verifyWrangler(directory, { name: spec.key }),
+        spec,
+        directory,
+      );
+    // The PostgreSQL project would write its tables into the shared schema of the test database.
+    else if (store !== "postgres") await startedNode(directory, spec);
     console.log(`PASS ${runtime}+${store} from four packed packages.`);
   }
   assert.equal(shares.flat().length, events.length);
   console.log(
     "Signed requests exercised all 11 component types and 51 webhook events.",
   );
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const temp = mkdtempSync(join(tmpdir(), "clockify-addon-scaffolds-"));
+  try {
+    await verifySpecScaffolds(temp);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }

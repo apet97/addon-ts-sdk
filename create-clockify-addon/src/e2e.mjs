@@ -1,3 +1,4 @@
+import { workflowRunsInvariants } from "./approval.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
 /** What a generated test adds when the spec declares outside services or operator variables: a local receiver stands in for the services and gives each variable an example value. */
@@ -468,6 +469,36 @@ export function invariantHarness(store) {
     options: `env:{codec:tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"))},
       ${open && "database,"}`,
   };
+}
+
+export const invariantsTest = "tests/invariants.test.ts";
+
+/** The test that runs the rules of workflow/invariants.ts. */
+export function invariantsTestSource(store) {
+  const harness = invariantHarness(store);
+  return `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkInvariants, formatInvariantReport${harness.testing} } from "@apet97/clockify-addon-sdk/testing";
+${harness.imports}
+import { addon } from "../src/generated/addon.js";
+import { invariants } from "../workflow/invariants.js";
+
+${harness.open}
+
+// --workflow verify runs these invariants itself, from the approved file, so they do not run twice.
+const skip = process.env.${workflowRunsInvariants} !== undefined;
+
+test("the approved invariants hold across seeded runs with faults and removal", { skip }, async (t) => {
+  const report = await checkInvariants({
+    addon,
+    ${harness.options}
+    ...invariants,
+  });
+  const text = formatInvariantReport(report);
+  t.diagnostic(text);
+  assert.ok(report.ok, text);
+});
+`;
 }
 
 /** tests/projections.test.ts: the rule that checkInvariants has for each projection, after what people do with entries. */

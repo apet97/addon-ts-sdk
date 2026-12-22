@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { generateFromSpec, type AddonSpec } from "create-clockify-addon";
+import { invariantsTestSource } from "../../create-clockify-addon/src/e2e.mjs";
 import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
-import { invariantsTestSource } from "../../create-clockify-addon/src/workflow.mjs";
 import { noWorker, tooOldFor } from "./node-needs";
 
 // It uses AsyncDisposableStack, which came with Node 24.
