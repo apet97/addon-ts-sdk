@@ -99,23 +99,40 @@ returns `applied` or `unresolved`; leave an unresolved write to the next reconci
 
 ```ts
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 
+const get = () => ctx.clockify.timeEntries.get({ timeEntryId });
 const result = await writeOnce(
-  () =>
+  (entry) =>
     ctx.clockify.timeEntries.update({
-      timeEntryId: entry.id,
-      ...body,
-      billable: true,
+      timeEntryId,
+      body: timeEntryUpdate.body(entry, { billable: true }),
     }),
   {
+    read: async () => {
+      const entry = await get();
+      return entry.billable ? undefined : entry;
+    },
     readBack: async () => {
-      const now = await ctx.clockify.timeEntries.get({ timeEntryId: entry.id });
-      return now.billable ? now : undefined;
+      const entry = await get();
+      return entry.billable ? entry : undefined;
     },
   },
 );
-if (result.status !== "applied") unresolved.push(entry.id); // reconcile later; never resend here
+if (result.status !== "applied" && result.status !== "not-needed")
+  unresolved.push(timeEntryId); // reconcile later; never resend here
 ```
+
+`read` runs directly before each send, the first one included, and the write gets what it returns. A
+resend can come most of a minute after the first send, and a person can change the record in that
+time: a body from before the wait would overwrite the change. When `read` returns `undefined`, the
+record no longer needs the write, nothing is sent, and the status is `not-needed`.
+`create-clockify-addon --check` reports `E_STALE_RESEND` for an update that `writeOnce` or the Clockify
+SDK's `runWrite` or `resendRefusedWrite` sends again with an old body. A create needs no `read`.
+
+`beforeResend` runs before each resend too, ahead of `read`, and what it throws ends the helper. A
+write through a job's `ctx.clockify` checks the job's fence by itself; for a write sent another way,
+pass `beforeResend: ctx.fence`. With `deadline`, no resend starts after that time.
 
 Its reads and resends go through `ctx.clockify`, so they wait for the workspace budget and its
 429 pause. A lost job lease, a call outside `uses` and an update body that could not be built

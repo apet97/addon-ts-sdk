@@ -63,9 +63,13 @@ export async function listAll<L extends Lister<never, unknown>>(
   return items;
 }
 
+/** The kinds of time entry that Clockify has. Working time is `REGULAR`. */
+export type EntryType = "REGULAR" | "BREAK" | "HOLIDAY" | "TIME_OFF";
+
 type Entry = {
   readonly id?: string;
   readonly userId?: string;
+  readonly type?: string | null;
   readonly timeInterval?: { readonly start?: string | null; readonly end?: string | null } | null;
 };
 type EntryReader<E> = {
@@ -78,6 +82,11 @@ type UserReader = {
 };
 
 export interface EntryOptions {
+  /**
+   * Which entries to read: `["REGULAR"]` for working time only, a list of types, or `"all"`. A total of `"all"` counts
+   * breaks, holidays and time off as well. The spec's decision `period.entryTypes` holds the answer of the requester.
+   */
+  readonly types: "all" | readonly [EntryType, ...EntryType[]];
   /** Only this user's entries. Without it or `userIds`, every user in the workspace, inactive ones too. */
   readonly userId?: string;
   /** Only these users' entries. */
@@ -92,8 +101,8 @@ type NamedUsers = EntryOptions &
 
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. It skips running timers by default. With `userId` or `userIds` it needs only
- * `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
+ * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
+ * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
  * `users.list`. A list that comes back incomplete throws.
  */
 export function timeEntriesIn<E extends Entry>(
@@ -104,12 +113,13 @@ export function timeEntriesIn<E extends Entry>(
 export function timeEntriesIn<E extends Entry>(
   clockify: EntryReader<E> & UserReader,
   window: TimeWindow,
-  options?: EntryOptions,
+  options: EntryOptions,
 ): AsyncGenerator<E, void, void>;
 export async function* timeEntriesIn<E extends Entry>(
   clockify: EntryReader<E> & Partial<UserReader>,
   window: TimeWindow,
-  options: EntryOptions = {},
+  // The types require `types`. A JavaScript caller without it reads every type.
+  options: Partial<EntryOptions> = {},
 ): AsyncGenerator<E, void, void> {
   let users = options.userIds ?? (options.userId !== undefined ? [options.userId] : undefined);
   if (!users) {
@@ -125,6 +135,7 @@ export async function* timeEntriesIn<E extends Entry>(
       )
     ).map((user) => user.id);
   }
+  const { types = "all" } = options;
   const { entriesStartingIn } = await import("@apet97/clockify115-sdk/dates");
   const seen = new Set<string>();
   for (const userId of new Set(users))
@@ -136,6 +147,7 @@ export async function* timeEntriesIn<E extends Entry>(
     )) {
       const item = entry as unknown as E;
       if (!options.running && !item.timeInterval?.end) continue;
+      if (types !== "all" && !types.some((type) => type === (item.type ?? "REGULAR"))) continue;
       if (item.id !== undefined) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
@@ -149,6 +161,14 @@ export function entryMilliseconds(entry: Entry): number {
   const start = Date.parse(entry.timeInterval?.start ?? "");
   const end = Date.parse(entry.timeInterval?.end ?? "");
   return Number.isFinite(start) && Number.isFinite(end) && end > start ? end - start : 0;
+}
+
+/**
+ * A number of hours as whole milliseconds. Use it for a limit such as 8.2 hours, and compare the result with
+ * `entryMilliseconds`: `8.2 * 3_600_000` is 29519999.999999996, so an entry of exactly 8 h 12 min looks longer.
+ */
+export function hoursToMilliseconds(hours: number): number {
+  return Math.round(hours * 3_600_000);
 }
 
 /** The hours a finished entry lasted, unrounded. */

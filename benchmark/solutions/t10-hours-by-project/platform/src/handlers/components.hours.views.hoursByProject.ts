@@ -12,7 +12,9 @@ const handler: ViewHandler<"components.hours.views.hoursByProject"> = async (
   const window = ctx.days(ctx.query.start, ctx.query.end, "UTC");
   const names = await projectNames(ctx.clockify);
   const hours = new Map<string | null, number>();
-  for await (const entry of timeEntriesIn(ctx.clockify, window)) {
+  for await (const entry of timeEntriesIn(ctx.clockify, window, {
+    types: ["REGULAR"],
+  })) {
     const key = entry.projectId || null;
     hours.set(key, (hours.get(key) ?? 0) + entryHours(entry));
   }

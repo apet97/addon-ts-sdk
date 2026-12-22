@@ -83,6 +83,11 @@
       "by": "defaulted",
       "reason": "A running timer on a time budget counts from its start to the moment of each evaluation. A money budget takes what the detailed report totals."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "An entry on a project uses its budget, whatever its type. The totals come from the detailed report, whose rows name no type."
+    },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",

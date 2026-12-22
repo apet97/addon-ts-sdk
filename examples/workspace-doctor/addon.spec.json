@@ -36,6 +36,11 @@
       "by": "defaulted",
       "reason": "Durations, amounts and the rounding check use finished entries only. A running timer is named as a cause of its own."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "The doctor explains any entry that a person asks about, whatever its type."
+    },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",

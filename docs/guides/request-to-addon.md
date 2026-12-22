@@ -35,6 +35,7 @@ add-on that is built on the wrong one passes its own tests. So the proposal asks
 | `period.timeZone`      | In which time zone does a day, a week or a month start? |
 | `period.weekStart`     | On which day does a week start?                         |
 | `period.runningTimers` | Does a timer that is still running count?               |
+| `period.entryTypes`    | Do breaks, holidays and time off count?                 |
 | `people.viewers`       | Who may see the result or get the message?              |
 | `people.covered`       | Whose records does the result contain?                  |
 | `people.inactiveUsers` | Do deactivated users count?                             |

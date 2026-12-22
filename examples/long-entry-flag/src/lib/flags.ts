@@ -1,3 +1,7 @@
+import {
+  entryMilliseconds,
+  hoursToMilliseconds,
+} from "@apet97/clockify-addon-sdk/define";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 
 /** The tag the add-on puts on a long entry. */
@@ -36,8 +40,10 @@ function secondsOf(entry: EntryFields): number | undefined {
 
 /** Whether a finished entry is longer than the threshold in hours. A running entry is never long. */
 export function isLong(entry: EntryFields, thresholdHours: number): boolean {
-  const seconds = secondsOf(entry);
-  return seconds !== undefined && seconds > thresholdHours * 3600;
+  return (
+    !!entry.timeInterval?.end &&
+    entryMilliseconds(entry) > hoursToMilliseconds(thresholdHours)
+  );
 }
 
 /** List a flagged entry, or update its row. Safe to repeat. */

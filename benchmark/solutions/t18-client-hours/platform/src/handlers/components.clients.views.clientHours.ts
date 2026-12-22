@@ -30,7 +30,9 @@ const handler: ViewHandler<"components.clients.views.clientHours"> = async (
         clientName: names.get(project.clientId) ?? project.clientName ?? "",
       });
   const totals = new Map<string | null, Client & { hours: number }>();
-  for await (const entry of timeEntriesIn(ctx.clockify, window)) {
+  for await (const entry of timeEntriesIn(ctx.clockify, window, {
+    types: ["REGULAR"],
+  })) {
     const client = clientOf.get(entry.projectId ?? "") ?? NO_CLIENT;
     const total = totals.get(client.clientId) ?? { ...client, hours: 0 };
     total.hours += entryHours(entry);

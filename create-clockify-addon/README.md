@@ -235,6 +235,9 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Pass it as its own argument, or pass `ctx.clockify` and call it by its name.       |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
+| `E_STALE_RESEND`                                   | Give `writeOnce` a `read`, so that an update which waits after a 429 does not overwrite what a person changed meanwhile.              |
+| `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number.                         |
+| `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                    |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside` and call it with `ctx.outside.<id>.fetch()`. Keep its address out of the code.                       |
 | `E_OUTSIDE_UNUSED`                                 | Call the declared outside service, or remove it from `outside`.                                                                       |
@@ -287,8 +290,10 @@ that a tool can read. The checks are:
   without an argument, `performance.timeOrigin`) fails with `E_RAW_CLOCK`,
   unless a `// raw-clock: <reason>` comment above it accepts it: a handler
   reads the time from `ctx.now()`. A call to a host that does not go through
-  `ctx.outside`, and a variable read from the environment, fail too. It fails
-  when it cannot run.
+  `ctx.outside`, a variable read from the environment, an update that is sent
+  again with an old body (`E_STALE_RESEND`), a limit in hours with a fraction
+  (`E_HOURS_FRACTION`) and a stop of whichever timer runs (`E_RECORD_UNNAMED`)
+  fail too, and have no such comment. It fails when it cannot run.
 - `outside`: for an add-on with `outside` in its spec, the services that it
   talks to and the variables that the operator sets.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
@@ -446,8 +451,8 @@ while a question has no entry, and lists each open question, its options and the
 answers it. The approval covers the answers, so a changed answer needs a new approval.
 The generator writes the choices to `src/generated/decisions.ts` for the project's code.
 `npm run spec:check` reports `E_DECISION_CONTRADICTED` for a handler that gives `ctx.days`,
-`dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` records. The
-kit cannot check the other answers in code; the reviewer and the invariants cover them.
+`dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` records, or
+that reads other entry types than `period.entryTypes` records. The kit cannot check the other answers in code; the reviewer and the invariants cover them.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks

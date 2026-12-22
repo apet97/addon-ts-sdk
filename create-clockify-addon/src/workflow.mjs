@@ -49,6 +49,11 @@ import {
   storageRule,
 } from "./spec-rules.mjs";
 import { formatted, sameText } from "./text.mjs";
+import {
+  unnamedOperations,
+  unnamedRepeat,
+  unnamedRisk,
+} from "./unnamed-records.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -399,7 +404,7 @@ export function catalogFor(directory) {
   } catch (error) {
     if (!(error instanceof AddonSpecError)) throw error;
   }
-  return { operations, behavior };
+  return { operations, behavior, unnamed: unnamedOperations(directory) };
 }
 
 /** What one Clockify operation does, the scope it needs and whether a repeat is safe, with the behaviour model's claims. */
@@ -437,6 +442,7 @@ function effectRows(plan, catalog) {
       callers.set(operation, [...(callers.get(operation) ?? []), slot.id]);
   return [...callers.keys()].sort().map((operation) => ({
     ...operationFacts(operation, catalog),
+    unnamed: catalog.unnamed.has(operation),
     callers: callers.get(operation),
   }));
 }
@@ -446,7 +452,11 @@ function risks({ spec, plan, effects, outline, decisions, directory }) {
   found.push(...outsideRisks(spec.outside));
   found.push(...planRisks(directory, plan, effects), ...tableRisks(spec));
   for (const row of effects) {
-    if (row.write && row.repeat !== "safe")
+    if (row.unnamed)
+      found.push(
+        unnamedRisk(code(row.operation), row.callers.map(code).join(", ")),
+      );
+    else if (row.write && row.repeat !== "safe")
       found.push(
         `${code(row.operation)} writes to Clockify and the behaviour model does not show a repeat as safe (${row.repeat}, ${row.repeatEvidence}). A retry after a lost reply could apply it twice, so ${row.callers.map(code).join(", ")} must make it idempotent.`,
       );
@@ -505,7 +515,7 @@ function renderProposal(parts) {
         : undefined,
       ...effects.map(
         (row) =>
-          `| ${code(row.operation)} | ${code(row.request)} | ${row.effect} (${row.evidence}) | ${row.scope} (${row.scopeEvidence}) | ${row.repeat} (${row.repeatEvidence}) | ${row.callers.map(code).join(", ")} |`,
+          `| ${code(row.operation)} | ${code(row.request)} | ${row.effect} (${row.evidence}) | ${row.scope} (${row.scopeEvidence}) | ${row.unnamed ? unnamedRepeat : `${row.repeat} (${row.repeatEvidence})`} | ${row.callers.map(code).join(", ")} |`,
       ),
       "",
       `Clockify sends: ${(manifest.webhooks ?? []).map(({ event }) => event).join(", ") || "no webhook events"}.`,

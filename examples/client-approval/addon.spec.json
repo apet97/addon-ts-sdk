@@ -61,6 +61,11 @@
       "by": "defaulted",
       "reason": "A running entry is listed on the review page as Running and adds nothing to the total."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "The review lists every entry of the approval request, whatever its type, and the total adds each finished one."
+    },
     "people.viewers": {
       "choice": "admins",
       "by": "defaulted",

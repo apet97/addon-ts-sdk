@@ -10179,9 +10179,11 @@ import type { Allowed, UnverifiedOperation } from "./policy.js";
 export { AddonDefinitionError, type JsonValue } from "./common.js";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses.js";
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
-export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, } from "./reports.js";
-export { billableAmount, isAdmin, userNames } from "./helpers.js";
-export { writeOnce, type WriteOnceOptions, type WriteOnceResult } from "./writes.js";
+export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
+export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
+export { workedDays, workShifts, type WorkShift } from "./shifts.js";
+export { stopTimer, type StopTimerResult } from "./timers.js";
+export { writeOnce, type FreshRead, type WriteNotNeeded, type WriteOnceOptions, type WriteOnceResult, } from "./writes.js";
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
 export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
@@ -10376,9 +10378,12 @@ export declare const COMPLETE_LIST: IterOptions;
  * page and throws rather than return a partial list. Pass the request without `page` and `page-size`.
  */
 export declare function listAll<L extends Lister<never, unknown>>(list: L, request?: Without<RequestOf<L>>): Promise<ItemOf<L>[]>;
+/** The kinds of time entry that Clockify has. Working time is `REGULAR`. */
+export type EntryType = "REGULAR" | "BREAK" | "HOLIDAY" | "TIME_OFF";
 type Entry = {
     readonly id?: string;
     readonly userId?: string;
+    readonly type?: string | null;
     readonly timeInterval?: {
         readonly start?: string | null;
         readonly end?: string | null;
@@ -10397,6 +10402,11 @@ type UserReader = {
     };
 };
 export interface EntryOptions {
+    /**
+     * Which entries to read: `["REGULAR"]` for working time only, a list of types, or `"all"`. A total of `"all"` counts
+     * breaks, holidays and time off as well. The spec's decision `period.entryTypes` holds the answer of the requester.
+     */
+    readonly types: "all" | readonly [EntryType, ...EntryType[]];
     /** Only this user's entries. Without it or `userIds`, every user in the workspace, inactive ones too. */
     readonly userId?: string;
     /** Only these users' entries. */
@@ -10412,14 +10422,19 @@ type NamedUsers = EntryOptions & ({
 });
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. It skips running timers by default. With `userId` or `userIds` it needs only
- * `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
+ * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
+ * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
  * `users.list`. A list that comes back incomplete throws.
  */
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
-export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options?: EntryOptions): AsyncGenerator<E, void, void>;
+export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options: EntryOptions): AsyncGenerator<E, void, void>;
 /** The milliseconds a finished entry lasted, or 0 for a running or malformed one. */
 export declare function entryMilliseconds(entry: Entry): number;
+/**
+ * A number of hours as whole milliseconds. Use it for a limit such as 8.2 hours, and compare the result with
+ * `entryMilliseconds`: `8.2 * 3_600_000` is 29519999.999999996, so an entry of exactly 8 h 12 min looks longer.
+ */
+export declare function hoursToMilliseconds(hours: number): number;
 /** The hours a finished entry lasted, unrounded. */
 export declare function entryHours(entry: Entry): number;
 /** Round half away from zero to `digits` decimals, without binary drift: round(1.005, 2) is 1.01. */
@@ -10493,6 +10508,128 @@ export declare function isAdmin(ctx: {
         readonly workspaceRole?: unknown;
     };
 }): boolean;
+/** The day on which a week starts in a Clockify profile. */
+type WeekStart = "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
+export interface ViewerCalendar {
+    /** The viewer's IANA time zone. */
+    readonly timeZone: string;
+    /** The first day of the viewer's week. */
+    readonly weekStart: WeekStart;
+    /** What nobody told the add-on, so that the usual value stands in: UTC, or Monday. Name these on the page. */
+    readonly assumed: readonly ("timeZone" | "weekStart")[];
+}
+/**
+ * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
+ * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
+ * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only in the profile. When Clockify does not answer the
+ * profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ */
+export declare function viewerCalendar(clockify: {
+    readonly users: {
+        getCurrentUser(): PromiseLike<unknown>;
+    };
+}, claims: {
+    readonly timezone?: unknown;
+}): Promise<ViewerCalendar>;
+export {};
+```
+
+### define/shifts.d.ts
+
+```ts
+type Entry = {
+    readonly timeInterval?: {
+        readonly start?: string | null;
+        readonly end?: string | null;
+    } | null;
+};
+/**
+ * The milliseconds that one person worked on each local day (YYYY-MM-DD), split at local midnight: a shift from 22:00
+ * to 06:00 gives 2 hours to the first day and 6 to the second. Overlapping entries count once. The hours are those that
+ * passed, so the night of a clock change has one hour more or less. A day without work has no key.
+ *
+ * Pass the entries of one person, and read from the day before the first day that you show: an entry belongs to
+ * the read of the day on which it starts, so a shift that began the evening before is otherwise missing.
+ */
+export declare function workedDays(entries: Iterable<Entry>, timeZone: string): Map<string, number>;
+/** Work without a long pause, such as one night shift. */
+export interface WorkShift {
+    readonly start: string;
+    readonly end: string;
+    /** The milliseconds worked, without the pauses. Overlapping entries count once. */
+    readonly worked: number;
+    /** The milliseconds of rest since the shift before, or undefined for the first one. */
+    readonly restBefore: number | undefined;
+}
+/**
+ * The shifts of one person, in order, each with the rest before it. A pause of up to `longestPause` hours belongs to the
+ * shift, and a longer one ends it. Choose it well below the rest that the rule asks for: with 11 hours of rest and
+ * `longestPause: 4`, a rest of 7 hours is a short rest and not a pause. A shift belongs to the local day of its start
+ * (`dayIn(shift.start, timeZone)`), whatever midnight it passes. Two shifts never count the same minute.
+ *
+ * Pass the entries of one person, and read some days before the first day that you judge, so that its rest is known.
+ */
+export declare function workShifts(entries: Iterable<Entry>, { longestPause }: {
+    readonly longestPause: number;
+}): WorkShift[];
+export {};
+```
+
+### define/timers.d.ts
+
+```ts
+import { type WriteOnceResult } from "./writes.js";
+type Interval = {
+    readonly start?: string | null;
+    readonly end?: string | null;
+};
+type Entry = {
+    readonly id?: string | null;
+    readonly userId?: string | null;
+    readonly timeInterval?: Interval | null;
+};
+/** The timer to stop, as the handler read it when it decided. */
+type Timer = {
+    readonly id: string;
+    readonly userId: string;
+    readonly timeInterval: {
+        readonly start: string;
+    };
+};
+export type StopTimerResult<E> = {
+    readonly status: "stopped";
+    readonly entry: E;
+}
+/** The timer had ended, was deleted, or got another start before the write. Nothing was sent, or nothing ran. */
+ | {
+    readonly status: "not-running";
+}
+/**
+ * The person started another timer between the read and the write, and Clockify stopped that one: `entry`. Tell the
+ * person. A stopped timer cannot run on, but they can start a new one.
+ */
+ | {
+    readonly status: "other-stopped";
+    readonly entry: E;
+} | Exclude<WriteOnceResult<E>, {
+    readonly status: "applied";
+}>;
+/**
+ * Stop one running timer, the one that the handler decided on. Clockify's stop (`timeEntries.updateForUser`) names a
+ * person and no entry: it ends whichever timer of that person runs at that moment. So this reads the running timer
+ * directly before each send, sends nothing when it is another one, and compares the ID and the start in the answer.
+ * It needs `timeEntries.listForUser` and `timeEntries.updateForUser` in `uses`. `end` is an instant, such as
+ * `ctx.now()`; Clockify stores whole seconds.
+ */
+export declare function stopTimer<E extends Entry>(clockify: {
+    readonly timeEntries: {
+        listForUser(request: never): PromiseLike<readonly E[]>;
+        updateForUser(request: never): PromiseLike<unknown>;
+    };
+}, timer: Timer, options: {
+    readonly end: number | string | Date;
+    readonly signal?: AbortSignal;
+}): Promise<StopTimerResult<E>>;
 export {};
 ```
 
@@ -10514,9 +10651,15 @@ export interface WriteOnceOptions<T> {
     /**
      * Runs before each resend of a write Clockify refused for its own rate limit. A write through a job's
      * `ctx.clockify` already checks the job's fence before every send; pass the check here for a write sent another way.
-     * What it throws ends the helper; nothing was applied, because Clockify refused the earlier send.
+     * What it throws ends the helper; nothing was applied, because Clockify refused the earlier send. What it returns
+     * is ignored, so a job's `ctx.fence` fits.
      */
-    readonly beforeResend?: () => void | Promise<void>;
+    readonly beforeResend?: () => unknown;
+    /**
+     * Epoch milliseconds on the real clock: a resend whose pause would end at or after it is not sent, and the outcome is
+     * `rate-limited`. Use it where a caller waits, as Clockify does for a webhook delivery.
+     */
+    readonly deadline?: number;
     /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
     readonly signal?: AbortSignal;
     /**
@@ -10527,6 +10670,20 @@ export interface WriteOnceOptions<T> {
     readonly lag?: ClockifyLag;
     /** The ID of the answer. Defaults to its `id` string; `false` for a write that answers without a record. */
     readonly extractId?: ((value: T) => string | null | undefined) | false;
+}
+/** The record that a write changes, read again directly before each send. */
+export interface FreshRead<R> {
+    /**
+     * Read the record now, and return it, or `undefined` when it no longer needs the write. It runs before the first send
+     * and before each resend, and `write` gets what it returned. A resend can come most of a minute after the first
+     * send, and a person can change the record in that time: a body built before would overwrite the change. What it
+     * throws ends the helper; nothing was applied.
+     */
+    readonly read: () => Promise<R | undefined>;
+}
+/** `read` returned `undefined`: the record no longer needs the write, and nothing was applied. */
+export interface WriteNotNeeded {
+    readonly status: "not-needed";
 }
 export type WriteOnceResult<T> = 
 /** Clockify answered with the record, or the read-back found it. */
@@ -10578,16 +10735,21 @@ export type WriteOnceResult<T> =
  * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
  *
  * ```ts
+ * const get = () => ctx.clockify.timeEntries.get({ timeEntryId });
  * const result = await writeOnce(
- *   () => ctx.clockify.timeEntries.update({ timeEntryId: entry.id, ...body, billable: true }),
- *   { readBack: async () => {
- *       const now = await ctx.clockify.timeEntries.get({ timeEntryId: entry.id });
- *       return now.billable ? now : undefined;
- *     } },
+ *   (entry) => ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { billable: true }) }),
+ *   {
+ *     read: async () => { const entry = await get(); return entry.billable ? undefined : entry; },
+ *     readBack: async () => { const entry = await get(); return entry.billable ? entry : undefined; },
+ *   },
  * );
- * if (result.status !== "applied") unresolved.push(entry.id); // reconcile on the next run; never resend here
+ * if (result.status !== "applied" && result.status !== "not-needed")
+ *   unresolved.push(timeEntryId); // reconcile on the next run; never resend here
  * ```
+ *
+ * Pass `read` for each write that changes a record. `create-clockify-addon --check` refuses an update without it.
  */
+export declare function writeOnce<T, R>(write: (current: R) => Promise<T>, options: WriteOnceOptions<T> & FreshRead<R>): Promise<WriteOnceResult<T> | WriteNotNeeded>;
 export declare function writeOnce<T>(write: () => Promise<T>, options?: WriteOnceOptions<T>): Promise<WriteOnceResult<T>>;
 ```
 

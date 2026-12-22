@@ -74,6 +74,11 @@
       "by": "defaulted",
       "reason": "An entry without an end is never long: it gets no tag and no row."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "The request names no type, so a break or a holiday longer than the threshold is flagged too."
+    },
     "people.viewers": {
       "choice": "admins",
       "by": "answered",

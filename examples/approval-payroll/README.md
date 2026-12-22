@@ -21,7 +21,8 @@ Only managers and payroll officers also see the lines, each person's hours, of a
 confirmation. The add-on checks each step against the verified user of the request, not against what the page shows.
 
 An entry belongs to the week in which it starts (UTC), with all its hours, also when it runs past midnight on Sunday.
-A running timer counts as 0 hours until it is stopped. Deactivated members are paid for the time they have in the
+A running timer counts as 0 hours until it is stopped. Only working time counts: a break, a holiday and time off are
+entries of another type and add nothing. Deactivated members are paid for the time they have in the
 week, and people without a time entry in it have no line.
 
 ## Changes after approval

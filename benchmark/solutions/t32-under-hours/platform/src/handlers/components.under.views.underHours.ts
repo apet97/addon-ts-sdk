@@ -28,6 +28,7 @@ const handler: ViewHandler<"components.under.views.underHours"> = async (
   const hours = new Map(everyone.map((user) => [user.id, 0]));
   for await (const entry of timeEntriesIn(ctx.clockify, week, {
     userIds: [...hours.keys()],
+    types: ["REGULAR"],
   }))
     hours.set(entry.userId, (hours.get(entry.userId) ?? 0) + entryHours(entry));
   const users = [...hours]

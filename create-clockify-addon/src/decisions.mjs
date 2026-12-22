@@ -223,6 +223,39 @@ export const decisionPoints = Object.freeze([
     },
   },
   {
+    id: "period.entryTypes",
+    group: "periods",
+    question: "Do breaks, holidays and time off count?",
+    raisedBy: [{ uses: timeReads }, { events: entryEvents, stores: true }],
+    words:
+      /\b(?:breaks?|lunch|holidays?|vacations?|time off|leave|sick days?|working time|worked)\b/gi,
+    scene:
+      "On Monday 12 January 2026 Ana logs 7 hours of work and a break of 30 minutes. On Tuesday she is on leave, and Clockify holds a time-off entry of 8 hours for that day. Clockify gives each of the three as a time entry, with the type REGULAR, BREAK or TIME_OFF.",
+    options: [
+      {
+        id: "work",
+        label: "Only working time: entries of the type REGULAR.",
+        example: "Ana's total for the two days is 7 hours.",
+      },
+      {
+        id: "all",
+        label: "Every entry, whatever its type.",
+        example: "Ana's total for the two days is 15.5 hours.",
+      },
+      {
+        id: "chosen",
+        label: "The types that the reason names, or each type on its own line.",
+        example:
+          "With work and breaks, Ana's total for the two days is 7.5 hours.",
+      },
+    ],
+    suggestion: {
+      choice: "work",
+      reason:
+        "The request asks for the time that people worked. Breaks, holidays and time off are not work.",
+    },
+  },
+  {
     id: "period.rounding",
     group: "periods",
     question: "Are durations rounded?",

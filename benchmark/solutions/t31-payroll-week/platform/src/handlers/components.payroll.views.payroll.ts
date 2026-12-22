@@ -19,7 +19,9 @@ const handler: ViewHandler<"components.payroll.views.payroll"> = async (
   const { weekStart } = ctx.query;
   const week = ctx.days(weekStart, lastDay(weekStart), "UTC");
   const hours = new Map<string, number>();
-  for await (const entry of timeEntriesIn(ctx.clockify, week))
+  for await (const entry of timeEntriesIn(ctx.clockify, week, {
+    types: ["REGULAR"],
+  }))
     hours.set(entry.userId, (hours.get(entry.userId) ?? 0) + entryHours(entry));
   const users = [...hours]
     .map(([userId, total]) => ({ userId, hours: round(total) }))

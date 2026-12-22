@@ -1,5 +1,6 @@
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
+import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { WebhookHandler } from "../generated/handlers.js";
 import { localDay } from "../lib/days.js";
 
@@ -34,7 +35,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const id = (ctx.payload as { id?: string }).id;
   if (!id) return;
   const read = () => ctx.clockify.timeEntries.get({ timeEntryId: id });
-  let entry = await read();
+  const entry = await read();
   const userId: string | undefined = entry.userId;
   if (!userId || !entry.timeInterval.end) return;
   let timeZone = "UTC";
@@ -59,27 +60,33 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
       covers(holiday, day),
   );
   if (!applies) return;
-  // A write answered 429 or 5xx may have been applied (AM-4), so it is never resent as such. Each
-  // pass reads the entry again and writes only if it is still not flagged: the prefix never doubles.
+  // A write answered 429 or 5xx may have been applied (AM-4), so it is never resent as such. Each pass and
+  // each send reads the entry again and writes only if it is still not flagged: the prefix never doubles.
   for (let pass = 1; pass <= PASSES; pass++) {
-    const description: string = entry.description ?? "";
-    if (description.startsWith(PREFIX) && entry.billable === false) return;
-    await writeOnce(() =>
-      ctx.clockify.timeEntries.update({
-        timeEntryId: id,
-        start: entry.timeInterval.start,
-        end: entry.timeInterval.end,
-        billable: false,
-        description: description.startsWith(PREFIX)
-          ? description
-          : PREFIX + description,
-        ...(entry.projectId && { projectId: entry.projectId }),
-        ...(entry.taskId && { taskId: entry.taskId }),
-        ...(entry.tagIds?.length && { tagIds: entry.tagIds }),
-        type: entry.type,
-      } as never),
+    const result = await writeOnce(
+      (current) => {
+        const description: string = current.description ?? "";
+        return ctx.clockify.timeEntries.update({
+          timeEntryId: id,
+          body: timeEntryUpdate.body(current, {
+            billable: false,
+            description: description.startsWith(PREFIX)
+              ? description
+              : PREFIX + description,
+          }),
+        });
+      },
+      {
+        read: async () => {
+          const current = await read();
+          return current.description?.startsWith(PREFIX) &&
+            current.billable === false
+            ? undefined
+            : current;
+        },
+      },
     );
-    entry = await read();
+    if (result.status === "not-needed") return;
   }
   throw new Error(`Entry ${id} is still not flagged.`);
 };

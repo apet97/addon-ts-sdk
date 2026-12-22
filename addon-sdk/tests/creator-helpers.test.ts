@@ -129,7 +129,7 @@ describe("operations that a kit or SDK helper calls", () => {
     async () => {
       const directory = await addon(
         ["timeEntries.listForUser"],
-        withKitHelper(", { userId: ctx.userId }"),
+        withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }'),
       );
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -156,7 +156,10 @@ describe("operations that a kit or SDK helper calls", () => {
     "counts an operation that a helper may call as used when the spec lists it, and does not ask for it otherwise",
     async () => {
       // Without userId or userIds, timeEntriesIn reads the users first.
-      const everyone = await addon(["timeEntries.listForUser", "users.list"], withKitHelper(""));
+      const everyone = await addon(
+        ["timeEntries.listForUser", "users.list"],
+        withKitHelper(', { types: "all" }'),
+      );
       const report = await checkAddonScopes({ directory: everyone });
       expect(report.findings).toEqual([]);
       expect(report.scopes.required).toEqual(["TIME_ENTRY_READ", "USER_READ"]);
@@ -188,7 +191,7 @@ describe("the format of a generated project", () => {
     "fails verify on a badly formatted handler, names npm run format, and passes after it",
     async () => {
       // This handler is correct, but Prettier wraps its long import line.
-      const source = withKitHelper(", { userId: ctx.userId }");
+      const source = withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }');
       const directory = await addon([entryList], source);
       const failed = script(directory, "verify");
       expect(failed.status).not.toBe(0);
@@ -213,7 +216,9 @@ describe("temporary folders in a generated project", () => {
     async () => {
       const directory = await addon(
         [entryList],
-        await format(withKitHelper(", { userId: ctx.userId }"), { parser: "typescript" }),
+        await format(withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }'), {
+          parser: "typescript",
+        }),
       );
       // A killed --workflow verify and a killed planted-bug test each leave a folder of TypeScript files in the
       // project root. Neither Prettier nor ESLint accepts this file.
@@ -237,7 +242,7 @@ describe("the Stop hook of a generated project", () => {
     "formats the project, then reports a lint error on stderr with exit code 2",
     async () => {
       // This handler passes the type check. Prettier wraps its long import line, and ESLint rejects the unused variable.
-      const source = withKitHelper(", { userId: ctx.userId }").replace(
+      const source = withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }').replace(
         "  let hours = 0;\n",
         "  let hours = 0;\n  const unused = 1;\n",
       );
@@ -271,8 +276,10 @@ describe("the kit's helper-operations.json", () => {
       package: "@apet97/clockify-addon-sdk",
       helpers: {
         projectNames: { uses: ["projects.list"] },
+        stopTimer: { uses: [entryList, "timeEntries.updateForUser"] },
         timeEntriesIn: { uses: [entryList], mayUse: ["users.list"] },
         userNames: { uses: ["users.list"] },
+        viewerCalendar: { uses: ["users.getCurrentUser"] },
         workspaceCurrency: { uses: ["workspaces.get"] },
       },
     };
@@ -476,6 +483,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
               "period.timeZone": "viewer",
               "period.weekStart": "monday",
               "period.runningTimers": "counted",
+              "period.entryTypes": "all",
             }).map(([id, choice]) => [id, { choice, by: "answered" }]),
           ),
         }),
@@ -571,7 +579,9 @@ describe("a handler that is still the generated stub", () => {
 
       await writeFile(
         join(directory, `src/handlers/${view}.ts`),
-        await format(withKitHelper(", { userId: ctx.userId }"), { parser: "typescript" }),
+        await format(withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }'), {
+          parser: "typescript",
+        }),
       );
       for (const name of ["verify:fast", "verify"]) {
         const written = script(directory, name);
@@ -750,13 +760,19 @@ describe("the recipes", () => {
         resolve(kit, "../create-clockify-addon/skill/references/local-time.md"),
         "utf8",
       );
-      const block = (language: string) =>
-        new RegExp("```" + language + "\\n([\\s\\S]*?)```").exec(recipe)![1]!;
-      const source = block("ts");
-      expect(source).toContain("entriesStartingIn(");
-      const directory = await project(JSON.parse(block("json")) as object, {
-        [/ViewHandler<"([^"]+)">/.exec(source)![1]!]: source,
-      });
+      const blocks = (language: string) =>
+        [...recipe.matchAll(new RegExp("```" + language + "\\n([\\s\\S]*?)```", "g"))].map(
+          ([, text]) => text!,
+        );
+      const sources = blocks("ts");
+      for (const name of ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("])
+        expect(sources.join("\n")).toContain(name);
+      const directory = await project(
+        JSON.parse(blocks("json")[0]!) as object,
+        Object.fromEntries(
+          sources.map((source) => [/(?:View|Job)Handler<"([^"]+)">/.exec(source)![1]!, source]),
+        ),
+      );
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(await findings(directory)).toEqual([]);

@@ -46,15 +46,23 @@ export function ensureTags(
     let left = await todo();
     for (let pass = 1; left.length && pass <= PASSES; pass++) {
       for (const { name, tag } of left)
-        await writeOnce(() =>
-          tag
-            ? clockify.tags.update({
-                tagId: tag.id,
-                name: tag.name,
+        if (tag)
+          // Somebody can rename the tag while the write waits after a 429, so each send looks it up again.
+          await writeOnce(
+            (current: Tag) =>
+              clockify.tags.update({
+                tagId: current.id,
+                name: current.name,
                 archived: false,
-              })
-            : clockify.tags.create({ name }),
-        );
+              }),
+            {
+              read: async () =>
+                (await clockify.tags.list({ name: tag.name })).find(
+                  ({ id, archived }) => id === tag.id && archived,
+                ),
+            },
+          );
+        else await writeOnce(() => clockify.tags.create({ name }));
       left = await todo();
     }
     if (left.length) throw new Error(`${left.length} tags are still missing.`);

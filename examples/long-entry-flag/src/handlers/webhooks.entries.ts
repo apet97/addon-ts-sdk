@@ -5,6 +5,7 @@ import {
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
+import { writeOnce } from "@apet97/clockify-addon-sdk/define";
 import type { WebhookHandler } from "../generated/handlers.js";
 import { TAG, database, forget, isLong, remember } from "../lib/flags.js";
 
@@ -56,34 +57,48 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const db = database(ctx.db);
   if (ctx.event === "TIME_ENTRY_DELETED")
     return forget(db, ctx.workspaceId, ctx.payload.id);
-  let entry;
+  const timeEntryId = ctx.payload.id;
+  /** The entry as it is now, whether it is long, and the tags it should have when they differ from those it has. */
+  const look = async () => {
+    const entry = await ctx.clockify.timeEntries.get({ timeEntryId });
+    const long = isLong(entry, ctx.settings.thresholdHours);
+    const tags = entry.tagIds ?? [];
+    const known = long || tags.length ? await tagId(ctx, deadline) : undefined;
+    const tagged = known !== undefined && tags.includes(known);
+    if (long === tagged) return { entry, long };
+    const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
+    return { entry, long, tagIds };
+  };
+  const last: { seen?: Awaited<ReturnType<typeof look>> } = {};
   try {
-    entry = await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id });
+    // A person can edit the entry while the write waits after a 429, so each send reads the entry again first.
+    const result = await writeOnce(
+      ({ entry, tagIds }) =>
+        ctx.clockify.timeEntries.update({
+          timeEntryId,
+          body: timeEntryUpdate.body(entry, { tagIds }),
+        }),
+      {
+        deadline,
+        read: async () => {
+          const { entry, tagIds } = (last.seen = await look());
+          return tagIds && { entry, tagIds };
+        },
+      },
+    );
+    // Clockify sends the delivery again after an error, and the handler then reads what the entry holds.
+    if (result.status !== "applied" && result.status !== "not-needed")
+      throw result.error;
   } catch (error) {
-    if (missing(error)) return forget(db, ctx.workspaceId, ctx.payload.id);
+    if (missing(error)) return forget(db, ctx.workspaceId, timeEntryId);
     throw error;
   }
-  const long = isLong(entry, ctx.settings.thresholdHours);
-  const tags = entry.tagIds ?? [];
-  const known = long || tags.length ? await tagId(ctx, deadline) : undefined;
-  const tagged = known !== undefined && tags.includes(known);
-  if (long !== tagged) {
-    const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
-    const update = {
-      timeEntryId: entry.id!,
-      body: timeEntryUpdate.body(entry, { tagIds }),
-    };
-    entry = await resendRefusedWrite(
-      () => ctx.clockify.timeEntries.update(update),
-      { deadline },
-    );
-  }
-  if (long)
+  if (last.seen?.long)
     await remember(db, ctx.workspaceId, {
-      ...entry,
-      id: entry.id!,
-      userId: entry.userId!,
+      ...last.seen.entry,
+      id: timeEntryId,
+      userId: last.seen.entry.userId!,
     });
-  else await forget(db, ctx.workspaceId, ctx.payload.id);
+  else await forget(db, ctx.workspaceId, timeEntryId);
 };
 export default handler;

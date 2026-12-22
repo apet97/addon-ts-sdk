@@ -14,7 +14,7 @@ const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
     for await (const entry of timeEntriesIn(
       ctx.clockify,
       { start, end },
-      { userIds, running: true },
+      { userIds, running: true, types: "all" },
     ))
       if (entry.billable !== wanted(entry)) found.push(entry);
     return found;
@@ -27,10 +27,25 @@ const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
     let left = todo;
     for (let pass = 1; left.length && pass <= PASSES; pass++) {
       for (const entry of left) {
-        const body = timeEntryUpdate.body(entry, { billable: wanted(entry) });
+        const timeEntryId = entry.id;
         await ctx.fence();
-        await writeOnce(() =>
-          ctx.clockify.timeEntries.update({ timeEntryId: entry.id, body }),
+        // A person can edit the entry while the write waits after a 429, so each send reads it again.
+        await writeOnce(
+          (current) =>
+            ctx.clockify.timeEntries.update({
+              timeEntryId,
+              body: timeEntryUpdate.body(current, {
+                billable: wanted(current),
+              }),
+            }),
+          {
+            read: async () => {
+              const current = await ctx.clockify.timeEntries.get({
+                timeEntryId,
+              });
+              return current.billable === wanted(current) ? undefined : current;
+            },
+          },
         );
       }
       left = await wrong();

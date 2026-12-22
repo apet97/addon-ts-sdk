@@ -17,6 +17,7 @@ export interface DecisionRequest {
 const zone = "period.timeZone";
 const week = "period.weekStart";
 const running = "period.runningTimers";
+const types = "period.entryTypes";
 const rounding = "period.rounding";
 const viewers = "people.viewers";
 const covered = "people.covered";
@@ -52,47 +53,51 @@ export const decisionRequests: readonly DecisionRequest[] = [
   { task: "t05-billable-hashtags", open: [running], stated: [] },
   { task: "t06-cap-entry-length", open: [], stated: [running] },
   // A deleted entry is stated. A restored one is not.
-  { task: "t07-entry-counter", open: [running, viewers, deleted], stated: [] },
+  { task: "t07-entry-counter", open: [types, running, viewers, deleted], stated: [] },
   { task: "t08-ticket-keys", open: [running], stated: [] },
   { task: "t09-tag-normalizer", open: [], stated: [] },
-  { task: "t10-hours-by-project", open: [viewers, archived], stated: allUsers },
+  { task: "t10-hours-by-project", open: [types, viewers, archived], stated: allUsers },
   // The amounts are in the default currency. The request does not say what an amount in another one does.
-  { task: "t11-billable-amount", open: [viewers, currency], stated: [...allUsers, amount] },
-  { task: "t12-my-day-local", open: [], stated: [zone, running, viewers] },
-  { task: "t13-csv-export", open: [viewers, archived], stated: allUsers },
-  { task: "t14-rounded-time", open: [], stated: [zone, running, rounding, viewers] },
-  { task: "t15-profit", open: [currency], stated: [...allUsers, viewers, amount] },
-  { task: "t16-utilization", open: [viewers], stated: allUsers },
-  { task: "t17-week-total", open: [], stated: [zone, week, running, viewers] },
-  { task: "t18-client-hours", open: [viewers, archived], stated: allUsers },
+  { task: "t11-billable-amount", open: [types, viewers, currency], stated: [...allUsers, amount] },
+  { task: "t12-my-day-local", open: [types], stated: [zone, running, viewers] },
+  { task: "t13-csv-export", open: [types, viewers, archived], stated: allUsers },
+  { task: "t14-rounded-time", open: [types], stated: [zone, running, rounding, viewers] },
+  { task: "t15-profit", open: [types, currency], stated: [...allUsers, viewers, amount] },
+  { task: "t16-utilization", open: [types, viewers], stated: allUsers },
+  { task: "t17-week-total", open: [types], stated: [zone, week, running, viewers] },
+  { task: "t18-client-hours", open: [types, viewers, archived], stated: allUsers },
   // The request covers all dates, so no day starts anywhere.
   {
     task: "t19-budget-burn",
-    open: [viewers, currency],
+    open: [types, viewers, currency],
     stated: [running, covered, inactive, amount],
   },
   { task: "t20-admin-archive-tag", open: [], stated: [viewers] },
   { task: "t21-notes-uninstall", open: [], stated: [] },
-  { task: "t22-daily-target", open: [], stated: [zone, running, viewers] },
-  { task: "t23-overtime-job", open: [viewers], stated: [...allUsers, week] },
-  { task: "t24-fill-descriptions", open: [], stated: [zone, running, viewers] },
-  { task: "t25-entry-count", open: [], stated: [...allUsers, viewers] },
+  { task: "t22-daily-target", open: [types], stated: [zone, running, viewers] },
+  { task: "t23-overtime-job", open: [types, viewers], stated: [...allUsers, week] },
+  { task: "t24-fill-descriptions", open: [types], stated: [zone, running, viewers] },
+  { task: "t25-entry-count", open: [], stated: [types, ...allUsers, viewers] },
   {
     task: "t26-overlap-finder",
-    open: [running],
+    open: [types, running],
     stated: [zone, viewers, covered, inactive, rounding],
   },
   { task: "t27-holiday-flag", open: [running], stated: [zone] },
-  { task: "t28-billable-sweep", open: [running], stated: [zone, viewers, covered] },
+  { task: "t28-billable-sweep", open: [running], stated: [types, zone, viewers, covered] },
   {
     task: "t29-invoice-preview",
-    open: [running, archived],
+    open: [types, running, archived],
     stated: [zone, rounding, viewers, covered, inactive, amount, currency],
   },
   { task: "t30-standard-tags", open: [], stated: [] },
-  { task: "t31-payroll-week", open: [viewers], stated: [...allUsers, week] },
+  { task: "t31-payroll-week", open: [types, viewers], stated: [...allUsers, week] },
   // A person without hours is listed, so a deactivated person changes the list.
-  { task: "t32-under-hours", open: [viewers, inactive], stated: [zone, week, running, covered] },
+  {
+    task: "t32-under-hours",
+    open: [types, viewers, inactive],
+    stated: [zone, week, running, covered],
+  },
   {
     request:
       "Find overlapping and duplicate time entries. One click trims, merges or deletes one of them.",
@@ -109,7 +114,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // Two instants overlap in every time zone.
-    open: [running, viewers, deleted],
+    open: [types, running, viewers, deleted],
     stated: [],
   },
   {
@@ -134,7 +139,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       jobs: { check: { every: "day", uses: ["reports.summary"] } },
       ...stores,
     },
-    open: [zone, week, running, viewers, inactive],
+    open: [types, zone, week, running, viewers, inactive],
     stated: [],
   },
   {
@@ -146,7 +151,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       jobs: { check: { every: "day", uses: ["reports.attendance"] } },
       ...stores,
     },
-    open: [zone, week, running, viewers, deleted],
+    open: [types, zone, week, running, viewers, deleted],
     stated: [],
   },
   {
@@ -158,7 +163,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // The client compares the hours with an invoice, and the invoice can be rounded.
-    open: [zone, running, rounding],
+    open: [types, zone, running, rounding],
     stated: [viewers, amount],
   },
   {
@@ -175,7 +180,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // The budget covers the whole project, not a period.
-    open: [running, amount, currency, deleted],
+    open: [types, running, amount, currency, deleted],
     stated: [viewers],
   },
   {
@@ -187,7 +192,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // A detailed report can show amounts.
-    open: [zone, running, amount, currency],
+    open: [types, zone, running, amount, currency],
     stated: [viewers],
   },
   {
@@ -223,7 +228,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       },
       ...stores,
     },
-    open: [running, viewers, deleted],
+    open: [types, running, viewers, deleted],
     stated: [],
   },
   {

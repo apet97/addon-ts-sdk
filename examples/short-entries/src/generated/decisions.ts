@@ -3,6 +3,8 @@
 export const decisions = {
   /** Does a timer that is still running count? Only finished entries count. */
   "period.runningTimers": "skipped",
+  /** Do breaks, holidays and time off count? Every entry, whatever its type. */
+  "period.entryTypes": "all",
   /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? The owner and the admins, for all records. Nobody else. */
   "people.viewers": "admins",
   /** What happens to the add-on's own record of a time entry that is deleted or restored in Clockify? The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. */

@@ -424,11 +424,11 @@ describe("report helpers", () => {
       },
     };
     const window = dayWindow("2026-12-16");
-    const found = await collect(timeEntriesIn(clockify as never, window));
+    const found = await collect(timeEntriesIn(clockify as never, window, { types: "all" }));
     expect(found.map((entry) => (entry as { id: string }).id)).toStrictEqual(["e1", "e3"]);
     expect(found.map(entryHours)).toStrictEqual([2, 1.5]);
     const mine = await collect(
-      timeEntriesIn(clockify as never, window, { userId: "u1", running: true }),
+      timeEntriesIn(clockify as never, window, { userId: "u1", running: true, types: "all" }),
     );
     expect(mine.map((entry) => (entry as { id: string }).id)).toStrictEqual(["e1", "running"]);
   });

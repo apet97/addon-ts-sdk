@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkDecisions } from "./decisions.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
+import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
 
 export const sdk = "@apet97/clockify-addon-sdk";
 export const client = "@apet97/clockify115-sdk";
@@ -82,10 +83,22 @@ export function helperManifest(name, directory) {
 /** The helpers that call an operation for their caller, by name, from each manifest in turn. */
 export function helpersFor(operation, manifests) {
   const found = new Map();
+  // A helper that calls more operations is named where no smaller one does the job: stopTimer reads the entry list,
+  // and is not the way to read entries.
+  const listed = manifests.flatMap((manifest) =>
+    Object.entries(manifest?.helpers ?? {}).filter(([, helper]) =>
+      helper.uses.includes(operation),
+    ),
+  );
+  const single = listed.some(([, helper]) => helper.uses.length === 1);
   for (const manifest of manifests)
     for (const name of [
       ...Object.entries(manifest?.helpers ?? {})
-        .filter(([, helper]) => helper.uses.includes(operation))
+        .filter(
+          ([, helper]) =>
+            helper.uses.includes(operation) &&
+            (!single || helper.uses.length === 1),
+        )
         .map(([name]) => name),
       ...(manifest?.wallClockWindows?.[operation]?.helpers ?? []),
     ])
@@ -429,9 +442,17 @@ function parameters(schema, skip = []) {
 
 /** A short working call of each kit helper that its helper-operations.json names, and what the call gives. */
 const helperExamples = {
+  stopTimer: [
+    "const stopped = await stopTimer(ctx.clockify, entry, { end: ctx.now() });",
+    `stopTimer comes from "${sdk}/define". It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce.`,
+  ],
+  viewerCalendar: [
+    "const { timeZone, weekStart, assumed } = await viewerCalendar(ctx.clockify, ctx.claims);",
+    `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start, and the page still opens when Clockify does not answer.`,
+  ],
   timeEntriesIn: [
-    'for await (const entry of timeEntriesIn(ctx.clockify, dayWindow("2026-01-05", "2026-01-11", "Europe/Belgrade"), { userId })) …',
-    `timeEntriesIn and dayWindow come from "${sdk}/define". The loop gets each finished entry that starts in those days of that time zone. Without { userId } it reads every user, which needs users.list in uses.`,
+    'for await (const entry of timeEntriesIn(ctx.clockify, dayWindow("2026-01-05", "2026-01-11", "Europe/Belgrade"), { userId, types: ["REGULAR"] })) …',
+    `timeEntriesIn and dayWindow come from "${sdk}/define". The loop gets each finished entry of working time that starts in those days of that time zone. Breaks, holidays and time off are entries too: list their types, BREAK, HOLIDAY and TIME_OFF, or pass "all", as decisions["period.entryTypes"] says. Without { userId } it reads every user, which needs users.list in uses.`,
   ],
   userNames: [
     "const names = await userNames(ctx.clockify);",
@@ -452,7 +473,7 @@ const helperExamples = {
  * comes with a working call. When Clockify reads the operation's time window on the caller's clock, the helper
  * replaces the direct call, because a direct call with a window is wrong.
  */
-function taught(name, direct, manifests) {
+function taught(name, direct, manifests, unnamed) {
   const helpers = helpersFor(name, manifests);
   const shown = helpers.filter((helper) =>
     Object.hasOwn(helperExamples, helper.name),
@@ -460,7 +481,8 @@ function taught(name, direct, manifests) {
   const window = manifests.some(
     (manifest) => manifest?.wallClockWindows?.[name],
   );
-  const lines = window && shown.length ? [] : [...direct];
+  const lines =
+    (window || unnamed.has(name)) && shown.length ? [] : [...direct];
   for (const helper of shown) {
     const [call, gives] = helperExamples[helper.name];
     lines.push(lines.length ? `  Helper: ${call}` : call, `  ${gives}`);
@@ -469,6 +491,8 @@ function taught(name, direct, manifests) {
     lines.push(
       `  Do not send start and end to ctx.clockify.${name}: Clockify reads them as wall-clock time in the caller's time zone, so a UTC window is shifted by hours.`,
     );
+  if (unnamed.has(name))
+    lines.push(`  Do not call ctx.clockify.${name} yourself. ${unnamedNote}`);
   const others = Object.groupBy(
     helpers.filter((helper) => !shown.includes(helper)),
     (helper) => helper.package,
@@ -495,6 +519,7 @@ function callSheet(names, directory) {
   const manifests = [sdk, client].map((from) =>
     helperManifest(from, directory),
   );
+  const unnamed = unnamedOperations(directory);
   const calls = {};
   for (const name of new Set(names)) {
     const operation = find(name);
@@ -526,7 +551,7 @@ function callSheet(names, directory) {
         ]
       : [call];
     direct[0] = "ctx.clockify." + direct[0];
-    calls[name] = taught(name, direct, manifests);
+    calls[name] = taught(name, direct, manifests, unnamed);
   }
   return calls;
 }

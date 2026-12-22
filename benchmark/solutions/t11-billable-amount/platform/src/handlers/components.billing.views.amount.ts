@@ -10,7 +10,9 @@ import type { ViewHandler } from "../generated/handlers.js";
 const handler: ViewHandler<"components.billing.views.amount"> = async (ctx) => {
   const window = ctx.days(ctx.query.start, ctx.query.end, "UTC");
   let amount = 0;
-  for await (const entry of timeEntriesIn(ctx.clockify, window))
+  for await (const entry of timeEntriesIn(ctx.clockify, window, {
+    types: ["REGULAR"],
+  }))
     amount += billableAmount(entry);
   const currency = await workspaceCurrency(ctx.clockify);
   return json({ currency, amount: round(amount) });

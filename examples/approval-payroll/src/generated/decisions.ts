@@ -7,6 +7,8 @@ export const decisions = {
   "period.weekStart": "monday",
   /** Does a timer that is still running count? Only finished entries count. */
   "period.runningTimers": "skipped",
+  /** Do breaks, holidays and time off count? Only working time: entries of the type REGULAR. */
+  "period.entryTypes": "work",
   /** Are durations rounded? No rounding. The add-on adds the seconds and rounds only the figure that it prints. */
   "period.rounding": "exact",
   /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? Every person, for all records. */

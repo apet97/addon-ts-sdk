@@ -10,18 +10,23 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const hours =
     (Date.parse(timeInterval.end) - Date.parse(timeInterval.start)) / 3_600_000;
   if (hours < Number(ctx.settings.thresholdHours)) return;
-  // The entry is read again: the delivery can be older than the entry, and the update must send every
-  // field that Clockify would otherwise reset.
-  const current = await ctx.clockify.timeEntries.get({ timeEntryId: id });
-  const description = current.description ?? "";
-  if (description.startsWith(PREFIX) || !current.timeInterval.end) return;
-  await writeOnce(() =>
-    ctx.clockify.timeEntries.update({
-      timeEntryId: id,
-      body: timeEntryUpdate.body(current, {
-        description: PREFIX + description,
+  // Each send reads the entry again: the delivery can be older than the entry, a person can edit it while the write
+  // waits after a 429, and the update must send every field that Clockify would otherwise reset.
+  await writeOnce(
+    (current) =>
+      ctx.clockify.timeEntries.update({
+        timeEntryId: id,
+        body: timeEntryUpdate.body(current, {
+          description: PREFIX + (current.description ?? ""),
+        }),
       }),
-    }),
+    {
+      read: async () => {
+        const current = await ctx.clockify.timeEntries.get({ timeEntryId: id });
+        const flagged = (current.description ?? "").startsWith(PREFIX);
+        return flagged || !current.timeInterval.end ? undefined : current;
+      },
+    },
   );
 };
 export default handler;

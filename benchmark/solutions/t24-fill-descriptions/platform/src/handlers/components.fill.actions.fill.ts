@@ -15,6 +15,7 @@ const handler: ActionHandler<"components.fill.actions.fill"> = async (ctx) => {
     const found = [];
     for await (const entry of timeEntriesIn(ctx.clockify, window, {
       userId: ctx.userId,
+      types: "all",
     }))
       if (!entry.description) found.push(entry);
     return found;
@@ -24,12 +25,20 @@ const handler: ActionHandler<"components.fill.actions.fill"> = async (ctx) => {
   const todo = await blank();
   let left = todo;
   for (let pass = 1; left.length && pass <= PASSES; pass++) {
-    for (const entry of left)
-      await writeOnce(() =>
-        ctx.clockify.timeEntries.update({
-          timeEntryId: entry.id,
-          body: timeEntryUpdate.body(entry, { description: text }),
-        }),
+    for (const { id: timeEntryId } of left)
+      // The person can edit the entry while the write waits after a 429, so each send reads it again.
+      await writeOnce(
+        (current) =>
+          ctx.clockify.timeEntries.update({
+            timeEntryId,
+            body: timeEntryUpdate.body(current, { description: text }),
+          }),
+        {
+          read: async () => {
+            const current = await ctx.clockify.timeEntries.get({ timeEntryId });
+            return current.description ? undefined : current;
+          },
+        },
       );
     left = await blank();
   }
