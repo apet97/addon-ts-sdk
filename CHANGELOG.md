@@ -425,6 +425,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
 - `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
   README that names its limits.
+- `long-entry-flag` shows the name of the person who logged an entry, not the user ID.
 - The pages of `short-entries` and `long-entry-flag` list at most 1000 entries and say when there
   are more. Before, the 1001st entry made the page answer 500.
 - An entry of exactly a fractional limit, such as 8.3 minutes or 8.7 hours, is on the right side of

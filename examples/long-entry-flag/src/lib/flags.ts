@@ -20,7 +20,8 @@ export interface EntryFields {
 
 export interface FlaggedEntry {
   readonly entryId: string;
-  readonly userId: string;
+  /** The person's name, or their user ID when no webhook named them. */
+  readonly person: string;
   readonly start: string;
   readonly seconds: number;
 }
@@ -66,6 +67,21 @@ export async function remember(
   );
 }
 
+/** Show the name that a webhook gave a person on each of their flags. The ID tells people of the same name apart. */
+export async function rename(
+  db: SqlDatabase,
+  workspaceId: string,
+  userId: string,
+  userName: string,
+): Promise<void> {
+  await db.run(
+    sql(
+      "UPDATE flagged_entries SET user_name = ? WHERE workspace_id = ? AND user_id = ?",
+      [userName, workspaceId, userId],
+    ),
+  );
+}
+
 export async function forget(
   db: SqlDatabase,
   workspaceId: string,
@@ -97,14 +113,14 @@ export async function flaggedThisWeek(
   const to = from + 7 * 86_400_000;
   const rows = await db.run(
     sql(
-      "SELECT entry_id, user_id, start_at, seconds FROM flagged_entries WHERE workspace_id = ? ORDER BY seconds DESC, entry_id",
+      "SELECT entry_id, user_id, user_name, start_at, seconds FROM flagged_entries WHERE workspace_id = ? ORDER BY seconds DESC, entry_id",
       [workspaceId],
     ),
   );
   return rows
     .map((row) => ({
       entryId: String(row.entry_id),
-      userId: String(row.user_id),
+      person: String(row.user_name) || String(row.user_id),
       start: String(row.start_at),
       seconds: Number(row.seconds),
     }))

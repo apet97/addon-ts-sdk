@@ -15,7 +15,7 @@ import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import expected from "../manifest.json" with { type: "json" };
 import { addon as shipped } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
-import { remember } from "../src/lib/flags.js";
+import { remember, rename } from "../src/lib/flags.js";
 import { invariants } from "../workflow/invariants.js";
 
 const HOUR = 3_600_000;
@@ -87,7 +87,7 @@ async function withAddon(
 
 /**
  * Store flagged rows in and around this week, render the admin page and compare every field it shows with the
- * entries behind the rows: the threshold, the week, each entry's user, start and length, and the order. "This week"
+ * entries behind the rows: the threshold, the week, each entry's person, start and length, and the order. "This week"
  * is the week of the real time, or of `now` when the add-on's clock stands there.
  */
 function checkPage(addon: CompiledAddon, now?: number) {
@@ -129,9 +129,15 @@ function checkPage(addon: CompiledAddon, now?: number) {
       ];
       for (const item of [...shown, ...hidden])
         await remember(db, clock.workspaceId, item);
-      const html = await (
-        await clock.sendComponent("/components/flagged")
-      ).text();
+      const names = new Map([
+        ["u-ana", "Ana Day"],
+        ["u-bo", "Bo Fay"],
+      ]);
+      for (const [userId, name] of names)
+        await rename(db, clock.workspaceId, userId, name);
+      const html = (
+        await (await clock.sendComponent("/components/flagged")).text()
+      ).replace(/\s+/g, " ");
       const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
       assert.match(
         text,
@@ -139,18 +145,18 @@ function checkPage(addon: CompiledAddon, now?: number) {
           `Entries longer than 10 hours, tagged long-entry, that start in the week of ${new Date(week).toISOString().slice(0, 10)} \\(UTC\\)\\.`,
         ),
       );
-      // Longest first; each row names the user and start minute, and the length in whole hours and minutes.
+      // Longest first; each row has the person's name, the start minute, and the length in whole hours and minutes.
       const rows = [
-        ...text.matchAll(
-          /(\S+) · (\d{4}-\d\d-\d\d \d\d:\d\d) UTC · (\d+) h (\d+) min/g,
+        ...html.matchAll(
+          /<li>(.*?) ?· (\d{4}-\d\d-\d\d \d\d:\d\d) UTC · (\d+) h (\d+) min<\/li>/g,
         ),
-      ].map(([, user, start, h, min]) => [user, start, Number(h), Number(min)]);
+      ].map(([, name, start, h, min]) => [name, start, Number(h), Number(min)]);
       assert.deepEqual(
         rows,
         shown.map(({ userId, timeInterval: { start, end } }) => {
           const ms = Date.parse(end) - Date.parse(start);
           return [
-            userId,
+            names.get(userId),
             start.slice(0, 16).replace("T", " "),
             Math.floor(ms / HOUR),
             Math.floor((ms % HOUR) / 60_000),
@@ -337,8 +343,14 @@ test("a page that names the week by its Sunday fails the page check", () =>
   ));
 test("a page that shows the start in another form fails the page check", () =>
   planted(PAGE, "entry.start.slice(0, 16)", "entry.start.slice(0, 13)"));
-test("a page that leaves out the user fails the page check", () =>
-  planted(PAGE, "`${entry.userId} · ", "`· "));
+test("a page that leaves out the person fails the page check", () =>
+  planted(PAGE, "`${entry.person} · ", "`· "));
+test("a page that shows a person's ID instead of the name fails the page check", () =>
+  planted(
+    "lib/flags.ts",
+    "String(row.user_name) || String(row.user_id)",
+    "String(row.user_id)",
+  ));
 test("a page that shows another threshold fails the page check", () =>
   planted(
     PAGE,

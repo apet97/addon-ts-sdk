@@ -231,25 +231,34 @@ export const invariants = defineInvariants({
     {
       name: "the admin page shows the flagged entries of the current week",
       description:
-        "The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week.",
+        "The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week, each with the name of its person.",
       async check(world) {
         const week = weekOf(world.now());
         const response = await world.clock.sendComponent("/components/flagged");
         // The week changed while the page was made: the next check compares it.
         if (weekOf(world.now()) !== week) return;
         if (!response.ok) return `The page answered ${response.status}.`;
-        const text = (await response.text())
-          .replace(/<[^>]+>/g, " ")
-          .replace(/\s+/g, " ");
+        const texts = (await response.text())
+          .split(/<[^>]+>/)
+          .map((text) => text.replace(/\s+/g, " ").trim());
         const monday = new Date(week).toISOString().slice(0, 10);
-        const named = /start in the week of (\S+) \(UTC\)/.exec(text)?.[1];
+        const named = /start in the week of (\S+) \(UTC\)/.exec(
+          texts.join(" "),
+        )?.[1];
         if (named !== monday)
           return `The page names the week of ${named}, but the current time is in the week of ${monday}.`;
-        const shown = [
-          ...text.matchAll(/(\S+) · (\d{4}-\d\d-\d\d \d\d:\d\d) UTC · /g),
-        ]
-          .map(([, userId, start]) => `${userId} at ${start}`)
+        const shown = texts
+          .flatMap((text) => {
+            const [, person, start] =
+              /^(.+) · (\d{4}-\d\d-\d\d \d\d:\d\d) UTC · /.exec(text) ?? [];
+            return person ? [`${person} at ${start}`] : [];
+          })
           .sort();
+        const people = new Map(
+          (world.clock.state.users as { id: string; name: string }[]).map(
+            ({ id, name }) => [id, name],
+          ),
+        );
         const expected = [...twinEntries(world).values()]
           .filter((entry) => {
             const start = Date.parse(entry.timeInterval.start);
@@ -258,7 +267,8 @@ export const invariants = defineInvariants({
             );
           })
           .map(
-            (entry) => `${entry.userId} at ${minute(entry.timeInterval.start)}`,
+            (entry) =>
+              `${people.get(entry.userId)} at ${minute(entry.timeInterval.start)}`,
           )
           .sort();
         if (shown.join("; ") !== expected.join("; "))

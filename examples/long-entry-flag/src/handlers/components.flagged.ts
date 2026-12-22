@@ -34,7 +34,7 @@ const handler: ComponentHandler<"components.flagged"> = async (ctx) => {
         key: (entry) => entry.entryId,
         order: (a, b) => b.seconds - a.seconds,
         value: (entry) =>
-          `${entry.userId} · ${entry.start.slice(0, 16).replace("T", " ")} UTC · ${length(entry.seconds)}`,
+          `${entry.person} · ${entry.start.slice(0, 16).replace("T", " ")} UTC · ${length(entry.seconds)}`,
       }),
     ],
   })(ctx);

@@ -33,7 +33,8 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
   stay without the tag, for example when the workspace requires a project and the entry has none. An entry that is now
   short can keep the tag, for example when the workspace requires a tag and the entry has no other one.
 - The page lists at most 1000 entries, the longest ones, and says how many there are.
-- The page names people by their Clockify user ID.
+- The page shows the name that the last webhook about an entry of the person had. After a person changes their name, the
+  old one stays until they save an entry again. When no webhook had a name, the page shows the user ID.
 
 ## Tests
 
@@ -57,7 +58,7 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 | Tag created  | `name`, one per workspace                                                                                         | `long-entry`                                                                                                             | at-most-one-tag invariant                                          | —                                                                      |
 | Stored list  | user, start, seconds                                                                                              | the twin's entry                                                                                                         | admin-page invariant                                               | —                                                                      |
 | Page         | threshold, week                                                                                                   | the setting; Monday of this week, computed in the test                                                                   | `outputs.test.ts`                                                  | another threshold; week named by its Sunday                            |
-|              | each row: user, start (UTC), length                                                                               | the entry, formatted in the test                                                                                         | `outputs.test.ts`                                                  | length rounded up; start cut; user left out                            |
+|              | each row: person's name, start (UTC), length                                                                      | the entry, formatted in the test                                                                                         | `outputs.test.ts`                                                  | length rounded up; start cut; person left out; ID instead of the name  |
 |              | which rows, and their order                                                                                       | this week's entries, longest first                                                                                       | `outputs.test.ts`                                                  | next Monday included; shortest first                                   |
 
 ## Input coverage
@@ -70,7 +71,7 @@ fail.
 | Entry `timeInterval.start`, `end` | 1 h to 26 h; exactly the threshold and one second more                                          | tag invariant                                        | length rounded to hours                                                          |
 | Running entry (`end` null)        | a timer without an end is never long; the same timer stopped after 3 h and 11.5 h               | `flags.test.ts`, `independent.test.ts`               | —                                                                                |
 | Entry `tagIds`                    | none, other tags, the long-entry tag; a user's save that clears them                            | tag invariant, `outputs.test.ts`                     | other tags dropped; tag left on a short entry                                    |
-| Entry `userId`, `id`              | every member of the twin                                                                        | admin-page invariant, `outputs.test.ts`              | user left out                                                                    |
+| Entry `userId`, `id`              | every member of the twin; two people of the same name                                           | admin-page invariant, `outputs.test.ts`              | person left out                                                                  |
 | Webhook event                     | created, updated, deleted; repeated deliveries; timer stopped, split, restored, late deliveries | tag and admin-page invariants, `independent.test.ts` | —                                                                                |
 | Setting `thresholdHours`          | 7.5, 8.2, 10, 12                                                                                | tag invariant, `outputs.test.ts`                     | another threshold on the page; threshold rounded to hours, or not rounded at all |
 | Existing `long-entry` tag         | absent (created once) or present                                                                | at-most-one-tag invariant                            | —                                                                                |

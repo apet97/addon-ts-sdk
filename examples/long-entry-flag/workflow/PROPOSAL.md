@@ -135,7 +135,7 @@ After every step:
 - flagging changes nothing else on the entry: The description, start and end of each entry are what the user last saved.
 - the workspace has at most one long-entry tag: Repeated or concurrent deliveries never create a second tag named long-entry.
 - the admin page lists exactly the flagged entries: The add-on's list holds every existing entry that carries the long-entry tag, with its user, start and length, and nothing else.
-- the admin page shows the flagged entries of the current week: The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week.
+- the admin page shows the flagged entries of the current week: The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week, each with the name of its person.
 
 Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a delivery arrives twice; an admin changes the threshold.
 Faults: webhook-repeat.

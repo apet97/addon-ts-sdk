@@ -40,8 +40,8 @@ test("an entry is long only when finished and longer than the threshold", () => 
 
 test("the page lists the flagged entries that start this week, Monday to Sunday in UTC", async () => {
   const db = createSqliteDatabase(":memory:");
-  for (const statement of spec.migrations[0]!.statements)
-    await db.run(sql(statement, []));
+  for (const { statements } of spec.migrations)
+    for (const statement of statements) await db.run(sql(statement, []));
   const now = Date.parse("2026-12-16T12:00:00Z"); // a Wednesday
   assert.equal(weekStart(now).toISOString(), "2026-12-14T00:00:00.000Z");
   await remember(db, "w1", entry("sunday-before", "2026-12-13T23:00:00Z", 11));
@@ -53,9 +53,16 @@ test("the page lists the flagged entries that start this week, Monday to Sunday 
     "w2",
     entry("other-workspace", "2026-12-15T08:00:00Z", 14),
   );
+  // No webhook has named the person, so the page shows the user ID.
   assert.deepEqual(
-    (await flaggedThisWeek(db, "w1", now)).map(({ entryId }) => entryId),
-    ["sunday", "monday"],
+    (await flaggedThisWeek(db, "w1", now)).map(({ entryId, person }) => [
+      entryId,
+      person,
+    ]),
+    [
+      ["sunday", "u1"],
+      ["monday", "u1"],
+    ],
   );
   await db.close();
 });
