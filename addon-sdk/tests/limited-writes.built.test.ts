@@ -44,17 +44,21 @@ const imports =
 const start = `const { status } = await ctx.jobs.start("tags");
   if (status === "refused") throw new Error("The tags are being made already.");`;
 
-/** What \`npm test\` and \`--ready\` say about an add-on that makes the tag in the settings event or in a job. */
+/**
+ * What \`npm test\` and \`--ready\` say about an add-on that makes the tag in the settings event or in a job. The one with
+ * the event has no job at all, so its database has no table of job runs.
+ */
 async function judged(send: string, place: "event" | "job") {
   const { directory, at } = await generated({
     ...spec,
     lifecycle: { settingsUpdated: place === "event" ? { uses } : {} },
-    jobs: { tags: { uses } },
+    ...(place === "job" && { jobs: { tags: { uses } } }),
   });
-  await writeFile(
-    at("src/handlers/jobs.tags.ts"),
-    handlerFile("Job", "jobs.tags", work(send), imports),
-  );
+  if (place === "job")
+    await writeFile(
+      at("src/handlers/jobs.tags.ts"),
+      handlerFile("Job", "jobs.tags", work(send), imports),
+    );
   await writeFile(
     at("src/handlers/lifecycle.settingsUpdated.ts"),
     place === "event"
