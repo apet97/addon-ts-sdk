@@ -6,6 +6,10 @@
 import type { Operation } from "@apet97/clockify115-sdk/operations";
 import type { TwinEmulator } from "./emulator";
 import { TOKEN } from "./refusals";
+import { once } from "../shared/once";
+
+const loadOperations = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/operations"));
+const loadUpdates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/updates"));
 
 type Updates = typeof import("@apet97/clockify115-sdk/updates", {
   with: { "resolution-mode": "import" },
@@ -74,10 +78,7 @@ interface Replacing {
 }
 
 async function replacingOperations() {
-  const [{ operations }, updates] = await Promise.all([
-    import("@apet97/clockify115-sdk/operations"),
-    import("@apet97/clockify115-sdk/updates"),
-  ]);
+  const [{ operations }, updates] = await Promise.all([loadOperations(), loadUpdates()]);
   const replacing = [...operations().values()].flatMap((operation): Replacing[] => {
     const builder = builderOf(operation, updates);
     const body = updateBody(operation, updates);

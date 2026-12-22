@@ -1,3 +1,7 @@
+import { once } from "../shared/once";
+
+const loadErrors = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/errors"));
+
 /**
  * How long after `INSTALLED` a job waits for its installation token.
  *
@@ -28,7 +32,7 @@ export interface Connection<W extends object> {
 
 /** Whether Clockify refused the token itself. It answers so before the add-on's answer, and to a removed or disabled add-on. */
 const refusesToken = async (error: unknown) =>
-  (await import("@apet97/clockify115-sdk/errors")).getErrorCode(error) === INVALID_TOKEN;
+  (await loadErrors()).getErrorCode(error) === INVALID_TOKEN;
 
 /**
  * A job's workspace client that waits until the token of a new installation works. Clockify refuses a call with 401
