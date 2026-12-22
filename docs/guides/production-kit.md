@@ -305,15 +305,15 @@ period, and the log names it. So one run of the trigger serves about this many i
 
 | The job in one installation                  | D1 queries | Installations in one run | In an hour |
 | -------------------------------------------- | ---------- | ------------------------ | ---------- |
-| No request to Clockify                       | 8          | 105                      | 1,260      |
-| 10 requests to Clockify                      | 19         | 44                       | 530        |
-| 50 requests to Clockify                      | 59         | 14                       | 170        |
-| Everybody's entries and managers, 300 people | 315        | 2                        | 24         |
+| No request to Clockify                       | 11         | 77                       | 920        |
+| 10 requests to Clockify                      | 22         | 38                       | 460        |
+| 50 requests to Clockify                      | 62         | 13                       | 160        |
+| Everybody's entries and managers, 300 people | 318        | 2                        | 24         |
 
-The queries are measured in the emulator, and so is the first line of the installations, with 400 of them
-(`addon-sdk/tests/many-installations.test.ts`). The other lines are 850 divided by the queries. The check itself costs
-one query for each 100 installations, and one more for each scheduled job. When jobs wait at every check, let the trigger
-run each minute, `crons = ["* * * * *"]`, for five times as many runs, or give the job a longer period.
+The queries are measured in the emulator (`addon-sdk/tests/many-installations.test.ts`), for a job that has run before:
+its first run costs three fewer. The installations are 850 divided by the queries. The check itself costs one query for
+each 100 installations, and one more for each scheduled job. When jobs wait at every check, let the trigger run each
+minute, `crons = ["* * * * *"]`, for five times as many runs, or give the job a longer period.
 
 A job that a Worker's page, action or webhook starts has the queries of that request, and stops in the same way.
 

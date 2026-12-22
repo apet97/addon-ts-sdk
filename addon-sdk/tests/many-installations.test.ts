@@ -122,9 +122,9 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
 
   // docs/guides/production-kit.md calculates from these numbers how many workspaces one cron run serves.
   it.each([
-    [0, 8],
-    [10, 19],
-    [50, 59],
+    [0, 11],
+    [10, 22],
+    [50, 62],
   ])("spends on a job with %i requests to Clockify %i queries", async (requests, queries) => {
     const d1 = localD1();
     const { check, times } = await fleet(
@@ -140,9 +140,16 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
       await check();
       return d1.queries() - before;
     };
-    const due = await cost();
+    // The first run costs less than a later one, which finds the job and its last run in the database.
+    const first = await cost();
     expect(times()).toEqual([1]);
-    expect(due - (await cost())).toBe(queries);
+    const idle = await cost();
+    let later = idle;
+    while (times()[0] === 1) later = await cost();
+    expect({ first: first - idle, later: later - idle }).toEqual({
+      first: queries - 3,
+      later: queries,
+    });
   });
 
   it("puts a job that needs more queries than a run of the Worker has behind the others", async () => {

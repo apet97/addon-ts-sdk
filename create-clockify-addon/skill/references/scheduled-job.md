@@ -42,7 +42,7 @@ The kit's own queries count too: `ctx.clockify` makes some for each request. So 
 
 The SDK stops the open run after 850 of the 1,000 queries and starts no more jobs. The run stops at its next request to Clockify, `ctx.deliver`, `ctx.processRow`, `ctx.fence` or `ctx.fencedAtomic`, and ends as `interrupted`. At the next check the jobs that waited longest start first, so every installation gets its turn, and the log says how many wait. A run that `ctx.deliver`, `ctx.processRow` or a projection moved forward goes on at that check. Any other run starts again after its period, and the log names the job: store how far it came and begin there.
 
-One run of the trigger serves about 100 installations whose job sends no request to Clockify, and about 45 when it sends ten: the SDK spends 8 queries on a job, 9 when it calls Clockify, and one on each request. When jobs wait at every check, let the trigger run each minute, `crons = ["* * * * *"]`, or take a longer period.
+One run of the trigger serves about 75 installations whose job sends no request to Clockify, and about 40 when it sends ten: the SDK spends 11 queries on a job, 12 when it calls Clockify, and one on each request. When jobs wait at every check, let the trigger run each minute, `crons = ["* * * * *"]`, or take a longer period.
 
 The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stores it as the result in the receipt of the run. A receipt stays for 7 days. After that, the next run of the job deletes it. So keep data that you need later in a table of your own.
 
