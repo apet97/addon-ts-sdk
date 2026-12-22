@@ -25,7 +25,10 @@ const WEBSITE = "000000000000000000000b01";
 const APP = "000000000000000000000b02";
 const mira = member(MIRA, "Mira Vale", "America/New_York");
 const bo = member(BO, "Bo Lind", "Asia/Tokyo");
-const ana = member(ANA, "Ana Admin", "America/Los_Angeles");
+const ana = {
+  ...member(ANA, "Ana Admin", "America/Los_Angeles"),
+  roles: [{ role: "WORKSPACE_ADMIN" }],
+};
 const usd = (amount: number) => ({ amount, currency: "USD" });
 const eur = (amount: number) => ({ amount, currency: "EUR" });
 
@@ -338,7 +341,7 @@ test("the other day is worked out in the zone of the admin who asks, and each ad
       entries: [entry(1, BO, "2026-11-01T01:00:00Z", "2026-11-01T02:00:00Z")],
     },
   });
-  const asAna: Viewer = { role: "admin", user: ANA };
+  const asAna: Viewer = { user: ANA };
   const own = await ask(twin, "Missing entries", bo, "2026-11-01");
   assert.deepEqual(own.causes, []);
   assert.doesNotMatch(await page(twin, asAna), /Latest diagnosis: Bo Lind/);
@@ -506,7 +509,7 @@ test("only an owner or admin gets an answer", async (t) => {
     send(twin, "Wrong amounts", mira, "2026-10-28", "2026-10-28", viewer);
   const requests = twin.clock.requests.length;
   for (const role of ["member", "team_manager", "project_manager"] as const) {
-    const refused = await as({ role, user: MIRA });
+    const refused = await as({ role });
     assert.equal(refused.status, 403, role);
     assert.ok(!JSON.stringify(refused.body ?? "").includes("Entry 1"));
   }
@@ -515,7 +518,7 @@ test("only an owner or admin gets an answer", async (t) => {
   });
   assert.equal(stranger.status, 401);
   assert.equal(twin.clock.requests.length, requests, "Clockify was read");
-  assert.equal((await as({ role: "admin", user: ANA })).status, 200);
+  assert.equal((await as({ user: ANA })).status, 200);
 });
 
 test("when a page of entries is empty or comes twice, or a read fails, the doctor says so and concludes nothing from missing records", async (t) => {
@@ -606,7 +609,7 @@ test("an admin beyond the first 2,000 members is asked for an email, and the ema
       ],
     },
   });
-  const asAna: Viewer = { role: "admin", user: ANA };
+  const asAna: Viewer = { user: ANA };
   const about = (who?: { email: string }) =>
     send(twin, "Wrong amounts", who, "2026-10-28", "2026-10-28", asAna);
   // A new try reads the same 2,000 members, so the form must not ask for one.
