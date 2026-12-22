@@ -882,7 +882,8 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
 describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () => {
   const DAY = 86_400_000;
   type Setting = InvariantWorld["setting"];
-  type Dimension = "role" | "plan" | "currency" | "weekStart" | "processTimeZone";
+  type Dimension =
+    "role" | "plan" | "currency" | "weekStart" | "workspaceWeekStart" | "processTimeZone";
   const DAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
   /** The name Intl gives a zone, so an alias such as Asia/Calcutta compares equal. */
   const zoneName = (timeZone?: string) =>
@@ -905,6 +906,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
       plan,
       currency: currencies.find((currency) => currency.isDefault)!.code,
       weekStart: installer.settings.weekStart,
+      workspaceWeekStart: (world.clock.settings as { weekStart: string }).weekStart,
       processTimeZone: zoneName(),
     };
   }
@@ -945,6 +947,8 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
     );
     expect(values(first, "currency")).toEqual(new Set(["USD", "EUR", "JPY"]));
     expect(values(first, "weekStart")).toEqual(new Set(["MONDAY", "SUNDAY", "SATURDAY"]));
+    expect(values(first, "workspaceWeekStart")).toEqual(new Set(["MONDAY", "SUNDAY", "SATURDAY"]));
+    expect(first.some((world) => world.weekStart !== world.workspaceWeekStart)).toBe(true);
     expect(values(first, "processTimeZone")).toEqual(
       new Set(["UTC", "America/Los_Angeles", "Europe/Belgrade", "Asia/Kolkata"].map(zoneName)),
     );
@@ -974,6 +978,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
       plan: "STANDARD",
       currency: "JPY",
       weekStart: "SATURDAY",
+      workspaceWeekStart: "SUNDAY",
       processTimeZone: "Asia/Kolkata",
     } as const;
     const seen = await worlds(addon, { setting, runs: 4 });
@@ -1015,6 +1020,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
             const workspace = (await ctx.clockify.workspaces.get()) as {
               featureSubscriptionType: string;
               currencies: { code: string; isDefault: boolean }[];
+              workspaceSettings: { weekStart: string };
             };
             const user = (await ctx.clockify.users.getCurrentUser()) as {
               settings: { weekStart: string };
@@ -1022,6 +1028,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
             const plan = workspace.featureSubscriptionType;
             const currency = workspace.currencies.find((item) => item.isDefault)!.code;
             const { weekStart } = user.settings;
+            const { weekStart: teamStart } = workspace.workspaceSettings;
             const now = new Date(ctx.now());
             return json({
               // The mistake: a trial, which has the paid features, counts as the free plan.
@@ -1032,6 +1039,11 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
               week: weekOf(
                 ctx.now(),
                 planted === "weekStart" && weekStart === "SUNDAY" ? "MONDAY" : weekStart,
+              ),
+              // The mistake: the workspace's week can start on Monday or Sunday only.
+              teamWeek: weekOf(
+                ctx.now(),
+                planted === "workspaceWeekStart" && teamStart === "SATURDAY" ? "MONDAY" : teamStart,
               ),
               // The mistake: the process's wall clock, which is the UTC minute in a zone of whole hours.
               minute: planted === "processTimeZone" ? now.getMinutes() : now.getUTCMinutes(),
@@ -1049,6 +1061,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
         paid: boolean;
         price: string;
         week: string;
+        teamWeek: string;
         minute: number;
       }),
     }));
@@ -1090,6 +1103,13 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
           ? undefined
           : `The page names the week of ${answer.week}, but a week that starts on ${twin.weekStart} began on ${weekOf(world.now(), twin.weekStart)}.`,
     ),
+    workspaceWeekStart: rule(
+      "the page names the team's week by the workspace's first day of the week",
+      (answer, twin, world) =>
+        answer.status !== 200 || answer.teamWeek === weekOf(world.now(), twin.workspaceWeekStart)
+          ? undefined
+          : `The page names the week of ${answer.teamWeek}, but the workspace's week starts on ${twin.workspaceWeekStart}.`,
+    ),
     processTimeZone: rule("the page shows the UTC minute", (answer, _twin, world) => {
       const minute = new Date(world.now()).getUTCMinutes();
       return answer.status !== 200 || answer.minute === minute
@@ -1116,6 +1136,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
     plan: "ENTERPRISE",
     currency: "USD",
     weekStart: "MONDAY",
+    workspaceWeekStart: "MONDAY",
     processTimeZone: "UTC",
   };
   /** A suite whose one rule holds unless the world matches, whatever the steps did. */
@@ -1212,6 +1233,11 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
     plan: { shows: "TRIAL", words: "the workspace is on the TRIAL plan", hides: "PRO" },
     currency: { shows: "JPY", words: "its currency is JPY", hides: "EUR" },
     weekStart: { shows: "SUNDAY", words: "whose week starts on SUNDAY", hides: "SATURDAY" },
+    workspaceWeekStart: {
+      shows: "SATURDAY",
+      words: "its week starts on SATURDAY",
+      hides: "SUNDAY",
+    },
     processTimeZone: {
       shows: "Asia/Kolkata",
       words: "the add-on's process is in the time zone Asia/Kolkata",

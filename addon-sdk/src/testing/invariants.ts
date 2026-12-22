@@ -53,6 +53,7 @@ const PLAINEST: InvariantSetting = {
   plan: "ENTERPRISE",
   currency: "USD",
   weekStart: "MONDAY",
+  workspaceWeekStart: "MONDAY",
   processTimeZone: "UTC",
 };
 const TESTKIT = "@apet97/clockify115-testkit/addon";
@@ -345,9 +346,14 @@ export interface InvariantSetting {
   readonly currency: string;
   /**
    * The installing user's first day of the week (`settings.weekStart` of `users.getCurrentUser`): MONDAY, SUNDAY or
-   * SATURDAY. The workspace's own `weekStart` setting stays as the twin has it.
+   * SATURDAY.
    */
   readonly weekStart: "MONDAY" | "SUNDAY" | "SATURDAY";
+  /**
+   * The workspace's first day of the week (`workspaceSettings.weekStart` of `workspaces.get`), which can differ from
+   * the user's: MONDAY, SUNDAY or SATURDAY.
+   */
+  readonly workspaceWeekStart: "MONDAY" | "SUNDAY" | "SATURDAY";
   /**
    * The time zone of the process that runs the add-on (`TZ`): UTC, America/Los_Angeles, Europe/Belgrade or
    * Asia/Kolkata. It decides what `getHours()`, `getDay()` and `toLocaleDateString()` answer. The harness sets it
@@ -480,6 +486,7 @@ function setting(seed: number, minimalPlan: string): InvariantSetting {
     currency: inTurn(CURRENCIES, seed, 3),
     weekStart: inTurn(WEEK_STARTS, seed, 4),
     processTimeZone: inTurn(PROCESS_ZONES, seed, 5),
+    workspaceWeekStart: inTurn(WEEK_STARTS, seed, 6),
   };
 }
 
@@ -611,7 +618,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const storage = await open();
     let app: AddonInstance | undefined;
     const inbound = { lose: 0, repeat: 0 };
-    const { weekStart, processTimeZone, ...twin } = drawn;
+    const { weekStart, workspaceWeekStart, processTimeZone, ...twin } = drawn;
     const clock = emulate({
       manifest,
       decisions: "model",
@@ -635,11 +642,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return app.fetchHandler(request);
       },
     });
-    // The twin has no option for a user's week start: the record of the installing user takes it.
+    // The twin has no option for a week start: the installing user's record and the workspace's settings take them.
     const installer = (clock.state.users as { id: string; settings: { weekStart: string } }[]).find(
       (user) => user.id === clock.userId,
     )!;
     installer.settings = { ...installer.settings, weekStart };
+    (clock.settings as { weekStart: string }).weekStart = workspaceWeekStart;
     // What the twin and the process hold, which is the world above unless the caller's emulator options replaced it.
     const environment = clock.environment();
     const zone = enterZone(processTimeZone);
@@ -651,6 +659,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       currency:
         environment.currencies.find((currency) => currency.isDefault)?.code ?? drawn.currency,
       weekStart,
+      workspaceWeekStart,
       processTimeZone: zone.timeZone,
     };
     // A twin fault is aimed at the add-on unless it names a caller, so the steps' own requests never receive it.
@@ -1022,7 +1031,8 @@ const PART_WORDS: Record<keyof InvariantSetting, string> = {
   role: "the installing user's role",
   plan: "the plan",
   currency: "the currency",
-  weekStart: "the week start",
+  weekStart: "the installing user's week start",
+  workspaceWeekStart: "the workspace's week start",
   processTimeZone: "the time zone of the add-on's process",
 };
 
@@ -1031,7 +1041,7 @@ function worldInWords(world: InvariantSetting): string {
   return (
     `The installing user is ${world.role === "owner" ? "the owner" : `an ${world.role}`}, in the time zone ` +
     `${world.timeZone}, whose week starts on ${world.weekStart}; the workspace is on the ${world.plan} plan and ` +
-    `its currency is ${world.currency}; Clockify's clock starts at ${world.now}; and the add-on's process is in ` +
+    `its currency is ${world.currency}, and its week starts on ${world.workspaceWeekStart}; Clockify's clock starts at ${world.now}; and the add-on's process is in ` +
     `the time zone ${world.processTimeZone}.`
   );
 }
