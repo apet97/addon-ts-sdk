@@ -14,7 +14,7 @@ import {
 import { SCHEDULE_TICK_MS } from "../src/define/schedules";
 import { sql, type SqlDatabase } from "../src/stores/sql";
 import { openTwin } from "../src/testing";
-import { localD1 } from "./local-d1";
+import { countedD1 } from "./counted-d1";
 
 /*
  * What the kit's work costs in a workspace of 300 people, when Clockify answers after 150 ms: time, requests to Clockify
@@ -92,7 +92,7 @@ const copied = defineAddon({
 
 /** The add-on in a workspace where ten people manage 29 others each, and everybody has `each` entries in the week. */
 async function crowd(compiled = addon, each = 1, people = PEOPLE) {
-  const database = localD1();
+  const database = countedD1();
   const requests: string[] = [];
   const twin = await openTwin({
     addon: compiled,
@@ -281,7 +281,7 @@ const outside = {
 describe("messages to many people", { timeout: 120_000 }, () => {
   /** An add-on whose hourly job brings each person one message, at the address that `path` gives. */
   async function mailing(people: number, path: (person: number) => string) {
-    const d1 = localD1();
+    const d1 = countedD1();
     const twin = await openTwin({
       addon: defineAddon({
         key: "mailing",
