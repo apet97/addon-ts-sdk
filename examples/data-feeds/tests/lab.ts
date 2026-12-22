@@ -5,6 +5,7 @@ import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { createClockifyClient } from "@apet97/clockify115-sdk/create-client";
 import { reportQuery } from "@apet97/clockify115-sdk/report-query";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
 import expected from "../manifest.json" with { type: "json" };
@@ -311,7 +312,7 @@ export function feedTwin(
   }
   const client = createClockifyClient({
     addonToken: clock.authToken,
-    fetch: clock.fetch,
+    fetch: refusalLog().watch(clock.fetch),
     maxRetries: 0,
   });
   const workspace = client.workspace(clock.workspaceId);

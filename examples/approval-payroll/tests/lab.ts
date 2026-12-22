@@ -11,6 +11,7 @@ import {
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { Pool } from "pg";
 import expected from "../manifest.json" with { type: "json" };
@@ -432,7 +433,7 @@ async function assemble(stack: AsyncDisposableStack, options: LabOptions) {
     return addon.instantiate({
       parentOrigin: "https://app.clockify.me",
       publicKey: clock.publicKeyPem,
-      fetch: clock.fetch,
+      fetch: refusalLog().watch(clock.fetch),
       db: storage.db,
       codec,
       now: () => Date.now() + offset,

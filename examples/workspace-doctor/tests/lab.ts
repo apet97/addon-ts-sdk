@@ -2,6 +2,7 @@ import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import expected from "../manifest.json" with { type: "json" };
 import { addon as shipped } from "../src/generated/addon.js";
@@ -175,7 +176,7 @@ export async function lab(
     publicOrigin: manifest.baseUrl,
     parentOrigin: "https://app.clockify.me",
     publicKey: clock.publicKeyPem,
-    fetch: clock.fetch,
+    fetch: refusalLog().watch(clock.fetch),
     databasePath: ":memory:",
     allowEphemeralStorage: true,
     codec: tokenCodec(
