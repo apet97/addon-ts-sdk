@@ -1,5 +1,5 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { NotFoundError, RateLimitError } from "@apet97/clockify115-sdk/errors";
+import { BadRequestError, NotFoundError, RateLimitError } from "@apet97/clockify115-sdk/errors";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
 import { BridgeGuardError } from "../src/clockify115";
@@ -360,9 +360,8 @@ describe("stopping a timer", () => {
   const end = Date.parse("2026-01-12T20:00:00Z");
   const noTimer = () =>
     new NotFoundError({
-      statusCode: 404,
-      body: { message: "No timer runs.", code: 404 },
-      rawResponse: new Response(null),
+      message: "Currently running time entry doesn't exist on workspace w1 for user u1.",
+      code: 404,
     });
   /** One person's entries. Clockify's stop ends whichever timer runs, and answers 404 without one. */
   function person(entries: Entry[], before: (send: number) => void = () => {}) {
@@ -447,10 +446,25 @@ describe("stopping a timer", () => {
   };
 
   it("says that no timer runs when the person deletes it before the write", async () => {
-    unpaused();
     const entries = [structuredClone(old)];
     const world = person(entries, () => void entries.splice(0));
     expect(await stopTimer(world, old, { end })).toEqual({ status: "not-running" });
+    expect(world.sends()).toBe(1);
+  });
+
+  it("says at once that Clockify refuses the stop, with Clockify's message", async () => {
+    const entries = [structuredClone(old)];
+    // Recorded: a workspace that requires a description does not stop a timer without one.
+    const message =
+      "Time entry couldn't be created. Description is required field. Please change your input or update your workspace settings.";
+    const world = person(entries, () => {
+      throw new BadRequestError({ message, code: 501 });
+    });
+    expect(await stopTimer(world, old, { end })).toMatchObject({
+      status: "refused",
+      statusCode: 400,
+      message,
+    });
     expect(world.sends()).toBe(1);
   });
 

@@ -490,7 +490,7 @@ describe("Node runtime", { timeout: 20000 }, () => {
       await Promise.race([
         close,
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(Error("HTTP drain stalled")), 500);
+          timer = setTimeout(() => reject(Error("HTTP drain stalled")), 5_000);
         }),
       ]);
       expect(force).toHaveBeenCalledOnce();

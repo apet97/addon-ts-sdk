@@ -741,6 +741,25 @@ for (const store of stores) {
     }
   });
 
+  test(`${store}: an approver gets an answer when Clockify asks for a longer pause than a person waits`, async (t) => {
+    const it = await lab(t, store, { without: ["beta", "internal"] });
+    await it.deliver();
+    it.clock.inject({
+      kind: "clockify-429",
+      operation: "approvals.updateStatus",
+      retryAfter: 30,
+      remaining: 1,
+    });
+    const began = performance.now();
+    const decided = await it.answer("Acme: Jane Doe", "Approve");
+    assert.deepEqual(await decided.json(), {
+      message:
+        "Your approval is recorded, but Clockify has not confirmed it. The managers of the workspace see this. You can close this page.",
+    });
+    assert.ok(performance.now() - began < 10_000);
+    assert.equal(it.request.status.state, "PENDING");
+  });
+
   test(`${store}: an approver whose rejection comes after a manager's approval reads that it is not applied`, async (t) => {
     const it = await lab(t, store, { without: ["beta", "internal"] });
     await it.deliver();

@@ -321,7 +321,7 @@ export function buildPlan(def: Definition, options: CompileOptions) {
       links,
       subscriptions,
       machines,
-      managed: typeof settings === "object" ? settings : undefined,
+      managed: def.settings?.kind === "managed" ? def.settings : undefined,
     };
   }
   const policy = compilePolicies(def, handlers, options.operations);

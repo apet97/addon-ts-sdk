@@ -78,10 +78,10 @@ export async function stopTimer<E extends Entry>(
         ? { status: "stopped", entry }
         : { status: "not-running" };
     }
-    case "unresolved":
+    case "refused":
       // Recorded: 404 when the person has no running timer.
       return result.statusCode === 404 ? { status: "not-running" } : result;
-    case "refused":
+    case "unresolved":
     case "not-sent":
     case "rate-limited":
       return result;
