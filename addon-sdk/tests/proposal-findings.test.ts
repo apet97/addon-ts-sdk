@@ -214,6 +214,40 @@ const kinds = ["save"] as const;`,
     expect(message.match(/no-unnecessary-condition/g)).toHaveLength(1);
   });
 
+  it("lints the invariants with the config of the project, which the author can change", async () => {
+    const { directory, proposal } = await project(
+      spec,
+      suite({ before: "export const loose: any = 1;" }),
+    );
+    const rules = (any: string, exported: string) =>
+      writeFile(
+        join(directory, "eslint.config.mjs"),
+        `import tseslint from "typescript-eslint";
+export default [
+  ...tseslint.configs.recommended,
+  { files: ["**/*.ts"], languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } } },
+  { files: ["workflow/**/*.ts"], rules: { "@typescript-eslint/no-explicit-any": "${any}", "no-restricted-syntax": ["${exported}", "ExportNamedDeclaration"] } },
+];`,
+      );
+    await expect(proposeAddon({ directory })).rejects.toThrow(
+      /E_INVARIANTS_LINT .*no-explicit-any/,
+    );
+    await rules("off", "off");
+    await expect(proposeAddon({ directory })).rejects.toThrow(
+      /E_SPEC_PEER eslint\.config\.mjs — Cannot find package 'typescript-eslint'.*npm install/,
+    );
+    await symlink(
+      resolve(import.meta.dirname, "../../node_modules"),
+      join(directory, "node_modules"),
+    );
+    await proposeAddon({ directory });
+    expect(await readFile(proposal, "utf8")).toContain("Week goals");
+    await rules("off", "error");
+    await expect(proposeAddon({ directory })).rejects.toThrow(
+      /E_INVARIANTS_LINT .*no-restricted-syntax/,
+    );
+  });
+
   it("refuses an option that the harness or the emulator does not know or accept", async () => {
     const message = await refused(
       spec,

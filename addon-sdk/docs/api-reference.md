@@ -161,7 +161,8 @@ installation deletion to dependent records. Each migration element must contain 
 Put a table and its index in separate elements of the same migration. A trailing semicolon is valid.
 The database keeps a digest of the statements of each version that ran. If a version has other
 statements at a later start, the add-on does not start, and the error names the version. Put back the
-statements that ran, and give the change a new version. A new layout of a statement is no change.
+statements that ran, and give the change a new version. A new layout of a statement is no change: you
+can change line breaks, comments, the last semicolon, and white space beside a bracket or a comma.
 Drain old workers before applying SDK migrations `v2` through `v4`. Migration `v2` preserves
 completed once-only keys, separates reconciliation by mode and initializes the confirmed
 deadline from each stored expiry. A running legacy lease with no dirty flag is retained as

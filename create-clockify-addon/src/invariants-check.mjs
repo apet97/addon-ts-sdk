@@ -14,8 +14,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { locate, sdk } from "./compile.mjs";
 import { installAdvice } from "./install-advice.mjs";
 import { any, sourceReader } from "./invariants-source.mjs";
-import { lintRules, project, tsconfig } from "./project.mjs";
+import { eslintConfig, lintRules, project, tsconfig } from "./project.mjs";
 import { refuse } from "./schema.mjs";
+import { sameText } from "./text.mjs";
 
 /**
  * What the approved workflow/invariants.ts can show wrong before any code is generated: its types, the routes,
@@ -152,26 +153,65 @@ function typeErrors(ts, program, source) {
   return rest > 0 ? [...lines, `and ${rest} more`] : lines;
 }
 
-/** What `npm run lint` of the generated project says about the invariants, each as one line. */
-function lintErrors(directory, program, source) {
-  const [{ Linter }, tseslint] = ["eslint", "typescript-eslint"].map((name) => {
+const lintConfig = "eslint.config.mjs";
+
+/** Whether the project has a lint config that is not the text of this generator. */
+async function ownLintConfig(directory) {
+  const path = join(directory, lintConfig);
+  return (
+    existsSync(path) &&
+    !(await sameText(lintConfig, await readFile(path, "utf8"), eslintConfig))
+  );
+}
+
+/**
+ * What `npm run lint` of the project says about the invariants, each as one line. The generated config needs no
+ * install in the project. A config that the author changed can load anything, so only the project can load it.
+ */
+async function lintErrors(directory, program, source) {
+  const load = (name) => {
     const found = locate(name, directory);
     if (!found) refuse("E_SPEC_PEER", name, installAdvice(name, directory));
     return found.load(found.file);
-  });
-  return new Linter({ cwd: directory })
-    .verify(
-      source.text,
-      [
-        ...tseslint.configs.recommended,
-        {
-          files: ["**/*.ts"],
-          languageOptions: { parserOptions: { programs: [program] } },
-          rules: lintRules,
+  };
+  const { ESLint } = load("eslint");
+  const own = await ownLintConfig(directory);
+  const generated = own
+    ? []
+    : [
+        ...load("typescript-eslint").configs.recommended,
+        { files: ["**/*.ts"], rules: lintRules },
+      ];
+  const eslint = new ESLint({
+    cwd: directory,
+    overrideConfigFile: own ? null : true,
+    overrideConfig: [
+      ...generated,
+      // The program knows the files that generate writes for this spec. The files on disk can be older.
+      {
+        files: ["**/*.ts"],
+        languageOptions: {
+          parserOptions: { projectService: false, programs: [program] },
         },
-      ],
-      { filename: source.fileName },
-    )
+      },
+    ],
+  });
+  let results;
+  try {
+    results = await eslint.lintText(source.text, {
+      filePath: source.fileName,
+      warnIgnored: false,
+    });
+  } catch (error) {
+    if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
+    refuse(
+      "E_SPEC_PEER",
+      lintConfig,
+      `${error.message.split("\n")[0]}. Run npm install in the project.`,
+    );
+  }
+  return results
+    .flatMap(({ messages }) => messages)
     .slice(0, shownDiagnostics)
     .map(
       ({ line, ruleId, message }) =>
@@ -462,7 +502,7 @@ export async function invariantFindings(ts, directory, plan) {
       message,
     })),
     // A type error makes the rules that read the types guess.
-    ...(errors.length ? [] : lintErrors(directory, program, source)).map(
+    ...(errors.length ? [] : await lintErrors(directory, program, source)).map(
       (message) => ({ code: "E_INVARIANTS_LINT", message }),
     ),
     ...unknownCalls(ts, program, source, plan).map((message) => ({

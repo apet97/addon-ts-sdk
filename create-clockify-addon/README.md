@@ -253,7 +253,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside` and call it with `ctx.outside.<id>.fetch()`. Keep its address out of the code.                                                                                                                                                                         |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A call with a body is refused without it.                                                                                                                                                                                      |
 | `E_OUTSIDE_UNUSED`                                 | Call the declared outside service, or remove it from `outside`.                                                                                                                                                                                                                         |
-| `E_APPROVAL_STALE`                                 | A `pending` line, which fails nothing: `workflow/approval.json` does not cover the request, the spec or the invariants as they are. Run `--workflow propose`. Then a person reviews the proposal and runs `--workflow approve`. `--ready` and `--deploy` refuse the project until then. |
+| `E_APPROVAL_STALE`                                 | A `pending` line, which fails nothing: the approval in `workflow/approval.json` is out of date for the request, spec or invariants. Run `--workflow propose`. Then a person reviews the proposal and runs `--workflow approve`. `--ready` and `--deploy` refuse the project until then. |
 | `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                                                                                                             |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                                                                                                                   |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                                                                                                                        |
@@ -512,7 +512,8 @@ The invariants can import packages, files in `workflow/` and the files that `gen
 
 These checks load `typescript`, `tsx`, `eslint`, `typescript-eslint` and `@apet97/clockify115-testkit` from the project, from beside
 the creator or from the folder that the command runs in. Before `generate`, do not run `npm install`
-in the project's folder: `generate` refuses a folder that has another `package.json`.
+in the project's folder: `generate` refuses a folder that has another `package.json`. The lint uses the
+`eslint.config.mjs` of the project. When you changed that file, run `npm install` in the project first.
 
 A point that a person can accept is in the proposal, under "Risks to review": each operation that
 deletes or overwrites a record, with who can start it, the fields of an operation that need a higher

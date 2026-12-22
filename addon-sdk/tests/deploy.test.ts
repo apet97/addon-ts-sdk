@@ -102,7 +102,7 @@ describe("create-clockify-addon --deploy", { timeout: 60_000 }, () => {
     await writeFile(at("workflow/request.md"), "# Request\n\nShow a page.\n");
     await writeFile(at("workflow/approval.json"), JSON.stringify({ files: {} }));
     expect(await refusal(deployAddon({ directory }))).toMatch(
-      /^workflow\/approval\.json does not cover workflow\/request\.md, addon\.spec\.json, workflow\/invariants\.ts, .*Nothing was deployed\. Pass --force/,
+      /^The approval in workflow\/approval\.json is out of date\. It does not cover workflow\/request\.md, addon\.spec\.json, workflow\/invariants\.ts, .*Nothing was deployed\. Pass --force/,
     );
     expect(await calls()).toBe("");
   });

@@ -69,7 +69,7 @@ export async function approvalFinding(directory) {
   return changed.length
     ? {
         code: "E_APPROVAL_STALE",
-        message: `${workflowFiles.approval} does not cover ${changed.join(", ")}, which changed since the approval. Run create-clockify-addon --workflow propose. Then a person reviews ${workflowFiles.proposal} and runs --workflow approve at a terminal.`,
+        message: `The approval in ${workflowFiles.approval} is out of date. It does not cover ${changed.join(", ")}, which changed since. Run create-clockify-addon --workflow propose. Then a person reviews ${workflowFiles.proposal} and runs --workflow approve at a terminal.`,
       }
     : undefined;
 }

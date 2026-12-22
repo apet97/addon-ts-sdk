@@ -1,4 +1,4 @@
-import { singleStatement } from "./statement";
+import { singleStatement, withoutLayout } from "./statement";
 
 export type SqlDialect = "sqlite" | "postgres" | "d1";
 
@@ -91,6 +91,8 @@ function checkFragment(fragment: string, columns = false): void {
   if (depth !== 0 || expectColumn) throw new Error("Invalid SQL fragment.");
 }
 
+// A migration that has shipped never changes, and the text of this helper is part of the authors' migrations: a changed
+// text stops every add-on that ran it. Add a new version, or a new helper. tests/kit-migrations.test.ts holds the digests.
 /** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
 export function defineInstallationTable(options: {
   name: string;
@@ -194,18 +196,11 @@ function validateMigrations(
   }));
 }
 
-/** A new layout of a statement is no change, so white space outside quotes and comments counts as one space. */
-function sameLayout(text: string): string {
-  return text
-    .replace(
-      /'(?:''|[^'])*'|"(?:""|[^"])*"|`[^`]*`|\$(\w*)\$[^]*?\$\1\$|--.*\n?|\/\*[^]*?\*\/|\s+/g,
-      (part) => (part.trim() ? part : " "),
-    )
-    .trim();
-}
-
-async function digestOf(statements: readonly SqlStatement[]): Promise<string> {
-  const text = JSON.stringify(statements.map(({ sql, params }) => [sameLayout(sql), params]));
+/** The digest that the database keeps. A new layout of a statement is no change. */
+async function digestOf(statements: readonly SqlStatement[], dialect: SqlDialect): Promise<string> {
+  const text = JSON.stringify(
+    statements.map(({ sql, params }) => [withoutLayout(sql, dialect), params]),
+  );
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -223,7 +218,7 @@ export async function migrate(
   const migrations = await Promise.all(
     validateMigrations(db.dialect, namespace, options.migrations).map(async (migration) => ({
       ...migration,
-      digest: await digestOf(migration.statements),
+      digest: await digestOf(migration.statements, db.dialect),
     })),
   );
   const now = options.now ?? Date.now;
@@ -254,7 +249,7 @@ export async function migrate(
       if (stored === undefined) undigested.push(keepDigest(version, digest));
       else if (stored !== digest && !options.statementsMayChange)
         throw new Error(
-          `Migration ${version} of ${namespace} ran in this database with other statements, so the new ones would never run. Put back the statements of version ${version} that ran, and give the change a new version above ${Math.max(...applied.keys(), migrations.at(-1)!.version)}. A database that holds only test data can be deleted instead.`,
+          `Migration ${version} of ${namespace} ran in this database with other statements, so the new ones would never run. Put back the statements of version ${version} that ran, and give the change a new version above ${Math.max(...applied.keys(), migrations.at(-1)!.version)}. If the kit or one of its helpers wrote them, this is a defect of the kit release: report it, and stay on the version of the kit before it. A database that holds only test data can be deleted instead.`,
         );
     }
     if (undigested.length) await target.atomic(undigested);

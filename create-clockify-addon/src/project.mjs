@@ -91,7 +91,7 @@ export const lintRules = {
   "@typescript-eslint/no-unnecessary-condition": "error",
 };
 
-const lint = `import tseslint from "typescript-eslint";
+export const eslintConfig = `import tseslint from "typescript-eslint";
 export default [
   ...tseslint.configs.recommended,
   {
@@ -283,7 +283,7 @@ export function project(plan, options) {
         ...(invariants ? ["workflow/**/*.ts"] : []),
       ],
     }),
-    "eslint.config.mjs": lint,
+    "eslint.config.mjs": eslintConfig,
     ".gitignore": `node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n${temporaryFolders}${variables.length ? `!${envExample}\n` : ""}`,
     ...(variables.length && {
       [envExample]: envExampleText(variables, worker),
