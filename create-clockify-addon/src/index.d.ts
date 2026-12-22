@@ -915,6 +915,16 @@ export function proposeAddon(options?: {
   readonly proposal: string;
   /** The digest that an approval binds: request, spec, invariants and proposal. */
   readonly digest: string;
+  /**
+   * The earlier approval. `current` is true when it covers this proposal. Otherwise `changes` holds the lines of
+   * "Changes since the approval" in the proposal.
+   */
+  readonly approval?: {
+    readonly approvedBy: string;
+    readonly approvedAt: string;
+    readonly current: boolean;
+    readonly changes?: readonly string[];
+  };
   readonly effects: readonly WorkflowEffect[];
   readonly invariants: readonly string[];
 }>;

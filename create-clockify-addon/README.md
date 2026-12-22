@@ -383,7 +383,11 @@ npx create-clockify-addon ./short-entries --workflow run
 ```
 
 The proposal lists the spec, the plan of API effects from the behaviour model (each operation's
-effect, scope and retry safety with its evidence label), the invariants and the risks. A change to
+effect, scope and retry safety with its evidence label), the invariants and the risks. When an
+earlier approval exists, "Changes since the approval" lists what to review again: scopes, operations,
+webhooks, handlers, job states, migrations (also the ones that the change needs), invariants,
+decisions and each other field of the spec. The digest covers this list. `propose` on an approved
+add-on without a change prints one line and says so. A change to
 the request, spec or invariants after approval makes `generate`, `verify`, `audit` and `preview`
 refuse with `E_WORKFLOW_UNAPPROVED`. `approve` shows the proposal digest and asks for a one-time
 code at an interactive terminal, and refuses in agent or CI runs; `--unattended` records an
