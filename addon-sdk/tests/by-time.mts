@@ -10,6 +10,7 @@ export const seconds: Readonly<Record<string, number>> = {
   decisions: 117,
   workflow: 114,
   "spec-diff": 105,
+  shapes: 103,
   "creator-outside": 93,
   "creator-tooling": 73,
   "project-scripts": 70,
