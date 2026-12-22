@@ -50,7 +50,9 @@ an edit:
 A change that Prettier can make, or a change of line endings, is not an edit. A
 handler that you wrote gets no `kept` line. To take the newer version of an
 edited file, move your file away, run `npm run regenerate` and copy your changes
-back.
+back. A change of `runtime` or `store` needs this too: `npm run regenerate` then
+refuses with `E_SPEC_TARGET` and names each file for the old target that you
+edited or that has no record.
 
 The generator owns the scripts that `npm run verify` and the Claude Stop hook
 run, except `test`, and the Stop hook in `.claude/settings.json`.

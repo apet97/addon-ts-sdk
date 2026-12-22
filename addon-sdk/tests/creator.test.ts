@@ -1284,6 +1284,72 @@ describe("spec project ownership", () => {
     await checkGeneratedAddon({ directory });
   });
 
+  /** Takes the record out of package.json, as a project from before the record has it. */
+  async function forgetRecord(at: (name: string) => string) {
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    delete pkg.clockifyAddon.generated;
+    await writeFile(at("package.json"), JSON.stringify(pkg));
+  }
+  const worker = { ...project, runtime: "worker", store: "d1" } as const;
+
+  it.each([
+    ["worker to node", worker, project],
+    ["node to worker", project, worker],
+    ["sqlite to postgres", project, { ...project, store: "postgres" }],
+  ] as const)(
+    "switches an untouched project without a record from %s",
+    async (_, from, to) => {
+      const { directory, at } = await fixture();
+      const current = await fixture();
+      await generateFromSpec({ directory, spec: from });
+      await generateFromSpec({ directory: current.directory, spec: to });
+      await forgetRecord(at);
+      expect((await generateFromSpec({ directory, spec: to })).kept).toEqual([]);
+      await checkGeneratedAddon({ directory });
+      expect((await readdir(directory)).sort()).toEqual((await readdir(current.directory)).sort());
+      const names = ["src/index.ts", "tsconfig.json", "AGENTS.md"];
+      expect(await contents(at, names)).toEqual(await contents(current.at, names));
+      const pkg = async (file: string) => JSON.parse(await readFile(file, "utf8"));
+      expect(await pkg(at("package.json"))).toEqual(await pkg(current.at("package.json")));
+    },
+    childProcessTimeoutMs,
+  );
+
+  it("says that it does not know who wrote a file when it refuses to switch a project without a record", async () => {
+    const { directory, at } = await fixture();
+    const generator = await otherGenerator(olderFiles);
+    await generator.generateFromSpec({ directory, spec: worker });
+    await forgetRecord(at);
+    const refused = async () => {
+      const error = await generateFromSpec({ directory, spec: project }).then(
+        () => undefined,
+        (reason: { code: string; item: string; reason: string }) => reason,
+      );
+      expect(error).toMatchObject({ code: "E_SPEC_TARGET" });
+      // It names all files at once, and does not claim an edit that nobody made.
+      expect(error!.item.split(", ").sort()).toEqual([
+        "AGENTS.md",
+        "llms.txt",
+        "src/index.ts",
+        "tests/addon.e2e.test.ts",
+        "tests/twin.ts",
+        "tsconfig.json",
+      ]);
+      expect(error!.reason).toContain("no record of whether you changed ");
+      expect(error!.reason).toContain("Move them away, regenerate");
+      expect(error!.reason).not.toContain("You changed");
+      return error!.item.split(", ");
+    };
+    await refused();
+    // A regeneration for the old target does not turn an unknown author into a person.
+    await generateFromSpec({ directory });
+    for (const name of await refused()) await unlink(at(name));
+    await generateFromSpec({ directory, spec: project });
+    expect(await readFile(at("src/index.ts"), "utf8")).toContain("/runtime/node");
+    expect(await readdir(directory)).not.toContain("wrangler.toml");
+    await checkGeneratedAddon({ directory });
+  });
+
   it("keeps user dependencies and only installs a hash implementation for once mode", async () => {
     const { directory, at } = await fixture();
     const spec = { ...project, webhooks: { count: { events: "NEW_TAG", mode: "once" } } };

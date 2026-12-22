@@ -165,12 +165,24 @@ async function digests(plan) {
 }
 
 /**
+ * The record of a project. A project from before the record gets what this generator writes for the target in its
+ * marker, as an assumption: an equal text is the generator's, and nobody knows who wrote another one.
+ */
+async function recordOf(before, plan) {
+  if (before?.generated) return before.generated;
+  if (!before) return { files: {}, assumed: true };
+  const { runtime, store } = before;
+  const spec = { ...plan.spec, runtime, store };
+  return { ...(await digests({ ...plan, spec })), assumed: true };
+}
+
+/**
  * Who wrote a text that is not what the generator writes now: an older generator, a person, or unknown when
  * package.json has no record of it.
  */
-function author(recorded, current) {
-  if (recorded === undefined) return "unknown";
-  return recorded === current ? "generator" : "person";
+function author(record, base, current) {
+  if (base === current) return "generator";
+  return base === undefined || record.assumed ? "unknown" : "person";
 }
 
 /**
@@ -183,7 +195,7 @@ function packageChanges(pkg, next, record, forced = new Set()) {
   const pinned = new Set(pinnedScripts(next.scripts));
   const changes = [];
   for (const field of Object.keys(packageFields)) {
-    const recorded = record?.[field] ?? {};
+    const recorded = record[field] ?? {};
     for (const key of new Set([
       ...Object.keys(next[field] ?? {}),
       ...Object.keys(recorded),
@@ -196,9 +208,9 @@ function packageChanges(pkg, next, record, forced = new Set()) {
       const latest = value === undefined ? undefined : digest(value);
       let by = "generator";
       if (!forced.has(key) && !(field === "scripts" && pinned.has(key))) {
-        if (current !== undefined) by = author(base, digest(current));
-        else if (base !== undefined) by = "person";
-        else if (!record || record.kept?.[item]) by = "unknown";
+        if (current !== undefined) by = author(record, base, digest(current));
+        else if (base !== undefined || record.kept?.[item])
+          by = author(record, base, null);
       }
       changes.push({
         item,
@@ -209,7 +221,7 @@ function packageChanges(pkg, next, record, forced = new Set()) {
         base,
         latest,
         missing: current === undefined,
-        told: latest !== undefined && record?.kept?.[item] === latest,
+        told: latest !== undefined && record.kept?.[item] === latest,
       });
     }
   }
@@ -247,7 +259,7 @@ export async function checkGeneratedAddon(options = {}) {
   const pkg =
     (await exists(join(directory, "package.json"))) &&
     (await readJson(join(directory, "package.json")));
-  const record = pkg && marker(pkg.clockifyAddon)?.generated;
+  const record = await recordOf(pkg && marker(pkg.clockifyAddon), plan);
   const now = await digests(plan);
   for (const [name, source] of Object.entries(expected)) {
     const file = join(directory, name);
@@ -262,19 +274,19 @@ export async function checkGeneratedAddon(options = {}) {
     } else if (now.files[name]) {
       const found = await fingerprint(name, await readFile(file, "utf8"));
       if (found === now.files[name]) continue;
-      const by = author(record?.files[name], found);
+      const by = author(record, record.files[name], found);
       if (
         by === "generator" ||
         (by === "unknown" &&
           !name.startsWith(handlers) &&
-          record?.kept?.[name] !== now.files[name])
+          record.kept?.[name] !== now.files[name])
       )
         changed.push(name);
     }
   }
   // The project owns the rest of package.json and of the Claude settings. The generator owns these parts.
   if (pkg) {
-    if (!record) changed.push(recordName);
+    if (record.assumed) changed.push(recordName);
     for (const { item, by, told } of packageChanges(
       pkg,
       JSON.parse(expected["package.json"]),
@@ -385,6 +397,26 @@ function keptNotice(item, by, advice, missing = false) {
   };
 }
 
+/** Refuses to switch the target of a project whose files for the old target can hold a person's work. */
+function refuseSwitch(blocked) {
+  const names = (by) =>
+    blocked.filter((file) => file.by === by).map(({ name }) => name);
+  const [edited, unknown] = [names("person"), names("unknown")];
+  refuse(
+    "E_SPEC_TARGET",
+    blocked.map(({ name }) => name).join(", "),
+    [
+      ...(edited.length ? [`You changed ${edited.join(", ")}.`] : []),
+      ...(unknown.length
+        ? [
+            `package.json has no record of whether you changed ${unknown.join(", ")}.`,
+          ]
+        : []),
+      "These files are for the old target. Move them away, regenerate, then copy back the changes that you still need.",
+    ].join(" "),
+  );
+}
+
 async function foreign(directory, output, file, prefix = "") {
   const found = [];
   for (const entry of await files(join(directory, prefix))) {
@@ -461,7 +493,7 @@ export async function generateFromSpec(options = {}) {
       );
   }
   const remove = await drift(directory, output);
-  const record = before?.generated;
+  const record = await recordOf(before, plan);
   const now = await digests(plan);
   const switched =
     before &&
@@ -475,12 +507,14 @@ export async function generateFromSpec(options = {}) {
   );
   const pending = [];
   const kept = [];
+  const blocked = [];
   const nextRecord = { ...structuredClone(now), kept: {} };
   /** Records a text that the project keeps: what it started from, and the newer version that it knows of. */
-  const keep = (field, key, item, base, latest) => {
-    if (base === undefined) delete nextRecord[field][key];
+  const keep = (by, field, key, item, base, latest) => {
+    if (by === "unknown") delete nextRecord[field][key];
     else nextRecord[field][key] = base;
-    if (latest !== undefined && latest !== base) nextRecord.kept[item] = latest;
+    if (latest !== undefined && (by === "unknown" || latest !== base))
+      nextRecord.kept[item] = latest;
   };
   const pkg = JSON.parse(output["package.json"]);
   const changes = current ? packageChanges(current, pkg, record, forced) : [];
@@ -488,7 +522,7 @@ export async function generateFromSpec(options = {}) {
     const { item, field, key, value, by, base, latest, missing, told } = change;
     if (by === "generator") continue;
     const removed = by === "person" && missing;
-    keep(field, key, item, base, removed ? undefined : latest);
+    keep(by, field, key, item, base, removed ? undefined : latest);
     if (
       value !== undefined &&
       (by === "unknown" || !(removed || told || base === latest))
@@ -520,21 +554,19 @@ export async function generateFromSpec(options = {}) {
       const found = await fingerprint(name, text);
       const latest = now.files[name];
       if (found === latest) continue;
-      const base = record?.files[name];
-      const by = author(base, found);
+      const base = record.files[name];
+      const by = author(record, base, found);
       if (by !== "generator") {
         // A written handler replaces its stub for good, so no newer stub is of use.
         const handler = name.startsWith(handlers);
-        keep("files", name, name, base, handler ? undefined : latest);
+        keep(by, "files", name, name, base, handler ? undefined : latest);
         if (handler) continue;
-        const told = base === latest || record?.kept?.[name] === latest;
+        const told = base === latest || record.kept?.[name] === latest;
         if (told && by === "person") continue;
-        if (switched && !told)
-          refuse(
-            "E_SPEC_TARGET",
-            name,
-            "This file has local changes. Keep a copy before switching targets.",
-          );
+        if (switched && !told) {
+          blocked.push({ name, by });
+          continue;
+        }
         kept.push(
           keptNotice(
             name,
@@ -554,17 +586,12 @@ export async function generateFromSpec(options = {}) {
     pending.push({ name, content, present });
   }
   for (const name of remove)
-    if (
-      name === "wrangler.toml" &&
-      (await exists(at(name))) &&
-      (await fingerprint(name, await readFile(at(name), "utf8"))) !==
-        record?.files[name]
-    )
-      refuse(
-        "E_SPEC_TARGET",
-        name,
-        "Keep your Worker configuration before switching targets.",
-      );
+    if (name === "wrangler.toml" && (await exists(at(name)))) {
+      const found = await fingerprint(name, await readFile(at(name), "utf8"));
+      const by = author(record, record.files[name], found);
+      if (by !== "generator") blocked.push({ name, by });
+    }
+  if (blocked.length) refuseSwitch(blocked);
   // package.json is last: its marker says that the switch to a target is complete.
   if (!Object.keys(nextRecord.kept).length) delete nextRecord.kept;
   pkg.clockifyAddon.generated = nextRecord;
