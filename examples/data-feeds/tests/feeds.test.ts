@@ -267,35 +267,46 @@ test("the page lists a feed as defined, and create, rotate and revoke answer wit
 test("the form lists projects, clients and people by name, tells two with one name apart, and takes several", async () => {
   const l = await lab(addon, { entries: entries(random(4), "2026-11-01", 3) });
   try {
-    const { projects, clients, users } = l.clock.state as unknown as Record<
+    type Row = {
+      id: string;
+      name: string;
+      email?: string;
+      clientId?: string;
+      archived?: boolean;
+      memberships?: object[];
+    };
+    const workspace = l.clock.state as unknown as Record<
       "projects" | "clients" | "users",
-      {
-        id: string;
-        name: string;
-        email?: string;
-        clientId?: string;
-        archived?: boolean;
-      }[]
+      Row[]
     >;
-    const [apollo, borealis, cygnus] = projects;
-    const [acme, globex] = clients;
+    const { projects, clients, users } = workspace;
+    const named = (rows: readonly Row[], name: string) =>
+      rows.find((row) => row.name === name)!;
+    const apollo = named(projects, "Apollo");
+    const borealis = named(projects, "Borealis");
+    const cygnus = named(projects, "Cygnus");
+    const acme = named(clients, "Acme");
+    const globex = named(clients, "Globex");
     // Three projects are called Apollo: of one client, of another and of none.
-    borealis!.name = "Apollo";
+    borealis.name = "Apollo";
     const plain = "00000000000000000000a004";
     const archived = "00000000000000000000a005";
     projects.push(
-      { ...cygnus!, id: plain, name: "Apollo", clientId: "" },
-      { ...cygnus!, id: archived, name: "Zephyr", archived: true },
+      { ...cygnus, id: plain, name: "Apollo", clientId: "" },
+      { ...cygnus, id: archived, name: "Zephyr", archived: true },
     );
     // With these, the people take two pages of the list. Two of them have one name.
     const person = users.find(({ id }) => id === OTHER)!;
-    for (let n = 0; n < 300; n++)
+    for (let n = 0; n < 300; n++) {
+      const id = (0xb000 + n).toString(16).padStart(24, "0");
       users.push({
         ...person,
-        id: (0xb000 + n).toString(16).padStart(24, "0"),
+        id,
         name: n < 2 ? "Ana Lee" : `Person ${n}`,
         email: `person${n}@example.com`,
+        memberships: person.memberships!.map((row) => ({ ...row, userId: id })),
       });
+    }
     const read = l.clock.requests.length;
     const html = await (
       await l.clock.sendComponent("/components/feeds")
@@ -304,42 +315,48 @@ test("the form lists projects, clients and people by name, tells two with one na
       .slice(read)
       .filter(({ action }) => action?.endsWith(".list"));
     assert.equal(lists.length, 4, "one request for each page of each list");
-    const offered = (field: string) =>
-      [
+    /** The options of a list with these names. The list has every record of the workspace, also the emulator's own. */
+    const offered = (field: keyof typeof workspace, names: RegExp) => {
+      const options = [
         ...html.matchAll(
           new RegExp(
             `name="${field}" type="checkbox" value="([^"]*)"[^>]*><label[^>]*>([^<]*)`,
             "g",
           ),
         ),
-      ].map(([, id, label]) => [id, label]);
-    assert.deepEqual(offered("projects"), [
-      [apollo!.id, "Apollo (Acme)"],
-      [borealis!.id, "Apollo (Globex)"],
+      ].map(([, id, label]) => [id!, label!] as const);
+      assert.deepEqual(
+        options.map(([id]) => id).sort(),
+        workspace[field].map(({ id }) => id).sort(),
+      );
+      return options.filter(([, label]) => names.test(label));
+    };
+    assert.deepEqual(offered("projects", /^(Apollo|Cygnus|Zephyr)/), [
+      [apollo.id, "Apollo (Acme)"],
+      [borealis.id, "Apollo (Globex)"],
       [plain, "Apollo (no client)"],
-      [cygnus!.id, "Cygnus"],
+      [cygnus.id, "Cygnus"],
       [archived, "Zephyr"],
     ]);
-    assert.deepEqual(offered("clients"), [
-      [acme!.id, "Acme"],
-      [globex!.id, "Globex"],
+    assert.deepEqual(offered("clients", /^(Acme|Globex)/), [
+      [acme.id, "Acme"],
+      [globex.id, "Globex"],
     ]);
-    assert.equal(offered("users").length, users.length);
     assert.deepEqual(
-      offered("users")
-        .map(([, label]) => label)
-        .filter((label) => label!.startsWith("Ana")),
+      offered("users", /^Ana/).map(([, label]) => label),
       ["Ana Lee (person0@example.com)", "Ana Lee (person1@example.com)"],
     );
 
     const period = { from: "2026-11-01", through: "2026-11-03" };
     const chosen = {
-      projects: [apollo!.id, cygnus!.id],
-      clients: [acme!.id],
+      projects: [apollo.id, cygnus.id],
+      clients: [acme.id],
       users: [OTHER, l.clock.userId].sort(),
     };
     const { url } = await l.create({ ...period, ...chosen });
-    const { query } = (await (await l.pull(url, "json")).json()) as {
+    const pulled = await l.pull(url, "json");
+    assert.equal(pulled.status, 200, await pulled.clone().text());
+    const { query } = (await pulled.json()) as {
       query: { where: Record<string, string[]> };
     };
     for (const [field, ids] of Object.entries(chosen))
