@@ -178,11 +178,6 @@ export const invariants = defineInvariants({
         { message: "Down" },
         { status: 500, headers: { "retry-after": "0" } },
       );
-    // The twin has a recording of how a person reads a deleted entry, not of how an add-on does. Use the first.
-    if (request.method === "GET" && id === state?.deleted)
-      return world.userFetch()(
-        new Request(request.url, { headers: { "x-api-key": "local" } }),
-      );
     const answer = await next(request);
     if (request.method !== "PUT" || !answer.ok || !state?.dies) return answer;
     state.dies();

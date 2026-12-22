@@ -1,40 +1,45 @@
 import {
-  dropdown,
-  link,
-  number,
   projectNames,
-  text,
   viewerCalendar,
 } from "@apet97/clockify-addon-sdk/define";
 import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
-import { alertCount, alerts, database, type Delivery } from "../lib/alerts.js";
-import { configOf, LIMITS, type Limit } from "../lib/config.js";
+import { alertCount, alerts, database, type Alert } from "../lib/alerts.js";
+import {
+  limitFields,
+  LIMITS,
+  limitsOf,
+  SETTINGS,
+  settingsFields,
+  SIGNING_SECRET,
+  type Limit,
+  type Settings,
+} from "../lib/config.js";
 import { stored } from "../lib/stored.js";
-import { LATE_DAYS } from "../lib/usage.js";
 
-const DELIVERIES: Readonly<Record<Delivery, string>> = {
-  pending: "Waits",
+const MESSAGES: Readonly<Record<Alert["delivery"], string>> = {
+  waiting: "Waits",
   delivered: "Delivered",
   refused: "Refused",
-  uncertain: "Sent, without a confirmation",
+  unknown: "Sent, without a confirmation",
   unsent: "Not sent: no address",
 };
 const hours = (ms: number) => (ms / 3_600_000).toFixed(2);
 
 const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
   const db = database(ctx.db);
-  const config = await configOf(ctx.storage);
+  const settings = (await stored<Settings>(ctx.storage, SETTINGS)).at(-1);
   const { timeZone } =
-    config ?? (await viewerCalendar(ctx.clockify, ctx.claims));
+    settings ?? (await viewerCalendar(ctx.clockify, ctx.claims));
+  const signed = (await ctx.secrets.get(SIGNING_SECRET)) !== undefined;
   const names = await projectNames(ctx.clockify);
   return defineComponent({
     ...page("components.alerts"),
     body: [
-      config
-        ? `The add-on checks the hours of the month once each hour. In the first ${LATE_DAYS} days of a month it also checks the month before, for time that somebody saved late.`
+      settings
+        ? "The add-on checks the hours of this month and of the month before once each hour."
         : "Save the settings to start the checks.",
       table({
         caption: "Alerts, newest first",
@@ -57,80 +62,41 @@ const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
           {
             label: "Message",
             value: ({ delivery, reason }) =>
-              DELIVERIES[delivery] + (reason ? `: ${reason}` : ""),
+              MESSAGES[delivery] + (reason ? `: ${reason}` : ""),
           },
         ],
       }),
       table({
         caption: "Limits for each month",
-        rows: await stored<Limit>(ctx.storage, LIMITS),
-        key: ({ projectId }) => projectId,
+        rows: [...limitsOf(await stored<Limit>(ctx.storage, LIMITS))],
+        key: ([projectId]) => projectId,
         empty: "No project has a limit.",
         columns: [
           {
             label: "Project",
-            value: ({ projectId }) => names.get(projectId) ?? projectId,
+            value: ([projectId]) => names.get(projectId) ?? projectId,
             rowHeader: true,
           },
-          { label: "Hours", value: (row) => row.hours },
+          { label: "Hours", value: ([, limit]) => limit },
         ],
       }),
       form({
         id: "limit",
         action: "/actions/limit",
-        fields: [
-          {
-            ...dropdown({
-              id: "project",
-              name: "Project",
-              allowedValues: ["", ...names.keys()],
-              value: "",
-              required: true,
-            }),
-            labels: { "": "Choose a project", ...Object.fromEntries(names) },
-          },
-          number({
-            id: "hours",
-            name: "Hours for each month",
-            value: 0,
-            required: true,
-            description: "0 removes the limit.",
-          }),
-        ],
+        fields: limitFields(names),
         submit: "Set the limit",
         values: {},
       }),
       form({
         id: "configure",
         action: "/actions/configure",
-        fields: [
-          text({
-            id: "percents",
-            name: "Thresholds",
-            value: "80, 100",
-            required: true,
-            description: "Percentages of the limit, separated by commas.",
-          }),
-          link({
-            id: "destination",
-            name: "Address",
-            value: "",
-            description:
-              "Each alert goes to this https address once. Leave it empty to list the alerts only.",
-          }),
-          text({
-            id: "timeZone",
-            name: "Time zone",
-            value: "UTC",
-            required: true,
-          }),
-        ],
+        fields: settingsFields(signed),
         submit: "Save",
         values: {
           timeZone,
-          ...(config && {
-            percents: config.percents.join(", "),
-            destination: config.destination ?? "",
+          ...(settings && {
+            percents: settings.percents.join(", "),
+            destination: settings.destination ?? "",
           }),
         },
       }),
