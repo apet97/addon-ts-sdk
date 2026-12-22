@@ -378,8 +378,8 @@ block the slot. While the lease is confirmed, they return `open-subject-exists`.
 In `defineAddon`, a start without `expectedRevision` that returns `already-running` because
 another process holds the lease tries once more one second after that lease expires, if that
 process never ended the run. A job that a crash stopped resumes soon after a restart, not at its
-next scheduled run. A live process renews its lease and keeps the job. Without lease renewal
-timers, as on D1, there is no second attempt.
+next scheduled run. A live process renews its lease and keeps the job, on every database. On D1
+there is no second attempt, because a Worker ends with its request.
 
 A receipt stays for seven days after its run started. After that, the next start of the same
 subject deletes it, at most 500 receipts in one start. The receipts of open runs and the newest

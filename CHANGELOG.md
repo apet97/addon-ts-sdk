@@ -476,6 +476,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   a deletion that arrived again after a restore, and an update that overlapped a deletion, left a wrong
   row. The first "not found" for a new entry is no longer taken for a deletion. A read that Clockify
   refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
+- A job on D1 keeps its lease for as long as it runs, as on SQLite and PostgreSQL. Before, a job that took longer than 2
+  minutes ended as `interrupted` on Workers, and its next call to Clockify failed. A run that has lost its lease still
+  writes nothing: `job-lease.test.ts` lets two runs of one job overlap on SQLite and on D1.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
