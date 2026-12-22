@@ -1,4 +1,3 @@
-import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
 import {
   sql,
   sqlText,
@@ -10,6 +9,7 @@ import {
   entryLacks,
   type RequiredEntryField,
 } from "@apet97/clockify115-sdk/timer";
+import { found } from "./found.js";
 
 /** A list read can trail a webhook. For this long after a webhook reports an entry, the report wins over a backfill read. */
 const WEBHOOK_PRECEDENCE_MS = policy.addon.auditPrecedence;
@@ -45,18 +45,15 @@ export async function readEntry(
   get: () => Promise<Partial<AuditedEntry>>,
   reported: AuditedEntry,
 ): Promise<AuditedEntry | undefined> {
-  try {
-    const entry = await get();
-    return {
+  const entry = await found(get);
+  return (
+    entry && {
       ...entry,
       id: reported.id,
       userId: entry.userId ?? reported.userId,
       timeInterval: entry.timeInterval ?? reported.timeInterval,
-    };
-  } catch (error) {
-    if (await isClockifyNotFound(error)) return undefined;
-    throw error;
-  }
+    }
+  );
 }
 
 /** The entry as a delivery describes it. A delivery holds the tags and the task as objects, not `tagIds` and `taskId`. */

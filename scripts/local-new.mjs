@@ -9,16 +9,18 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [target, ...rest] = process.argv.slice(2);
 if (!target || target.startsWith("-")) {
   console.error(
-    'Usage: npm run local:new -- <directory> --request "<what the add-on should do>" (or creator options such as --key <key>)',
+    'Usage: npm run local:new -- <directory> --request "<what the add-on should do>" (with --shape <shape> to start from a working add-on; or creator options such as --key <key>)',
   );
   process.exit(1);
 }
 const directory = resolve(process.env.INIT_CWD ?? process.cwd(), target);
 mkdirSync(directory, { recursive: true });
 // A request starts the spec workflow; other options create a template project, which needs an empty directory.
-const workflow = rest.includes("--request") || rest.includes("--workflow");
+const shape = rest.includes("--shape");
+const workflow =
+  shape || rest.includes("--request") || rest.includes("--workflow");
 const args =
-  rest.includes("--request") && !rest.includes("--workflow")
+  rest.includes("--request") && !rest.includes("--workflow") && !shape
     ? ["--workflow", "start", ...rest]
     : rest;
 const modules = join(directory, "node_modules");

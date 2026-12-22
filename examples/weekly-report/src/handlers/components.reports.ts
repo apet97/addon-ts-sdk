@@ -16,7 +16,8 @@ import {
   type Report,
   type Saved,
 } from "../lib/store.js";
-import { label, type Amount, type Line } from "../lib/summary.js";
+import { label } from "../lib/subjects.js";
+import type { Amount, Line } from "../lib/summary.js";
 
 const REPORTS_SHOWN = 52;
 const HOUR_S = 3600;

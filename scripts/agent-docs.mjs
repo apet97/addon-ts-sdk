@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { format } from "prettier";
 import ts from "typescript";
 import schema from "../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
+import { shapes } from "../create-clockify-addon/src/shapes.mjs";
 import { compileSpec } from "../create-clockify-addon/src/compile.mjs";
 import { project, skillFiles } from "../create-clockify-addon/src/project.mjs";
 import { generateFromSpec } from "../create-clockify-addon/src/spec.mjs";
@@ -629,6 +630,8 @@ const sections = [
   ["Outside service", schema.definitions.outside],
   ["Operator variable", schema.definitions.variable],
   ["Migration", schema.definitions.migration],
+  ["Decision", schema.definitions.decision],
+  ["Question", schema.definitions.question],
 ];
 const anchor = (title) => title.toLowerCase().replaceAll(" ", "-");
 const linked = {
@@ -647,6 +650,8 @@ const linked = {
   migration: "Migration",
   outside: "Outside service",
   variable: "Operator variable",
+  decision: "Decision",
+  question: "Question",
 };
 const named = {
   name: "text",
@@ -1225,6 +1230,16 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 The recipes are in the installed creator package, in \`${recipesPath}\`. Read only the recipe for the current task.
 
+## Start from a shape
+
+Five kinds of add-ons have a working start. \`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes the spec, the handlers, the page, the invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no row fits the request, start with the workflow below.
+
+| Shape | Take it for | Do not take it |
+| --- | --- | --- |
+${shapes.map(({ name, take, leave }) => `| \`${name}\` | ${take} | ${leave} |`).join("\n")}
+
+The spec holds each question that a request must answer with \`"by": "open"\`, its options and what the code does now. Ask the requester. Change the code where the answer differs, then set \`by\` to \`answered\`. The approval is refused while a question is open.
+
 ## Workflow
 
 For a plain-language request that a person must approve, follow \`request-workflow.md\`. It adds to the steps below a reviewed proposal (spec, invariants and plan of API effects), an approval, verification in the twin and the local host, the audit and a preview bundle. \`create-clockify-addon <dir> --workflow run\` reports where it stopped.
@@ -1506,6 +1521,14 @@ export async function renderAgentDocs() {
   for (const [name, text] of Object.entries(files))
     files[name] = await format(text, { filepath: name });
   files["llms.txt"] = await renderLlms(files);
+  // A shape has copies of the files that it shares with an example.
+  for (const { name, shared } of shapes)
+    for (const [dir, copies] of Object.entries(shared))
+      for (const file of copies)
+        files[`create-clockify-addon/shapes/${name}/${file}`] = readFileSync(
+          join(repository, "examples", dir, file),
+          "utf8",
+        );
   // The verification skill is hand-written in .claude/skills; .agents/skills holds a generated copy.
   files[verifySkillCopy] = readFileSync(join(repository, verifySkill), "utf8");
   return files;

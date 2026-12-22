@@ -640,6 +640,16 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `create-clockify-addon <directory> --shape <shape>` (and `createFromShape`) creates a working add-on of one
+  kind: `team-report`, `threshold-alert`, `bulk-fix`, `import` or `scheduled-export`. The project has its spec,
+  handlers, page, invariants and planted bugs, and passes `npm run verify` and `npm run ready` as it is. The
+  skill lists when to take each shape and when not.
+- `--workflow start` and `--workflow propose` name a shape when the request asks for exactly one. `propose` does so
+  only while the project has no `src` folder and the spec fits the shape.
+- An entry of `decisions` in the spec can say `"by": "open"`: nobody has decided, and `choice` is what the code
+  does now. `--workflow approve` refuses while one is open.
+- `questions` in the spec holds the questions of one add-on that are not among the decisions, each with its
+  options and the state of its answer. The proposal shows them, and `--workflow approve` refuses while one is open.
 - A scheduled job can have a period in minutes: `every` takes `5 minutes`, `10 minutes`,
   `15 minutes`, `20 minutes` and `30 minutes` as well as `hour` and `day`. The recipe
   `scheduled-job.md` says what a period promises.

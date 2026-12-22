@@ -13,7 +13,7 @@ const missing = (from, list) => list.filter((item) => !from.includes(item));
 const sentence = (parts) => parts.filter(Boolean).join(". ");
 
 /** The parts of a spec that have their own comparison. The rest is compared path by path. */
-const ownParts = ["webhooks", "jobs", "migrations", "decisions"];
+const ownParts = ["webhooks", "jobs", "migrations", "decisions", "questions"];
 
 /** The items of a list by their id or version, or undefined when they have none or repeat one. */
 function keyed(items) {
@@ -260,9 +260,9 @@ const seen = (file, differs, changes) =>
     ? changes
     : [`Changed only the order or the layout in ${code(file)}. Read the file`];
 
-function decisionChanges(before, after) {
+function decisionChanges(before, after, label = "decision") {
   return compareMaps(before, after, {
-    label: "decision",
+    label,
     describe: (decision) => code(decision),
     compare: (old, now) => inline(differences(old, now)),
   });
@@ -296,6 +296,11 @@ export function reviewChanges(before, after) {
       ...jobChanges(before.spec.jobs, after.spec.jobs),
       ...migrationChanges(before.spec, after.spec),
       ...decisionChanges(before.spec.decisions, after.spec.decisions),
+      ...decisionChanges(
+        before.spec.questions,
+        after.spec.questions,
+        "question",
+      ),
       ...differences(others(before.spec), others(after.spec)).map(
         ({ at, text }) => `Changed spec: ${code(at)} ${text}`,
       ),

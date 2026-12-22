@@ -1,0 +1,216 @@
+import {
+  defineInvariants,
+  type InvariantWorld,
+} from "@apet97/clockify-addon-sdk/testing";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const DAYS = 3;
+const MEMBER = "0000000000000000000000b2";
+/** Text that a spreadsheet would run, and text that needs quotes. */
+const TEXTS = ["=1+1", 'Say "hi", twice', "Work"];
+
+interface TwinEntry {
+  readonly id: string;
+  readonly userId: string;
+  readonly projectId?: string | null;
+  readonly description?: string | null;
+  readonly type?: string | null;
+  readonly timeInterval: {
+    readonly start: string;
+    readonly end?: string | null;
+  };
+}
+
+/** What a run did: the current address, the old ones, and whether the admin still is one. */
+interface Done {
+  feed: string | undefined;
+  url: string;
+  readonly old: string[];
+  admin: boolean;
+}
+const runs = new WeakMap<object, Done>();
+const done = (world: InvariantWorld) => runs.get(world.clock)!;
+
+async function act(world: InvariantWorld, path: string, body: object) {
+  const response = await world.action(path, body);
+  if (!response.ok) throw new Error(`${path} answered ${response.status}.`);
+  return (await response.json()) as { feed: string; url: string };
+}
+
+const create = (world: InvariantWorld) =>
+  act(world, "/actions/create", {
+    name: "Payroll",
+    days: DAYS,
+    timeZone: world.timeZone,
+  });
+
+const fetchFile = (world: InvariantWorld, url: string) =>
+  world.app.fetchHandler(new Request(url));
+
+/** The records of a CSV text. */
+function records(text: string) {
+  return [...text.matchAll(/((?:"(?:[^"]|"")*"|[^"\r])*)\r\n/g)].map(
+    ([, line]) =>
+      [...line!.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(
+        ([, quoted, plain]) => quoted?.replaceAll('""', '"') ?? plain!,
+      ),
+  );
+}
+
+/** The lines that the file must have, from the twin's own entries. */
+function expected(world: InvariantWorld) {
+  const { users, projects, entries } = world.clock.state as unknown as {
+    users: { id: string; name: string }[];
+    projects: { id: string; name: string }[];
+    entries: TwinEntry[];
+  };
+  // The calendar day of an instant in the zone of the export, worked out here and not by the add-on.
+  const dayOf = (instant: number) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: world.timeZone }).format(
+      instant,
+    );
+  const today = dayOf(world.now());
+  const first = new Date(Date.parse(today) - DAYS * DAY)
+    .toISOString()
+    .slice(0, 10);
+  return entries
+    .filter(({ type, timeInterval: { start, end } }) => {
+      const day = dayOf(Date.parse(start));
+      return (
+        end && (type ?? "REGULAR") === "REGULAR" && day >= first && day < today
+      );
+    })
+    .map(({ userId, projectId, description, timeInterval }) => {
+      const start = Date.parse(timeInterval.start);
+      const text = description ?? "";
+      return [
+        dayOf(start),
+        users.find(({ id }) => id === userId)?.name ?? userId,
+        projects.find(({ id }) => id === projectId)?.name ?? "",
+        text.startsWith("=") ? `'${text}` : text,
+        ((Date.parse(timeInterval.end!) - start) / HOUR).toFixed(2),
+      ];
+    });
+}
+
+const sorted = (rows: readonly (readonly string[])[]) =>
+  rows
+    .map((row) => JSON.stringify(row))
+    .sort()
+    .join("\n");
+
+export const invariants = defineInvariants({
+  // One run for each time zone that the seeds take in turn.
+  runs: 6,
+  length: 5,
+  emulator: (seed, { now }) => ({
+    seed: {
+      entries: Array.from({ length: 9 }, (_, index) => {
+        // Every 11 hours, so that some entries lie on each side of the first and the last day.
+        const start =
+          (Math.floor(Date.parse(now) / HOUR) - 1 - index * 11 - (seed % 5)) *
+          HOUR;
+        return {
+          id: `5eed0000000000000000000${index}`,
+          userId: index % 2 ? MEMBER : "000000000000000000000002",
+          type: index === 4 ? "BREAK" : "REGULAR",
+          projectId: index % 3 ? "000000000000000000000a03" : null,
+          billable: false,
+          description: TEXTS[index % TEXTS.length],
+          tagIds: [],
+          timeInterval: {
+            start: new Date(start).toISOString(),
+            end: new Date(start + HOUR / 2).toISOString(),
+          },
+        };
+      }),
+    },
+  }),
+  /** Clockify's list of people shows whether the admin who made the export still is one. */
+  async transport(request, next, world) {
+    const answer = await next(request);
+    const { pathname } = new URL(request.url);
+    if (!pathname.endsWith("/users") || runs.get(world.clock)?.admin !== false)
+      return answer;
+    const users = (await answer.json()) as { id: string }[];
+    return Response.json(
+      users.map((user) => (user.id === MEMBER ? user : { ...user, roles: [] })),
+      { headers: { "last-page": answer.headers.get("last-page") ?? "true" } },
+    );
+  },
+  async setup(world) {
+    runs.set(world.clock, { ...(await create(world)), old: [], admin: true });
+  },
+  invariants: [
+    {
+      name: "the file has exactly the finished entries of its days",
+      description:
+        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export. A text that a spreadsheet would run has an apostrophe.",
+      async check(world) {
+        const { feed, url, admin } = done(world);
+        if (!feed || !admin) return;
+        const response = await fetchFile(world, url);
+        if (response.status !== 200)
+          return `The address answered ${response.status}.`;
+        const [header, ...lines] = records(await response.text());
+        if (header?.join() !== "date,user,project,description,hours")
+          return `The header is ${header?.join()}.`;
+        const wanted = expected(world);
+        if (sorted(lines) !== sorted(wanted))
+          return `The file has\n${sorted(lines)}\nClockify has\n${sorted(wanted)}`;
+      },
+    },
+    {
+      name: "only the current address of an admin's export gives data",
+      description:
+        "A replaced or a removed address gives nothing, and no address does while the admin who made the export has lost the role.",
+      async check(world) {
+        const { feed, url, admin, old } = done(world);
+        const closed = [...old, ...(feed && admin ? [] : [url])];
+        for (const address of closed) {
+          const response = await fetchFile(world, address);
+          if (
+            response.status < 400 ||
+            (await response.text()).includes("date,")
+          )
+            return `A closed address answered ${response.status}.`;
+        }
+      },
+    },
+  ],
+  steps: [
+    {
+      name: "an admin issues a new address",
+      async run(world) {
+        const state = done(world);
+        if (!state.feed) return;
+        const { url } = await act(world, "/actions/rotate", {
+          feed: state.feed,
+        });
+        state.old.push(state.url);
+        state.url = url;
+      },
+    },
+    {
+      name: "an admin removes the export, or makes it again",
+      async run(world) {
+        const state = done(world);
+        if (state.feed) {
+          await act(world, "/actions/revoke", { feed: state.feed });
+          state.feed = undefined;
+        } else {
+          state.old.push(state.url);
+          Object.assign(state, await create(world));
+        }
+      },
+    },
+    {
+      name: "the admin loses the role or gets it back",
+      run(world) {
+        done(world).admin = !done(world).admin;
+      },
+    },
+    { name: "a day passes", run: (world) => world.advance(DAY) },
+  ],
+});

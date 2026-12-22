@@ -1,0 +1,96 @@
+{
+  "specVersion": 2,
+  "key": "bulk-fix",
+  "name": "Bulk fix",
+  "description": "Lists the time entries without a description and gives the chosen ones a text.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "fix": {
+      "type": "sidebar",
+      "label": "Bulk fix",
+      "accessLevel": "ADMINS",
+      "uses": ["users.getCurrentUser", "users.list", "timeEntries.listForUser"],
+      "actions": {
+        "apply": {
+          "accessLevel": "ADMINS",
+          "body": {
+            "entries": "string[]",
+            "text": "string"
+          }
+        }
+      }
+    }
+  },
+  "jobs": {
+    "fix": {
+      "concurrency": "one-per-workspace",
+      "uses": ["timeEntries.get", "timeEntries.update"]
+    }
+  },
+  "decisions": {
+    "period.timeZone": {
+      "choice": "viewer",
+      "by": "open",
+      "reason": "The days are calendar days of the admin who opens the page."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "open",
+      "reason": "The page lists finished entries only."
+    },
+    "period.entryTypes": {
+      "choice": "work",
+      "by": "open",
+      "reason": "Breaks, holidays and time off are not listed."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "open",
+      "reason": "The page and the fix are for admins only."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "open",
+      "reason": "The page lists the entries of every person."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "open",
+      "reason": "The entries of a person who left are listed too."
+    }
+  },
+  "questions": {
+    "rule": {
+      "question": "Which records are wrong, and what is right?",
+      "options": {
+        "no-description": "An entry without a description is wrong. The admin types the text that it gets.",
+        "other": "Another rule. Write it in src/lib/rule.ts."
+      },
+      "choice": "no-description",
+      "by": "open",
+      "reason": "src/lib/rule.ts has the rule and the change."
+    },
+    "chosen": {
+      "question": "What is chosen when the page opens?",
+      "options": {
+        "none": "Nothing. The admin ticks each record.",
+        "all": "Every listed record. The admin removes the exceptions."
+      },
+      "choice": "none",
+      "by": "open",
+      "reason": "The form opens without a tick."
+    },
+    "undo": {
+      "question": "Can the admin take a fix back?",
+      "options": {
+        "no": "No. The page keeps the outcome of the last fix.",
+        "yes": "Yes. The add-on stores the old value of each record and puts it back, unless a person changed the record since."
+      },
+      "choice": "no",
+      "by": "open",
+      "reason": "The add-on stores no old value."
+    }
+  }
+}

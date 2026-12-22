@@ -334,7 +334,7 @@ function onNextRead(entry: Seed) {
   };
 }
 
-test("An entry that Clockify still returns after its deletion leaves the list with the second delivery", async (t) => {
+test("An entry that Clockify still returns after its deletion leaves the list with the next backfill", async (t) => {
   const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
   const trailing = onNextRead(entry);
   const twin = await open(t, [entry], { during: trailing.during });
@@ -344,7 +344,10 @@ test("An entry that Clockify still returns after its deletion leaves the list wi
   await twin.remove(entry);
   assert.equal(trailing.armed(), false);
   assert.deepEqual(await twin.listed(), ["Call: project"]);
-  await twin.clock.advance(61_000);
+  // A webhook outranks a backfill for one minute (see the README).
+  const real = Date.now.bind(Date);
+  t.mock.method(Date, "now", () => real() + 61_000);
+  await twin.backfill();
   assert.deepEqual(await twin.listed(), []);
 });
 

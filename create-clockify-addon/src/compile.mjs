@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { checkDecisions } from "./decisions.mjs";
+import { checkDecisions, checkQuestions } from "./decisions.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
 import { checkSplits } from "./webhook-records.mjs";
@@ -599,6 +599,7 @@ export function compileSpec(
   }
   validateSpec(spec);
   checkDecisions(spec.decisions);
+  checkQuestions(spec.questions);
   checkSplits(spec);
   const {
     runtime,

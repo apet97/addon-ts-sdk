@@ -10,7 +10,7 @@
       "files": {
         "tsconfig.json": "cab4864c108cec9a",
         "eslint.config.mjs": "996ee390d2f08ab1",
-        "AGENTS.md": "62aaa8eae217f2fe",
+        "AGENTS.md": "89f05a2d81942af5",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",

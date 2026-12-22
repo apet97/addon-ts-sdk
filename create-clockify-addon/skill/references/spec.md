@@ -28,7 +28,8 @@
 - `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
 - `outside` (map of ID to [outside](#outside-service)): Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(). The proposal shows each one, and a call to any other host is refused.
 - `variables` (map of ID to [variable](#operator-variable)): The variables that the operator sets for the add-on itself, by name, such as a license key. Declare a variable of an outside service there instead. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.variables.
-- `decisions` (map of ID to { choice, by, reason }): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry.
+- `decisions` (map of ID to [decision](#decision)): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open.
+- `questions` (map of ID to [question](#question)): The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options, and the approval is refused while one is open.
 
 ## Component
 
@@ -158,6 +159,20 @@
 - `version` (integer): A unique version. The SDK applies the versions once, in increasing order. Required. 1 to 2147483647.
 - `description` (text): What the migration changes.
 - `statements` (list of text or { sql, params } or { sqlite, postgres, d1 }): SQL statements: SQL text, SQL with params, or one statement for each store. Required.
+
+## Decision
+
+- `choice` (text): The chosen option of the decision, such as viewer. Required.
+- `by` (`answered`, `defaulted`, `open`): answered when the requester gave the answer. defaulted when the author chose for them; reason is then required. open when nobody decided yet: choice is what the code does now. Required.
+- `reason` (text): Why this option, in one or two sentences. The proposal shows it to the reviewer. 1 to 500 characters.
+
+## Question
+
+- `question` (text): The question, as a person asks it. Required.
+- `options` (map of ID to text): What each answer means for the people who use the add-on, by option ID. Required.
+- `choice` (text): The option that the code follows. Required.
+- `by` (`answered`, `defaulted`, `open`): As in a decision. Required.
+- `reason` (text): As in a decision. 1 to 500 characters.
 
 ## Webhook events
 

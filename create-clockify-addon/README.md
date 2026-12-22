@@ -19,6 +19,36 @@ The default is `--runtime node --features all`. Give the key of your add-on in t
 in place of `team-time`. Without `--key`, the manifest key is the placeholder
 `replace-with-your-unique-addon-key`. Set your key before you install the add-on.
 
+## Start from a shape
+
+A shape is a small working add-on of one kind. Use it when a request asks for that kind:
+
+```bash
+npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./team-hours --shape team-report --request "<what the add-on should do>"
+cd team-hours
+npm install
+npm run verify
+```
+
+| Shape              | Take it for                                                          |
+| ------------------ | -------------------------------------------------------------------- |
+| `team-report`      | A page that adds up the time of several people for a range of days   |
+| `threshold-alert`  | A message, once, when a total reaches a share of its limit           |
+| `bulk-fix`         | A person starts one change of many existing records, after a preview |
+| `import`           | A person uploads a file once, checks the rows and starts the import  |
+| `scheduled-export` | Another tool fetches the data again and again                        |
+
+The project has the spec, handlers, a page, `workflow/invariants.ts` and `tests/planted.test.ts`, which plants bugs
+that the invariants must find. `npm run verify` and `npm run ready` pass as it is. The spec holds each question that
+the request must answer, with `"by": "open"` and what the code does now: known ones in `decisions`, and ones of this
+kind in `questions` with their options. `--workflow approve` refuses while one is open.
+
+`--workflow start` and `--workflow propose` name a shape when the request asks for one, until the project has code.
+
+A shape is a spec project, and there is no `--template` option. `--shape` takes no `--runtime`, `--features` or
+`--plan`: change those in the spec. The command without `--shape` or `--spec` makes the plain project of the quick
+start, which has no spec.
+
 ## Generate from a spec
 
 Use a v2 spec to keep routes, settings, storage and the operations allowed in each
@@ -257,6 +287,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                          |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                               |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook. It keeps the files that you edited.                                                             |
+| `E_SHAPE`                                          | Choose one of the shapes that the message lists.                                                                                                                                               |
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                                                                                   |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                                                                           |
 

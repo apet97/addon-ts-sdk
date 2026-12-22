@@ -24,6 +24,7 @@ export {
 export { findChrome } from "./browser.mjs";
 export { startAddonTunnel } from "./tunnel.mjs";
 export { deployAddon } from "./deploy.mjs";
+export { createFromShape } from "./shape-project.mjs";
 export {
   approveAddon,
   auditAddon,
