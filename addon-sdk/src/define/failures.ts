@@ -8,6 +8,7 @@ import type { AddonRequest } from "../shared/request";
 import type { AddonResponse } from "../shared/response";
 import { renderComponentDocument, type ComponentDocument } from "../ui/component";
 import { InstallationRemoved } from "./context";
+import type { RequestTime } from "./request-time";
 import { response, json } from "./responses";
 import { once } from "../shared/once";
 
@@ -25,6 +26,8 @@ const NOT_IMPLEMENTED = 501;
 export interface SentWrites {
   /** The writes that Clockify can have applied. */
   count: number;
+  /** Those of them that Clockify answered with success. The others got no clear answer. */
+  saved: number;
   /** Whether the handler started a job. */
   startedJob?: boolean;
 }
@@ -88,14 +91,30 @@ export async function isOutage(error: unknown): Promise<boolean> {
   return failure.kind === "expired" || passes(failure);
 }
 
-const SAVED =
-  "A part of the change can already be saved. Check it in Clockify before you try again.";
-const STARTED =
-  "The add-on already started its work for this request. Check the result before you try again.";
+const changes = (count: number) => (count === 1 ? "1 change" : `${count} changes`);
+const seconds = (count: number) => (count === 1 ? "1 second" : `${count} seconds`);
 
-/** What a person must check before the same request, empty when the request changed nothing. */
-const changed = ({ count, startedJob }: SentWrites) =>
-  [...(count > 0 ? [SAVED] : []), ...(startedJob ? [STARTED] : [])].join(" ");
+/**
+ * What the request did already, and what a person must check before the same request. Empty when it changed nothing.
+ * `wait` is the time in seconds after which Clockify takes requests again, when it said so.
+ */
+function done({ count, saved, startedJob }: SentWrites, wait?: number): string {
+  const unclear = count - saved;
+  const texts = [
+    ...(saved
+      ? [`${changes(saved)} ${saved === 1 ? "is" : "are"} already saved in Clockify.`]
+      : []),
+    ...(unclear
+      ? [
+          `${changes(unclear)} got no clear answer and can be saved${saved ? " too" : ""}, so the add-on did not send ${unclear === 1 ? "it" : "them"} again.`,
+        ]
+      : []),
+    ...(startedJob ? ["The add-on already started its work for this request."] : []),
+  ];
+  if (!texts.length) return "";
+  const later = wait === undefined ? "" : `, in ${seconds(wait)} or later`;
+  return `${texts.join(" ")} Check ${count ? "Clockify" : "the result"} before you try again${later}.`;
+}
 
 /** Clockify's messages end with or without a full stop. */
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
@@ -141,19 +160,23 @@ function refusal(failure: Failure, token: FailureReader["token"]): Answer {
   }
 }
 
+/** The wait in seconds that a rate limit asked for. */
+const asked = (failure: Failure) =>
+  failure.kind === "rate-limited" && failure.retryAfterMs
+    ? Math.ceil(failure.retryAfterMs / 1000)
+    : undefined;
+
 function answer(failure: Failure, repeatable: boolean, { token, page }: FailureReader): Answer {
   if (!passes(failure)) return refusal(failure, token);
-  const limited = failure.kind === "rate-limited";
-  const cause = limited
-    ? "Clockify received too many requests."
-    : "Clockify did not answer this request.";
+  const cause =
+    failure.kind === "rate-limited"
+      ? "Clockify received too many requests."
+      : "Clockify did not answer this request.";
   if (!repeatable) return { status: 500, message: cause };
-  const asked = limited && failure.retryAfterMs;
-  const retryAfter = asked ? Math.ceil(asked / 1000) : RETRY_AFTER_SECONDS;
-  const unit = retryAfter === 1 ? "second" : "seconds";
+  const retryAfter = asked(failure) ?? RETRY_AFTER_SECONDS;
   return {
     status: 503,
-    message: `${cause} ${page ? "Reload this page" : "Try again"} in ${retryAfter} ${unit}.`,
+    message: `${cause} ${page ? "Reload this page" : "Try again"} in ${seconds(retryAfter)}.`,
     retryAfter,
   };
 }
@@ -165,8 +188,8 @@ function answer(failure: Failure, repeatable: boolean, { token, page }: FailureR
  * A failure that passes by itself answers 503 with `Retry-After`, so that a machine caller tries again. Every other
  * one answers a status without `Retry-After`: 400 with Clockify's message for a write that the client did not send,
  * because Clockify is known to refuse its input. After a write that Clockify can have applied, or a started job, every
- * reply says what to check, and none asks for the same request again. A page gets a document that says what happened,
- * every other caller `{ "error": … }`.
+ * reply says how much is saved and what to check, and none asks for the same request again. A page gets a document that
+ * says what happened, every other caller `{ "error": … }`.
  */
 export async function answerFailure(
   error: unknown,
@@ -177,7 +200,7 @@ export async function answerFailure(
 ): Promise<AddonResponse> {
   if (findCause(error, (value) => value instanceof InstallationRemoved)) throw error;
   let reply: Answer;
-  const check = changed(writes);
+  let check = done(writes);
   const refused = inputRefusalOf(error);
   if (refused !== undefined) {
     reply = { status: 400, message: refused };
@@ -188,6 +211,7 @@ export async function answerFailure(
     if (!failure) throw error;
     reportAddonError(onError, error, { source: "router", request });
     reply = answer(failure, !check, reader);
+    check = done(writes, asked(failure));
   }
   const { status, retryAfter } = reply;
   const message = check ? `${sentence(reply.message)} ${check}` : reply.message;
@@ -202,4 +226,43 @@ export async function answerFailure(
       ...(retryAfter !== undefined && { "retry-after": String(retryAfter) }),
     },
   };
+}
+
+/** Where the work of an event belongs that does not fit into its time. */
+const JOB =
+  "Let it start a job with ctx.jobs.start, and send each write there with writeOnce, which waits and sends it again.";
+
+/**
+ * Run the handler of an event that Clockify sends. When its work did not fit into the `time`, the report says where it
+ * belongs. A rate limit is no such reason for a webhook, because Clockify sends the event again.
+ */
+export async function inTime(
+  event: string,
+  time: RequestTime | undefined,
+  run: () => Promise<AddonResponse>,
+  report: (error: Error) => void,
+  writes?: Pick<SentWrites, "count">,
+): Promise<AddonResponse> {
+  const started = performance.now();
+  const problem = (failed: boolean) => {
+    if (failed && time?.limited && time.waiting === "lifecycle") {
+      const sent = writes?.count ? `, and ${writes.count} of its changes can be saved` : "";
+      return `The handler of ${event} failed after Clockify limited the rate${sent}. ${JOB}`;
+    }
+    // A delivery that waited for others about its record runs in their request, so only its own work counts here.
+    if (time && performance.now() - started > time.ms)
+      return `The handler of ${event} took longer than the ${time.ms / 1000} s that it has for its answer. ${JOB}`;
+    return undefined;
+  };
+  let result: AddonResponse;
+  try {
+    result = await run();
+  } catch (error) {
+    const text = problem(true);
+    if (!text || findCause(error, (value) => value instanceof InstallationRemoved)) throw error;
+    throw new Error(text, { cause: error });
+  }
+  const text = problem((result.status ?? 200) >= SERVER_ERROR);
+  if (text) report(new Error(text));
+  return result;
 }

@@ -74,7 +74,8 @@ Clockify allows 50 requests per second for one add-on in one workspace when it c
 model claim `rate.addon.limit`). Every Clockify call an instance makes for a workspace, from
 requests, webhooks, lifecycle hooks and jobs alike, waits for one shared budget, 40 per second by
 default (`requestBudget: { perSecond }`, 1 to 50). A 429 pauses that workspace for the wait it asks
-for. A job's reads wait out a 429 and try again.
+for. A job's reads wait out a 429 and try again. A request does so only while somebody waits for its answer
+([The time of a request](#the-time-of-a-request)).
 
 The limit counts every isolate and process of the add-on together, so on D1 and PostgreSQL the
 budget is shared through the database by default (`requestBudget: { shared }`). Before each call,
@@ -104,8 +105,7 @@ returns `applied` or `unresolved`; leave an unresolved write to the next reconci
 description of 3,001 characters. `writeOnce` then returns `refused` with Clockify's `message`, and a page action
 that lets the error through answers 400 with it. With the Clockify SDK's `runWrite`, the outcome is `refused`
 with the reason `not-sent`, and `inputRefusalOf(outcome.error)` gives the message. The same input is refused
-again, so do not send it later. In a page or view, pass
-`lag: createClockifyLag({ scale: 0 })` (`@apet97/clockify115-sdk/lag`) to look once at once.
+again, so do not send it later.
 
 ```ts
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
@@ -141,7 +141,34 @@ Let `read` read the record last. Another call after it, such as a look for a tag
 minute too. When such a call needs a value of the record, read the record once more after the call.
 `create-clockify-addon --check` reports `E_STALE_RESEND` for both: an update that `writeOnce` or the
 Clockify SDK's `runWrite` or `resendRefusedWrite` sends again with an old body, and another call
-between the read and the update. A create needs no `read`.
+between the read and the update. A create needs no `read`, except the start of a timer.
+
+Three writes do not name the record that they change. The start of a timer ends the one that runs, a stop ends
+whichever runs, and the delete of an invoice line names a position. In the pause after a rate limit the person can start
+another timer, and a repeated write would end that one. So `ctx.clockify` and `ClockifyAddonClient` send these writes
+once, and their error says that nothing was applied and which record to read first. `writeOnce` sends them again only with
+a `read` that looks at that record. Without it, it returns `rate-limited` or `not-sent` after one send. It recognizes the
+three writes only when they go through one of these two clients, so with a client that you made yourself, always give
+`read`. For a start, `read` returns `undefined` while a timer runs, and anything else when none does:
+
+```ts
+const running = () =>
+  ctx.clockify.timeEntries.listForUser({ userId, "in-progress": true });
+const started = await writeOnce(
+  () =>
+    ctx.clockify.timeEntries.createForUser({
+      userId,
+      // Clockify keeps whole seconds.
+      start: new Date(ctx.now()).toISOString().slice(0, 19) + "Z",
+    }),
+  {
+    read: async () => ((await running()).length ? undefined : "no timer runs"),
+  },
+);
+```
+
+For a stop, use `stopTimer`, which does the same. When such a write was refused, a job decides again in its next run, and
+a page action tells the person.
 
 A job needs `writeOnce` for each write that Clockify applies again when it comes again, such as a create or
 `balances.update`: the job runs again after an error, and a sent write whose answer was lost would happen twice. Store
@@ -157,7 +184,7 @@ fail when a field changed that the body does not name. A test of your own finds 
 
 `beforeResend` runs before each resend too, ahead of `read`, and what it throws ends the helper. A
 write through a job's `ctx.clockify` checks the job's fence by itself; for a write sent another way,
-pass `beforeResend: ctx.fence`. With `deadline`, no resend starts after that time.
+pass `beforeResend: ctx.fence`.
 
 Its reads and resends go through `ctx.clockify`, so they wait for the workspace budget and its
 429 pause. A lost job lease, a call outside `uses` and an update body that could not be built
@@ -169,6 +196,40 @@ and send only what the fresh read still shows missing. The fresh read decides ea
 update that sets fields is safe to send again when it is still missing; for a create, search for its
 marker first. On 2026-12-20 the developer workspace gave no 429 at all under bursts above the
 documented limit, so the refusal rule above rests on the production measurement only.
+
+## The time of a request
+
+Somebody waits for the answer to a request, so the kit gives each request its time once. A wait that would end too late
+is not started. A handler passes no deadline and reads no clock for this.
+
+| Who waits | For                                                   | Time | Where the number comes from                                                                                                                   |
+| --------- | ----------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| A person  | A page, view, action, link or feed                    | 25 s | The kit's own choice.                                                                                                                         |
+| Clockify  | A webhook                                             | 7 s  | Measured on 2026-12-19 in the developer environment: Clockify gave up after 7.4 to 8.3 s in 13 of 13 deliveries, and sent each of them again. |
+| Clockify  | `onInstalled`, `onStatusChanged`, `onSettingsUpdated` | 7 s  | Not measured, neither how long Clockify waits nor whether it sends the call again. The kit takes the time of a webhook.                       |
+| Nobody    | A job                                                 | None | A job waits as long as Clockify asks. The operator's replay of a stored webhook does so too.                                                  |
+
+The emulator of the test kit ends every request after 30 s. That number ends a test that hangs. It is no measurement of
+Clockify, so a webhook that answers after 10 s passes there and fails in Clockify. The kit reports it (see below), and
+`twin.errors` shows the report.
+
+What happens when a wait does not fit:
+
+- **A call of Clockify during a longer pause** is not sent. It gets the 429 that caused the pause, with the time that is
+  left of it, at once.
+- **A read (GET or HEAD) that gets a 429** goes out again after the pause, at most twice, while there is time. A webhook
+  does not repeat it: the delivery fails, and Clockify sends it again.
+- **`writeOnce`** returns `rate-limited` with `retryAfterMs`, `not-sent` or `unresolved` at once. It leaves out a wait
+  before a look that does not fit, and looks without it. When the handler of a page or an action cannot use the outcome,
+  let it throw `result.error`: the kit then answers how much is saved and when to try again.
+- **The handler of a lifecycle or settings event that fails after a rate limit** reports this to `onError`: "The handler
+  of SETTINGS_UPDATED failed after Clockify limited the rate. Let it start a job with ctx.jobs.start, and send each
+  write there with writeOnce, which waits and sends it again." When it sent changes before, the report says how many.
+- **A handler that takes longer than Clockify waits**, also one that finished, reports the same advice. For a webhook
+  this means that Clockify sends the event again although the work is done.
+
+The time ends waits, not work. The kit does not stop a handler that makes many calls without a pause, so work for many
+records belongs in a job too.
 
 ## When Clockify fails in a route
 
@@ -186,10 +247,12 @@ write no `catch` for it. An error that a handler throws with the Clockify error 
 | No such record                                                                      | 404                                      | none                               |
 | Another refusal (such as 400), or an answer that is not complete                    | 500                                      | none                               |
 
-After a write that Clockify can have applied, every text also says that a part of the change can already be saved. After
-`ctx.jobs.start` started a job, it says that the add-on already started its work. The kit does not see what a handler
-writes to `ctx.db` or `ctx.storage`. A handler that changes them and then calls Clockify can be asked for again with a 503,
-so make that change safe to repeat, or read from Clockify first.
+After a write that Clockify can have applied, every text also says how much is saved, what the add-on did not send again
+because it got no clear answer, and when Clockify takes requests again. An action that did three of ten changes answers:
+"Clockify received too many requests. 3 changes are already saved in Clockify. Check Clockify before you try again, in 30
+seconds or later." After `ctx.jobs.start` started a job, the text says that the add-on already started its work. The kit
+does not see what a handler writes to `ctx.db` or `ctx.storage`. A handler that changes them and then calls Clockify can
+be asked for again with a 503, so make that change safe to repeat, or read from Clockify first.
 
 A machine caller tries a 503 again after the wait. No other answer asks for the same request again. A component page is
 a document that says what happened and what to do. Every other route answers `{ "error": "…" }`, and the page script of
