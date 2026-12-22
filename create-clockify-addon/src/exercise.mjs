@@ -11,7 +11,7 @@ import { fits, routesCheck } from "./tested-routes.mjs";
 import { unmet } from "./traffic.mjs";
 import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
-import { peopleCheck } from "./worker-load.mjs";
+import { peopleCheck, workDone } from "./worker-load.mjs";
 import { workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
@@ -983,7 +983,13 @@ export function createExercise(options) {
         return all.slice(from);
       });
     };
-    checks.push(await peopleCheck(before, work, options.worker.withoutStop));
+    const start = clock.now();
+    checks.push(
+      await peopleCheck(before, work, {
+        withoutStop: options.worker.withoutStop,
+        done: () => workDone(storage.db, clock, start),
+      }),
+    );
   }
 
   /** Give the add-on an address and a secret again, so that the next runs of its jobs can send messages. */

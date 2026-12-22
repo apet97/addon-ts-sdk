@@ -1,17 +1,24 @@
 /** Whether the jobs of a Worker still work, and stay below the limits of D1, in a workspace with many people. */
+import { tableTexts } from "./cleanup.mjs";
 import { changeTexts } from "./odd-names.mjs";
 import { unmet } from "./traffic.mjs";
 
 /** How many queries a Worker may send to D1 in one invocation, on the paid plan. A batch counts as one. */
 const maxQueries = 1_000;
-/** So many runs may share the work of a job that the kit stops. */
-const maxRuns = 6;
+/**
+ * So many runs may share the work of a job that the kit stops. That is enough for about 2,800 rows of `ctx.processRow`,
+ * so with 300 people the limit only catches a job without an end. Each run takes some seconds here.
+ */
+const maxRuns = 20;
 export const people = 300;
 /** How many records of each kind a new person gets. */
 const recordsEach = 2;
 /** The start of the IDs that no other record of the emulator has. */
 const prefix = "c0".repeat(4);
 const number = (value) => value.toLocaleString("en-GB");
+/** The kit's own notes about runs and deliveries. They change in each run, whatever the job does. */
+const notes =
+  /^clockify_(?:job_(?:leases|receipts|subjects)|webhook_leases|addon_(?:job_progress|request_budget|webhook_failures))$/;
 
 /**
  * The same database, with `note()` called for each query that it gets. `atomic` sends one batch. The kit counts the
@@ -82,26 +89,63 @@ export function addPeople({ state, userId: owner }) {
 }
 
 /**
+ * What the jobs have done so far: every table and every record of Clockify, as one text. A job that writes the same rows
+ * again does nothing new, so the number of a revision and the moment of a write, which is after `start`, count for nothing.
+ */
+export async function workDone(db, clock, start) {
+  const tables = (await tableTexts(db)).filter(([name]) => !notes.test(name));
+  // The add-on reads a time that is some milliseconds ahead of the emulator's clock.
+  const end = clock.now() + 60_000;
+  const moment = (text) => {
+    const time = Number(text) || Date.parse(text);
+    return time >= start && time <= end ? "now" : text;
+  };
+  return [...tables.flat(), JSON.stringify(clock.state)]
+    .join("\n")
+    .replace(/"revision":\d+/g, "")
+    .replace(/\b\d{13}\b|\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, moment);
+}
+
+const inOneQuery =
+  "Write the rows of many people with one ctx.db.atomic([…]), which counts as one query, and read them with one SELECT.";
+
+/**
  * Let the jobs run in that workspace, and judge them. Each has its name and `worked`: whether it succeeded before, with
  * few people. `work` lets some of them run once and gives the runs of each.
  *
- * The kit stops a job before the limit of D1. That is right when the next runs do the rest, so such a job runs until it
- * ends. One that does not end starts over each time, or spends its queries on what it has done already. A last run
+ * The kit stops a job before the limit of D1. That is right when the next runs do the rest, so such a job runs on as long
+ * as each round does something new, which `done` tells. A job that only did the same again would never end. One more run
  * `withoutStop` shows how many queries it needs.
  */
-export async function peopleCheck(jobs, work, withoutStop) {
+export async function peopleCheck(jobs, work, { withoutStop, done }) {
   const id = "jobs.people";
   const all = jobs.map((job) => ({ ...job, runs: [] }));
+  /** Start one round of these jobs. It tells whether one of them ran. */
   const runOnce = async (some) => {
     const rounds = await work(some);
     some.forEach(({ runs }, at) => runs.push(...rounds[at]));
+    return rounds.some(({ length }) => length);
   };
   const stopped = () => all.filter(({ runs }) => runs.at(-1)?.atLimit);
   await runOnce(all);
-  for (let count = 1; count < maxRuns && stopped().length; count++)
-    await runOnce(stopped());
-  const endless = stopped();
-  if (endless.length) await withoutStop(() => runOnce(endless));
+  let open = stopped();
+  let before = open.length ? await done() : undefined;
+  let again = false;
+  // The schedules can start a job more than once in a round.
+  for (
+    let round = 1;
+    !again && round < maxRuns && open.some(({ runs }) => runs.length < maxRuns);
+    round++
+  ) {
+    const ran = await runOnce(open);
+    open = stopped();
+    const after = await done();
+    again = !ran || after === before;
+    before = after;
+  }
+  const repeated = again ? open : [];
+  const unfinished = again ? [] : open;
+  if (repeated.length) await withoutStop(() => runOnce(repeated));
   const ran = all.filter(({ runs }) => runs.length);
   if (!ran.length)
     return {
@@ -113,45 +157,57 @@ export async function peopleCheck(jobs, work, withoutStop) {
     .map((one) => {
       const { job, worked, runs } = one;
       const last = runs.at(-1);
-      const neverEnds = endless.includes(one);
-      const [most] = neverEnds
+      const [most] = repeated.includes(one)
         ? [last]
         : runs.toSorted((a, b) => b.queries - a.queries);
+      const sum = runs.reduce((total, { queries }) => total + queries, 0);
       return {
-        job,
         queries: most.queries,
-        inParts: !neverEnds && runs.some(({ atLimit }) => atLimit),
-        heavy: neverEnds || most.queries > maxQueries,
+        heavy: repeated.includes(one) || most.queries > maxQueries,
+        unfinished: unfinished.includes(one),
         broke:
           worked &&
           last.status === "failed" &&
           !last.atLimit &&
           !unmet(last.calls),
-        text: `${job} (${number(most.queries)} queries and ${number(most.calls.length)} requests)`,
-        failed: `${job} (${last.reason})`,
+        inParts: runs.some(({ atLimit }) => atLimit),
+        most: `${job} (${number(most.queries)} queries and ${number(most.calls.length)} requests)`,
+        all: `${job} (${number(sum)} queries)`,
+        parts: `${job} (${runs.length} runs)`,
+        reason: `${job} (${last.reason})`,
       };
     })
     .sort((a, b) => b.queries - a.queries);
-  const heavy = found.filter((one) => one.heavy);
-  const broken = found.filter(({ broke }) => broke);
+  const list = (kind, text) =>
+    found
+      .filter((one) => one[kind])
+      .map((one) => one[text])
+      .join(", ");
+  const heavy = list("heavy", "most");
+  const endless = list("unfinished", "all");
+  const broken = list("broke", "reason");
   const wrong = [
-    heavy.length &&
-      `In a workspace with ${people} people, one run of these jobs sends too many queries to D1: ${heavy.map(({ text }) => text).join(", ")}. Cloudflare ends a Worker after ${number(maxQueries)}, and the next runs do not do the rest. Write the rows of many people with one ctx.db.atomic([…]), which counts as one query, and read them with one SELECT. Or do a part in each run: ctx.processRow and ctx.deliver know what is done, and any other job stores how far it came.`,
-    broken.length &&
-      `These jobs work with a few people and fail with ${people}: ${broken.map(({ failed }) => failed).join(", ")}. D1 takes at most 100 parameters in one query.`,
+    heavy &&
+      `In a workspace with ${people} people, one run of these jobs sends too many queries to D1: ${heavy}. Cloudflare ends a Worker after ${number(maxQueries)}, and the next runs do not do the rest. ${inOneQuery} Or do a part in each run: ctx.processRow and ctx.deliver know what is done, and any other job stores how far it came.`,
+    endless &&
+      `In a workspace with ${people} people, these jobs did not end within ${maxRuns} runs, the most that this check waits for: ${endless}. The kit stops each run before the ${number(maxQueries)} queries that Cloudflare allows, and a Worker starts the next one after five minutes at the earliest. ${inOneQuery} A job that does a part in each run leaves out what an earlier run has done.`,
+    broken &&
+      `These jobs work with a few people and fail with ${people}: ${broken}. D1 takes at most 100 parameters in one query.`,
   ].filter(Boolean);
   if (wrong.length) return { id, status: "fail", message: wrong.join(" ") };
-  const inParts = found.filter((one) => one.inParts);
-  const missed = all.filter(({ runs }) => !runs.length);
-  const names = (list) => list.map(({ job }) => job).join(", ");
+  const inParts = list("inParts", "parts");
+  const missed = all
+    .filter(({ runs }) => !runs.length)
+    .map(({ job }) => job)
+    .join(", ");
   return {
     id,
     status: "pass",
     message: [
-      `In a workspace with ${people} people, each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].text}.`,
-      inParts.length &&
-        `The kit stopped these before that, and their next runs did the rest: ${names(inParts)}.`,
-      missed.length && `These did not run there: ${names(missed)}.`,
+      `In a workspace with ${people} people, each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
+      inParts &&
+        `The kit stopped these before that, and their next runs did the rest: ${inParts}.`,
+      missed && `These did not run there: ${missed}.`,
     ]
       .filter(Boolean)
       .join(" "),
