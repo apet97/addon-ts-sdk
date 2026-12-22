@@ -229,7 +229,7 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | A change of `fields` after release | The creator must write `ALTER TABLE` as an add-on migration. The next reconcile fills it. |
 | A resumable reconcile | A rerun writes only differences, so only list requests repeat. |
 | Entries of a user who left the workspace | `users.list` does not name the user, so no list can confirm the rows. They stay as last seen. Not measured. |
-| `TIME_ENTRY_SPLIT` | Its payload is not recorded. The reconcile adds the new half. |
+| `TIME_ENTRY_SPLIT` | Not needed. A split also sends `TIME_ENTRY_UPDATED` for the first part and `NEW_TIME_ENTRY` for the second. |
 | A second proof before a reconcile deletes | A stored entry that a list does not have could be read again (`timeEntries.getMultipleTimeEntries` leaves unknown IDs out), or deleted only after two lists agree. Neither is measured for an add-on token. |
 | A read that confirms a delete delivery | No recording shows the read of a deleted entry, and the twin refuses it. |
 

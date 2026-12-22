@@ -136,9 +136,9 @@ apply. Projects from `create-clockify-addon` serve them as `/assets/actions.js` 
   the page sends; a generated Node project wraps it as `twin.call` in `tests/twin.ts`.
 - A view, action or page handler that lets a Clockify call fail because the record does not exist
   answers `404 { "error": … }`. Clockify answers an unknown or malformed ID with HTTP 400 code 501
-  (`Project doesn't belong to Workspace`) more often than 404; both count, through
-  `classifyClockifyError(error)?.code === "not_found"` from `@apet97/clockify115-sdk/errors`. Any
-  other error still answers `500`.
+  (`Project doesn't belong to Workspace`) more often than 404; both count, and so does a
+  malformed ID that the SDK does not send, through `await isClockifyNotFound(error)` from
+  `@apet97/clockify-addon-sdk/clockify115`. Any other error still answers `500`.
 - `503 Service Unavailable` in the generated route means verification succeeded but
   `CLOCKIFY_PARENT_ORIGIN` was not configured. It is a setup failure, not an authentication result.
 - A syntactically invalid, path-bearing, wildcard, or insecure non-loopback parent origin is

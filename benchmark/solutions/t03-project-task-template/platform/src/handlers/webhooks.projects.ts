@@ -1,5 +1,4 @@
-import { listAll } from "@apet97/clockify-addon-sdk/define";
-import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
+import { currentRecord, listAll } from "@apet97/clockify-addon-sdk/define";
 import type { WebhookHandler } from "../generated/handlers.js";
 
 /**
@@ -15,14 +14,10 @@ const handler: WebhookHandler<"webhooks.projects"> = async (ctx) => {
       .map((name) => name.trim())
       .filter(Boolean),
   );
-  let tasks;
-  try {
-    tasks = await listAll(ctx.clockify.tasks.list, { projectId });
-  } catch (error) {
-    // The record was deleted before this delivery arrived.
-    if (classifyClockifyError(error)?.code === "not_found") return;
-    throw error;
-  }
+  const tasks = await currentRecord(ctx, () =>
+    listAll(ctx.clockify.tasks.list, { projectId }),
+  );
+  if (!tasks) return;
   for (const task of tasks) wanted.delete(task.name);
   for (const name of wanted)
     await ctx.clockify.tasks.create({ projectId, body: { name } });

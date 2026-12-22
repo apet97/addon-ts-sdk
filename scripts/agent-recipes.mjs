@@ -10,11 +10,9 @@ export const recordSpecs = {
           "NEW_TIME_ENTRY",
           "TIMER_STOPPED",
           "TIME_ENTRY_UPDATED",
-          "TIME_ENTRY_SPLIT",
           "TIME_ENTRY_DELETED",
-          "TIME_ENTRY_RESTORED",
         ],
-        uses: ["timeEntries.get", "timeEntries.listForUser"],
+        uses: ["timeEntries.get"],
       },
     },
     migrations: [
@@ -43,7 +41,7 @@ export const recordSpecs = {
       {
         version: 1,
         statements: [
-          "CREATE TABLE imported_pieces (workspace_id TEXT NOT NULL, piece_key TEXT NOT NULL, piece_day TEXT NOT NULL, entry_id TEXT NOT NULL, written TEXT NOT NULL, PRIMARY KEY (workspace_id, piece_key))",
+          "CREATE TABLE imported_pieces (workspace_id TEXT NOT NULL, occurrence TEXT NOT NULL, piece_day TEXT NOT NULL, entry_id TEXT, written TEXT NOT NULL, PRIMARY KEY (workspace_id, occurrence, piece_day))",
         ],
       },
     ],
@@ -74,34 +72,39 @@ export const recordSpecs = {
 /** Written handlers, by recipe and file. Each replaces the generated stub. */
 export const recordHandlers = {
   webhook: {
-    "src/handlers/webhooks.entries.ts": `import { deliveredEntries } from "@apet97/clockify-addon-sdk/define";
+    "src/handlers/webhooks.entries.ts": `import { deliveredEntry } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { WebhookHandler } from "../generated/handlers.js";
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   if (!ctx.db) throw new Error("The add-on needs its SQL store.");
-  // Each entry as Clockify has it now. For a split it is both parts, although the event names one.
-  for (const { id, entry } of await deliveredEntries(ctx.clockify, ctx)) {
-    const start = entry?.timeInterval.start;
-    await ctx.db.run(
-      start
-        ? sql(
-            "INSERT INTO seen_entries (workspace_id, entry_id, start_at, end_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at",
-            [ctx.workspaceId, id, start, entry.timeInterval.end ?? null],
-          )
-        : sql(
-            "DELETE FROM seen_entries WHERE workspace_id = ? AND entry_id = ?",
-            [ctx.workspaceId, id],
-          ),
-    );
-  }
+  const { id } = ctx.payload;
+  // The entry as Clockify has it now, or undefined when it is gone.
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  await ctx.db.run(
+    entry
+      ? sql(
+          // An entry that still runs has no end. An entry that is back after an undo has the ID that it had before.
+          "INSERT INTO seen_entries (workspace_id, entry_id, start_at, end_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at",
+          [
+            ctx.workspaceId,
+            id,
+            entry.timeInterval.start,
+            entry.timeInterval.end ?? null,
+          ],
+        )
+      : sql(
+          "DELETE FROM seen_entries WHERE workspace_id = ? AND entry_id = ?",
+          [ctx.workspaceId, id],
+        ),
+  );
 };
 export default handler;
 `,
   },
   sync: {
-    "src/handlers/jobs.sync.ts": `import {
-  currentRecord,
+    "src/handlers/jobs.sync.ts": `import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
+import {
   dayWindow,
   planImport,
   timeEntriesIn,
@@ -116,8 +119,8 @@ import type { JobHandler } from "../generated/handlers.js";
 interface Occurrence {
   /** The event's own ID in the calendar. All occurrences of a series share it. */
   uid: string;
-  /** The start that the series gave this occurrence. It stays when a person moves the occurrence. */
-  originalStart: string;
+  /** Only for an event that repeats: the start that the series gave this occurrence. It stays when the occurrence moves. */
+  originalStart?: string;
   title: string;
   start: string;
   end: string;
@@ -138,16 +141,20 @@ const DAYS_AHEAD = 13;
 const fingerprint = ({ start, end, description }: Entry) =>
   JSON.stringify([Date.parse(start), Date.parse(end), description]);
 
+/** Clockify keeps whole seconds. A fraction would look like a change by the person in the next run. */
+const wholeSecond = (instant: string) =>
+  new Date(Math.floor(Date.parse(instant) / 1000) * 1000).toISOString();
+
 /** One piece for each local day of an occurrence, cut at the local midnights. */
 function pieces(event: Occurrence, timeZone: string) {
   const found = [];
-  for (let from = event.start; Date.parse(from) < Date.parse(event.end); ) {
+  const last = wholeSecond(event.end);
+  for (let from = wholeSecond(event.start); from < last; ) {
     const day = dayIn(Date.parse(from), timeZone);
-    const midnight = dayWindow(day, day, timeZone).end;
-    const end =
-      Date.parse(midnight) < Date.parse(event.end) ? midnight : event.end;
+    const midnight = wholeSecond(dayWindow(day, day, timeZone).end);
+    const end = midnight < last ? midnight : last;
     found.push({
-      key: JSON.stringify([event.uid, event.originalStart, day]),
+      occurrence: JSON.stringify([event.uid, event.originalStart ?? null]),
       day,
       entry: { start: from, end, description: event.title },
     });
@@ -176,49 +183,80 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
         description: entry.description ?? "",
       });
   }
-  const [rows = []] = await ctx.fencedAtomic([
-    sql(
-      "SELECT piece_key, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ?",
-      [ctx.workspaceId],
-    ),
-  ]);
-  const stored = rows.map((row) => ({
-    key: sqlText(row.piece_key, "piece_key"),
-    day: sqlText(row.piece_day, "piece_day"),
-    entryId: sqlText(row.entry_id, "entry_id"),
-    written: sqlText(row.written, "written"),
-  }));
-  const plan = planImport({
-    window: { from, to },
-    source: calendar.occurrences
-      .flatMap((event) => pieces(event, timeZone))
-      .filter(({ day }) => day >= from && day <= to),
-    stored,
-    current,
-    fingerprint,
-  });
-
+  /** Store a piece. Without an entry ID it says that this job is about to create the entry. */
   const save = (
-    piece: { key: string; day: string; entry: Entry },
-    entryId: string,
+    piece: { occurrence: string; day: string; entry: Entry },
+    entryId: string | null,
   ) =>
     ctx.fencedAtomic([
       sql(
-        "INSERT INTO imported_pieces (workspace_id, piece_key, piece_day, entry_id, written) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, piece_key) DO UPDATE SET entry_id = excluded.entry_id, written = excluded.written",
+        "INSERT INTO imported_pieces (workspace_id, occurrence, piece_day, entry_id, written) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, occurrence, piece_day) DO UPDATE SET entry_id = excluded.entry_id, written = excluded.written",
         [
           ctx.workspaceId,
-          piece.key,
+          piece.occurrence,
           piece.day,
           entryId,
           fingerprint(piece.entry),
         ],
       ),
     ]);
+  const forget = (piece: { occurrence: string; day: string }) =>
+    ctx.fencedAtomic([
+      sql(
+        "DELETE FROM imported_pieces WHERE workspace_id = ? AND occurrence = ? AND piece_day = ?",
+        [ctx.workspaceId, piece.occurrence, piece.day],
+      ),
+    ]);
+
+  const [rows = []] = await ctx.fencedAtomic([
+    sql(
+      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ?",
+      [ctx.workspaceId],
+    ),
+  ]);
+  const linked = new Set(rows.map((row) => row.entry_id));
+  /** An entry with this content that no stored piece has. */
+  const equalTo = (text: string) =>
+    [...current].find(
+      ([id, entry]) => !linked.has(id) && fingerprint(entry) === text,
+    );
+  const stored = [];
+  for (const row of rows) {
+    const piece = {
+      occurrence: sqlText(row.occurrence, "occurrence"),
+      day: sqlText(row.piece_day, "piece_day"),
+      written: sqlText(row.written, "written"),
+    };
+    if (row.entry_id !== null) {
+      stored.push({ ...piece, entryId: sqlText(row.entry_id, "entry_id") });
+      continue;
+    }
+    // An earlier run was about to create this entry, and then it stopped or lost the answer. No equal entry was there
+    // before, so an equal one now is its own.
+    const [entryId, entry] = equalTo(piece.written) ?? [];
+    if (entryId && entry) {
+      linked.add(entryId);
+      await save({ ...piece, entry }, entryId);
+      stored.push({ ...piece, entryId });
+    } else await forget(piece);
+  }
+  const plan = planImport({
+    window: { from, to },
+    // Every day of each event, also the days before the window: they show whether an event moved.
+    source: calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
+    stored,
+    current,
+    fingerprint,
+  });
+
   /** The entry as it is right before a write, or undefined when it is no longer what this job read. */
   const unchanged = async (entryId: string) => {
-    const now = await currentRecord(() =>
-      ctx.clockify.timeEntries.get({ timeEntryId: entryId }),
-    );
+    const now = await ctx.clockify.timeEntries
+      .get({ timeEntryId: entryId })
+      .catch(async (error: unknown) => {
+        if (await isClockifyNotFound(error)) return undefined;
+        throw error;
+      });
     const { start, end } = now?.timeInterval ?? {};
     const read = current.get(entryId);
     if (!now || !read || !start || !end) return undefined;
@@ -228,59 +266,60 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     return same ? now : undefined;
   };
 
+  let created = 0;
+  let theirs = 0;
   let unresolved = 0;
-  const linked = new Set(stored.map(({ entryId }) => entryId));
   for (const piece of plan.create) {
-    // An earlier run can have stopped, or lost the answer, after Clockify made the entry. Take that entry.
-    const made = [...current].find(
-      ([id, entry]) =>
-        !linked.has(id) && fingerprint(entry) === fingerprint(piece.entry),
-    )?.[0];
-    let entryId = made;
-    if (!entryId) {
-      const result = await writeOnce(() =>
-        ctx.clockify.timeEntries.createForUser({ userId, ...piece.entry }),
-      );
-      if (result.status === "applied") entryId = result.value.id;
+    const [same] = equalTo(fingerprint(piece.entry)) ?? [];
+    if (same) {
+      // The person made this entry. Add no second one, and store nothing: this job must never change or delete it.
+      linked.add(same);
+      theirs++;
+      continue;
     }
-    if (entryId) {
-      linked.add(entryId);
-      await save(piece, entryId);
-    } else unresolved++;
+    await save(piece, null);
+    const result = await writeOnce(() =>
+      ctx.clockify.timeEntries.createForUser({ userId, ...piece.entry }),
+    );
+    if (result.status === "applied") {
+      await save(piece, result.value.id);
+      created++;
+    } else {
+      // An unresolved create can have made the entry, so its row stays for the next run.
+      if (result.status !== "unresolved") await forget(piece);
+      unresolved++;
+    }
   }
   for (const piece of plan.update) {
-    const now = await unchanged(piece.entryId);
-    if (!now) continue;
-    const result = await writeOnce(() =>
-      ctx.clockify.timeEntries.update({
-        timeEntryId: piece.entryId,
-        body: timeEntryUpdate.body(now, piece.entry),
-      }),
+    const result = await writeOnce(
+      (now) =>
+        ctx.clockify.timeEntries.update({
+          timeEntryId: piece.entryId,
+          body: timeEntryUpdate.body(now, piece.entry),
+        }),
+      { read: () => unchanged(piece.entryId) },
     );
     if (result.status === "applied") await save(piece, piece.entryId);
-    else unresolved++;
+    else if (result.status !== "not-needed") unresolved++;
   }
-  for (const { key, entryId } of plan.remove) {
-    if (!(await unchanged(entryId))) continue;
+  for (const piece of plan.remove) {
     const result = await writeOnce(
-      () => ctx.clockify.timeEntries.delete({ timeEntryId: entryId }),
-      { extractId: false },
+      () => ctx.clockify.timeEntries.delete({ timeEntryId: piece.entryId }),
+      { read: () => unchanged(piece.entryId), extractId: false },
     );
-    if (result.status === "applied")
-      await ctx.fencedAtomic([
-        sql(
-          "DELETE FROM imported_pieces WHERE workspace_id = ? AND piece_key = ?",
-          [ctx.workspaceId, key],
-        ),
-      ]);
+    if (result.status === "not-needed") continue;
+    if (result.status === "applied") await forget(piece);
     else unresolved++;
   }
-  // Show plan.left on a page: the entries that a person changed or deleted, which this job leaves alone.
+  // Show plan.left and plan.held on a page: the entries that a person changed or deleted, and the events that moved
+  // away from such an entry or from a past day. This job leaves both to the person.
   return {
-    created: plan.create.length,
+    created,
     updated: plan.update.length,
     removed: plan.remove.length,
     left: plan.left.length,
+    held: plan.held.length,
+    theirs,
     unresolved,
   };
 };
@@ -297,7 +336,15 @@ import { page } from "../generated/pages.js";
 const client = text({ id: "client", name: "Client", value: "", required: true });
 
 const handler: ComponentHandler<"components.clients"> = async (ctx) => {
-  const links = await ctx.storage.list<{ endsAt: number }>("links");
+  const links = [];
+  let after: string | undefined;
+  do {
+    const found = await ctx.storage.list<{ endsAt: number }>("links", {
+      after,
+    });
+    links.push(...found.items);
+    after = found.next;
+  } while (after);
   return defineComponent({
     ...page("components.clients"),
     body: [
@@ -310,7 +357,7 @@ const handler: ComponentHandler<"components.clients"> = async (ctx) => {
       }),
       table({
         caption: "Links",
-        rows: links.items,
+        rows: links,
         key: ({ key }) => key,
         empty: "No link yet.",
         columns: [
@@ -351,16 +398,14 @@ export default handler;
   },
   managers: {
     "src/handlers/webhooks.timers.ts": `import {
-  currentRecord,
+  deliveredEntry,
   projectManagers,
   teamManagers,
 } from "@apet97/clockify-addon-sdk/define";
 import type { WebhookHandler } from "../generated/handlers.js";
 
 const handler: WebhookHandler<"webhooks.timers"> = async (ctx) => {
-  const entry = await currentRecord(() =>
-    ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id }),
-  );
+  const entry = await deliveredEntry(ctx.clockify, ctx);
   if (!entry) return;
   const managersOf = await projectManagers(ctx.clockify);
   const { people, standIn } = entry.projectId

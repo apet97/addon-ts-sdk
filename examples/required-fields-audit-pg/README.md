@@ -20,7 +20,6 @@ Lists finished time entries that miss a project, task, tag or description when t
 - It does not list a running timer, and it gets no event when a timer stops. Clockify itself refuses to stop a timer that
   misses a required project.
 - It does not check required custom fields.
-- When a person splits an entry, the new part is not listed until it changes or a backfill runs.
 - When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it
   does not know, and keeps what it has for an entry that it knows. So a restored entry can stay off the list. The next
   change of the entry or a backfill corrects this.

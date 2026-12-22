@@ -1,8 +1,9 @@
+import { isClockifyNotFound } from "../src/clockify115";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, vi } from "vitest";
 import {
   currentRecord,
-  deliveredEntries,
+  deliveredEntry,
   planImport,
   projectManagers,
   teamManagers,
@@ -23,65 +24,76 @@ async function refusal(statusCode: number, body: unknown) {
 }
 const gone = () => refusal(400, { code: 501, message: "Time entry doesn't belong to Workspace" });
 
-describe("the entries of a delivery", () => {
-  const payload = { id: "a", userId: "u" };
+describe("the entry of a delivery", () => {
+  const payload = { id: "a" };
+  const read = (get: () => Promise<unknown>, event: string) =>
+    deliveredEntry({ timeEntries: { get } }, { event, payload });
 
-  it("gives the entry as Clockify has it now, and reads nothing for a deletion", async () => {
+  it("is the entry as Clockify has it now, also when a person undid the deletion", async () => {
     const get = vi.fn().mockResolvedValue(entry("a", "09:00", "10:00"));
-    const clockify = { timeEntries: { get } };
-    expect(await deliveredEntries(clockify, { event: "TIME_ENTRY_UPDATED", payload })).toEqual([
-      { id: "a", entry: entry("a", "09:00", "10:00") },
-    ]);
-    expect(await deliveredEntries(clockify, { event: "TIME_ENTRY_DELETED", payload })).toEqual([
-      { id: "a", entry: undefined },
-    ]);
-    expect(get.mock.calls).toEqual([[{ timeEntryId: "a" }]]);
+    for (const event of ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"])
+      expect(await read(get, event)).toEqual(entry("a", "09:00", "10:00"));
+    expect(get.mock.calls).toEqual([[{ timeEntryId: "a" }], [{ timeEntryId: "a" }]]);
   });
 
-  it("says that an entry is gone for Clockify's 400 and for a 404, and throws any other failure", async () => {
-    for (const error of [await gone(), await refusal(404, { message: "Not found" })])
-      expect(await currentRecord(() => Promise.reject(error))).toBeUndefined();
+  it("is gone after a deletion that Clockify confirms in one read", async () => {
+    for (const error of [await gone(), await refusal(404, null)]) {
+      const get = vi.fn().mockRejectedValue(error);
+      expect(await read(get, "TIME_ENTRY_DELETED")).toBeUndefined();
+      expect(get).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("is read again while a new entry is not visible yet", async () => {
+    const late = entry("a", "09:00", "10:00");
+    for (const error of [await gone(), await refusal(404, null)]) {
+      const get = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(late);
+      expect(await read(get, "NEW_TIME_ENTRY")).toEqual(late);
+    }
+    const get = vi
+      .fn()
+      .mockRejectedValueOnce(await refusal(404, null))
+      .mockResolvedValue(late);
+    expect(await read(get, "TIME_ENTRY_UPDATED")).toEqual(late);
+  }, 30_000);
+
+  it("is gone after an answer that lasts, but for a new record that answer is thrown before Clockify stops waiting", async () => {
+    const started = Date.now();
+    await Promise.all(
+      [await gone(), await refusal(404, null)].map(async (error) => {
+        const lost = () => Promise.reject(error);
+        expect(await read(lost, "TIME_ENTRY_UPDATED")).toBeUndefined();
+        for (const event of ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "EXPENSE_CREATED"])
+          await expect(currentRecord({ event }, lost)).rejects.toBe(error);
+      }),
+    );
+    // Four reads that wait in full, one after the other. Clockify waits about 8 s for one delivery.
+    expect((Date.now() - started) / 4).toBeLessThan(5_000);
+  }, 60_000);
+
+  it("throws any other failure", async () => {
     for (const error of [
       await refusal(400, { code: 501, message: "Page size cannot be larger than 5,000." }),
       await refusal(429, { message: "Too many requests" }),
       await refusal(503, {}),
       new Error("The add-on's own mistake"),
+      await refusal(401, { code: 1000, message: "Full authentication is required" }),
     ])
-      await expect(currentRecord(() => Promise.reject(error))).rejects.toBe(error);
+      for (const event of ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"])
+        await expect(read(() => Promise.reject(error), event)).rejects.toBe(error);
   }, 30_000);
+});
 
-  it("finds the second part of a split, whichever part the event names, and no neighbour", async () => {
-    const all = [
-      entry("before", "07:00", "08:59"),
-      entry("a", "09:00", "10:00"),
-      entry("b", "10:00", "12:00"),
-      entry("running", "12:01", null),
-    ];
-    const clockify = {
-      timeEntries: {
-        get: ({ timeEntryId }: { timeEntryId: string }) =>
-          Promise.resolve(all.find(({ id }) => id === timeEntryId)!),
-        listForUser: vi.fn().mockResolvedValue(all),
-      },
-    };
-    for (const [named, other] of [
-      ["a", "b"],
-      ["b", "a"],
-    ] as const) {
-      const found = await deliveredEntries(clockify, {
-        event: "TIME_ENTRY_SPLIT",
-        payload: { id: named, userId: "u" },
-      });
-      expect(found.map(({ id }) => id)).toEqual([named, other]);
-      expect(found[1]?.entry).toEqual(all.find(({ id }) => id === other));
-    }
-  });
-
-  it("asks for the entry list in the type when the webhook gets a split", () => {
-    const clockify = { timeEntries: { get: () => Promise.resolve(entry("a", "09:00", "10:00")) } };
-    const event = "TIME_ENTRY_SPLIT" as "TIME_ENTRY_SPLIT" | "TIMER_STOPPED";
-    // @ts-expect-error A split needs timeEntries.listForUser in uses.
-    void (() => deliveredEntries(clockify, { event, payload }));
+describe("isClockifyNotFound", () => {
+  it("knows Clockify's two answers and the malformed ID that the bridge does not send", async () => {
+    const { MalformedClockifyIdError } = await import("../src/clockify115/guard");
+    for (const error of [
+      await gone(),
+      await refusal(404, null),
+      new Error("fetch failed", { cause: new MalformedClockifyIdError() }),
+    ])
+      expect(await isClockifyNotFound(error)).toBe(true);
+    expect(await isClockifyNotFound(await refusal(503, {}))).toBe(false);
   });
 });
 
@@ -120,6 +132,18 @@ describe("people", () => {
     expect(ids("nobody-manages-it")).toEqual([["olga", "ana"], true]);
     expect(list).toHaveBeenCalledOnce();
     expect(list.mock.calls[0]?.[0]).toMatchObject({ status: "ACTIVE", "include-roles": true });
+  });
+
+  it("throws when a project manager comes without the projects of the role", async () => {
+    // The first form is the only one in the recordings.
+    for (const role of [
+      { role: "PROJECT_MANAGER" },
+      { role: "PROJECT_MANAGER", entities: ["website"] },
+      { role: "PROJECT_MANAGER", projects: [{ id: "website" }] },
+    ]) {
+      const users = { list: () => Promise.resolve([...people, user("pia", "Pia", [role])]) };
+      await expect(projectManagers({ users })).rejects.toThrow("without the projects of the role");
+    }
   });
 
   it("leaves out a team manager who left, and lets the admins stand in for a person without one", async () => {
@@ -202,11 +226,16 @@ describe("people", () => {
 
 describe("the plan of an import", () => {
   const window = { from: "2026-11-02", to: "2026-11-08" };
-  const piece = (key: string, text = key, day = DAY) => ({ key, day, entry: text });
-  const row = (key: string, written = key, day = DAY): ImportedPiece => ({
-    key,
+  const OTHER_DAY = "2026-11-05";
+  const piece = (occurrence: string, text = occurrence, day = DAY) => ({
+    occurrence,
     day,
-    entryId: `entry-${key}`,
+    entry: text,
+  });
+  const row = (occurrence: string, written = occurrence, day = DAY): ImportedPiece => ({
+    occurrence,
+    day,
+    entryId: `entry-${occurrence}`,
     written,
   });
   const plan = (
@@ -221,7 +250,7 @@ describe("the plan of an import", () => {
       current: new Map(Object.entries(current).map(([key, text]) => [`entry-${key}`, text])),
       fingerprint: (text) => text,
     });
-  const nothing = { create: [], update: [], remove: [], left: [] };
+  const nothing = { create: [], update: [], remove: [], left: [], held: [] };
 
   it("writes nothing when nothing changed", () => {
     expect(plan([piece("a")], [row("a")], { a: "a" })).toEqual(nothing);
@@ -236,6 +265,14 @@ describe("the plan of an import", () => {
       remove: [row("lost")],
     });
   });
+  it("moves an entry that nobody changed to another day", () => {
+    const moved = piece("a", "a", OTHER_DAY);
+    expect(plan([moved], [row("a")], { a: "a" })).toEqual({
+      ...nothing,
+      create: [moved],
+      remove: [row("a")],
+    });
+  });
   it("leaves an entry that a person changed or deleted, also when the source changed or lost it", () => {
     for (const source of [[piece("a"), piece("b")], [piece("a", "a2"), piece("b", "b2")], []])
       expect(plan(source, [row("a"), row("b")], { a: "mine" })).toEqual({
@@ -246,17 +283,41 @@ describe("the plan of an import", () => {
         ],
       });
   });
+  it("holds a move away from an entry that a person changed or deleted, or from a day before the window", () => {
+    const moved = piece("a", "a", OTHER_DAY);
+    for (const [current, by] of [
+      [{ a: "mine" }, "changed"],
+      [{}, "deleted"],
+    ] as const)
+      expect(plan([moved], [row("a")], current)).toEqual({
+        ...nothing,
+        left: [{ ...row("a"), by }],
+        held: [moved],
+      });
+    expect(plan([moved], [row("a", "a", "2026-11-01")], {})).toEqual({ ...nothing, held: [moved] });
+  });
+  it("creates the next day of an event that still covers its earlier days", () => {
+    const [before, changed, next] = [
+      piece("a", "a", "2026-11-01"),
+      piece("a"),
+      piece("a", "a", OTHER_DAY),
+    ];
+    expect(
+      plan([before!, changed!, next!], [row("a", "a", "2026-11-01"), row("a")], { a: "mine" }),
+    ).toEqual({ ...nothing, create: [next], left: [{ ...row("a"), by: "changed" }] });
+  });
   it("records an update that Clockify applied although its answer was lost", () => {
     expect(plan([piece("a", "a2")], [row("a")], { a: "a2" })).toEqual({
       ...nothing,
       update: [{ ...piece("a", "a2"), entryId: "entry-a" }],
     });
   });
-  it("does not touch a stored piece outside the days that it read", () => {
-    expect(plan([], [row("old", "old", "2026-11-01")], { old: "old" })).toEqual(nothing);
+  it("does not touch a piece outside the window", () => {
+    const old = "2026-11-01";
+    expect(plan([], [row("old", "old", old)], { old: "old" })).toEqual(nothing);
+    expect(plan([piece("a", "a", old), piece("b", "b", "2026-11-09")], [], {})).toEqual(nothing);
   });
-  it("refuses two pieces with one key and a piece outside the window", () => {
+  it("refuses two pieces of one event on one day", () => {
     expect(() => plan([piece("a"), piece("a")], [], {})).toThrow("original start");
-    expect(() => plan([piece("a", "a", "2026-11-09")], [], {})).toThrow("outside the window");
   });
 });

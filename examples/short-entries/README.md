@@ -16,8 +16,6 @@ request workflow made it from [`workflow/request.md`](workflow/request.md); its 
 ## What it does not do
 
 - It does not list entries that were saved before it was installed. Such an entry can join when it is next saved.
-- When someone splits an entry, the add-on reads the entry that Clockify names in the event. No recording shows whether
-  Clockify also reports the new part, so a short new part can be missing until it is next saved.
 - The name is the one in the last webhook of the entry. After a person changes their name, the old one stays until the
   entry is next saved. When no webhook had a name, the page shows the user ID.
 - Clockify can answer "not found" for an entry that was just created. The add-on asks again for 1.5 seconds. An entry that
