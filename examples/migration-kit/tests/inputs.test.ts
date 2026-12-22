@@ -1,5 +1,5 @@
-// Source and Clockify inputs that the invariant runs hold fixed (the twin admits only some shapes), each varied here
-// against values worked out by hand, with a planted change that ignores the input and must fail.
+// Source and Clockify inputs that the invariant runs hold fixed, each varied here against values worked out by hand,
+// with a planted change that ignores the input and must fail.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type * as Csv from "../src/lib/adapters/csv.js";
