@@ -2085,7 +2085,7 @@ describe("spec project ownership", () => {
             createElement: element,
           },
           DOMParser: class {
-            parseFromString = () => ({ getElementById: () => ({ childNodes: [] }) });
+            parseFromString = () => ({ getElementById: () => ({ childNodes: ["New"] }) });
           },
           scrollX: 0,
           scrollY: 0,

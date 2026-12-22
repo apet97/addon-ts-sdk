@@ -109,60 +109,95 @@ it(
   timeoutMs,
 );
 
-const PAGE = `import { form, list, rowPart, table } from "@apet97/clockify-addon-sdk/ui/blocks";
-import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
+const PAGE = `import { form, html, list, rowPart, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import * as blocks from "@apet97/clockify-addon-sdk/ui/blocks";
+import { sql, type SqlDatabase, type SqlRow } from "@apet97/clockify-addon-sdk/stores/sql";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 const read = (db: SqlDatabase) => db.run(sql("SELECT id FROM entries ORDER BY id LIMIT ?", [200]));
 const first = (db: SqlDatabase) => db.run(sql("SELECT id FROM entries LIMIT 1"));
-const show = (rows: readonly { id?: unknown }[]) =>
+const nested = async (db: SqlDatabase) => (await read(db)).map((row) => ({ ...row }));
+const TEXT = "SELECT id FROM entries " + "LIMIT 200";
+const NEWEST = sql(TEXT);
+const query = (db: SqlDatabase, text: string) => db.run(sql(text));
+const counted = async (db: SqlDatabase) => ({ rows: await read(db), all: ["a"], total: 340 });
+const top = (rows: readonly string[]) => [...rows].sort().slice(0, 200);
+const label = (hours: number) => ["a", "b"].map((name) => name + \` is over the limit \${hours} h\`);
+async function everyRow(db: SqlDatabase) {
+  const rows: SqlRow[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const part = await db.run(sql("SELECT id FROM entries ORDER BY id LIMIT 500 OFFSET ?", [offset]));
+    rows.push(...part);
+    if (part.length < 500) return rows;
+  }
+}
+async function batches(db: SqlDatabase) {
+  let part: readonly SqlRow[];
+  do part = await db.run(sql("SELECT id FROM entries LIMIT 500"));
+  while (part.length === 500);
+  return part;
+}
+const own = {
+  table({ rows }: { rows: readonly unknown[] }) { return rows.length + " newest"; },
+};
+const keep = (rows: readonly unknown[]) => rows.filter(Boolean);
+const show = (rows: readonly unknown[]) =>
   table({ caption: "Shown", rows, key: String, empty: "None", columns: [] });
 const handler: ComponentHandler<"components.panel"> = async (ctx) => {
-  const [some, one] = await Promise.all([read(ctx.db!), first(ctx.db!)]);
+  const db = ctx.db!;
+  const [some, one] = await Promise.all([read(db), first(db)]);
   const ids = some.map(({ id }) => String(id));
-  const shared = { key: String, empty: "None", value: String };
+  const r = await counted(db);
+  const { rows, total } = await counted(db);
+  const direct = await db.run(sql("SELECT id FROM entries LIMIT 200"));
+  const stored = await ctx.storage.list("rules");
+  const shared = { key: String, empty: "None", value: String, label: "l", caption: "c", columns: [] };
+  const count = { total };
+  const options = { ...shared, items: ids };
+  void [own, html, rowPart, form, blocks, some, one, r, rows, direct, stored, count, options];
   return defineComponent({ ...page("components.panel"), body: [BODY] })(ctx);
 };
 export default handler;
 `;
 
-async function paged(body: string) {
+const SPEC = {
+  specVersion: 2,
+  key: "paged",
+  name: "Paged",
+  description: "Shows entries.",
+  runtime: "node",
+  store: "sqlite",
+  components: {
+    panel: {
+      type: "sidebar",
+      actions: { refresh: {}, rename: { body: { name: "string", note: "string?" } } },
+    },
+  },
+  actions: { sweep: { start: "sweep" }, clear: { path: "/api/rules/:id/clear" } },
+  jobs: { sweep: {} },
+};
+
+async function paged(body: string, change: object = {}) {
   const directory = join(examples, `.pages-${crypto.randomUUID()}`);
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await generateFromSpec({
-    directory,
-    spec: {
-      specVersion: 2,
-      key: "paged",
-      name: "Paged",
-      description: "Shows entries.",
-      runtime: "node",
-      store: "sqlite",
-      components: {
-        panel: {
-          type: "sidebar",
-          actions: { refresh: {}, rename: { body: { name: "string", note: "string?" } } },
-        },
-      },
-      actions: { sweep: { start: "sweep" }, clear: { path: "/api/rules/:id/clear" } },
-      jobs: { sweep: {} },
-    } as never,
-  });
+  await generateFromSpec({ directory, spec: { ...SPEC, ...change } as never });
   const file = join(directory, "src/handlers/components.panel.ts");
   const stub = await readFile(file, "utf8");
-  if (body) await writeFile(file, PAGE.replace("BODY", body));
-  return { report: await check(directory), stub, directory };
+  const source = PAGE.replace("BODY", () => body);
+  if (body) await writeFile(file, source);
+  return { report: await check(directory), stub, source, directory };
 }
+
+const codes = ({ report }: Awaited<ReturnType<typeof paged>>) =>
+  report.findings.map(({ code, item }) => [code, item]);
+const buttons = `form({ id: "a", action: "/actions/rename", fields: [], submit: "a" }),
+  form({ id: "b", action: "/actions/sweep", fields: [], submit: "b" }),
+  form({ id: "c", action: \`/api/rules/${"${ids[0]}"}/clear\`, fields: [], submit: "c" })`;
 
 it(
   "names each action that no page can call, and the stub of a page draws a form for it",
   async () => {
-    const buttons = `form({ id: "a", action: "/actions/rename", fields: [], submit: "a" }),
-      form({ id: "b", action: "/actions/sweep", fields: [], submit: "b" }),
-      form({ id: "c", action: \`/api/rules/\${ids[0]}/clear\`, fields: [], submit: "c" })`;
-    const codes = ({ report }: Awaited<ReturnType<typeof paged>>) =>
-      report.findings.map(({ code, item }) => [code, item]);
     expect(codes(await paged(buttons))).toEqual([]);
     const none = await paged("");
     expect(none.stub).toContain('action: "/actions/rename"');
@@ -177,15 +212,46 @@ it(
     expect(pages).toContain('["Refresh", "/actions/refresh"]');
     // Its button would send no name, so the action would always refuse it.
     expect(pages).not.toContain("/actions/rename");
-    const forgotten = await paged(`"Nothing to press."`);
+    // A path in a sentence calls nothing.
+    const forgotten = await paged(`"See /actions/sweep in the log."`);
     expect(codes(forgotten)).toEqual([
       ["E_ACTION_UNREACHABLE", "actions.sweep"],
       ["E_ACTION_UNREACHABLE", "actions.clear"],
       ["E_ACTION_UNREACHABLE", "components.panel.actions.rename"],
     ]);
     expect(forgotten.report.findings[0]?.message).toBe(
-      'actions.sweep has no button, and no code names its path /actions/sweep, so nobody can call it. Draw a form with action: "/actions/sweep" on a page. An action that needs no fields gets a button when you move it under the actions of a component.',
+      'actions.sweep has no button, and no code names its path /actions/sweep, so nobody can call it. Draw a form with action: "/actions/sweep" on a page. An action that needs no fields gets a button when you move it under the actions of a component. When only a caller outside the pages uses the action, name that caller in calledBy of the action in addon.spec.json.',
     );
+  },
+  timeoutMs,
+);
+
+it(
+  "follows a path that a page builds, and takes a caller outside the pages from the spec",
+  async () => {
+    const drawn = (action: string) => `form({ id, action: ${action}, fields: [], submit: "Go" })`;
+    const clear = 'html`<form action="/api/rules/7/clear"></form>`';
+    const loop = `...["rename", "sweep"].map((id) => ${drawn("`/actions/${id}`")}), ${clear}`;
+    expect(codes(await paged(loop))).toEqual([]);
+    // The list names only one of the two actions.
+    const one = `...["rename"].map((id) => ${drawn("`/actions/${id}`")}), ${clear}`;
+    expect(codes(await paged(one))).toEqual([["E_ACTION_UNREACHABLE", "actions.sweep"]]);
+    // The code does not say which IDs it reads, so it can call both.
+    const read = `...ids.map((id) => ${drawn("`/actions/${id}`")}), ${clear}`;
+    expect(codes(await paged(read))).toEqual([]);
+    const joined = `...["x"].map((id) => ${drawn("'/actions/' + 'sweep'")}), ${clear}`;
+    expect(codes(await paged(joined))).toEqual([
+      ["E_ACTION_UNREACHABLE", "components.panel.actions.rename"],
+    ]);
+    const calledBy = "The night script of the customer calls it with a session.";
+    const named = await paged(joined, {
+      components: {
+        panel: { type: "sidebar", actions: { rename: { calledBy }, refresh: { calledBy } } },
+      },
+    });
+    expect(codes(named)).toEqual([]);
+    const pages = await readFile(join(named.directory, "src/generated/pages.ts"), "utf8");
+    expect(pages).not.toContain("/actions/refresh");
   },
   timeoutMs,
 );
@@ -193,26 +259,55 @@ it(
 it(
   "finds a table or list that gets only some of the rows and does not say so",
   async () => {
-    const calls = `"/actions/rename /actions/sweep /api/rules/1/clear"`;
-    const cuts = async (body: string) =>
-      (await paged(`${calls}, ${body}`)).report.findings.map(({ code }) => code);
-    const cut = ["E_ROWS_CUT"];
-    const listed = (items: string, more = "") =>
-      `list({ ...shared, label: "l", items: ${items}${more} })`;
-    const results = [];
-    for (const [body, expected] of [
-      [listed("ids"), cut],
-      [listed('["a", "b"].slice(0, 1)'), cut],
-      ["show(some)", cut],
-      [listed("ids", ", total: 340"), []],
-      [listed("one.map(String)"), []],
-      [listed('["2026-01-01".slice(0, 4)]'), []],
-    ] as const)
-      results.push([await cuts(body), expected]);
-    for (const [found, expected] of results) expect(found).toEqual(expected);
-    const { report } = await paged(`${calls}, show(some)`);
+    const list = (items: string) => `list({ ...shared, items: ${items} })`;
+    const table = (rows: string, more = "") => `table({ ...shared, rows: ${rows}${more} })`;
+    const cut = [
+      list("ids"),
+      list('["a", "b"].slice(0, 1)'),
+      list('[...["a", "b"].slice(0, 1)]'),
+      list('top(["a", "b"])'),
+      list("stored.items"),
+      list("(await ctx.storage.list('rules', { limit: 500 })).items"),
+      table("await nested(db)"),
+      table("direct"),
+      table("await db.run(NEWEST)"),
+      table('await query(db, "SELECT id FROM entries LIMIT 5")'),
+      table("rows"),
+      table("r.rows"),
+      table("keep(some)"),
+      table("ids.length ? direct : []"),
+      "blocks.list({ ...shared, items: ids })",
+      "list(options)",
+    ];
+    const whole = [
+      table("rows", ", total: 340"),
+      table("rows", ", ...count"),
+      table("rows", ", total"),
+      list("one.map(String)"),
+      list('["2026-01-01".slice(0, 4)]'),
+      list("label(8)"),
+      list("r.all"),
+      "own.table({ rows: ids })",
+      table("await everyRow(db)"),
+      table("await batches(db)"),
+      table('keep(["a"])'),
+      table('await query(db, "SELECT id FROM entries")'),
+    ];
+    const { report, source } = await paged(
+      `${buttons}, show(some), show(["a"]),\n${[...cut, ...whole].join(",\n")}`,
+    );
+    const lines = source.split("\n");
+    const start = lines.findIndex((line) => line.startsWith(cut[0]!));
+    const marked = report.findings.map(({ code, at }) => {
+      expect(code).toBe("E_ROWS_CUT");
+      return Number(at?.split(":")[1]) - 1;
+    });
+    expect(cut.filter((_, index) => !marked.includes(start + index))).toEqual([]);
+    expect(whole.filter((_, index) => marked.includes(start + cut.length + index))).toEqual([]);
+    // One of its two callers gives show a part of the rows.
+    expect(marked).toContain(lines.findIndex((line) => line.startsWith("const show")) + 1);
     expect(report.findings[0]?.message).toMatch(
-      /^The table at src\/handlers\/components\.panel\.ts:\d+ gets only some of the rows \(.*\) and does not say so\. Give total/,
+      /^The \w+ at src\/handlers\/components\.panel\.ts:\d+ gets only some of the rows \(.*\) and does not say so\. Read all rows/,
     );
   },
   timeoutMs,

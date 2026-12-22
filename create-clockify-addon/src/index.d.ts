@@ -75,7 +75,13 @@ type Route = Hook & {
   readonly accessLevel?: "EVERYONE" | "ADMINS";
 };
 type Pages = {
-  readonly actions?: Named<Route & { readonly start?: string }>;
+  readonly actions?: Named<
+    Route & {
+      readonly start?: string;
+      /** Who calls the action when no page of the add-on does. The proposal shows it. */
+      readonly calledBy?: string;
+    }
+  >;
   readonly views?: Named<Route>;
 };
 type Component = Route &

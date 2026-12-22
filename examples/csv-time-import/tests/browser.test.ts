@@ -25,17 +25,23 @@ test("a person previews a file, sees each row on the same page and starts the im
   const shot = await host.screenshot("/components/import", {
     waitFor: "document.querySelector('[data-notice]')",
     async act(page) {
-      // A refusal keeps the text.
-      await page.fill("#preview-csv", "no header");
+      const choose = (text: string) =>
+        page.evaluate(
+          `(() => { const chosen = new DataTransfer(); chosen.items.add(new File([${JSON.stringify(text)}], "time.csv")); document.querySelector("#preview-csv").files = chosen.files; })()`,
+        );
+      // A refusal keeps the file.
+      await choose("no header");
       await page.click("#preview button");
       await page.waitFor(
         "document.querySelector('#preview-csv-error').textContent",
       );
       assert.equal(
-        await page.evaluate("document.querySelector('#preview-csv').value"),
-        "no header",
+        await page.evaluate(
+          "document.querySelector('#preview-csv').files[0].name",
+        ),
+        "time.csv",
       );
-      await page.fill("#preview-csv", CSV);
+      await choose(CSV);
       await page.click("#preview button");
       await page.waitFor(
         "document.querySelector('[data-notice]').textContent.includes('1 rows can be imported')",

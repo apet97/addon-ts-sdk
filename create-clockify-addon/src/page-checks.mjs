@@ -5,35 +5,56 @@
 
 const generated = /\/src\/generated\//;
 const blocks = { table: "rows", list: "items" };
+/** A text with more possible values than this counts as unknown. */
+const maxTexts = 100;
+/** Stands for a part of a text that the code does not show. */
+const unknown = "\0";
+/** A query that gives only its first rows. LIMIT 1 reads one record. */
+const limited = /\bSELECT\b[^]*\bLIMIT\s+(?!1\b)[?\d\0$:@]/i;
 
-/** The template or string text of a node, with `\0` for each substitution, or undefined for another node. */
-function textOf(ts, node) {
-  if (ts.isStringLiteralLike(node)) return node.text;
-  if (ts.isTemplateExpression(node))
-    return [
-      node.head.text,
-      ...node.templateSpans.map((span) => span.literal.text),
-    ].join("\0");
+/** The expression inside parentheses, `await`, `as`, `satisfies` and `!`. */
+function bare(ts, node) {
+  while (
+    node &&
+    (ts.isParenthesizedExpression(node) ||
+      ts.isAwaitExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node))
+  )
+    node = node.expression;
+  return node;
 }
 
-/** Whether a text names a route. A substitution, or a segment of text, can fill a path parameter. */
-function names(path) {
-  const pattern = path
-    .split("/")
-    .map((part) =>
-      part.startsWith(":")
-        ? "[^/?#\\s]+"
-        : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+const quoted = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * Whether a text calls a route. The path is the whole text, or a script or markup in the text quotes it: a path in
+ * a sentence calls nothing. An unknown part of the text can stand for any part of one segment.
+ */
+function calls(text, path) {
+  const route = path.split("/");
+  for (const [, named] of text.matchAll(/(?<=^|["'`=\0])(\/[^?#\s"'`<>]*)/g)) {
+    const segments = named.split("/");
+    if (
+      segments.length === route.length &&
+      segments.every((segment, index) =>
+        route[index].startsWith(":")
+          ? segment
+          : new RegExp(
+              `^${segment.split(unknown).map(quoted).join(".*")}$`,
+            ).test(route[index]),
+      )
     )
-    .join("/");
-  const expression = new RegExp(`(?<![\\w/-])${pattern}(?![\\w/-])`);
-  return (text) => expression.test(text);
+      return true;
+  }
+  return false;
 }
 
 /**
  * Findings about the pages of a project.
  * `E_ACTION_UNREACHABLE`: an action without a generated button whose path no code names, so nobody can call it.
- * `E_ROWS_CUT`: a table or list whose rows come from `.slice(0, …)` or an SQL `LIMIT` without `total`.
+ * `E_ROWS_CUT`: a table or list without `total` whose rows come from `.slice(0, …)`, a query with a LIMIT or the
+ * first page of `ctx.storage.list`.
  */
 export function pageFindings({
   ts,
@@ -50,22 +71,22 @@ export function pageFindings({
       (file) =>
         own(file) && !generated.test(file.fileName.replaceAll("\\", "/")),
     );
-  const texts = [];
-  const cuts = [];
   /** The calls of each function of the project. */
-  const calls = new Map();
+  const callers = new Map();
   const collect = (node) => {
     if (ts.isCallExpression(node)) {
       const called = checker.getResolvedSignature(node)?.declaration;
       if (called && own(called))
-        calls.set(called, [...(calls.get(called) ?? []), node]);
+        callers.set(called, [...(callers.get(called) ?? []), node]);
     }
     ts.forEachChild(node, collect);
   };
   for (const file of files) collect(file);
 
   const declarationOf = (node) => {
-    let symbol = checker.getSymbolAtLocation(node);
+    let symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias)
       symbol = checker.getAliasedSymbol(symbol);
     const found = symbol?.valueDeclaration;
@@ -75,100 +96,267 @@ export function pageFindings({
     const type = checker.getTypeAtLocation(node);
     return checker.isArrayType(type) || checker.isTupleType(type);
   };
-  /** The place in a function of the project that limits the rows of its own query, if there is one. */
-  function limited(root) {
-    let found;
+  const loop = (node) =>
+    ts.findAncestor(node, (item) =>
+      ts.isFunctionLike(item)
+        ? "quit"
+        : ts.isWhileStatement(item) ||
+          ts.isDoStatement(item) ||
+          ts.isForStatement(item),
+    );
+  /** The expressions that a function of the project returns. */
+  function returned(declaration) {
+    const body = declaration.body;
+    if (!body) return [];
+    if (!ts.isBlock(body)) return [body];
+    const found = [];
     const visit = (node) => {
-      const text = textOf(ts, node);
-      if (text !== undefined && /\bLIMIT\s+(?!1\b)[?\d\0$]/i.test(text))
-        found ??= node;
-      ts.forEachChild(node, visit);
+      if (ts.isReturnStatement(node) && node.expression)
+        found.push(node.expression);
+      if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);
     };
-    visit(root);
+    ts.forEachChild(body, visit);
     return found;
   }
-  /**
-   * Where an expression loses rows: a `.slice(0, …)` of an array, or a call of a project function whose query has a
-   * LIMIT. It follows variables, the arguments of the calls that fill a parameter, the members of an awaited `Promise.all`, and methods such as `map` and `filter`.
-   */
-  function cutAt(node, seen = new Set()) {
-    if (!node || seen.has(node)) return;
-    seen.add(node);
+
+  /** The texts that an expression can have, with `unknown` for each part that the code does not show. */
+  function textsOf(node, seen = new Set()) {
+    node = bare(ts, node);
+    if (!node || seen.has(node)) return [unknown];
+    seen = new Set(seen).add(node);
+    const join = (parts) =>
+      parts.reduce(
+        (all, next) =>
+          all.length * next.length > maxTexts
+            ? [unknown]
+            : all.flatMap((start) => next.map((end) => start + end)),
+        [""],
+      );
+    if (ts.isStringLiteralLike(node)) return [node.text];
+    if (ts.isTemplateExpression(node))
+      return join([
+        [node.head.text],
+        ...node.templateSpans.flatMap(({ expression, literal }) => [
+          textsOf(expression, seen),
+          [literal.text],
+        ]),
+      ]);
     if (
-      ts.isParenthesizedExpression(node) ||
-      ts.isAwaitExpression(node) ||
-      ts.isAsExpression(node) ||
-      ts.isNonNullExpression(node)
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.PlusToken
     )
-      return cutAt(node.expression, seen);
-    const declaration = ts.isIdentifier(node) ? declarationOf(node) : node;
-    if (!declaration) return;
-    if (declaration !== node || !ts.isCallExpression(node)) {
-      if (ts.isVariableDeclaration(declaration))
-        return cutAt(declaration.initializer, seen);
-      if (ts.isParameter(declaration)) {
-        const index = declaration.parent.parameters.indexOf(declaration);
-        for (const call of calls.get(declaration.parent) ?? []) {
-          const cut = cutAt(call.arguments[index], seen);
-          if (cut) return cut;
-        }
-        return;
+      return join([textsOf(node.left, seen), textsOf(node.right, seen)]);
+    if (ts.isConditionalExpression(node))
+      return [node.whenTrue, node.whenFalse].flatMap((item) =>
+        textsOf(item, seen),
+      );
+    const type = checker.getTypeAtLocation(node);
+    const literals = type.isUnion() ? type.types : [type];
+    if (literals.every((item) => item.isStringLiteral()))
+      return literals.map(({ value }) => value);
+    const declaration = ts.isIdentifier(node) && declarationOf(node);
+    if (declaration && ts.isVariableDeclaration(declaration))
+      return textsOf(declaration.initializer, seen);
+    // `["a", "b"].map((id) => …)`: the parameter has each value of the list.
+    if (
+      declaration &&
+      ts.isParameter(declaration) &&
+      declaration.parent.parameters[0] === declaration
+    ) {
+      const call = declaration.parent.parent;
+      const list =
+        ts.isCallExpression(call) &&
+        call.arguments[0] === declaration.parent &&
+        ts.isPropertyAccessExpression(call.expression) &&
+        ["map", "flatMap", "forEach"].includes(call.expression.name.text) &&
+        listOf(call.expression.expression);
+      if (list) return list.flatMap((item) => textsOf(item, seen));
+    }
+    return [unknown];
+  }
+  function listOf(node) {
+    node = bare(ts, node);
+    const declaration = node && ts.isIdentifier(node) && declarationOf(node);
+    if (declaration && ts.isVariableDeclaration(declaration))
+      return listOf(declaration.initializer);
+    return node &&
+      ts.isArrayLiteralExpression(node) &&
+      !node.elements.some(ts.isSpreadElement)
+      ? node.elements
+      : undefined;
+  }
+  /** What a parameter gets: from the call that led here, or from each call of its function. */
+  const given = (parameter, from) => {
+    const { parent } = parameter;
+    const index = parent.parameters.indexOf(parameter);
+    const leading = from.get(parent);
+    return (leading ? [leading] : (callers.get(parent) ?? [])).map(
+      (call) => call.arguments[index],
+    );
+  };
+  /** Whether a call sends a query with a LIMIT: `db.run(sql("SELECT … LIMIT ?"))`. */
+  function sendsLimit(node, from, seen = new Set()) {
+    node = bare(ts, node);
+    if (!node || seen.has(node)) return false;
+    seen.add(node);
+    const any = (items) => items.some((item) => sendsLimit(item, from, seen));
+    const declaration = ts.isIdentifier(node) && declarationOf(node);
+    if (declaration && ts.isVariableDeclaration(declaration))
+      return any([declaration.initializer]);
+    if (declaration && ts.isParameter(declaration))
+      return any(given(declaration, from));
+    if (ts.isConditionalExpression(node))
+      return any([node.whenTrue, node.whenFalse]);
+    if (ts.isCallExpression(node)) {
+      const called = checker.getResolvedSignature(node)?.declaration;
+      return any(
+        called && own(called) ? returned(called) : node.arguments.slice(0, 1),
+      );
+    }
+    return textsOf(node).some((text) => limited.test(text));
+  }
+  /** Whether `ctx.storage.list` gives only its first page here: no code near the call reads `next`. */
+  function firstPage(node, declaration) {
+    if (
+      declaration.name?.getText() !== "list" ||
+      declaration.parent.name?.text !== "WorkspaceData"
+    )
+      return false;
+    const scope =
+      ts.findAncestor(node, ts.isFunctionLike) ?? node.getSourceFile();
+    let read = false;
+    const visit = (item) => {
+      const name =
+        (ts.isPropertyAccessExpression(item) && item.name) ||
+        (ts.isBindingElement(item) && (item.propertyName ?? item.name));
+      if (name && name.getText() === "next") read = true;
+      ts.forEachChild(item, visit);
+    };
+    visit(scope);
+    return !read;
+  }
+
+  /**
+   * Where the value at `path` in an expression loses rows, such as `["rows"]` in the options of a table. It follows
+   * variables, parameters, members, spreads, choices, returned values, `Promise.all` and methods such as `map`.
+   */
+  function cutAt(node, path, from = new Map(), seen = new Set()) {
+    node = bare(ts, node);
+    if (!node) return;
+    const key = `${node.getSourceFile().fileName}:${node.pos}:${node.end}:${path.join(".")}:${[...from.values()].map(({ pos }) => pos)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const first = (items, at = path, leading = from) => {
+      for (const item of items) {
+        const cut = cutAt(item, at, leading, seen);
+        if (cut) return cut;
       }
-      if (
-        ts.isBindingElement(declaration) &&
-        ts.isArrayBindingPattern(declaration.parent) &&
-        ts.isVariableDeclaration(declaration.parent.parent)
-      ) {
-        let source = declaration.parent.parent.initializer;
-        while (source && ts.isAwaitExpression(source))
-          source = source.expression;
-        const list =
-          source && ts.isCallExpression(source) && source.arguments[0];
-        if (list && ts.isArrayLiteralExpression(list))
-          return cutAt(
-            list.elements[declaration.parent.elements.indexOf(declaration)],
-            seen,
+    };
+    const [head, ...rest] = path;
+    if (ts.isIdentifier(node)) {
+      let declaration = declarationOf(node);
+      while (declaration && ts.isBindingElement(declaration)) {
+        const pattern = declaration.parent;
+        if (declaration.dotDotDotToken) return;
+        path = [
+          ts.isArrayBindingPattern(pattern)
+            ? String(pattern.elements.indexOf(declaration))
+            : (declaration.propertyName ?? declaration.name).getText(),
+          ...path,
+        ];
+        declaration = pattern.parent;
+      }
+      if (!declaration) return;
+      if (ts.isVariableDeclaration(declaration))
+        return first([declaration.initializer], path);
+      if (ts.isParameter(declaration))
+        return first(given(declaration, from), path);
+      return;
+    }
+    if (ts.isPropertyAccessExpression(node))
+      return first([node.expression], [node.name.text, ...path]);
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isLiteralExpression(node.argumentExpression)
+    )
+      return first([node.expression], [node.argumentExpression.text, ...path]);
+    if (ts.isConditionalExpression(node))
+      return first([node.whenTrue, node.whenFalse]);
+    if (ts.isBinaryExpression(node)) return first([node.left, node.right]);
+    if (ts.isObjectLiteralExpression(node)) {
+      if (head === undefined) return;
+      for (const item of node.properties.toReversed()) {
+        if (ts.isSpreadAssignment(item)) {
+          const cut = first([item.expression]);
+          if (cut) return cut;
+        } else if (item.name?.getText() === head)
+          return first(
+            [
+              ts.isShorthandPropertyAssignment(item)
+                ? item.name
+                : item.initializer,
+            ],
+            rest,
           );
       }
       return;
     }
+    if (ts.isArrayLiteralExpression(node))
+      return head === undefined
+        ? first(
+            node.elements
+              .filter(ts.isSpreadElement)
+              .map((item) => item.expression),
+          )
+        : first([node.elements[head]], rest);
     if (!ts.isCallExpression(node)) return;
     const callee = node.expression;
-    if (ts.isPropertyAccessExpression(callee) && isArray(callee.expression)) {
-      const [start, end] = node.arguments;
-      if (callee.name.text === "slice" && end && start?.getText() === "0")
-        return node;
-      return cutAt(callee.expression, seen);
+    if (ts.isPropertyAccessExpression(callee)) {
+      const owner = callee.expression.getText();
+      if (
+        ["Promise.all", "Array.from"].includes(`${owner}.${callee.name.text}`)
+      )
+        return first(node.arguments.slice(0, 1));
+      if (isArray(callee.expression)) {
+        if (head !== undefined) return;
+        const [start, end] = node.arguments;
+        if (callee.name.text === "slice" && end && start?.getText() === "0")
+          return node;
+        return first([callee.expression]);
+      }
     }
     const called = checker.getResolvedSignature(node)?.declaration;
-    if (called && own(called) && limited(called)) return node;
+    if (!called) return;
+    if (own(called))
+      return first(returned(called), path, new Map(from).set(called, node));
+    // A loop reads a long list in parts, and an index gives one row.
+    if (loop(node) || /^\d+$/.test(head)) return;
+    if (head === "items" ? firstPage(node, called) : sendsLimit(node, from))
+      return node;
   }
 
+  const texts = [];
+  const cuts = [];
   const visit = (node) => {
-    const text = textOf(ts, node);
-    if (text !== undefined) texts.push(text);
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const block = node.expression.text;
-      const options = node.arguments[0];
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateExpression(node) ||
+      ts.isBinaryExpression(node)
+    )
+      texts.push(...textsOf(node));
+    if (ts.isCallExpression(node) && node.arguments.length) {
       const declaration = checker.getResolvedSignature(node)?.declaration;
+      const block = declaration?.name?.getText();
       if (
         Object.hasOwn(blocks, block) &&
-        declaration &&
         !own(declaration) &&
-        options &&
-        ts.isObjectLiteralExpression(options)
+        /\/ui\/blocks\.[^/]+$/.test(declaration.getSourceFile().fileName)
       ) {
-        const property = (name) =>
-          options.properties.find((item) => item.name?.getText() === name);
-        const rows = property(blocks[block]);
-        const value =
-          rows &&
-          (ts.isShorthandPropertyAssignment(rows)
-            ? checker.getShorthandAssignmentValueSymbol(rows)?.valueDeclaration
-            : rows.initializer);
-        const cut = cutAt(value);
-        if (cut && !property("total"))
-          cuts.push({ block, at: where(node), cut: where(cut) });
+        const [options] = node.arguments;
+        const cut =
+          !checker.getTypeAtLocation(options).getProperty("total") &&
+          cutAt(options, [blocks[block]]);
+        if (cut) cuts.push({ block, at: where(node), cut: where(cut) });
       }
     }
     ts.forEachChild(node, visit);
@@ -176,19 +364,29 @@ export function pageFindings({
   for (const file of files) visit(file);
 
   const findings = [];
-  for (const { id, route } of slots.filter((slot) => slot.unoffered)) {
-    if (texts.some(names(route.path))) continue;
-    const button = !route.path.includes("/:") && /^actions\./.test(id);
+  for (const { id, route, descriptor } of slots.filter(
+    (slot) => slot.unoffered,
+  )) {
+    if (texts.some((text) => calls(text, route.path))) continue;
+    const query = Object.keys(descriptor.query ?? {}).filter(
+      (name) => !descriptor.query[name].endsWith("?"),
+    );
+    const button =
+      !route.path.includes("/:") && !query.length && /^actions\./.test(id);
     findings.push({
       code: "E_ACTION_UNREACHABLE",
       item: id,
       ...(stubs && { stub: true }),
       message:
         `${id} has no button, and no code names its path ${route.path}, so nobody can call it. ` +
-        `Draw a form with action: "${route.path}" on a page` +
+        (query.length
+          ? `A form sends its fields in the body, so declare ${query.join(", ")} under body and not under query, then draw`
+          : "Draw") +
+        ` a form with action: "${route.path}" on a page. ` +
         (button
-          ? `. An action that needs no fields gets a button when you move it under the actions of a component.`
-          : "."),
+          ? "An action that needs no fields gets a button when you move it under the actions of a component. "
+          : "") +
+        "When only a caller outside the pages uses the action, name that caller in calledBy of the action in addon.spec.json.",
     });
   }
   for (const { block, at, cut } of cuts)
@@ -196,7 +394,7 @@ export function pageFindings({
       code: "E_ROWS_CUT",
       item: at,
       at,
-      message: `The ${block} at ${at} gets only some of the rows (${cut}) and does not say so. Give total, the number of all rows, or show the list in parts with rowPart from "@apet97/clockify-addon-sdk/ui/blocks".`,
+      message: `The ${block} at ${at} gets only some of the rows (${cut}) and does not say so. Read all rows and give them all, give total, the number of all rows, or show the list in parts with rowPart from "@apet97/clockify-addon-sdk/ui/blocks".`,
     });
   return findings;
 }

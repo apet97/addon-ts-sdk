@@ -125,6 +125,12 @@ export function addonLines(spec, { manifest, slots }, stored) {
       (slot) =>
         `- Route ${code(slot.id)}, ${address(slot)}, ${access(slot)}${slot.start ? `, starts ${code("jobs." + slot.start.job)}` : ""}${calls(slot.uses)}.`,
     ),
+    ...slots
+      .filter((slot) => slot.calledBy)
+      .map(
+        (slot) =>
+          `- No page calls ${code(slot.id)}. Its caller: ${slot.calledBy}`,
+      ),
     ...Object.entries(spec.webhooks ?? {}).map(
       ([id, hook]) =>
         `- Webhook ${code("webhooks." + id)} on ${[hook.events].flat().join(", ")}, mode ${hook.mode ?? "reconcile"}${calls(hook.uses)}.`,

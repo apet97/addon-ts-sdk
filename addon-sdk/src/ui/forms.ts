@@ -11,9 +11,14 @@ import type { ValueFor } from "../define/settings";
 import { assertNever } from "../shared/assert-never";
 import { isDay } from "../shared/day";
 import { brandClass } from "../shared/brand";
+import { DEFAULT_MAX_BODY_BYTES } from "../adapters/body-limit";
 
-/** The maximum number of characters in a text value, after each \r\n becomes \n. */
-export const MAX_TEXT_LENGTH = 100_000;
+/**
+ * The maximum number of characters in a text value, after each \r\n becomes \n. A request body holds at most this
+ * many bytes unless the runtime sets `maxBodyBytes`, so the form takes what the server takes.
+ */
+export const MAX_TEXT_LENGTH = DEFAULT_MAX_BODY_BYTES;
+const tooLong = `Enter at most ${MAX_TEXT_LENGTH.toLocaleString("en-US")} characters.`;
 
 /** A form field for a saved secret, such as a signing key. Make it with secret. */
 export interface SecretField {
@@ -81,6 +86,27 @@ export function hidden<const Id extends string>(options: {
   return { type: "HIDDEN", ...options };
 }
 
+/** A form field for a text file, such as a CSV file. Make it with file. */
+export interface FileField {
+  readonly type: "FILE";
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly required?: boolean;
+  /** The files to offer, as in the accept attribute of HTML, such as `.csv,text/csv`. */
+  readonly accept?: string;
+}
+
+/**
+ * A form field for a text file. The page sends the text of the file, which must be UTF-8. No file gives "".
+ * The whole form can have as many bytes as a request body: 1 MiB unless the runtime sets `maxBodyBytes`.
+ */
+export function file<const Id extends string>(
+  options: Omit<FileField, "type"> & { readonly id: Id },
+): FileField & { readonly id: Id } {
+  return { type: "FILE", ...options };
+}
+
 /** What a form adds to a dropdown. Clockify settings do not have it. */
 interface Labels {
   /** The text to show for each allowed value, such as a client's name for its ID. A value without one shows itself. */
@@ -88,8 +114,8 @@ interface Labels {
 }
 
 /**
- * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden or
- * secret.
+ * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple, date, file,
+ * hidden or secret.
  */
 export type FormField =
   | SecretField
@@ -101,6 +127,7 @@ export type FormField =
   | ClockifyTypedSetting<"NUMBER", number>
   | ClockifyTypedSetting<"CHECKBOX", boolean>
   | DateField
+  | FileField
   | HiddenField
   | (ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> & Labels)
   | (ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> & Labels);
@@ -134,8 +161,7 @@ function one(raw: unknown): unknown {
 }
 
 function check(field: FormField, raw: unknown, clear: unknown): readonly [unknown] | string {
-  if (field.type !== "SECRET" && field.type !== "HIDDEN" && field.readOnly)
-    return [structuredClone(field.value)];
+  if ("readOnly" in field && field.readOnly) return [structuredClone(field.value)];
   const single = one(raw);
   switch (field.type) {
     case "TXT":
@@ -143,8 +169,7 @@ function check(field: FormField, raw: unknown, clear: unknown): readonly [unknow
       const raw = single ?? "";
       if (typeof raw !== "string" || (field.required && !raw.trim())) return "Enter a value.";
       const value = raw.replaceAll("\r\n", "\n");
-      if (value.length > MAX_TEXT_LENGTH)
-        return `Enter at most ${MAX_TEXT_LENGTH.toLocaleString("en-US")} characters.`;
+      if (value.length > MAX_TEXT_LENGTH) return tooLong;
       if (field.type === "LINK" && value && !/^https?:$/.test(URL.parse(value)?.protocol ?? ""))
         return "Enter a web address that starts with https:// or http://.";
       return [value];
@@ -153,6 +178,12 @@ function check(field: FormField, raw: unknown, clear: unknown): readonly [unknow
       const value = single ?? "";
       if (isDay(value) || (value === "" && !field.required)) return [value];
       return "Enter a date as YYYY-MM-DD.";
+    }
+    case "FILE": {
+      const value = single ?? "";
+      if (typeof value !== "string" || (field.required && !value.trim()))
+        return "Choose a file that has text.";
+      return value.length > MAX_TEXT_LENGTH ? tooLong : [value.replaceAll("\r\n", "\n")];
     }
     case "HIDDEN":
       return typeof single === "string" && single.length <= MAX_TEXT_LENGTH
@@ -192,8 +223,7 @@ function check(field: FormField, raw: unknown, clear: unknown): readonly [unknow
       const box = one(clear);
       const cleared = box === true || box === "true";
       if (typeof value !== "string") return "Enter a value.";
-      if (value.length > MAX_TEXT_LENGTH)
-        return `Enter at most ${MAX_TEXT_LENGTH.toLocaleString("en-US")} characters.`;
+      if (value.length > MAX_TEXT_LENGTH) return tooLong;
       if (cleared && value.trim()) return "Enter a new secret or clear the saved one, not both.";
       const change: SecretChange = cleared
         ? { kind: "clear" }
@@ -241,9 +271,11 @@ export function parseQuery<const F extends FormField>(
   fields: readonly F[],
   query: URLSearchParams | undefined,
 ): FormValues<F> {
-  const secret = fields.find(({ type }) => type === "SECRET");
-  if (secret)
-    throw new TypeError(`${secret.id} is a secret. Do not send it in the query of a page.`);
+  const unsafe = fields.find(({ type }) => type === "SECRET" || type === "FILE");
+  if (unsafe)
+    throw new TypeError(
+      `${unsafe.id} is a ${unsafe.type.toLowerCase()} field. Do not send it in the query of a page.`,
+    );
   const sent = fields.filter(({ id }) => query?.has(id));
   const input = Object.fromEntries(sent.map(({ id }) => [id, query?.getAll(id)]));
   return {

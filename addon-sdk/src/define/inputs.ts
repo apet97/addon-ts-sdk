@@ -87,7 +87,8 @@ function read(declaration: InputDeclaration, get: (name: string) => unknown): ob
     const optional = declared.endsWith("?");
     const type = optional ? declared.slice(0, -1) : declared;
     const raw = get(name);
-    if (raw === undefined || raw === null || raw === "" || (Array.isArray(raw) && !raw.length)) {
+    // A form sends one empty text for a field that a person leaves empty.
+    if ([raw].flat().every((value) => value === undefined || value === null || value === "")) {
       if (!optional) errors[name] = "Enter a value.";
       continue;
     }

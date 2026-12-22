@@ -102,8 +102,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and says how many there are, where it threw an error.
 - `create-clockify-addon --check` reports `E_ACTION_UNREACHABLE` for an action that no page can call: one
   without a generated button whose path no code names. An action that needs a `body` or `query` field
-  gets no generated button, because the button sends no fields. `--check` reports `E_ROWS_CUT` for a
-  `table` or `list` whose rows come from `.slice(0, …)` or an SQL `LIMIT` and that does not give `total`.
+  gets no generated button, because the button sends no fields. An action that only a caller outside the
+  pages uses names that caller in the new spec field `calledBy`, and the proposal shows it. `--check`
+  reports `E_ROWS_CUT` for a `table` or `list` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the
+  first page of `ctx.storage.list` and that does not give `total`. It follows variables, helpers and
+  spreads. A query in a loop reads all rows and passes.
 
 ### Changed
 
@@ -136,13 +139,19 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   scroll position, the page of each table and what a person typed in other forms. A refusal changes
   nothing on the page. A component or settings path accepts `x-addon-token` from its own origin for this.
 - A `form()` without `action` chooses what its page shows, such as a period; `parseQuery` reads it.
-  `rowPart` shows a long list in parts. `date()`, `hidden()` and `labels` of a dropdown are new form
-  fields, and a dropdown with more than 7 options is a select list.
+  Several such forms on one page keep each other's fields. `rowPart` shows a long list in parts.
+  `date()`, `hidden()`, `file()` and `labels` of a dropdown are new form fields, and a dropdown with
+  more than 7 options is a select list. `file()` sends the text of a UTF-8 file. `MAX_TEXT_LENGTH` is
+  1,048,576 and was 100,000, so a form takes what the server takes; a larger form gets a message.
+- The page script sends `false` for a clear checkbox, and shows the answer of each action when several
+  run at the same time. After an action that ends its link page, the page shows only the result.
 - The generated page of a spec project draws a form for each action that gets no button, a top-level
   action with `start` included.
 - The description of `ctx.clockify` names the token of each kind of handler: the viewer's for a
   component, a view and an action, and the installation's for a webhook, a lifecycle hook, a job and
   a link page.
+  action with `start` included. It draws none for an action with a required `query` field, because a
+  form sends no query.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
@@ -276,6 +285,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   generator. A file without a record gets its `kept` line at each regeneration. A change
   that Prettier can make is not an edit, in `src/generated/` too. The first check of an existing project fails until you run `--regenerate`, which adds the
   record.
+- A declared `body` field that a form sends as one empty text counts as absent. An optional date or
+  list that a person left empty answered 400.
 - A `date` parameter with an impossible month, such as `2026-13-01`, answers 400. It answered with an
   empty 400 or 500 because the check itself failed.
 - `required-fields-audit` and `required-fields-audit-pg`: a late or repeated deletion does not hide an entry that was

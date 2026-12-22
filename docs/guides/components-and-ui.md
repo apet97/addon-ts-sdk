@@ -107,13 +107,13 @@ Clockify iframe and on [signed link pages](../how-an-addon-works.md#routes-and-c
 - `secret()` is a field for a saved secret. The page shows whether a secret is set and never shows
   its value. An empty submission keeps the secret, and a separate box clears it.
 
-- `date()`, `hidden()` and `labels` of a dropdown cover a day, the ID of a record and a choice whose
-  text differs from its value.
+- `date()`, `file()`, `hidden()` and `labels` of a dropdown cover a day, the text of a file, the ID of
+  a record and a choice whose text differs from its value.
 
 The page handler is the one place that draws the page. After an action succeeds, the script asks the
 handler for the page again, with the token in the `x-addon-token` header, and shows the new content.
 A form without `action` puts its fields in the page's query, which `parseQuery()` reads, and draws the
-page the same way. `rowPart()` does this for one page of a long list. A refused action changes
+page the same way. Several such forms on one page keep each other's fields. `rowPart()` does this for one page of a long list. A refused action changes
 nothing on the page, so what a person typed stays.
 
 A component or settings path accepts the header only from the add-on's own origin: a request without

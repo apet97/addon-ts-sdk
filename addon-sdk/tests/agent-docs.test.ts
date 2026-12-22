@@ -1,7 +1,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
+import { dirname, join, resolve } from "node:path";
+import { beforeAll, expect, it, onTestFinished } from "vitest";
+import {
+  checkAddonScopes,
+  generateFromSpec,
+  startLocalHost,
+  type LocalHostOptions,
+} from "create-clockify-addon";
+import { createSqliteDatabase } from "../src/stores/sqlite";
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { project } from "../../create-clockify-addon/src/project.mjs";
 import { readFileSync } from "node:fs";
@@ -71,6 +78,62 @@ it(
     expect(() => loadTypes({ broken: files })).toThrow(
       /\.recipes\/broken\/src\/handlers\/jobs\.digest\.ts: Property 'projects' does not exist/,
     );
+  },
+  renderMs,
+);
+
+it(
+  "shows every stored rule in the page recipe, also when there are more than one read gives",
+  async () => {
+    const recipe = files[`${skill}/references/ui-block.md`]!;
+    const block = (start: string) => {
+      const from = recipe.indexOf(start);
+      expect(from).toBeGreaterThan(-1);
+      return recipe.slice(from, recipe.indexOf("```", from));
+    };
+    const directory = resolve(import.meta.dirname, `../../examples/.recipe-${crypto.randomUUID()}`);
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const { components } = JSON.parse(
+      recipe.match(/```json\n([^`]*"rules"[^`]*)```/)![1]!,
+    ) as object & { components: object };
+    await generateFromSpec({
+      directory,
+      spec: {
+        specVersion: 2,
+        key: "recipe",
+        name: "Recipe",
+        description: "Shows rules.",
+        runtime: "node",
+        store: "sqlite",
+        components,
+      } as never,
+    });
+    const handlers = join(directory, "src/handlers");
+    await writeFile(
+      join(handlers, "components.rules.ts"),
+      block("import { number, text, type DataItem }"),
+    );
+    await writeFile(
+      join(handlers, "components.rules.actions.save.ts"),
+      block('import { FormError } from "@apet97/clockify-addon-sdk/ui/blocks";'),
+    );
+    expect((await checkAddonScopes({ directory })).findings).toEqual([]);
+    const { addon } = (await import(join(directory, "src/generated/addon.ts"))) as {
+      addon: LocalHostOptions["addon"];
+    };
+    const db = createSqliteDatabase(":memory:");
+    const host = await startLocalHost({ addon, db });
+    onTestFinished(async () => {
+      await host.close();
+      await db.close();
+    });
+    await host.install();
+    for (let index = 0; index <= 100; index++) {
+      const body = { name: `rule-${index}`, hours: index };
+      expect((await host.call("/actions/save", { body })).status).toBe(200);
+    }
+    const { html } = await host.page("/components/rules");
+    expect(html.match(/<th scope="row">/g)).toHaveLength(101);
   },
   renderMs,
 );
