@@ -37,7 +37,7 @@ jobs:
           - node-version: 22.13.0
             script: test:creator:minimum:4
           - node-version: 24.x
-            script: ci:sdk-and-formal
+            script: ci:sdk
           - node-version: 24.x
             script: test:creator:1
           - node-version: 24.x
@@ -45,7 +45,7 @@ jobs:
           - node-version: 24.x
             script: test:creator:3
           - node-version: 24.x
-            script: ci:packages
+            script: ci:packages-and-formal
           - node-version: 24.x
             script: verify:examples:1
           - node-version: 24.x
@@ -114,7 +114,7 @@ jobs:
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
 
       - name: Install pinned TLC
-        if: matrix.script == 'ci:sdk-and-formal'
+        if: matrix.script == 'ci:packages-and-formal'
         run: |
           jar="$HOME/.cache/tla2tools/v1.7.4/tla2tools.jar"
           mkdir -p "$(dirname "$jar")"
@@ -126,7 +126,7 @@ jobs:
       # The build writes the generated files again. So ci:sdk checks the committed files first and then
       # builds. ci:minimum type-checks without a build and then builds.
       - name: Build the SDK
-        if: matrix.script != 'ci:sdk-and-formal' && matrix.script != 'ci:minimum'
+        if: matrix.script != 'ci:sdk' && matrix.script != 'ci:minimum'
         run: npm run build
 
       - name: Verify

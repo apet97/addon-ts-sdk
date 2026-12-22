@@ -91,7 +91,7 @@ describe("the ci:verify gate and the CI jobs", () => {
         script,
       ).toHaveLength(1);
       const [first] = expand(`npm run ${script}`);
-      if (script !== "ci:sdk-and-formal")
+      if (script !== "ci:sdk")
         expect(commands.indexOf(build), script).toBeLessThan(commands.indexOf(first!));
     }
   });
