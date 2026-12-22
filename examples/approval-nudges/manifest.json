@@ -1,0 +1,50 @@
+{
+  "key": "approval-nudges",
+  "name": "Approval nudges",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "STANDARD",
+  "baseUrl": "https://addon.invalid",
+  "scopes": [
+    "APPROVAL_READ",
+    "GROUP_READ",
+    "TIME_OFF_READ",
+    "USER_READ",
+    "WORKSPACE_READ"
+  ],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "timeoff.tab",
+      "label": "Reminders",
+      "path": "/components/reminders",
+      "accessLevel": "ADMINS",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [
+    { "event": "TIME_OFF_REQUESTED", "path": "/webhooks/time-off-requested" },
+    {
+      "event": "TIME_OFF_REQUEST_APPROVED",
+      "path": "/webhooks/time-off-request-approved"
+    },
+    {
+      "event": "TIME_OFF_REQUEST_REJECTED",
+      "path": "/webhooks/time-off-request-rejected"
+    },
+    {
+      "event": "TIME_OFF_REQUEST_UPDATED",
+      "path": "/webhooks/time-off-request-updated"
+    },
+    {
+      "event": "TIME_OFF_REQUEST_WITHDRAWN",
+      "path": "/webhooks/time-off-request-withdrawn"
+    }
+  ],
+  "description": "Reminds people in Slack of last week's timesheet on Monday morning, and managers of the timesheets to approve on Wednesday morning, but nobody on a day off.",
+  "iconPath": "/icon.svg"
+}
