@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { writeChecks } from "./bare-writes.mjs";
 import { loadTypeScript } from "./code.mjs";
 import {
   client,
@@ -909,6 +910,18 @@ function analyse(ts, directory, catalog, library = false) {
   const updates =
     time && updateChecks({ ts, checker, replacing, packageOf, values });
   const lists = time && pageChecks({ ts, checker, directory, values });
+  const reach = (name) => {
+    if (!memo.has(name)) {
+      const file = program.getSourceFile(join(directory, name));
+      const found = file && walk(file);
+      found?.shown.push(...readingsIn(found.nodes));
+      memo.set(name, found);
+    }
+    return memo.get(name);
+  };
+  const writes =
+    time &&
+    writeChecks({ ts, checker, program, own, directory, values, time, reach });
   /**
    * What the code reached from a node does. With `repeated`, only what runs each time that the root function runs: a
    * variable from outside the function got its value once, before.
@@ -955,6 +968,7 @@ function analyse(ts, directory, catalog, library = false) {
           time.unnamedCall(operation),
           updates.partialUpdate(operation, node),
           lists.firstPage(operation, node),
+          writes.bareWrite(operation, node),
         ])
           note(finding, node);
       if (!Object.hasOwn(windows, operation)) return;
@@ -1188,15 +1202,7 @@ function analyse(ts, directory, catalog, library = false) {
     walk,
     /** The helper manifests that name a helper for an operation: the kit's, then the client's. */
     manifests: [!library && manifestOf(sdk), sdkManifest],
-    reach(name) {
-      if (!memo.has(name)) {
-        const file = program.getSourceFile(join(directory, name));
-        const found = file && walk(file);
-        found?.shown.push(...readingsIn(found.nodes));
-        memo.set(name, found);
-      }
-      return memo.get(name);
-    },
+    reach,
   };
 }
 
@@ -1250,8 +1256,10 @@ export async function analyseAddon(directory) {
  * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that
  * never looks for the answer that another timer ended (`// other-stopped: <reason>`), a start of a job whose answer
  * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
- * leaves out (`// partial-update: <reason>`), and a list of which the code reads only the first page
- * (`// first-page: <reason>`). The result lists the accepted ones as escapes.
+ * leaves out (`// partial-update: <reason>`), a list of which the code reads only the first page
+ * (`// first-page: <reason>`), a write of a job that Clockify applies again each time that it comes
+ * (`// bare-write: <reason>`), and a write that a helper sends again and that the code does not show
+ * (`// stale-resend: <reason>`). The result lists the accepted ones as escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */

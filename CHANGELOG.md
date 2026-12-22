@@ -121,6 +121,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   asks for the next one. Clockify's rows do not say that there are more, so such an add-on missed every row after the
   first 50. Migration: read the list with `listAll`, ask for the next pages, or give the reason in a
   `// first-page: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_BARE_WRITE` for a write of a job that Clockify applies again each time that it
+  comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or `resendRefusedWrite` sends it.
+  A job runs again after an error, so a lost answer gave a person the same days twice. The check follows the write through
+  the functions of the project, and says when it cannot. Migration: send the write with `writeOnce` and store that it was
+  sent, or give the reason in a `// bare-write: <reason>` comment above the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
