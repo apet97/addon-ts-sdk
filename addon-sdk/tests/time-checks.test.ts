@@ -313,7 +313,7 @@ const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entrie
   });
 });
 
-describe("an operation that names no record", () => {
+describe("an operation that names no record", { timeout: timeoutMs }, () => {
   it("is found from the paths and request fields of the catalog: only the stop of a timer", () => {
     expect([...unnamedOperations(repository)]).toEqual(["timeEntries.updateForUser"]);
     // The other changes at a list carry the IDs of their records.
