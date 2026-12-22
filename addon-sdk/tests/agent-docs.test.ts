@@ -77,6 +77,15 @@ it("says how a fault hits one operation, and which kinds of the emulator cannot"
   expect(recipe).toContain("The kinds `not-visible`, `stale-rates` do not take `operation`.");
 });
 
+it("reports a file of the PostgreSQL example that differs from the SQLite one", () => {
+  const pg = "examples/required-fields-audit-pg";
+  const copies = Object.keys(files).filter((name) => name.startsWith(`${pg}/`));
+  expect(copies).toHaveLength(10);
+  for (const name of copies)
+    expect(staleAgentDocs({ ...files, [name]: `${files[name]}\n` })).toEqual([name]);
+  expect(JSON.parse(files[`${pg}/addon.spec.json`]!)).toMatchObject({ store: "postgres" });
+});
+
 it("reports a changed agent doc and a stray recipe", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-docs-"));
   try {

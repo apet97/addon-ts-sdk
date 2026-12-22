@@ -1,0 +1,200 @@
+[
+  {
+    "bug": "an add-on that calls a rate its own before Clockify took the write",
+    "file": "src/lib/sync.ts",
+    "from": "          changeId = crypto.randomUUID();",
+    "to": "          changeId = crypto.randomUUID();\n          statements.push(saveField(workspaceId, projectId, userId, { owner: \"addon\", amount: write.value, since: null }, currency));"
+  },
+  {
+    "bug": "an add-on that forgets a write whose answer got lost",
+    "file": "src/lib/sync.ts",
+    "from": "  if (result.status !== \"unresolved\")",
+    "to": "  if (result)"
+  },
+  {
+    "bug": "a permission that holds for another client",
+    "file": "src/lib/rules.ts",
+    "from": "  [clientId, value, wanted.amount, wanted.clientAmount].join(\":\");",
+    "to": "  [value].join(\":\");"
+  },
+  {
+    "bug": "a permission that waits for an archived project",
+    "file": "src/lib/sync.ts",
+    "from": "      if (allowed !== null)",
+    "to": "      if (allowed === \"\")"
+  },
+  {
+    "bug": "no word about a person who reaches a project through a group",
+    "file": "src/lib/sync.ts",
+    "from": "      if (reached) gaps.set(userId, \"group\");",
+    "to": ""
+  },
+  {
+    "bug": "a person who becomes a member of a private project",
+    "file": "src/lib/sync.ts",
+    "from": "    if (joins && !project.public) {",
+    "to": "    if (joins && !project.public && !project.id) {"
+  },
+  {
+    "bug": "one project that stops all later ones",
+    "file": "src/lib/sync.ts",
+    "from": "    (work: () => Promise<unknown>) => work(),",
+    "to": "    ((stopped) => async (work: () => Promise<unknown>) => {\n      if (stopped) return undefined;\n      try {\n        return await work();\n      } catch (error) {\n        stopped = true;\n        throw error;\n      }\n    })(false),"
+  },
+  {
+    "bug": "no word about a project that failed",
+    "file": "src/lib/sync.ts",
+    "from": "new Map([[EVERYBODY, isRefusal(status) ? \"refused\" : \"unanswered\"]])",
+    "to": "new Map()"
+  },
+  {
+    "bug": "a log in the currency of the workspace",
+    "file": "src/lib/sync.ts",
+    "from": "currencies.get(clientId) ?? standard",
+    "to": "standard || currencies.get(clientId)!"
+  },
+  {
+    "bug": "a page in the currency of the workspace",
+    "file": "src/handlers/components.rates.ts",
+    "from": "byId.get(id)?.currencyCode ?? standard",
+    "to": "standard || id"
+  },
+  {
+    "bug": "a list that knows no rate for everybody",
+    "file": "src/lib/rules.ts",
+    "from": "(own ?? shared)?.amount ?? 0",
+    "to": "own?.amount ?? shared?.since ?? 0"
+  },
+  {
+    "bug": "no word about a new member",
+    "file": "src/handlers/components.rates.ts",
+    "from": "(row.joined === 1 ?",
+    "to": "(row.joined === 2 ?"
+  },
+  {
+    "bug": "old rates that count as set by hand after a new installation",
+    "file": "src/lib/store.ts",
+    "from": "found: field.owner === \"found\"",
+    "to": "found: !field.owner"
+  },
+  {
+    "bug": "a hand-made rate that becomes the client's when both are the same",
+    "file": "src/lib/rules.ts",
+    "from": "known.owner === \"found\" && value",
+    "to": "known.owner !== \"addon\" && value"
+  },
+  {
+    "bug": "a write over every rate",
+    "file": "src/lib/rules.ts",
+    "from": "return !value || field?.owner === \"addon\" || allowed;",
+    "to": "return !value || Boolean(field) || allowed;"
+  },
+  {
+    "bug": "a rate of the old client that stays after a move",
+    "file": "src/lib/rules.ts",
+    "from": "  if (value !== wanted.amount)\n",
+    "to": "  if (!wanted.amount && field?.owner === \"addon\") return false;\n  if (value !== wanted.amount)\n"
+  },
+  {
+    "bug": "a rate that counts for the time before a move",
+    "file": "src/lib/rules.ts",
+    "from": "Math.max(own.since, movedAt)",
+    "to": "own.since"
+  },
+  {
+    "bug": "a new day that never reaches Clockify",
+    "file": "src/lib/rules.ts",
+    "from": "  return field?.owner === \"addon\" && field.since !== wanted.since;",
+    "to": "  return false;"
+  },
+  {
+    "bug": "no word about a new member after a lost answer",
+    "file": "src/lib/sync.ts",
+    "from": "    if (memberOf(project, userId))\n      statements.push(changeArrived(workspaceId, sent.id));",
+    "to": "    if (memberOf(project, userId))\n      statements.push(dropChange(workspaceId, sent.id));"
+  },
+  {
+    "bug": "a write that makes a project private",
+    "file": "src/lib/sync.ts",
+    "from": "projectUpdate.body(project, { hourlyRate",
+    "to": "projectUpdate.body(project, { isPublic: false, hourlyRate"
+  },
+  {
+    "bug": "a new member who waits an hour for the rate",
+    "file": "src/lib/sync.ts",
+    "from": "(joins && (await join(ctx, workspace, projectId, userId))) ||",
+    "to": "(joins && ((await join(ctx, workspace, projectId, userId)) ?? \"unanswered\")) ||"
+  },
+  {
+    "bug": "a project that is forgotten when a list misses it",
+    "file": "src/lib/sync.ts",
+    "from": "      const project = await recordOrGone(() =>\n        clockify.projects.get({ projectId }),\n      );",
+    "to": "      const project = listed.has(projectId)\n        ? await recordOrGone(() => clockify.projects.get({ projectId }))\n        : undefined;"
+  },
+  {
+    "bug": "an old page that allows what it did not show",
+    "file": "src/lib/store.ts",
+    "from": "[row.projectId, row.userId, row.permission]",
+    "to": "[row.projectId, row.userId]"
+  },
+  {
+    "bug": "a rate typed into an empty place that counts as an old one",
+    "file": "src/lib/sync.ts",
+    "from": "const places = compared ? []",
+    "to": "const places = compared && !kept ? []"
+  },
+  {
+    "bug": "a rate on the first project of a workspace that counts as an old one",
+    "file": "src/lib/sync.ts",
+    "from": "const places = compared ? []",
+    "to": "const places = kept.size ? []"
+  },
+  {
+    "bug": "an open write that claims a rate for ever",
+    "file": "src/lib/rules.ts",
+    "from": "now - sent.at > OPEN_MS",
+    "to": "now < sent.at"
+  },
+  {
+    "bug": "a day that the page shows and Clockify never got",
+    "file": "src/lib/rules.ts",
+    "from": "field: { owner: \"addon\", amount: value, since: null }",
+    "to": "field: { owner: \"addon\", amount: value, since: wanted.since }"
+  },
+  {
+    "bug": "a lost change of the day that counts as sent",
+    "file": "src/lib/sync.ts",
+    "from": "return write!.value !== write!.wanted.amount &&",
+    "to": "return write!.value >= 0 &&"
+  },
+  {
+    "bug": "a removed rate that comes off for all time",
+    "file": "src/lib/rules.ts",
+    "from": "Math.max(own.since, movedAt) : now",
+    "to": "Math.max(own.since, movedAt) : 0"
+  },
+  {
+    "bug": "a rate that counts from the future when the add-on's clock is ahead, which Clockify refuses",
+    "file": "src/lib/sync.ts",
+    "from": "since: Math.min(since, clockifyNow),",
+    "to": "since,"
+  },
+  {
+    "bug": "a rate that takes the add-on's own clock when Clockify's answer has no date",
+    "file": "src/lib/sync.ts",
+    "from": "ctx.now() - MARGIN_MS",
+    "to": "ctx.now()"
+  },
+  {
+    "bug": "a run that does not see what an admin saves while it works",
+    "file": "src/handlers/jobs.sync.ts",
+    "from": "pass < MAX_PASSES",
+    "to": "pass < 1"
+  },
+  {
+    "bug": "a form that takes an archived client",
+    "file": "src/handlers/components.rates.actions.save.ts",
+    "from": "!client || client.archived",
+    "to": "!client"
+  }
+]

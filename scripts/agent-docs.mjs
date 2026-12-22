@@ -54,6 +54,7 @@ const runtimes = {
 };
 const testkit = "node_modules/@apet97/clockify115-testkit/dist/";
 const example = "examples/required-fields-audit/";
+const examplePg = "examples/required-fields-audit-pg/";
 const exampleFiles = [
   "src/handlers/webhooks.changes.ts",
   "src/handlers/settings.ts",
@@ -2432,9 +2433,30 @@ export async function renderAgentDocs() {
           join(repository, "examples", dir, file),
           "utf8",
         );
+  Object.assign(files, postgresExample());
   // The verification skill is hand-written in .claude/skills; .agents/skills holds a generated copy.
   files[verifySkillCopy] = readFileSync(join(repository, verifySkill), "utf8");
   return files;
+}
+
+/** The example on PostgreSQL is the SQLite one with another store: its spec, its own code and its tests of both. */
+function postgresExample() {
+  const read = (file) => readFileSync(join(repository, example, file), "utf8");
+  const files = ["src/handlers", "src/lib"]
+    .flatMap((folder) =>
+      readdirSync(join(repository, example, folder)).map(
+        (name) => `${folder}/${name}`,
+      ),
+    )
+    .concat("tests/invariants.ts", "tests/routes.test.ts")
+    .map((file) => [file, read(file)]);
+  files.push([
+    "addon.spec.json",
+    read("addon.spec.json").replace('"store": "sqlite"', '"store": "postgres"'),
+  ]);
+  return Object.fromEntries(
+    files.map(([file, text]) => [`${examplePg}${file}`, text]),
+  );
 }
 
 /** List the rendered agent docs that differ under root, and stray recipe files. */

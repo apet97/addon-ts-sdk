@@ -1252,6 +1252,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The example `client-rates` keeps a value in step in a field that people edit too: the hourly rates of a client on all
+  of its projects. It knows its own rates after a lost answer, a move and a new installation, and an admin decides about
+  each rate that a person set. Rates that stood on a project before its first comparison are in a list of their own.
 - The skill has a recipe for a value that people change too (`own-values.md`): what to store, whose value Clockify shows,
   and what an undo may take back.
 - `startLocalHost` returns `outside`, the stand-in for the services that the add-on declares. Without a `codec` it makes a

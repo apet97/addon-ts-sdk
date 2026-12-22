@@ -112,7 +112,7 @@ test("a backfill reports the finished entries of the last 30 days that miss a re
   const app = await addon.instantiate({
     parentOrigin: "https://app.clockify.me",
     publicKey: clock.publicKeyPem,
-    fetch: trailing,
+    fetch: refusalLog().watch(trailing),
     db: createPostgresDatabase(pool, { schema }),
     now: () => now,
     codec: tokenCodec(

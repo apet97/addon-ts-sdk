@@ -1,0 +1,43 @@
+{
+  "key": "client-rates",
+  "name": "Client rates",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "BASIC",
+  "baseUrl": "https://addon.invalid",
+  "scopes": [
+    "CLIENT_READ",
+    "GROUP_READ",
+    "PROJECT_READ",
+    "PROJECT_WRITE",
+    "USER_READ",
+    "WORKSPACE_READ"
+  ],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Client rates",
+      "path": "/components/rates",
+      "accessLevel": "ADMINS",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [
+    { "event": "NEW_PROJECT", "path": "/webhooks/new-project" },
+    { "event": "PROJECT_UPDATED", "path": "/webhooks/project-updated" },
+    { "event": "PROJECT_DELETED", "path": "/webhooks/project-deleted" },
+    {
+      "event": "BILLABLE_RATE_UPDATED",
+      "path": "/webhooks/billable-rate-updated"
+    },
+    { "event": "CLIENT_UPDATED", "path": "/webhooks/client-updated" },
+    { "event": "CLIENT_DELETED", "path": "/webhooks/client-deleted" }
+  ],
+  "description": "Keeps the hourly rates of a client on all of its projects, and asks an admin before it replaces a rate that a person set.",
+  "iconPath": "/icon.svg"
+}

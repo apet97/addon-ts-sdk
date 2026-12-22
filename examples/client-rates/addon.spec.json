@@ -1,0 +1,183 @@
+{
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "specVersion": 2,
+  "key": "client-rates",
+  "name": "Client rates",
+  "description": "Keeps the hourly rates of a client on all of its projects, and asks an admin before it replaces a rate that a person set.",
+  "icon": "icon.svg",
+  "minimalSubscriptionPlan": "BASIC",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "rates": {
+      "type": "sidebar",
+      "label": "Client rates",
+      "accessLevel": "ADMINS",
+      "uses": [
+        "clients.list",
+        "users.list",
+        "users.getCurrentUser",
+        "workspaces.get"
+      ],
+      "actions": {
+        "save": {
+          "body": {
+            "client": "string",
+            "person": "string",
+            "rate": "number",
+            "since": "date"
+          },
+          "uses": ["clients.list", "users.list", "users.getCurrentUser"]
+        },
+        "remove": { "body": { "client": "string", "person": "string" } },
+        "use": { "body": { "choice": "string" } }
+      }
+    }
+  },
+  "webhooks": {
+    "changes": {
+      "events": [
+        "NEW_PROJECT",
+        "PROJECT_UPDATED",
+        "PROJECT_DELETED",
+        "BILLABLE_RATE_UPDATED",
+        "CLIENT_UPDATED",
+        "CLIENT_DELETED"
+      ],
+      "without": {
+        "NEW_CLIENT": "A new client has no rate and no project. An admin chooses it on the page, which reads the clients again."
+      }
+    }
+  },
+  "jobs": {
+    "sync": {
+      "every": "hour",
+      "concurrency": "one-per-workspace",
+      "uses": [
+        "clients.list",
+        "clients.get",
+        "projects.list",
+        "projects.get",
+        "projects.update",
+        "projects.setMembers",
+        "projects.updateUserHourlyRate",
+        "userGroups.list",
+        "users.list",
+        "workspaces.get"
+      ]
+    }
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "description": "The rates of each client, whose rate stands in each field, and what the add-on wrote.",
+      "statements": [
+        "CREATE TABLE client_rates (workspace_id TEXT NOT NULL, client_id TEXT NOT NULL, user_id TEXT NOT NULL, amount BIGINT NOT NULL CHECK (amount > 0), since_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, client_id, user_id))",
+        "CREATE TABLE known_projects (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, client_id TEXT NOT NULL, archived INTEGER NOT NULL, moved_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, project_id))",
+        "CREATE TABLE fields (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, user_id TEXT NOT NULL, owner TEXT NOT NULL CHECK (owner IN ('addon', 'person', 'found')), amount BIGINT NOT NULL, currency TEXT NOT NULL, since_at BIGINT, allowed TEXT, PRIMARY KEY (workspace_id, project_id, user_id))",
+        "CREATE TABLE changes (workspace_id TEXT NOT NULL, change_id TEXT NOT NULL, sent_at BIGINT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, user_id TEXT NOT NULL, old_amount BIGINT NOT NULL, old_currency TEXT NOT NULL, new_amount BIGINT NOT NULL, new_currency TEXT NOT NULL, since_at BIGINT NOT NULL, joined INTEGER NOT NULL, done INTEGER NOT NULL, PRIMARY KEY (workspace_id, change_id))",
+        "CREATE TABLE gaps (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, user_id TEXT NOT NULL, project_name TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (workspace_id, project_id, user_id))",
+        "CREATE TABLE runs (workspace_id TEXT NOT NULL PRIMARY KEY, asked BIGINT NOT NULL, ended_at BIGINT, complete INTEGER NOT NULL, compared INTEGER NOT NULL DEFAULT 0)"
+      ]
+    }
+  ],
+  "decisions": {
+    "period.timeZone": {
+      "choice": "viewer",
+      "by": "defaulted",
+      "reason": "The day from which a rate counts starts at midnight of the admin who types it. The page shows each day in the time zone of the person who looks."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "defaulted",
+      "reason": "Rates are confidential, and Clockify lets only the owner and the admins change them."
+    },
+    "people.inactiveUsers": {
+      "choice": "active-only",
+      "by": "defaulted",
+      "reason": "A person who left logs no time, so the add-on makes them a member of no project. A saved rate stays, and counts again when the person is back."
+    },
+    "money.amount": {
+      "choice": "billable",
+      "by": "answered",
+      "reason": "\"Our prices depend on the client\": the hourly rate that the client pays. The add-on does not change a cost rate."
+    },
+    "money.currency": {
+      "choice": "per-record",
+      "by": "defaulted",
+      "reason": "Each rate has the currency of its client, and without one that of the workspace. The add-on adds no amounts up."
+    },
+    "records.archivedProjects": {
+      "choice": "active-only",
+      "by": "defaulted",
+      "reason": "The add-on does not touch an archived project and asks nothing about it. When the project is active again, it gets the rates of its client."
+    },
+    "settings.change": {
+      "choice": "custom",
+      "by": "defaulted",
+      "reason": "A new rate counts from the day that the admin types. Clockify then changes the time from that day on, also time that is logged, invoiced or waiting for approval. A removed rate stops counting at the moment when the add-on takes it off. Rates that a person set stay."
+    },
+    "records.handEdits": {
+      "choice": "ask",
+      "by": "answered",
+      "reason": "\"It must not overwrite a rate that somebody set by hand without telling us\": the rate stays, the page shows it beside the client's rate, and an admin decides."
+    },
+    "money.rateSince": {
+      "choice": "from-date",
+      "by": "defaulted",
+      "reason": "The admin types the day, which can be in the past. The form offers today, so only the time of today changes unless the admin wants more, and it says what a day in the past does. On a project that moved, the rate counts from the move."
+    }
+  },
+  "questions": {
+    "leave": {
+      "question": "A project leaves the client, or the client's rate is removed. What happens to the rate that the add-on put there?",
+      "options": {
+        "take-off": "The add-on takes its own rate off. The rates of the new client count, or else those of the workspace.",
+        "stay": "The rate stays until a person changes it."
+      },
+      "choice": "take-off",
+      "by": "defaulted",
+      "reason": "The price of one client is wrong for another one. A rate that a person set stays."
+    },
+    "zero": {
+      "question": "Is 0 a rate?",
+      "options": {
+        "no": "No. A field with 0 is empty, and the add-on fills it.",
+        "yes": "Yes. A person who sets 0 wants free work."
+      },
+      "choice": "no",
+      "by": "defaulted",
+      "reason": "Clockify itself reads a rate of 0 as unset and takes the next one. The page refuses 0 and says how to log free work."
+    },
+    "found": {
+      "question": "The add-on finds a rate that stood on a project when it compared the projects for the first time. Whose is it?",
+      "options": {
+        "equal": "The client's when it equals the client's rate, now or later. Otherwise the page lists it apart from the rates set by hand, and an admin decides.",
+        "person": "A person's, always."
+      },
+      "choice": "equal",
+      "by": "defaulted",
+      "reason": "After a new installation the add-on's own rates stand there, and it has no record of them. It cannot tell such a rate from one that a person typed. A rate that appears later is a person's, also on a project that somebody made from a template or as a copy: no recording shows whether Clockify takes the rates over."
+    },
+    "members": {
+      "question": "A single person has a rate, but is not a member of a public project. Clockify keeps a person's rate only in the membership. What happens?",
+      "options": {
+        "join": "The add-on makes the person a member and says so on the page.",
+        "tell": "The page says that the rate is missing there."
+      },
+      "choice": "join",
+      "by": "defaulted",
+      "reason": "Everybody can log time on a public project, so the person gets no new access, only the right price."
+    },
+    "groups": {
+      "question": "A person reaches a private project only through a user group. What happens to the person's own rate?",
+      "options": {
+        "tell": "The page says that it is missing there. An admin can add the person to the project.",
+        "join": "The add-on makes the person a member of the project."
+      },
+      "choice": "tell",
+      "by": "defaulted",
+      "reason": "A membership would stay when the person leaves the group. Access to a private project is the decision of a person."
+    }
+  }
+}

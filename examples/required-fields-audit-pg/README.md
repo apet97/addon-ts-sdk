@@ -2,6 +2,8 @@
 
 Lists finished time entries that miss a project, task, tag or description when the workspace requires that field.
 [`required-fields-audit`](../required-fields-audit/addon.spec.json) is the same add-on on SQLite.
+Change the spec, the handlers, `src/lib`, `tests/invariants.ts` and `tests/routes.test.ts` there: `npm run docs:agents`
+in the root of the repository copies them to this folder.
 
 - The sidebar page shows each person their own entries that miss a field, latest 50 first, and how many entry changes
   the add-on received for them.
