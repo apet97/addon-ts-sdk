@@ -59,6 +59,11 @@
       "by": "defaulted",
       "reason": "A row needs an end or a duration, so no running timer is imported. A running entry in Clockify never matches a row."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "A row is compared with every entry that is already there, whatever its type. The add-on writes entries of the usual type, REGULAR."
+    },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",

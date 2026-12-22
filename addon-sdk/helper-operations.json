@@ -6,6 +6,12 @@
         "projects.list"
       ]
     },
+    "stopTimer": {
+      "uses": [
+        "timeEntries.listForUser",
+        "timeEntries.updateForUser"
+      ]
+    },
     "timeEntriesIn": {
       "uses": [
         "timeEntries.listForUser"
@@ -17,6 +23,11 @@
     "userNames": {
       "uses": [
         "users.list"
+      ]
+    },
+    "viewerCalendar": {
+      "uses": [
+        "users.getCurrentUser"
       ]
     },
     "workspaceCurrency": {

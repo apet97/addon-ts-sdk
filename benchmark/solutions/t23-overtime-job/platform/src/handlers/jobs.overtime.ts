@@ -15,7 +15,11 @@ const handler: JobHandler<"jobs.overtime"> = async (ctx) => {
   // The limit as it is saved when the run starts.
   const limit = ctx.settings.weeklyLimitHours;
   const hours = new Map<string, number>();
-  for await (const entry of timeEntriesIn(ctx.clockify, { start, end }))
+  for await (const entry of timeEntriesIn(
+    ctx.clockify,
+    { start, end },
+    { types: ["REGULAR"] },
+  ))
     hours.set(entry.userId, (hours.get(entry.userId) ?? 0) + entryHours(entry));
   const users = [...hours]
     .filter(([, total]) => total > limit)

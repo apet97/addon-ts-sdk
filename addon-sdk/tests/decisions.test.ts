@@ -53,6 +53,7 @@ const answers = {
     by: "defaulted",
     reason: "The request is about last week, which is over.",
   },
+  "period.entryTypes": { choice: "work", by: "answered" },
   "people.viewers": { choice: "admins", by: "answered" },
   "people.covered": { choice: "team-managers", by: "answered" },
   "people.inactiveUsers": { choice: "active-only", by: "answered" },
@@ -231,6 +232,7 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       "period.timeZone",
       "period.weekStart",
       "period.runningTimers",
+      "period.entryTypes",
       "people.viewers",
       "people.inactiveUsers",
     ]);
@@ -351,7 +353,7 @@ describe("a handler that contradicts a recorded decision", () => {
   const view = "components.hours.views.week";
   const handler = (
     window: string,
-    options = "{ userId: ctx.userId }",
+    options = `{ userId: ctx.userId, types: ["REGULAR"] }`,
   ) => `import { dayWindow, entryHours, json, timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
@@ -432,7 +434,7 @@ export default handler;
     // each as zero seconds. So no reading of period.runningTimers comes from the code, and none is contradicted.
     const running = handler(
       "ctx.days(ctx.query.from, ctx.query.to)",
-      "{ userId: ctx.userId, running: true }",
+      `{ userId: ctx.userId, running: true, types: ["REGULAR"] }`,
     );
     const timers = (choice: string) => ({
       ...zone("viewer"),
@@ -442,5 +444,39 @@ export default handler;
       expect(await findings(running, timers(choice)), choice).toEqual([]);
       expect(await findings(viewerDays, timers(choice)), choice).toEqual([]);
     }
+
+    // The types of entries that the code reads against the answer about breaks, holidays and time off.
+    const types = (choice: string) => ({
+      ...zone("viewer"),
+      "period.entryTypes": { choice, by: "answered" },
+    });
+    const reads = (value: string) =>
+      handler("ctx.days(ctx.query.from, ctx.query.to)", `{ userId: ctx.userId, types: ${value} }`);
+    for (const [value, choice, others] of [
+      ['["REGULAR"]', "work", ["all"]],
+      ['"all"', "all", ["work"]],
+      ['["REGULAR", "BREAK"]', "chosen", ["work", "all"]],
+    ] as const) {
+      expect(await findings(reads(value), types(choice)), value).toEqual([]);
+      // The code can also read all and sort out the types that the reason names.
+      expect(await findings(reads(value), types("chosen")), value).toEqual([]);
+      for (const other of others)
+        expect(await findings(reads(value), types(other)), `${value} ${other}`).toEqual([
+          expect.objectContaining({
+            code: "E_DECISION_CONTRADICTED",
+            decision: "period.entryTypes",
+          }),
+        ]);
+    }
+    // The Clockify SDK's own helper gives every type.
+    const peer = viewerDays
+      .replace("json, timeEntriesIn }", "json }")
+      .replace(
+        /timeEntriesIn\(.*\}\)/,
+        "entriesStartingIn(ctx.clockify.timeEntries, ctx.userId, week)",
+      );
+    const imported = `import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";\n${peer}`;
+    expect(await findings(imported, types("all"))).toEqual([]);
+    expect(await findings(imported, types("work"))).toHaveLength(1);
   }, 300_000);
 });

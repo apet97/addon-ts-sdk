@@ -59,6 +59,11 @@
       "by": "defaulted",
       "reason": "The code adds no running timers. It reads the detailed report of a past full week and treats every row as a finished entry."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "The add-on filters no type: it adds the rows of the detailed report, which name no type."
+    },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",

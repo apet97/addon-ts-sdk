@@ -33,6 +33,11 @@
       "by": "defaulted",
       "reason": "The code neither filters nor adds running timers: every figure is what Clockify's summary report returns. Skipped is the reading that a report holds finished entries only, which this code does not check."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "The add-on filters no type: every figure is what the summary report of Clockify returns."
+    },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",

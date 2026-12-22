@@ -58,3 +58,8 @@ export function startOfDayIn(day: string, timeZone: string): string {
   }
   return new Date(instant).toISOString();
 }
+
+/** The local calendar day (YYYY-MM-DD) of an instant in milliseconds. Throws for an unknown zone. */
+export function dayOf(instant: number, timeZone: string): string {
+  return new Date(localWallClock(wallClockFormatter(timeZone), instant)).toISOString().slice(0, 10);
+}

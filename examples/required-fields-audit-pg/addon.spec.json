@@ -59,6 +59,11 @@
       "by": "defaulted",
       "reason": "An entry with no end is recorded as lacking nothing, in the webhook handlers and in the backfill, so a running timer never shows as missing a field."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "An entry that lacks a required field is listed, whatever its type."
+    },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",

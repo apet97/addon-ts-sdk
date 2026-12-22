@@ -85,6 +85,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   or from the second argument of an `emulator` function, `(seed, drawn) => options`, whose
   `drawn.now` is where the twin's clock starts. A read under a `// raw-clock: <reason>` comment passes, and the check prints
   it with the reason. `ScopeReport.escapes` entries gain `code`, and `operation` is now optional.
+- `timeEntriesIn` needs `types` in its options: `["REGULAR"]` for working time, a list of types, or `"all"`. Breaks,
+  holidays and time off are time entries too, and a total counted them as work. Migration: pass `types: "all"` to keep
+  what the code reads today.
+- `create-clockify-addon --check` reports three mistakes with time. `E_STALE_RESEND`: an update that `writeOnce`,
+  `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait. `E_HOURS_FRACTION`: a
+  number of hours times 3600 or 3600000 without rounding. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`.
+  Migration: use `writeOnce` with `read`, `hoursToMilliseconds` and `stopTimer`.
 
 ### Changed
 
@@ -457,6 +464,21 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - List repository checks with `npm run proofs`. CI checks that each listed command exists.
 
 ### Added
+
+- `writeOnce` takes `read`, which runs directly before each send and gives the record to the write. When it returns
+  `undefined`, nothing is sent and the status is `not-needed`. `deadline` ends the resends at a time, and `beforeResend`
+  accepts a job's `ctx.fence`.
+- `stopTimer` in `/define` stops the timer that the handler decided on. Clockify's stop names a person and no entry, so
+  the helper reads the running timer before each send and says when Clockify stopped another one.
+- `workedDays` and `workShifts` in `/define`: the time worked on each local day, split at midnight, and the shifts of a
+  person with the rest before each. Overlapping entries count once, and a clock change counts the hours that passed.
+- `hoursToMilliseconds` in `/define` converts a limit in hours, such as 8.2, to whole milliseconds.
+- `viewerCalendar` in `/define` gives the viewer's time zone and week start. The page still opens when Clockify does not
+  answer the profile, and `assumed` names what stood in.
+- The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
+  with the code. The proposal and the handler stub say that the stop of a timer names no entry.
+- The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
+  timer, with code that the repository type-checks.
 
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,

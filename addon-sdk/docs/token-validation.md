@@ -78,8 +78,8 @@ Measured on developer.clockify.me on 2026-12-20 with an add-on installed by link
   `user` differs from `addonUserId`.
 - The component token's `user` equals the iframe's `userId` query parameter. The iframe URL carries `auth_token`,
   `userId` and `initialUrl`.
-- Neither token carried `timezone`, a plan or `apiUrl`. Without `timezone`, `ctx.timeZone` is `UTC`; read the
-  viewer's zone from Clockify (for example the user's settings) when a handler needs it.
+- Neither token carried `timezone`, a plan or `apiUrl`. Without `timezone`, `ctx.timeZone` is `UTC`; when a
+  handler needs the viewer's zone, `viewerCalendar(ctx.clockify, ctx.claims)` reads it from the profile.
 - The developer host signs `backendUrl` as `https://developer.clockify.me/api` and `reportsUrl` as
   `https://developer.clockify.me/report`, without `/v1`; `serviceOrigins` accepts both forms.
 - Uninstalling revokes the installation token at once: calls answer 401 with code 4017 (`Token is not valid`). A

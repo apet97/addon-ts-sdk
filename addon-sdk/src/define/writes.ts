@@ -23,9 +23,15 @@ export interface WriteOnceOptions<T> {
   /**
    * Runs before each resend of a write Clockify refused for its own rate limit. A write through a job's
    * `ctx.clockify` already checks the job's fence before every send; pass the check here for a write sent another way.
-   * What it throws ends the helper; nothing was applied, because Clockify refused the earlier send.
+   * What it throws ends the helper; nothing was applied, because Clockify refused the earlier send. What it returns
+   * is ignored, so a job's `ctx.fence` fits.
    */
-  readonly beforeResend?: () => void | Promise<void>;
+  readonly beforeResend?: () => unknown;
+  /**
+   * Epoch milliseconds on the real clock: a resend whose pause would end at or after it is not sent, and the outcome is
+   * `rate-limited`. Use it where a caller waits, as Clockify does for a webhook delivery.
+   */
+  readonly deadline?: number;
   /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
   readonly signal?: AbortSignal;
   /**
@@ -37,6 +43,25 @@ export interface WriteOnceOptions<T> {
   /** The ID of the answer. Defaults to its `id` string; `false` for a write that answers without a record. */
   readonly extractId?: ((value: T) => string | null | undefined) | false;
 }
+
+/** The record that a write changes, read again directly before each send. */
+export interface FreshRead<R> {
+  /**
+   * Read the record now, and return it, or `undefined` when it no longer needs the write. It runs before the first send
+   * and before each resend, and `write` gets what it returned. A resend can come most of a minute after the first
+   * send, and a person can change the record in that time: a body built before would overwrite the change. What it
+   * throws ends the helper; nothing was applied.
+   */
+  readonly read: () => Promise<R | undefined>;
+}
+
+/** `read` returned `undefined`: the record no longer needs the write, and nothing was applied. */
+export interface WriteNotNeeded {
+  readonly status: "not-needed";
+}
+
+/** Ends the resend loop when `read` finds nothing left to do. It never leaves `writeOnce`. */
+class NotNeeded extends Error {}
 
 export type WriteOnceResult<T> =
   /** Clockify answered with the record, or the read-back found it. */
@@ -96,21 +121,45 @@ function rethrowOwn(error: unknown, unsafeUpdate: typeof UnsafeUpdateError): voi
  * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
  *
  * ```ts
+ * const get = () => ctx.clockify.timeEntries.get({ timeEntryId });
  * const result = await writeOnce(
- *   () => ctx.clockify.timeEntries.update({ timeEntryId: entry.id, ...body, billable: true }),
- *   { readBack: async () => {
- *       const now = await ctx.clockify.timeEntries.get({ timeEntryId: entry.id });
- *       return now.billable ? now : undefined;
- *     } },
+ *   (entry) => ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { billable: true }) }),
+ *   {
+ *     read: async () => { const entry = await get(); return entry.billable ? undefined : entry; },
+ *     readBack: async () => { const entry = await get(); return entry.billable ? entry : undefined; },
+ *   },
  * );
- * if (result.status !== "applied") unresolved.push(entry.id); // reconcile on the next run; never resend here
+ * if (result.status !== "applied" && result.status !== "not-needed")
+ *   unresolved.push(timeEntryId); // reconcile on the next run; never resend here
  * ```
+ *
+ * Pass `read` for each write that changes a record. `create-clockify-addon --check` refuses an update without it.
  */
-export async function writeOnce<T>(
+export function writeOnce<T, R>(
+  write: (current: R) => Promise<T>,
+  options: WriteOnceOptions<T> & FreshRead<R>,
+): Promise<WriteOnceResult<T> | WriteNotNeeded>;
+export function writeOnce<T>(
   write: () => Promise<T>,
-  options: WriteOnceOptions<T> = {},
+  options?: WriteOnceOptions<T>,
+): Promise<WriteOnceResult<T>>;
+export async function writeOnce<T, R>(
+  write: (current: R) => Promise<T>,
+  options: WriteOnceOptions<T> & Partial<FreshRead<R>> = {},
+): Promise<WriteOnceResult<T> | WriteNotNeeded> {
+  try {
+    return await send(write, options);
+  } catch (error) {
+    if (error instanceof NotNeeded) return { status: "not-needed" };
+    throw error;
+  }
+}
+
+async function send<T, R>(
+  write: (current: R) => Promise<T>,
+  options: WriteOnceOptions<T> & Partial<FreshRead<R>>,
 ): Promise<WriteOnceResult<T>> {
-  const { readBack, signal, lag, extractId, beforeResend } = options;
+  const { readBack, signal, lag, extractId, beforeResend, deadline, read } = options;
   const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
   if (!Number.isSafeInteger(attempts) || attempts < 1)
     throw new RangeError("attempts must be a whole number of at least 1.");
@@ -121,12 +170,23 @@ export async function writeOnce<T>(
       import("@apet97/clockify115-sdk/write-outcome"),
       import("@apet97/clockify115-sdk/updates"),
     ]);
+  let current: R | undefined;
+  const refresh = async () => {
+    if (!read) return;
+    current = await read();
+    if (current === undefined) throw new NotNeeded();
+  };
   for (let attempt = 1; ; attempt++) {
     signal?.throwIfAborted();
-    const outcome = await runWrite(write, {
+    await refresh();
+    const outcome = await runWrite(() => write(current as R), {
       ...(extractId === undefined ? {} : { extractId }),
       ...(signal ? { signal } : {}),
-      ...(beforeResend ? { beforeResend } : {}),
+      ...(deadline === undefined ? {} : { deadline }),
+      async beforeResend() {
+        await beforeResend?.();
+        await refresh();
+      },
     });
     if (outcome.status === "created")
       return { status: "applied", value: outcome.value, readBack: false };

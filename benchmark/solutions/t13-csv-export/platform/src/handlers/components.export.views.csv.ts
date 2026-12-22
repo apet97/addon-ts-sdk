@@ -14,7 +14,9 @@ const handler: ViewHandler<"components.export.views.csv"> = async (ctx) => {
     projectNames(ctx.clockify),
   ]);
   const rows: string[][] = [];
-  for await (const entry of timeEntriesIn(ctx.clockify, window))
+  for await (const entry of timeEntriesIn(ctx.clockify, window, {
+    types: "all",
+  }))
     rows.push([
       new Date(entry.timeInterval.start).toISOString(),
       users.get(entry.userId) ?? "",

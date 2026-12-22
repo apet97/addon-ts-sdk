@@ -53,7 +53,8 @@ export async function members(
 
 /**
  * One person's line for a period, from every entry that starts in it. The digest covers each entry's ID, start,
- * end and billable flag, so any edit, deletion or new entry changes it. A running timer counts 0 seconds.
+ * end and billable flag, so any edit, deletion or new entry changes it. A running timer counts 0 seconds. Breaks,
+ * holidays and time off are entries of another type and are left out.
  */
 export async function lineOf(
   clockify: Pick<Clockify, "timeEntries">,
@@ -69,7 +70,7 @@ export async function lineOf(
   for await (const entry of timeEntriesIn(
     clockify,
     { start: new Date(from).toISOString(), end: new Date(to).toISOString() },
-    { userId: user.id, running: true },
+    { userId: user.id, running: true, types: ["REGULAR"] },
   )) {
     const began = Date.parse(entry.timeInterval.start);
     const end = entry.timeInterval.end ?? null;

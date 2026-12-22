@@ -14,5 +14,9 @@ export const operations = {
   "components.sweep.actions.start": [],
   "components.sweep.views.progress": [],
   "components.sweep": [],
-  "jobs.sweep": ["timeEntries.listForUser", "timeEntries.update"],
+  "jobs.sweep": [
+    "timeEntries.listForUser",
+    "timeEntries.get",
+    "timeEntries.update",
+  ],
 } as const;

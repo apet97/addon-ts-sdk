@@ -71,6 +71,24 @@ test("with the installing owner in America/New_York, each week pays the time tha
   assert.deepEqual(world.errors, []);
 });
 
+test("a break and a day off give no hours to pay", async () => {
+  await using world = await lab({
+    entries: [
+      { ...entry(WORKER, WEEK, 1, 0.5), type: "BREAK" },
+      { ...entry(WORKER, WEEK, 3, 8), type: "TIME_OFF" },
+      { ...entry(WORKER, WEEK, 4, 8), type: "HOLIDAY" },
+    ],
+  });
+  await world.configure();
+  await world.act(MANAGER, "/actions/prepare", { period: WEEK });
+  await world.idle();
+  const lines = (await world.period(WEEK))?.lines ?? [];
+  assert.equal(
+    lines.find(({ userId }) => userId === WORKER)?.seconds,
+    16 * 3600,
+  );
+});
+
 for (const store of ["sqlite", "postgres"] as const)
   test(`${store}: a week goes from prepared to exported once, with the lines both people saw`, async () => {
     await using world = await lab({ store });

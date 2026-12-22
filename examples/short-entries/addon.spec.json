@@ -58,6 +58,11 @@
       "by": "answered",
       "reason": "The request asks for finished entries. An entry with no end is not stored."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "The request names no type, so a short break is listed too."
+    },
     "people.viewers": {
       "choice": "admins",
       "by": "answered",

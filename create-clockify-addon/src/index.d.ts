@@ -435,6 +435,9 @@ export interface ScopeFinding {
     | "E_CALL_DYNAMIC"
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
+    | "E_STALE_RESEND"
+    | "E_HOURS_FRACTION"
+    | "E_RECORD_UNNAMED"
     | "E_RAW_CLOCK"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
@@ -493,7 +496,10 @@ export interface ScopeReport {
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
- * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`.
+ * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
+ * and the entry types that `timeEntriesIn` reads against `period.entryTypes`. An update that a resend helper sends again
+ * with an old body is the finding E_STALE_RESEND, a number of hours times the length of an hour E_HOURS_FRACTION, and a
+ * direct call that changes whichever record is current E_RECORD_UNNAMED.
  */
 export function checkAddonScopes(
   options: ScopeCheckOptions & { readonly optional: true },
@@ -926,6 +932,8 @@ export interface WorkflowEffect {
   readonly scopeEvidence: string;
   readonly repeat: string;
   readonly repeatEvidence: string;
+  /** The request names no record: Clockify changes whichever one is current, so a repeat can change another one. */
+  readonly unnamed: boolean;
   readonly callers: readonly string[];
 }
 

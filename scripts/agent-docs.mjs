@@ -112,7 +112,22 @@ const specs = {
             path: "/api/week",
             uses: ["users.getCurrentUser", "timeEntries.listForUser"],
           },
+          rest: {
+            path: "/api/rest",
+            query: { from: "date", to: "date" },
+            uses: ["users.getCurrentUser", "timeEntries.listForUser"],
+          },
         },
+      },
+    },
+    jobs: {
+      overdue: {
+        every: "hour",
+        uses: [
+          "timeEntries.listInProgress",
+          "timeEntries.listForUser",
+          "timeEntries.updateForUser",
+        ],
       },
     },
   },
@@ -121,19 +136,21 @@ const specs = {
 // Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
 const written = {
   local: {
-    "src/handlers/components.week.views.total.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
-import {
-  dayIn,
-  entriesStartingIn,
-  localPeriod,
-} from "@apet97/clockify115-sdk/dates";
+    "src/handlers/components.week.views.total.ts": `import {
+  entryMilliseconds,
+  json,
+  timeEntriesIn,
+  viewerCalendar,
+} from "@apet97/clockify-addon-sdk/define";
+import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
 import type { ViewHandler } from "../generated/handlers.js";
 
 const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
   // The viewer's own time zone and week start, as Clockify shows them their days.
-  const { settings } = await ctx.clockify.users.getCurrentUser();
-  if (!settings) throw new Error("Clockify returned no user settings.");
-  const { timeZone, weekStart } = settings;
+  const { timeZone, weekStart, assumed } = await viewerCalendar(
+    ctx.clockify,
+    ctx.claims,
+  );
   const day = ctx.request.query?.get("date") ?? dayIn(ctx.now(), timeZone);
   let week;
   try {
@@ -141,16 +158,95 @@ const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
   } catch {
     return json({ message: "Send date as YYYY-MM-DD." }, 400);
   }
-  let seconds = 0;
-  for await (const entry of entriesStartingIn(
-    ctx.clockify.timeEntries,
-    ctx.userId,
-    week,
-  )) {
-    const { start, end } = entry.timeInterval;
-    if (end) seconds += (Date.parse(end) - Date.parse(start)) / 1000;
+  let milliseconds = 0;
+  for await (const entry of timeEntriesIn(ctx.clockify, week, {
+    userId: ctx.userId,
+    // Working time only: a break, a holiday and time off are entries too.
+    types: ["REGULAR"],
+  }))
+    milliseconds += entryMilliseconds(entry);
+  return json({
+    from: week.from,
+    through: week.through,
+    seconds: milliseconds / 1000,
+    // Show these: a week in an assumed time zone or from an assumed first day can differ from the one in Clockify.
+    timeZone,
+    assumed,
+  });
+};
+export default handler;
+`,
+    "src/handlers/components.week.views.rest.ts": `import {
+  dayWindow,
+  hoursToMilliseconds,
+  json,
+  timeEntriesIn,
+  viewerCalendar,
+  workedDays,
+  workShifts,
+} from "@apet97/clockify-addon-sdk/define";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
+import type { ViewHandler } from "../generated/handlers.js";
+
+/** A pause of up to 4 hours belongs to a shift. A longer one is rest. */
+const LONGEST_PAUSE = 4;
+const REST = hoursToMilliseconds(11);
+/** Entries from this many days before the range, for a shift over midnight and the rest before the first shift. */
+const DAYS_BEFORE = 2;
+
+const handler: ViewHandler<"components.week.views.rest"> = async (ctx) => {
+  const { from, to } = ctx.query;
+  const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
+  const first = new Date(Date.parse(from) - DAYS_BEFORE * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const entries = [];
+  for await (const entry of timeEntriesIn(
+    ctx.clockify,
+    dayWindow(first, to, timeZone),
+    { userId: ctx.userId, types: ["REGULAR"] },
+  ))
+    entries.push(entry);
+  const shown = (day: string) => day >= from && day <= to;
+  return json({
+    days: [...workedDays(entries, timeZone)]
+      .filter(([day]) => shown(day))
+      .map(([day, worked]) => ({ day, seconds: worked / 1000 })),
+    shortRests: workShifts(entries, { longestPause: LONGEST_PAUSE })
+      .filter(({ start }) => shown(dayIn(start, timeZone)))
+      .filter(({ restBefore = Infinity }) => restBefore < REST)
+      .map(({ start, restBefore }) => ({ start, restBefore })),
+  });
+};
+export default handler;
+`,
+    "src/handlers/jobs.overdue.ts": `import {
+  hoursToMilliseconds,
+  listAll,
+  stopTimer,
+} from "@apet97/clockify-addon-sdk/define";
+import type { JobHandler } from "../generated/handlers.js";
+
+const LONGEST = hoursToMilliseconds(12);
+
+const handler: JobHandler<"jobs.overdue"> = async (ctx) => {
+  const running = await listAll(ctx.clockify.timeEntries.listInProgress);
+  const results = [];
+  for (const { id, userId, timeInterval } of running) {
+    if (!id || !userId || !timeInterval?.start) continue;
+    const end = Date.parse(timeInterval.start) + LONGEST;
+    if (end > ctx.now()) continue;
+    const timer = {
+      id,
+      userId,
+      timeInterval: { start: timeInterval.start },
+    };
+    const { status } = await stopTimer(ctx.clockify, timer, { end });
+    // "not-running" needs nothing. For "other-stopped", tell the person: the timer that they had just started ended.
+    // The next run looks again at a timer that is still running after any other status.
+    results.push({ id, status });
   }
-  return json({ from: week.from, through: week.through, seconds });
+  return { results };
 };
 export default handler;
 `,
@@ -572,7 +668,7 @@ function references(types, scripts, projects) {
         "- An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record you read with the helper the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`.",
         "- A request without a token answers 401. A request with a token but from another origin, or without the page's same-origin headers (`Origin` on a POST, `Sec-Fetch-Site: same-origin` on a GET), answers 403. A plain `curl` with a token therefore gets 403: test the route as `offline-test.md` shows, which sends what the page sends.",
         '- `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again.',
-        "- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId })` yields each finished entry that starts in the window (`timeEntries.listForUser` in `uses`), for every user when `userId` is left out (then `users.list` in `uses` too). Build the window with `ctx.days(from, to)` or `dayWindow(from, to, timeZone)`. Read entries this way, not with a direct `ctx.clockify.timeEntries.listForUser` call that sends `start` and `end`: `npm run verify` rejects that call (`local-time.md` says why). `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.",
+        '- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId, types: ["REGULAR"] })` yields each finished entry of working time that starts in the window (`timeEntries.listForUser` in `uses`), for every user when `userId` is left out (then `users.list` in `uses` too). Build the window with `ctx.days(from, to)` or `dayWindow(from, to, timeZone)`. Read entries this way, not with a direct `ctx.clockify.timeEntries.listForUser` call that sends `start` and `end`: `npm run verify` rejects that call (`local-time.md` says why). `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.',
       ].join("\n"),
       stub("page", "components.panel"),
       stub("page", "components.panel.actions.refresh"),
@@ -586,14 +682,31 @@ function references(types, scripts, projects) {
         "| --- | --- |",
         "| `localPeriod(day, { timeZone, period, weekStart })` | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the first day's start and of the next day's start. A week starts on `weekStart` (default `MONDAY`), so a date on that day starts its own week. |",
         "| `dayIn(instant, timeZone)` | The local day of an instant, such as today: `dayIn(ctx.now(), timeZone)`. |",
-        "| `entriesStartingIn(ctx.clockify.timeEntries, userId, period)` | Each time entry of the user that starts in the period, running ones too (`timeInterval.end` is null). It needs `timeEntries.listForUser` in `uses`. |",
-        "| `timeEntriesIn(ctx.clockify, period, { userId })` from `@apet97/clockify-addon-sdk/define` | The same read for one user, or for every user without `userId` (then `users.list` in `uses` too). It skips running timers unless you pass `running: true`. |",
+        "| `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each time entry of the user that starts in the period, or of every user without `userId`. It needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`. |",
+        "| `viewerCalendar(ctx.clockify, ctx.claims)` | The viewer's `{ timeZone, weekStart, assumed }`. It needs `users.getCurrentUser` in `uses`. |",
+        "| `hoursToMilliseconds(hours)` | A limit in hours as whole milliseconds, to compare with `entryMilliseconds(entry)`. |",
+        "| `workedDays(entries, timeZone)` and `workShifts(entries, { longestPause })` | The time worked on each local day, and the shifts with the rest before each. |",
+        "| `stopTimer(ctx.clockify, entry, { end })` | Stops one running timer. |",
       ].join("\n"),
-      "Take the zone and the week start from the user's Clockify profile: in a page, view or action, `ctx.clockify.users.getCurrentUser()` returns the viewer, with `settings.timeZone` and `settings.weekStart`. Use a zone the request names instead when it names one. In a job or webhook handler there is no viewer, so read the user's `settings` from `users.list`.",
+      "The first two come from `@apet97/clockify115-sdk/dates`, the others from `@apet97/clockify-addon-sdk/define`.",
+      "## Whose day it is",
+      "In a page, a view or an action, `viewerCalendar` gives the time zone and the first day of the week of the viewer. `ctx.timeZone` and `ctx.days(from, to)` hold the zone of the viewer's token, and UTC when the token names none. The one token that was recorded, of a workspace owner, names none. So `viewerCalendar` then asks the profile, and it gets the week start there too, because no token has it. When Clockify does not answer the profile, the page still opens: UTC and Monday stand in, and `assumed` names them. Write the time zone beside the figures. Use a zone the request names instead when it names one. In a job or webhook handler there is no viewer, so read the user's `settings` from `users.list`.",
       json("local"),
       stub("local", "components.week.views.total"),
-      "Do not send a period's own `start` and `end` to `timeEntries.listForUser`: Clockify reads those bounds as wall-clock time in the caller's time zone (for an add-on's own token, the user who installed it), so the rows it returns are shifted by that zone's offset. `entriesStartingIn` asks for 14 hours more on each side and keeps the entries that start in the period. Do not build days with `new Date(day)`, `getDay()` or `setHours()`, which use the server's zone, and do not assume a week starts on Monday or a day lasts 24 hours. An entry belongs to the day its start falls on.",
-      "`npm run verify` enforces this. `create-clockify-addon --check` reports `E_RAW_TIME_WINDOW` for each direct `timeEntries.listForUser` call in `src`, with its file and line. A call through `entriesStartingIn` or `timeEntriesIn` passes, and the operation still counts as used. The helpers differ on running timers: `timeEntriesIn` skips them unless you pass `running: true`, and `entriesStartingIn` and `entriesInPeriod` yield them. A call that sends no window also passes when its request is an object literal without `start` and `end`, such as `listForUser({ userId })` or `listAll(ctx.clockify.timeEntries.listForUser, { userId })`. If a direct call must send its own bounds, write `// raw-time-window: <reason>` on the line above it. The check then accepts the call and prints it with the reason, so a reviewer sees it.",
+      "## Which entries count",
+      'Clockify has four types of time entry: `REGULAR`, `BREAK`, `HOLIDAY` and `TIME_OFF`. All are in the same list, so a total of all counts breaks and days off as work. `timeEntriesIn` asks for `types`: `["REGULAR"]` is working time, a list names several, and `"all"` is every entry. The decision `period.entryTypes` in the spec holds the answer of the requester, and `npm run spec:check` compares it with the code. In a webhook handler, look at the `type` of the entry that you read. The recorded rows of a detailed report have no type, so read the entries where the type matters.',
+      "## A limit in hours",
+      "A setting can hold 8.2 hours, and `8.2 * 3_600_000` is 29519999.999999996. An entry of exactly 8 h 12 min then looks too long. Compare `entryMilliseconds(entry)` with `hoursToMilliseconds(limit)`. `npm run verify` rejects the product with `E_HOURS_FRACTION`.",
+      "## Work over midnight, and rest",
+      "A shift from 22:00 to 06:00 has two right answers, and the rule that you check decides. For the time worked on a day, `workedDays` splits it at local midnight: 2 hours and 6 hours. For a whole shift, such as pay for a night shift, the shift belongs to the day of its start: `workShifts` keeps it in one piece, and `dayIn(shift.start, timeZone)` names the day. Both count overlapping entries once and join entries that touch. Both count the hours that passed, so a night shift has 9 hours when the clocks go back and 7 when they go forward.",
+      "`restBefore` is the rest between the end of one shift and the start of the next. `longestPause` tells a pause from a rest. Choose it well below the rest that the rule asks for, so that a short rest does not pass as a long pause. Read the entries of one person, from some days before the first day that you show: the read finds an entry by its start.",
+      stub("local", "components.week.views.rest"),
+      "## Stop a timer",
+      "`timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`.",
+      stub("local", "jobs.overdue"),
+      "## What the check rejects",
+      "Do not send a period's own `start` and `end` to `timeEntries.listForUser`: Clockify reads those bounds as wall-clock time in the caller's time zone (for an add-on's own token, the user who installed it), so the rows it returns are shifted by that zone's offset. `timeEntriesIn` asks for 14 hours more on each side and keeps the entries that start in the period. Do not build days with `new Date(day)`, `getDay()` or `setHours()`, which use the server's zone, and do not assume a week starts on Monday or a day lasts 24 hours. An entry belongs to the day its start falls on.",
+      "`npm run verify` enforces this. `create-clockify-addon --check` reports `E_RAW_TIME_WINDOW` for each direct `timeEntries.listForUser` call in `src`, with its file and line. A call through `timeEntriesIn` passes, and the operation still counts as used. So does one through `entriesStartingIn` or `entriesInPeriod` from `@apet97/clockify115-sdk/dates`, which yield entries of every type and running timers. A call that sends no window also passes when its request is an object literal without `start` and `end`, such as `listForUser({ userId })` or `listAll(ctx.clockify.timeEntries.listForUser, { userId })`. If a direct call must send its own bounds, write `// raw-time-window: <reason>` on the line above it. The check then accepts the call and prints it with the reason, so a reviewer sees it.",
       "A report reads `dateRangeStart` and `dateRangeEnd` as wall-clock time in the request's `timeZone`: send `period.from` at `T00:00:00.000Z` and `period.through` at `T23:59:59.999Z` with `timeZone: period.timeZone`, as `reportQuery(ws, period)` does for a scoped client.",
       "To test it, give the emulator the zone and entries near local midnights: `emulateAddon({ manifest, timeZone: \"America/New_York\", seed: { entries } })`, and set `settings.weekStart` of the user in `emulator.state.users`. The emulator reads list bounds in the caller's time zone as Clockify does, so a handler that sends the period's own instants gets the shifted rows there too. `timeZone` sets the zone of the user who installs the add-on.",
     ]),
@@ -729,8 +842,8 @@ Write the answers in \`addon.spec.json\`:
 }
 \`\`\`
 
-The approval refuses with \`E_WORKFLOW_UNDECIDED\` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to \`src/generated/decisions.ts\`. Read them there (\`decisions["period.timeZone"]\`) and do not write a choice again. \`npm run spec:check\` reports \`E_DECISION_CONTRADICTED\` when a handler gives \`ctx.days\`, \`dayWindow\`, \`startOfDayIn\` or \`localPeriod\` another time zone than \`period.timeZone\` says. It cannot check the other answers, so write an invariant for each one that changes a result.`,
-      '## 4. Propose, then stop for approval\n\nRun `--workflow propose` again. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. The risks list each write that a retry could apply twice, and each operation without evidence of add-on access. Fix what the risks show, then propose again.\n\nThen stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.\n\n`--unattended` records an approval without a person and marks it `mode: "unattended"`. Use it only when the person explicitly tells you to record their approval for them. Say so in your report. The audit warns about an unattended approval, and the preview lists it as a blocker.\n\nThe terminal check stops an agent that follows these steps from recording a person\'s approval. It is not a security boundary against a process that fakes a terminal or writes `approval.json` itself. A team that needs proof keeps `approval.json` under review in version control.\n\nThe approval covers exactly the reviewed files. If the request, the spec or the invariants change after it, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.',
+The approval refuses with \`E_WORKFLOW_UNDECIDED\` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to \`src/generated/decisions.ts\`. Read them there (\`decisions["period.timeZone"]\`) and do not write a choice again. \`npm run spec:check\` reports \`E_DECISION_CONTRADICTED\` when a handler gives \`ctx.days\`, \`dayWindow\`, \`startOfDayIn\` or \`localPeriod\` another time zone than \`period.timeZone\` says, or when it reads other entry types than \`period.entryTypes\` says. It cannot check the other answers, so write an invariant for each one that changes a result.`,
+      '## 4. Propose, then stop for approval\n\nRun `--workflow propose` again. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. An operation that names no record, such as the stop of a timer, says so in place of a retry safety. The risks list each write that a retry could apply twice, and each operation without evidence of add-on access. Fix what the risks show, then propose again.\n\nThen stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.\n\n`--unattended` records an approval without a person and marks it `mode: "unattended"`. Use it only when the person explicitly tells you to record their approval for them. Say so in your report. The audit warns about an unattended approval, and the preview lists it as a blocker.\n\nThe terminal check stops an agent that follows these steps from recording a person\'s approval. It is not a security boundary against a process that fakes a terminal or writes `approval.json` itself. A team that needs proof keeps `approval.json` under review in version control.\n\nThe approval covers exactly the reviewed files. If the request, the spec or the invariants change after it, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.',
       "## 5. Generate and complete\n\n`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.",
       "## 6. Verify, audit and package\n\n`--workflow verify` does these steps in order:\n\n1. It checks that `package.json` still holds the generated verify scripts.\n2. It runs `npm run verify`.\n3. It runs the approved `workflow/invariants.ts` from a runner that it writes from the generator template. So an edited `tests/invariants.test.ts` cannot hide a broken rule. The hash of the file must still match the approval.\n4. It runs the local host with `--offline`.\n\nIn an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation not permitted`), add `--no-offline`. When an invariant fails, the report shows the steps, faults and seed that broke it. Fix the code. If the invariant itself is wrong, change it and get a new approval. Never weaken an approved invariant to make a run pass.\n\n`--workflow audit` runs the readiness audit. Fix each `fail` line (see `readiness.md`). A passing verify records `workflow/verified.json`, and a passing audit after it adds to the file.\n\n`--workflow preview --dry-run` builds `dist/preview`. It holds a self-contained Node bundle with a Dockerfile, or a Worker bundle with its `wrangler.toml`. It also holds `preview.json`, with the approval digest, the bundle hash, the deploy commands and the blockers. Blockers include a placeholder key or D1 ID, an unattended approval, and code that has not passed `--workflow verify` and then `--workflow audit` since the approval. The preview fails until verify and the audit pass for the current code. The dry run starts a Node bundle offline with throwaway settings and compares the manifest that it serves with `manifest.json`. The workflow never deploys. A person runs the deploy commands, then installs the preview from `<preview-url>/manifest` in a developer workspace.",
       [
@@ -986,15 +1099,16 @@ export async function renderLlms(
     "- To leave every record right when some writes get a 429, reconcile in passes instead of resending: read the records, send",
     "  each change still missing with `writeOnce`, then read again and send only what the fresh read still shows missing (bound",
     "  the passes). An update that sets fields is safe to send again once a fresh read shows it missing; for a create, search for",
-    "  its marker first. Build an update body (`timeEntryUpdate.body`) outside the write: it throws `UnsafeUpdateError` before sending.",
+    "  its marker first. For an update, pass `read`: it runs before each send, and the write builds its body",
+    "  (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit.",
     `- Webhook and link handlers send each request once (${value("addon.peerRetries")} retries). Page, action and view handlers resend a read (GET or HEAD)`,
     "  answered 429 after the workspace pause, at most twice, and never a write. In a job a rate-limited read waits at most",
     `  ${value("addon.hintCap")} ms and repeats up to ${value("addon.waits")} times. Clockify allows ${limit.limit} requests per ${limit.seconds} s per add-on and workspace.`,
     "- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first",
     `  page index is ${claim("rest.page-origin").label} per operation, so never treat a short or truncated walk as proof of absence.`,
-    "- Count days, weeks and months in the user's own time zone and week start (`users.getCurrentUser` gives `settings.timeZone`",
-    "  and `settings.weekStart`): build the period with `localPeriod` and read entries with `entriesStartingIn` from",
-    "  `@apet97/clockify115-sdk/dates` (recipe `local-time.md`). Never send a local period's own instants as list bounds:",
+    "- Count days, weeks and months in the user's own time zone and week start (`viewerCalendar(ctx.clockify, ctx.claims)`):",
+    "  build the period with `localPeriod` from `@apet97/clockify115-sdk/dates` and read entries with `timeEntriesIn`, which",
+    "  asks which types count: breaks, holidays and time off are entries too (recipe `local-time.md`). Never send a local period's own instants as list bounds:",
     "  `npm run verify` rejects a direct `timeEntries.listForUser` call that can send `start` or `end` (`E_RAW_TIME_WINDOW`).",
     "- Read the time from `ctx.now()` and give it to library code as an argument. Never call `Date.now()` or `new Date()`",
     "  without an argument: `checkInvariants` and the local host run the add-on on Clockify's clock, at week starts and",

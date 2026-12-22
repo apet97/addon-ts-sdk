@@ -13,7 +13,10 @@ const handler: ViewHandler<"components.overlaps.views.overlaps"> = async (
   const window = ctx.days(ctx.query.from, ctx.query.to);
   const people = isAdmin(ctx) ? {} : { userId: ctx.userId };
   const spans = new Map<string, Span[]>();
-  for await (const entry of timeEntriesIn(ctx.clockify, window, people)) {
+  for await (const entry of timeEntriesIn(ctx.clockify, window, {
+    ...people,
+    types: "all",
+  })) {
     const list = spans.get(entry.userId) ?? [];
     const { start, end } = entry.timeInterval;
     list.push({

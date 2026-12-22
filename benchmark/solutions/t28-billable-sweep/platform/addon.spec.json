@@ -30,7 +30,11 @@
   "jobs": {
     "sweep": {
       "concurrency": "parallel",
-      "uses": ["timeEntries.listForUser", "timeEntries.update"]
+      "uses": [
+        "timeEntries.listForUser",
+        "timeEntries.get",
+        "timeEntries.update"
+      ]
     }
   },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

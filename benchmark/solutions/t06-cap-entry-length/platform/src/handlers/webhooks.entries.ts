@@ -1,8 +1,7 @@
+import { hoursToMilliseconds } from "@apet97/clockify-addon-sdk/define";
 import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { WebhookHandler } from "../generated/handlers.js";
-
-const HOUR = 3_600_000;
 
 /**
  * Read the entry as it is now and end it the maximum number of hours after its start when it is longer. A repeated or late
@@ -19,7 +18,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
     throw error;
   }
   const { start, end } = entry.timeInterval;
-  const longest = ctx.settings.maxHours * HOUR;
+  const longest = hoursToMilliseconds(ctx.settings.maxHours);
   if (!end || !(longest > 0)) return;
   if (Date.parse(end) - Date.parse(start) <= longest) return;
   await ctx.clockify.timeEntries.update({

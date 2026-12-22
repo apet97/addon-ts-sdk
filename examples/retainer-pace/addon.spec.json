@@ -81,6 +81,11 @@
       "by": "defaulted",
       "reason": "Running timers come from the in-progress list and count until now, as the README states."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "An entry on a project of the client uses the retainer, whatever its type. The totals come from the detailed report, whose rows name no type."
+    },
     "period.rounding": {
       "choice": "clockify",
       "by": "defaulted",

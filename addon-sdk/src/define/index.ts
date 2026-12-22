@@ -29,15 +29,25 @@ export {
   dayWindow,
   entryHours,
   entryMilliseconds,
+  hoursToMilliseconds,
   listAll,
   projectNames,
   round,
   timeEntriesIn,
   workspaceCurrency,
   type EntryOptions,
+  type EntryType,
 } from "./reports";
-export { billableAmount, isAdmin, userNames } from "./helpers";
-export { writeOnce, type WriteOnceOptions, type WriteOnceResult } from "./writes";
+export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers";
+export { workedDays, workShifts, type WorkShift } from "./shifts";
+export { stopTimer, type StopTimerResult } from "./timers";
+export {
+  writeOnce,
+  type FreshRead,
+  type WriteNotNeeded,
+  type WriteOnceOptions,
+  type WriteOnceResult,
+} from "./writes";
 export type { AddonPlan, CompileOptions } from "./compile";
 export type { RuntimeEnv } from "./context";
 export type {

@@ -1,4 +1,6 @@
+import { BridgeGuardError } from "../clockify115/guard";
 import { isClockifyAdminRole } from "../clockify/clockify-request-wire";
+import { findCause } from "../shared/cause";
 import { entryHours, listAll } from "./reports";
 
 type Billable = {
@@ -41,4 +43,50 @@ export async function userNames(clockify: {
 /** Whether the viewer is a workspace owner or admin, from the verified token: `isAdmin(ctx)` in a page or view. */
 export function isAdmin(ctx: { readonly claims: { readonly workspaceRole?: unknown } }): boolean {
   return isClockifyAdminRole(ctx.claims.workspaceRole);
+}
+
+/** The day on which a week starts in a Clockify profile. */
+type WeekStart = "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
+
+export interface ViewerCalendar {
+  /** The viewer's IANA time zone. */
+  readonly timeZone: string;
+  /** The first day of the viewer's week. */
+  readonly weekStart: WeekStart;
+  /** What nobody told the add-on, so that the usual value stands in: UTC, or Monday. Name these on the page. */
+  readonly assumed: readonly ("timeZone" | "weekStart")[];
+}
+
+/**
+ * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
+ * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
+ * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only in the profile. When Clockify does not answer the
+ * profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ */
+export async function viewerCalendar(
+  clockify: { readonly users: { getCurrentUser(): PromiseLike<unknown> } },
+  claims: { readonly timezone?: unknown },
+): Promise<ViewerCalendar> {
+  type Settings = { readonly timeZone?: string | null; readonly weekStart?: WeekStart | null };
+  let profile: Settings = {};
+  try {
+    const user = (await clockify.users.getCurrentUser()) as {
+      readonly settings?: Settings | null;
+    };
+    profile = user.settings ?? {};
+  } catch (error) {
+    // A call outside `uses` is a mistake of the add-on, not a failure of Clockify.
+    if (findCause(error, (value) => value instanceof BridgeGuardError)) throw error;
+  }
+  const claim = typeof claims.timezone === "string" ? claims.timezone.trim() : "";
+  const timeZone = claim || profile.timeZone;
+  const { weekStart } = profile;
+  return {
+    timeZone: timeZone || "UTC",
+    weekStart: weekStart ?? "MONDAY",
+    assumed: [
+      ...(timeZone ? [] : (["timeZone"] as const)),
+      ...(weekStart ? [] : (["weekStart"] as const)),
+    ],
+  };
 }

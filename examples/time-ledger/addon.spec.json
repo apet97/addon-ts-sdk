@@ -86,6 +86,11 @@
       "by": "defaulted",
       "reason": "A delivery removes an entry that is still running, and the jobs leave out an entry without an end, as the README states."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "The ledger holds every finished entry of Clockify, whatever its type."
+    },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",

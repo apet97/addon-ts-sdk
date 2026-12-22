@@ -62,6 +62,11 @@
       "by": "defaulted",
       "reason": "Running Harvest rows are skipped, and a CSV row needs an end or a duration. A Clockify entry without an end never matches a written row."
     },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "A written entry is looked up among all entries, whatever their type. The add-on writes entries of the usual type, REGULAR."
+    },
     "period.rounding": {
       "choice": "custom",
       "by": "defaulted",

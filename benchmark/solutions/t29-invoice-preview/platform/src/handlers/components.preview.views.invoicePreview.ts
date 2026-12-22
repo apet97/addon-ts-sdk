@@ -21,7 +21,9 @@ const handler: ViewHandler<"components.preview.views.invoicePreview"> = async (
     projects.filter((p) => p.clientId === clientId).map((p) => [p.id, p.name]),
   );
   const lines = new Map<string, { hours: number; amount: number }>();
-  for await (const entry of timeEntriesIn(ctx.clockify, ctx.days(from, to))) {
+  for await (const entry of timeEntriesIn(ctx.clockify, ctx.days(from, to), {
+    types: ["REGULAR"],
+  })) {
     if (!entry.billable || !names.has(entry.projectId ?? "")) continue;
     // Bill the duration rounded up to the next quarter hour, at the entry's own rate.
     const hours = Math.ceil(entryMilliseconds(entry) / QUARTER_HOUR_MS) / 4;

@@ -415,8 +415,8 @@ async function invariantsHold(addon: CompiledAddon) {
 test("a threshold check that rounds the length to whole hours breaks the tag invariant", () =>
   planted(
     "lib/flags.ts",
-    "seconds > thresholdHours * 3600",
-    "Math.round(seconds / 3600) > thresholdHours",
+    "entryMilliseconds(entry) > hoursToMilliseconds(thresholdHours)",
+    "Math.round(entryMilliseconds(entry) / 3_600_000) > thresholdHours",
     invariantsHold,
   ));
 

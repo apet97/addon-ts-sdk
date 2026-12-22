@@ -7,6 +7,7 @@ import {
   defineAddon,
   type AddonInstance,
   type CompiledAddon,
+  type EntryType,
 } from "@apet97/clockify-addon-sdk/define";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
@@ -80,6 +81,7 @@ export function entry(
     userId,
     projectId: PROJECT,
     billable,
+    type: "REGULAR" as EntryType,
     timeInterval: {
       start: new Date(start).toISOString(),
       end: new Date(start + hours * HOUR).toISOString(),

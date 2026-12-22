@@ -12,6 +12,7 @@ const handler: ViewHandler<"components.day.views.myDay"> = async (ctx) => {
   let entries = 0;
   for await (const entry of timeEntriesIn(ctx.clockify, day, {
     userId: ctx.userId,
+    types: ["REGULAR"],
   })) {
     milliseconds += entryMilliseconds(entry);
     entries++;

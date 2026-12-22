@@ -7,6 +7,8 @@ export const decisions = {
   "period.weekStart": "workspace",
   /** Does a timer that is still running count? A running timer counts, up to the moment of the read. */
   "period.runningTimers": "counted",
+  /** Do breaks, holidays and time off count? Every entry, whatever its type. */
+  "period.entryTypes": "all",
   /** Are durations rounded? The rounding rule of the workspace, as Clockify's reports apply it when rounding is on. */
   "period.rounding": "clockify",
   /** Who may see the result or get the message? Who counts as a "manager" or a "team lead"? Every person, for all records. */

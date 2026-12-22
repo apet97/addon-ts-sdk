@@ -13,6 +13,7 @@ export const metadata = {
 export const operations = {
   "components.fill.actions.fill": [
     "timeEntries.listForUser",
+    "timeEntries.get",
     "timeEntries.update",
   ],
   "components.fill": [],

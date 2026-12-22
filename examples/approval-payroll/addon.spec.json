@@ -65,6 +65,11 @@
       "by": "defaulted",
       "reason": "A running timer adds 0 seconds to the person's line. It is part of the line's digest, so stopping the timer flags the week as changed."
     },
+    "period.entryTypes": {
+      "choice": "work",
+      "by": "defaulted",
+      "reason": "Only entries of the type REGULAR give hours to pay. A break adds nothing, and holidays and time off belong to the payroll system."
+    },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",

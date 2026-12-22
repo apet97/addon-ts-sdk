@@ -15,6 +15,7 @@ import {
 import { decisionPoints } from "./decisions.mjs";
 import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
+import { timeChecks } from "./time-checks.mjs";
 
 const handlers = "src/handlers/";
 
@@ -25,6 +26,11 @@ const readings = {
   "period.timeZone": {
     viewer: "reads a period in the viewer's time zone",
     fixed: "reads a period in a time zone written in the code",
+  },
+  "period.entryTypes": {
+    work: "reads only entries of the type REGULAR",
+    all: "reads entries of every type",
+    chosen: "reads a list of entry types",
   },
 };
 
@@ -314,6 +320,8 @@ function analyse(ts, directory, catalog, library = false) {
         : undefined;
     const from = packageOf(declaration.getSourceFile().fileName);
     if (from !== sdk && from !== client) return;
+    if (name === "entriesStartingIn" || name === "entriesInPeriod")
+      return { decision: "period.entryTypes", reading: "all", how: name };
     const property = (argument, key) => {
       const object = argument && bare(ts, argument);
       return object && ts.isObjectLiteralExpression(object)
@@ -323,6 +331,27 @@ function analyse(ts, directory, catalog, library = false) {
           )?.initializer
         : undefined;
     };
+    if (name === "timeEntriesIn") {
+      const types = property(call.arguments[2], "types");
+      const listed = types && bare(ts, types);
+      if (!listed) return;
+      const text = listed.getText();
+      const reading = ts.isStringLiteralLike(listed)
+        ? "all"
+        : !ts.isArrayLiteralExpression(listed)
+          ? undefined
+          : listed.elements.length === 1 &&
+              listed.elements[0].text === "REGULAR"
+            ? "work"
+            : "chosen";
+      return (
+        reading && {
+          decision: "period.entryTypes",
+          reading,
+          how: `timeEntriesIn with types: ${text}`,
+        }
+      );
+    }
     if (!Object.hasOwn(zoneArgument, name ?? "")) return;
     const decision = "period.timeZone";
     const argument = call.arguments[zoneArgument[name]];
@@ -357,12 +386,35 @@ function analyse(ts, directory, catalog, library = false) {
   }
 
   const memo = new Map();
+  /** The functions whose calls are being listed, so that one that sends itself again ends. */
+  const listing = new Set();
+  const time =
+    !library &&
+    timeChecks({
+      ts,
+      checker,
+      directory,
+      catalog,
+      packageOf,
+      callsOf(node) {
+        if (listing.has(node)) return [];
+        listing.add(node);
+        try {
+          return walk(node).calls;
+        } finally {
+          listing.delete(node);
+        }
+      },
+    });
   function walk(root) {
     const calls = [];
     const dynamic = [];
     const raw = [];
     const shown = [];
     const clocks = [];
+    const timing = [];
+    const note = (finding, node) =>
+      finding && timing.push({ ...finding, at: where(node) });
     /** Each walked declaration, and whether it was reached only inside a branch. */
     const visited = new Map();
     const queue = [[root, false]];
@@ -378,6 +430,7 @@ function analyse(ts, directory, catalog, library = false) {
     /** A call that project code makes itself, which sends a time window unless its request shows none. */
     const direct = (operation, node) => {
       add(operation, node);
+      if (time) note(time.unnamedCall(operation), node);
       if (!Object.hasOwn(windows, operation)) return;
       const keys = requestKeys(node);
       const window = keys?.includes("start") || keys?.includes("end");
@@ -407,6 +460,7 @@ function analyse(ts, directory, catalog, library = false) {
       }
     };
     const visit = (node) => {
+      if (time) note(time.hoursProduct(node), node);
       const read = clockRead(node);
       if (read)
         clocks.push({
@@ -454,6 +508,7 @@ function analyse(ts, directory, catalog, library = false) {
         const reading =
           declaration && !own(declaration) && readingOf(node, declaration);
         if (reading) shown.push({ ...reading, at: where(node) });
+        if (time) note(time.staleResend(node, declaration), node);
       }
       if (ts.isIdentifier(node)) follow(node);
       ts.forEachChild(node, visit);
@@ -465,7 +520,7 @@ function analyse(ts, directory, catalog, library = false) {
       branch = optional;
       visit(node);
     }
-    return { calls, dynamic, raw, clocks, shown };
+    return { calls, dynamic, raw, clocks, shown, timing };
   }
   return {
     program,
@@ -561,6 +616,7 @@ export async function checkAddonScopes(options = {}) {
     const raw = [];
     const shown = [];
     const clocks = [];
+    const timing = [];
     for (const file of group.files) {
       const found = analysis.reach(file);
       for (const { operation, at, may } of found?.calls ?? []) {
@@ -578,6 +634,11 @@ export async function checkAddonScopes(options = {}) {
         if (reported.has(place)) continue;
         reported.add(place);
         shown.push(call);
+      }
+      for (const item of found?.timing ?? []) {
+        if (reported.has(item.at + item.code)) continue;
+        reported.add(item.at + item.code);
+        timing.push(item);
       }
       for (const clock of found?.clocks ?? []) {
         if (reported.has(clock.at + clock.read)) continue;
@@ -651,7 +712,8 @@ export async function checkAddonScopes(options = {}) {
     }
     for (const { decision, reading, how, at } of shown) {
       const choice = spec.decisions?.[decision]?.choice;
-      if (!choice || choice === reading) continue;
+      // A list of types can also be sorted out in the code, after a read of all.
+      if (!choice || choice === reading || choice === "chosen") continue;
       const option = decisionPoints
         .find((point) => point.id === decision)
         .options.find((item) => item.id === choice);
@@ -663,6 +725,14 @@ export async function checkAddonScopes(options = {}) {
         message: `${id} ${readings[decision][reading]} at ${at} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${option.label} Change the code. If the decision is wrong, change it and have the new proposal approved.`,
       });
     }
+    for (const { code, operation, at, says } of timing)
+      findings.push({
+        code,
+        item: id,
+        ...(operation && { operation }),
+        at,
+        message: says(id, at),
+      });
     for (const { read, at, reason } of clocks) {
       const message = `${id} reads the process's clock with ${read} at ${at}.`;
       if (reason)

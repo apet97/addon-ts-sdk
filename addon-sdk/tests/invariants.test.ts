@@ -698,7 +698,10 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
               for (const entry of await ctx.clockify.timeEntries.listForUser({ userId, ...window }))
                 hours += entryHours(entry);
             else
-              for await (const entry of timeEntriesIn(ctx.clockify, window, { userId }))
+              for await (const entry of timeEntriesIn(ctx.clockify, window, {
+                userId,
+                types: "all",
+              }))
                 hours += entryHours(entry);
             return json({ hours });
           },

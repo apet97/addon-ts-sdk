@@ -28,6 +28,11 @@ import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
 import { generateFromSpec } from "./spec.mjs";
+import {
+  unnamedOperations,
+  unnamedRepeat,
+  unnamedRisk,
+} from "./unnamed-records.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -349,11 +354,11 @@ function catalogFor(directory) {
   } catch (error) {
     if (!(error instanceof AddonSpecError)) throw error;
   }
-  return { operations, behavior };
+  return { operations, behavior, unnamed: unnamedOperations(directory) };
 }
 
 /** One row per Clockify operation that the spec's handlers call, with the behaviour model's claims. */
-function effectRows(plan, { operations, behavior }) {
+function effectRows(plan, { operations, behavior, unnamed }) {
   const rows = new Map(operations.map((row) => [row.operation, row]));
   const callers = new Map();
   for (const slot of plan.slots)
@@ -382,6 +387,7 @@ function effectRows(plan, { operations, behavior }) {
       scopeEvidence: scope?.status ?? "unknown",
       repeat: repeat?.value?.repeat ?? "unknown",
       repeatEvidence: repeat?.label ?? "unknown",
+      unnamed: unnamed.has(operation),
       callers: callers.get(operation),
     };
   });
@@ -406,7 +412,11 @@ function tablesOf(spec) {
 function risks(spec, effects, outline, decisions) {
   const found = decisionRisks(decisions, spec);
   for (const row of effects) {
-    if (row.write && row.repeat !== "safe")
+    if (row.unnamed)
+      found.push(
+        unnamedRisk(code(row.operation), row.callers.map(code).join(", ")),
+      );
+    else if (row.write && row.repeat !== "safe")
       found.push(
         `${code(row.operation)} writes to Clockify and the behaviour model does not show a repeat as safe (${row.repeat}, ${row.repeatEvidence}). A retry after a lost reply could apply it twice, so ${row.callers.map(code).join(", ")} must make it idempotent.`,
       );
@@ -510,7 +520,7 @@ function renderProposal({ request, spec, plan, effects, outline, decisions }) {
         : undefined,
       ...effects.map(
         (row) =>
-          `| ${code(row.operation)} | ${code(row.request)} | ${row.effect} (${row.evidence}) | ${row.scope} (${row.scopeEvidence}) | ${row.repeat} (${row.repeatEvidence}) | ${row.callers.map(code).join(", ")} |`,
+          `| ${code(row.operation)} | ${code(row.request)} | ${row.effect} (${row.evidence}) | ${row.scope} (${row.scopeEvidence}) | ${row.unnamed ? unnamedRepeat : `${row.repeat} (${row.repeatEvidence})`} | ${row.callers.map(code).join(", ")} |`,
       ),
       "",
       `Clockify sends: ${(manifest.webhooks ?? []).map(({ event }) => event).join(", ") || "no webhook events"}.`,

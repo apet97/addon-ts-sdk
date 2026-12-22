@@ -14,6 +14,7 @@ const handler: ViewHandler<"components.rounded.views.rounded"> = async (
   const found = [];
   for await (const entry of timeEntriesIn(ctx.clockify, window, {
     userId: ctx.userId,
+    types: ["REGULAR"],
   }))
     found.push(entry);
   found.sort(
