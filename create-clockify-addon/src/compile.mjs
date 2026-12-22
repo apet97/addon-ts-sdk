@@ -297,6 +297,7 @@ function declarations(spec, directory) {
       );
     filenames.add(filename);
     const { start, calledBy, ...options } = input;
+    const hook = type === "Lifecycle";
     if (start !== undefined && !Object.hasOwn(spec.jobs ?? {}, start))
       refuse("E_JOB_STATES", id, `Unknown job ${start}.`);
     if (start !== undefined && options.uses)
@@ -309,11 +310,13 @@ function declarations(spec, directory) {
     const descriptor =
       id === "lifecycle.deleted" || type === "LinkSubmit"
         ? handler
-        : {
-            ...options,
-            [type === "Job" ? "run" : "handler"]: handler,
-            ...(input.mode === "once" && { key: handler }),
-          };
+        : hook && start !== undefined
+          ? { start }
+          : {
+              ...options,
+              [type === "Job" ? "run" : "handler"]: handler,
+              ...(input.mode === "once" && { key: handler }),
+            };
     slots.push({
       type,
       id,

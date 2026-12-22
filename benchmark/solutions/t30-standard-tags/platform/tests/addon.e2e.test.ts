@@ -75,6 +75,8 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
   assert.deepEqual(await served.json(), expected);
   assert.equal((await get("/healthz")).status, 200);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+  // The installation starts this job.
+  await finished("setup", "succeeded");
   const pages = [
     ...(manifest.components ?? []),
     ...(typeof manifest.settings === "string"
@@ -139,7 +141,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
   const started = await server.addon.runSchedules();
   assert.deepEqual(
     started.map(({ job, status }) => [job, status]),
-    schedules.map((job) => [job, "started"]),
+    schedules.map((job) => [job, job === "setup" ? "skipped" : "started"]),
   );
   for (const outcome of started)
     if (outcome.status === "started")

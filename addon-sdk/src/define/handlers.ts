@@ -29,7 +29,7 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   readonly claims: ClockifyLifecycleMatchedClaims;
   /** The request: method, path, headers, query and body. */
   readonly request: AddonRequest;
-  /** The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`. */
+  /** The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. `installed` and `deleted` have no client. Another operation throws `BridgeGuardError`. */
   readonly clockify: BridgeWorkspace<U>;
   /** The managed setting values. A field without a saved value has its declared value. */
   readonly settings: S;

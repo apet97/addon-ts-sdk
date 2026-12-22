@@ -44,9 +44,22 @@ export type ScheduleOutcome = Identity & { readonly job: string } & (
     | { readonly status: "refused"; readonly reason: JobRefusal["reason"] }
   );
 
-/** A scheduled job runs again after it ends, so its start kind must leave each final state. */
+/** A job that the SDK starts again under the same subject ID, so its start kind must leave each final state. */
+export function checkRestart(
+  { name, source, kind }: Pick<Machine, "name" | "source" | "kind">,
+  purpose: string,
+) {
+  const start = source.kinds[kind];
+  const ends = new Set([source.initial, start.succeeded, start.failed, start.interrupted]);
+  const missing = [...ends].filter((state) => !start.from.includes(state));
+  if (missing.length)
+    throw new AddonDefinitionError(
+      `Job ${name}: kind ${kind} must also start from ${missing.join(", ")} to ${purpose}.`,
+    );
+}
+
 export function checkSchedule(machine: Omit<Machine, "table">) {
-  const { name, spec, source, kind } = machine;
+  const { name, spec } = machine;
   const every: unknown = spec.every;
   if (every === undefined) return;
   if (typeof every !== "string" || !Object.hasOwn(JOB_PERIOD_MS, every))
@@ -55,13 +68,7 @@ export function checkSchedule(machine: Omit<Machine, "table">) {
     );
   if (typeof spec.run !== "function")
     throw new AddonDefinitionError(`Job ${name}: a scheduled job needs its run method.`);
-  const start = source.kinds[kind];
-  const ends = new Set([source.initial, start.succeeded, start.failed, start.interrupted]);
-  const missing = [...ends].filter((state) => !start.from.includes(state));
-  if (missing.length)
-    throw new AddonDefinitionError(
-      `Job ${name}: kind ${kind} must also start from ${missing.join(", ")} to run on a schedule.`,
-    );
+  checkRestart(machine, "run on a schedule");
 }
 
 async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {

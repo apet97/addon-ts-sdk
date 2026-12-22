@@ -538,11 +538,12 @@ async function dryRunOne(task, ctx) {
     "",
   );
   const results = { task: task.id, checks, stub: stubGraded.tests };
-  // platform and wrong solutions are generated projects that go in ./addon; raw ones replace the raw template.
+  // platform and wrong solutions are generated projects that go in ./addon; raw and wrong-raw ones replace the raw template.
   for (const [kind, expectPass, condition] of [
     ["platform", true, "platform"],
     ["raw", true, "raw"],
     ["wrong", false, "platform"],
+    ["wrong-raw", false, "raw"],
   ]) {
     const solution = join(here, "solutions", task.id, kind);
     if (!existsSync(solution)) continue;
@@ -572,7 +573,7 @@ async function dryRunOne(task, ctx) {
     }
     const graded = await grade(task, paths, ctx);
     record(
-      kind === "wrong"
+      !expectPass
         ? "the deliberately wrong solution fails"
         : `the ${kind} reference solution passes`,
       expectPass

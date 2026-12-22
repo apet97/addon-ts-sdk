@@ -38,10 +38,7 @@ export const addon = defineAddon({
       ],
     },
   ],
-  onInstalled: {
-    uses: operations["lifecycle.installed"],
-    handler: lifecycle$installed,
-  },
+  onInstalled: { handler: lifecycle$installed },
   onStatusChanged: { handler: lifecycle$statusChanged },
   onSettingsUpdated: { handler: lifecycle$settingsUpdated },
   onDeleted: lifecycle$deleted,

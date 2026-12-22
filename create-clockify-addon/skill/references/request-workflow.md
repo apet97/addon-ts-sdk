@@ -24,6 +24,7 @@ Read `spec.md`. Map each sentence of the request to the spec:
 | What does it store?                                             | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows.                             |
 | What does an admin set?                                         | `settings`                                                                                                             |
 | What runs in the background?                                    | `jobs`                                                                                                                 |
+| What must the add-on do in Clockify when it is installed?       | A job, named in `start` of `lifecycle.installed`                                                                       |
 | Does it name another service, such as mail, chat or a calendar? | `outside`, with what the add-on sends or reads there                                                                   |
 
 In the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.

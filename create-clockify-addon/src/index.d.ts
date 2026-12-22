@@ -33,6 +33,7 @@ export type AddonSpecErrorCode =
   | "E_SPLIT_WITHOUT_NEW_ENTRY"
   | "E_JOB_STATES"
   | "E_HANDLER_DELETE_CLOCKIFY"
+  | "E_HANDLER_INSTALL_CLOCKIFY"
   | "E_MISSING_HANDLER"
   | "E_UNUSED_HANDLER"
   | "E_GENERATED_DRIFT"
@@ -269,7 +270,7 @@ interface Spec extends Pages {
         readonly tabs: List<Tab>;
       });
   readonly lifecycle?: {
-    readonly installed?: Hook;
+    readonly installed?: { readonly start?: string };
     readonly deleted?: Named<never>;
     readonly statusChanged?: Hook;
     readonly settingsUpdated?: Hook;

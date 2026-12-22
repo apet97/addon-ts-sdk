@@ -59,7 +59,7 @@
     }
   },
   "lifecycle": {
-    "installed": { "uses": ["workspaces.get"] },
+    "installed": {},
     "statusChanged": {},
     "settingsUpdated": {},
     "deleted": {}

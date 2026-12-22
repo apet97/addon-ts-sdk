@@ -133,6 +133,12 @@ function issue(rule, value, path) {
             item,
             "DELETED runs after the credentials have been removed.",
           );
+        if (item === "$.lifecycle.installed.uses")
+          return new AddonSpecError(
+            "E_HANDLER_INSTALL_CLOCKIFY",
+            item,
+            'Clockify refuses the new installation token until the add-on has answered INSTALLED, so a call in this hook fails the installation. Remove uses, declare the operations on a job, and start it with "installed": { "start": "<job>" }.',
+          );
         return invalid("Unknown field or invalid ID.", item);
       }
       const error = issue(shape, field, item);

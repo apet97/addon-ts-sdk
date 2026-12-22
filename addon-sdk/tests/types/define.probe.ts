@@ -3,7 +3,7 @@ import type { WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import { job as presetJob, STANDARD_JOB_STATES } from "../../src/jobs";
 import { callAction, callView, mountClockifyComponent } from "../../src/ui/component";
 import type { BridgeWorkspace } from "../../src/clockify115";
-import type { ClockifyInstalledLifecyclePayload } from "../../src";
+import type { ClockifyStatusChangedLifecyclePayload } from "../../src";
 import {
   action as unbound,
   defineAddon,
@@ -240,6 +240,10 @@ defineAddon({
     },
   },
   onInstalled(ctx) {
+    // @ts-expect-error Clockify refuses the new token until this handler has answered.
+    void ctx.clockify;
+  },
+  onStatusChanged(ctx) {
     // @ts-expect-error An empty operation list grants no workspace methods.
     ctx.clockify.users.getCurrentUser();
   },
@@ -698,10 +702,31 @@ action({ handler: (ctx: typeof declared) => ({ ok: helper(ctx) !== "" }) });
 defineAddon({
   key: "probe",
   name: "Probe",
-  onInstalled: (
+  onStatusChanged: (
     ctx: WithOutside<
-      LifecycleContext<ClockifyInstalledLifecyclePayload>,
+      LifecycleContext<ClockifyStatusChangedLifecyclePayload>,
       { mail: { address: { url: string } } }
     >,
   ) => void helper(ctx),
+});
+defineAddon({
+  key: "probe",
+  name: "Probe",
+  store: "sqlite",
+  onInstalled: { start: "setup" },
+  jobs: { setup: { run: () => undefined } },
+});
+defineAddon({
+  key: "probe",
+  name: "Probe",
+  // @ts-expect-error A handler of INSTALLED has no Clockify client, so it takes no uses.
+  onInstalled: { uses: ["workspaces.get"], handler: () => undefined },
+});
+defineAddon({
+  key: "probe",
+  name: "Probe",
+  store: "sqlite",
+  // @ts-expect-error Start a job or write a handler, not both.
+  onInstalled: { start: "setup", handler: () => undefined },
+  jobs: { setup: { run: () => undefined } },
 });

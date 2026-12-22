@@ -41,7 +41,11 @@ function startsOf(slot, spec, slots) {
   const starters = slots.filter(({ start }) => start?.job === job);
   const by = [
     ...(spec.jobs[job].every ? ["a schedule"] : []),
-    ...starters.map((starter) => `${code(starter.id)}, ${access(starter)}`),
+    ...starters.map((starter) =>
+      starter.type === "Lifecycle"
+        ? "each installation"
+        : `${code(starter.id)}, ${access(starter)}`,
+    ),
   ];
   return [`${own} (${by.join("; ") || "started by a handler"})`];
 }
@@ -140,7 +144,8 @@ export function addonLines(spec, { manifest, slots }, stored) {
         `- Job ${code("jobs." + id)}${job.every ? `, every ${job.every}` : ", started on demand"}${job.concurrency ? `, ${job.concurrency}` : ""}${calls(job.uses)}.`,
     ),
     ...slotsOf("lifecycle.").map(
-      (slot) => `- Lifecycle ${code(slot.id)}${calls(slot.uses)}.`,
+      (slot) =>
+        `- Lifecycle ${code(slot.id)}${slot.start ? `, starts ${code("jobs." + slot.start.job)}` : ""}${calls(slot.uses)}.`,
     ),
     tables.length
       ? `- Stored tables: ${tables.map(([name]) => code(name)).join(", ")}. Uninstall deletes the workspace's rows from ${swept.length === tables.length ? "each" : swept.map(code).join(", ") || "none of them"}.`

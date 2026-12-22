@@ -64,6 +64,7 @@ export type {
   AddonDefinition,
   ComponentAsset,
   DeletedContext,
+  InstalledContext,
   LifecycleContext,
   Store,
 } from "./definition";
@@ -188,12 +189,11 @@ export interface CompiledAddon {
 export function defineAddon<
   const T extends ManagedSettings | undefined = undefined,
   const A extends UnverifiedOperation = never,
-  const I extends Allowed<NoInfer<A>> = never,
   const C extends Allowed<NoInfer<A>> = never,
   const M extends Allowed<NoInfer<A>> = never,
   const G extends object = object,
   const H extends object = object,
->(input: AuthorInput<T, A, I, C, M, G, H>): CompiledAddon {
+>(input: AuthorInput<T, A, C, M, G, H>): CompiledAddon {
   const definition = resolveDefinition(input as AddonDefinition);
   function compile(options: SyncOptions): AddonPlan;
   function compile(options?: LazyOptions): Promise<AddonPlan>;

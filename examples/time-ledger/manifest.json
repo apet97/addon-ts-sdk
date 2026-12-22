@@ -4,7 +4,7 @@
   "schemaVersion": "1.6",
   "minimalSubscriptionPlan": "FREE",
   "baseUrl": "https://addon.invalid",
-  "scopes": ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
+  "scopes": ["TIME_ENTRY_READ", "USER_READ"],
   "lifecycle": [
     { "type": "INSTALLED", "path": "/lifecycle/installed" },
     { "type": "DELETED", "path": "/lifecycle/deleted" },

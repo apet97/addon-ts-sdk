@@ -42,10 +42,14 @@ function literal(value, render = literal) {
   return "{" + members(value, render) + "}";
 }
 
+/** The hooks that Clockify calls while the installation token does not work. */
+const clientless = new Set(["lifecycle.installed", "lifecycle.deleted"]);
+
 function context({ id, type, descriptor }) {
   if (id === "lifecycle.deleted") return "SDK.DeletedContext";
   const args = `Uses<${quote(id)}>, Settings`;
   if (type === "Lifecycle") {
+    if (id === "lifecycle.installed") return "SDK.InstalledContext<Settings>";
     const name = id.split(".")[1];
     const payload = `Clockify${name[0].toUpperCase() + name.slice(1)}LifecyclePayload`;
     return `SDK.LifecycleContext<import("@apet97/clockify-addon-sdk").${payload}, ${args}>`;
@@ -83,9 +87,13 @@ function contexts(slots, managed, { outside, variables }) {
   return `import type * as SDK from "${define}";
   ${
     slots.some((s) => s.id !== "lifecycle.deleted")
-      ? `
+      ? `${
+          slots.some((s) => !clientless.has(s.id))
+            ? `
   import type { operations } from "./operations.js";
-  type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
+  type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];`
+            : ""
+        }
   type Settings = SDK.SettingsValues<${managed ? 'typeof import("./settings.js").settings' : "undefined"}>;`
       : ""
   }${
@@ -277,6 +285,8 @@ function addonSource({ bindings, spec, slots }, managed) {
       helpers.add("deliveryKey");
       args.push("key:deliveryKey");
     }
+    // The SDK starts the job of a lifecycle hook itself.
+    if (type === "Lifecycle" && start) return "{" + args.join(",") + "}";
     if (start) helpers.add("startJob");
     args.push(
       start
@@ -380,7 +390,11 @@ export function sources(plan) {
     "fixtures.ts": `export const webhookExamples: readonly {event:string; path:string; payload:object; once:boolean}[] = ${literal(examples)};
       export const routes: readonly {path:string; method:"GET"|"POST"; admin:boolean; url?:string; params?:boolean; body?:object; start?:{job:string; succeeded:string}}[] = ${literal(routes)};
       export const schedules: readonly string[] = ${literal(plan.schedules)};`,
-    "handlers.ts": handlers(handled, managed, handled.length < slots.length),
+    "handlers.ts": handlers(
+      handled,
+      managed,
+      slots.some((s) => s.start && s.type !== "Lifecycle"),
+    ),
     "pages.ts": pagesSource(plan),
     ...(handled.length && {
       "context.ts": contexts(handled, managed, plan.spec),

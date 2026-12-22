@@ -464,6 +464,7 @@ const queue = ["/none"];`,
         ...spec.actions,
         fix: { uses: ["timeEntries.delete", "timeEntries.updateForUser"] },
       },
+      lifecycle: { installed: { start: "count" } },
       jobs: { count: { every: "hour", uses: ["projects.update", "tags.create"] } },
       links: { review: { submit: true, uses: ["approvals.updateStatus"] } },
       minimalSubscriptionPlan: "STANDARD",
@@ -472,7 +473,10 @@ const queue = ["/none"];`,
       "- `timeEntries.delete` deletes a record in Clockify, which can belong to another person. It runs in `actions.fix` (EVERYONE).",
     );
     expect(text).toContain("- `timeEntries.updateForUser` overwrites a record in Clockify");
-    expect(text).toContain("It runs in `jobs.count` (a schedule; `actions.recount`, ADMINS).");
+    expect(text).toContain(
+      "It runs in `jobs.count` (a schedule; each installation; `actions.recount`, ADMINS).",
+    );
+    expect(text).toContain("- Lifecycle `lifecycle.installed`, starts `jobs.count`.");
     expect(text).toContain("`links.review.submit` (anyone with the link)");
     expect(text).not.toMatch(/`(?:tags\.create|projects\.list)` (?:deletes|overwrites)/);
   });

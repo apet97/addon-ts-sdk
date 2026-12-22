@@ -9,10 +9,10 @@ export const metadata = {
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
-  scopes: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
+  scopes: ["TIME_ENTRY_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "lifecycle.installed": ["workspaces.get"],
+  "lifecycle.installed": [],
   "lifecycle.statusChanged": [],
   "lifecycle.settingsUpdated": [],
   "lifecycle.deleted": [],

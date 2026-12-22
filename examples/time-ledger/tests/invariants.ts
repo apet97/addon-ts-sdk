@@ -334,7 +334,7 @@ export const ledgerInvariants = defineInvariants({
   upgrade: {
     from: 1,
     async before(world) {
-      // Release 1 stored entries without minutes. Store what its webhooks would have stored.
+      // Release 1 stored the workspace name, and entries without minutes. Store what its handlers would have stored.
       const entries = twinEntries(world);
       const total = entries.reduce((sum, entry) => sum + secondsOf(entry), 0);
       await world.db.atomic([
@@ -343,6 +343,10 @@ export const ledgerInvariants = defineInvariants({
             "INSERT INTO ledger_entries (workspace_id, entry_id, user_id, seconds) VALUES (?, ?, ?, ?)",
             [world.workspaceId, entry.id, entry.userId, secondsOf(entry)],
           ),
+        ),
+        sql(
+          "UPDATE ledger_workspaces SET name = 'Office' WHERE workspace_id = ?",
+          [world.workspaceId],
         ),
         sql(
           "UPDATE ledger_totals SET seconds = ?, entries = ? WHERE workspace_id = ?",

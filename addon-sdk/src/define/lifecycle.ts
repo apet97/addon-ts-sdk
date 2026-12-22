@@ -4,9 +4,9 @@ import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { resolveClockifyApiBaseUrl } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
 import type { AddonPlan } from "./compile";
-import { InstallationRemoved, type Services } from "./context";
+import { continuation, InstallationRemoved, type Services, type WaitUntil } from "./context";
 import { response } from "./responses";
-import type { LifecycleContext } from "./definition";
+import type { InstalledContext, LifecycleContext } from "./definition";
 import type { Result } from "./handlers";
 import type { Passed } from "./outside";
 import type { OperationList, Uses } from "./policy";
@@ -14,10 +14,18 @@ import { assertNever } from "../shared/assert-never";
 import { settingValues, type Values } from "./settings";
 import { upgradeInstallation } from "./kit";
 import { reportAddonError } from "../shared/addon";
+import type { JobRefusal } from "../jobs/runner";
 
 export type Router = ClockifyAddon<AddonPlan["manifest"]>;
 
 type Callback<P> = (context: Passed<LifecycleContext<P, Uses>>) => Result;
+
+/** The refusals of a start that mean that a run is open already, here or in another process. */
+const RUNNING: ReadonlySet<JobRefusal["reason"]> = new Set([
+  "already-running",
+  "open-subject-exists",
+  "conflict",
+]);
 
 export function registerLifecycle(router: Router, services: Services) {
   const { definition, plan, stores, verification, env, verifyOrigins, context, kit, observe } =
@@ -53,6 +61,30 @@ export function registerLifecycle(router: Router, services: Services) {
     });
     if (status && !(await status())) return { status: 409 };
     return response(handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
+  }
+
+  /**
+   * Run the handler without a Clockify client, or start the declared job. The job's name is its subject ID: when
+   * Clockify sends INSTALLED again, or a schedule starts the same job, one run is open at a time.
+   */
+  async function installed(
+    request: AddonRequest & { readonly [continuation]?: WaitUntil },
+    claims: ClockifyLifecycleMatchedClaims,
+    payload: InstalledContext["payload"],
+  ) {
+    const hook = definition.onInstalled;
+    if (!hook) return { status: 204 };
+    if (typeof hook === "function" || hook.handler) {
+      const handler = typeof hook === "function" ? hook : hook.handler;
+      const { clockify: _refused, ...ctx } = await context(request, claims, {});
+      return response(handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
+    }
+    const { workspaceId, addonId } = claims;
+    const jobs = services.installationJobs({ workspaceId, addonId }, request[continuation]);
+    const started = await jobs.start(hook.start, { subjectId: hook.start });
+    if (started.status === "refused" && !RUNNING.has(started.reason))
+      throw new Error(`The installation could not start the job ${hook.start}: ${started.reason}.`);
+    return { status: 204 };
   }
 
   const upgrade = (workspaceId: string, addonId: string) =>
@@ -124,7 +156,7 @@ export function registerLifecycle(router: Router, services: Services) {
             }
           }
           await upgrade(workspaceId, addonId);
-          return invoke(definition.onInstalled, request, claims, payload);
+          return installed(request, claims, payload);
         });
         break;
       case "DELETED":

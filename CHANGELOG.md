@@ -8,6 +8,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Breaking
 
+- A handler of `installed` has no Clockify client. Clockify refuses the new installation token until the add-on has
+  answered `INSTALLED`, so an add-on that called Clockify there could not be installed. `create-clockify-addon` refuses
+  `uses` on `lifecycle.installed` with `E_HANDLER_INSTALL_CLOCKIFY`, and `defineAddon` refuses it on `onInstalled`.
+  `InstalledContext` types the handler. Migration: do the work in a job and start it as described under Added.
 - Uninstall now deletes every row that names the installation. After `DELETED` removes the stored
   installation, the `/define` runtime deletes the rows of that workspace (and add-on, where the table
   has `addon_id`) from every SQL table with a `workspace_id` column, then calls `onDeleted`. An
@@ -274,6 +278,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A job that runs in the first minute after an installation waits until Clockify accepts the new token. Before, a 401
+  in these seconds failed the run. A removed add-on still ends the job.
+- `time-ledger` installs without a call to Clockify. It needs the scope `WORKSPACE_READ` no more.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
   waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
   random and at most 64 ms long.
@@ -657,6 +664,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- An installation can start a job: `"lifecycle": { "installed": { "start": "<job>" } }` in the spec, or
+  `onInstalled: { start: "<job>" }` in `defineAddon`. It needs no handler file. One run is open at a time when Clockify
+  sends `INSTALLED` again. The generated signed test and `checkInvariants` wait for the job.
 - `parseCsv` and `parseTime` in `/define` read a file that a person imports. `parseCsv` gives the records of a CSV text, or
   the row whose quote does not close. `parseTime` reads a date and time in a time zone. It refuses one that does not
   exist, such as 30 February, and says when a clock change skipped it.

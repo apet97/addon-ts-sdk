@@ -12,7 +12,7 @@ full-feature example: its spec uses every kind of declaration the generator supp
 | Scheduled job          | `jobs.reconcile`, every hour                                                                                                                                   |
 | Long-running job       | `jobs.backfill`, one user at a time; a resumed run skips the users that the stopped run finished                                                               |
 | Webhooks               | `NEW_TIME_ENTRY`, `TIMER_STOPPED`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_SPLIT`, `TIME_ENTRY_DELETED` and `TIME_ENTRY_RESTORED`; each reads the entry as it is now |
-| Lifecycle              | `installed` (reads the workspace name), `statusChanged`, `settingsUpdated` and `deleted` (removes every row)                                                   |
+| Lifecycle              | `installed` (creates the workspace's rows), `statusChanged`, `settingsUpdated` and `deleted` (removes every row)                                               |
 | Upgrade                | Migration 2 runs on a database that release 1 filled; [`tests/invariants.ts`](tests/invariants.ts) proves the rows survive                                     |
 
 ## What each path guarantees

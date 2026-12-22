@@ -32,6 +32,7 @@ import {
   type LinkRoute,
 } from "./links";
 import type { OperationList, Uses } from "./policy";
+import { awaitActivation } from "./activation";
 import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
 import type { RequestBudget, RequestBudgetOptions } from "./budget";
@@ -187,7 +188,9 @@ export function services(
         writeFence: fence?.check,
         repeatFence: fence?.kind === "job" ? fence.check : undefined,
       });
-      return bridge.workspace;
+      return fence?.kind === "job" && record
+        ? awaitActivation(bridge.workspace, record.installedAt, now)
+        : bridge.workspace;
     }
     /**
      * Storage is bound to the installation generation read here (or the one the caller already

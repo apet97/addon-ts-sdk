@@ -13,7 +13,7 @@ async function ledger() {
   const db = createSqliteDatabase(":memory:");
   for (const { statements } of spec.migrations)
     for (const statement of statements) await db.run(sql(statement, []));
-  await open(db, "w1", "Office", 0);
+  await open(db, "w1", 0);
   const tables = (
     await db.run(sql("SELECT name FROM sqlite_schema WHERE type = 'table'", []))
   ).map((row) => String(row.name));

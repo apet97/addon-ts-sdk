@@ -26,7 +26,7 @@ async function office() {
   const db = createSqliteDatabase(":memory:");
   for (const { statements } of spec.migrations)
     for (const statement of statements) await db.run(sql(statement, []));
-  await open(db, "w1", "Office", 0);
+  await open(db, "w1", 0);
   const entry = {
     id: "e1",
     userId: "u1",

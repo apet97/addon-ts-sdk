@@ -641,7 +641,7 @@ describe("declarations", () => {
   it("blocks undeclared operations even when a handler declares none", async () => {
     const addon = defineAddon({
       ...base,
-      onInstalled(ctx) {
+      onStatusChanged(ctx) {
         expect(ctx.clockify.workspaceId).toBe(ctx.workspaceId);
         expect(JSON.stringify(ctx.clockify)).toBe(JSON.stringify({ workspaceId: ctx.workspaceId }));
         // @ts-expect-error An empty uses list grants no workspace methods.
@@ -650,6 +650,7 @@ describe("declarations", () => {
     });
     const { emulator } = await emulate(addon);
     expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(204);
   });
 
   it.each(["1.2", "1.3", "1.4", "1.5", "1.5.1", "1.6"] as const)(
@@ -891,10 +892,11 @@ describe("signed lifecycle", { timeout: 20000 }, () => {
       ],
       jobs: { export: preset({ id: "export", run: () => ({ done: true }) }) },
       onInstalled: {
-        uses: ["workspaces.get"],
         async handler(ctx) {
           expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
-          expect((await ctx.clockify.workspaces.get()).id).toBe(ctx.workspaceId);
+          expect("clockify" in ctx).toBe(false);
+          // @ts-expect-error Clockify refuses the new token until this handler has answered.
+          expect(ctx.clockify).toBeUndefined();
           await ctx.db!.run(
             sql("INSERT INTO audit VALUES (?, ?, ?)", [ctx.workspaceId, ctx.addonId, "installed"]),
           );
@@ -909,9 +911,13 @@ describe("signed lifecycle", { timeout: 20000 }, () => {
       onStatusChanged(ctx) {
         hooks.push(ctx.payload.status);
       },
-      onSettingsUpdated(ctx) {
-        hooks.push("settings");
-        observed.push(ctx.settings);
+      onSettingsUpdated: {
+        uses: ["workspaces.get"],
+        async handler(ctx) {
+          expect((await ctx.clockify.workspaces.get()).id).toBe(ctx.workspaceId);
+          hooks.push("settings");
+          observed.push(ctx.settings);
+        },
       },
       async onDeleted(ctx) {
         expect("clockify" in ctx).toBe(false);

@@ -38,16 +38,16 @@ it(
     const report = await check(ledger);
     expect(report.findings).toEqual([]);
     expect(report.scopes).toEqual({
-      declared: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
-      required: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
+      declared: ["TIME_ENTRY_READ", "USER_READ"],
+      required: ["TIME_ENTRY_READ", "USER_READ"],
     });
     // The jobs call the client only through src/lib/sync.ts.
     expect(report.slots["jobs.reconcile"].calls).toEqual(["timeEntries.listForUser", "users.list"]);
     const aliased = await variant((at) =>
       edit(
-        at("src/handlers/lifecycle.installed.ts"),
-        "const workspace = await ctx.clockify.workspaces.get();",
-        "const { workspaces } = ctx.clockify;\n  const workspace = await workspaces.get();",
+        at("src/lib/sync.ts"),
+        "  const ids: string[] = [];\n  for await (const { items } of iterPages(\n    (page: PaginatedRequest) =>\n      clockify.users.list(",
+        "  const ids: string[] = [];\n  const { users } = clockify;\n  for await (const { items } of iterPages(\n    (page: PaginatedRequest) =>\n      users.list(",
       ),
     );
     expect((await check(aliased)).ok).toBe(true);
@@ -87,7 +87,7 @@ it(
   async () => {
     const directory = await variant(async (at) => {
       const spec = JSON.parse(await readFile(at("addon.spec.json"), "utf8"));
-      spec.lifecycle.installed.uses.push("projects.list");
+      spec.lifecycle.settingsUpdated.uses = ["projects.list"];
       await writeFile(at("addon.spec.json"), JSON.stringify(spec));
       await edit(
         at("src/handlers/lifecycle.statusChanged.ts"),
@@ -97,8 +97,8 @@ it(
     });
     const report = await check(directory);
     expect(report.findings.map(({ code, item }) => [code, item])).toEqual([
-      ["E_OPERATION_UNUSED", "lifecycle.installed"],
       ["E_CALL_DYNAMIC", "lifecycle.statusChanged"],
+      ["E_OPERATION_UNUSED", "lifecycle.settingsUpdated"],
       ["E_SCOPE_UNUSED", "PROJECT_READ"],
     ]);
     expect(report.findings[2]?.message).toBe(

@@ -457,6 +457,14 @@ function surface(r) {
     "E_HANDLER_DELETE_CLOCKIFY",
     "deleted.uses",
   );
+  reject(
+    r,
+    "installation hook has no operations",
+    "installed",
+    { lifecycle: { installed: { uses: ["workspaces.get"] } } },
+    "E_HANDLER_INSTALL_CLOCKIFY",
+    "installed.uses",
+  );
   const settings = fields.map((type) => ({
     id: type,
     name: type,

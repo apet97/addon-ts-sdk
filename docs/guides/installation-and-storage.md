@@ -2,6 +2,8 @@
 
 `INSTALLED` creates the server-side installation record that every later privileged action uses. The lifecycle JWT proves the sender. The payload supplies the installation and webhook credentials. Verify before you store, and store before you return success.
 
+Clockify refuses the new installation token with 401 until the add-on has answered `INSTALLED`. A handler that calls Clockify fails, and Clockify does not install the add-on. Answer first and do the work afterwards. With `defineAddon`, `onInstalled: { start: "<job>" }` starts a job that waits until the token works.
+
 Clockify sends lifecycle callbacks as `POST` requests with an `X-Addon-Lifecycle-Token` header.
 
 | Event       | Body                                                                                                           |

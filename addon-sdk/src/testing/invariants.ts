@@ -719,11 +719,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (status >= 300) throw new Error(`${what} returned ${status}.`);
     };
 
+    /** Install the add-on, and wait for the job that its installation starts. */
+    const install = async () => {
+      await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+      const { onInstalled } = options.addon.definition;
+      if (typeof onInstalled === "object" && onInstalled.start)
+        await world.finished(onInstalled.start);
+    };
+
     try {
       if (options.upgrade && run === 0) {
         app = await start(earlier(options.addon, options.upgrade.from));
         trace.push(`install release with migrations up to ${options.upgrade.from}`);
-        await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        await install();
         await options.upgrade.before?.(world);
         await app.shutdown();
         app = await start(options.addon);
@@ -738,7 +746,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       } else {
         app = await start(options.addon);
         trace.push("install");
-        await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        await install();
         if (options.setup) await options.setup(world);
         await settled(options.invariants, "install");
       }

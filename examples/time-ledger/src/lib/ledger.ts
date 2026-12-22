@@ -52,19 +52,19 @@ export function finished(fields: EntryFields): Entry | undefined {
 const minutesOf = (seconds: number) => Math.ceil(seconds / 60);
 
 /**
- * Create the workspace's rows once. A repeated installation keeps its ledger. Migration 1 made backfilled_users and
- * backfill_total without a default; the backfill keeps its progress in ledger_backfilled.
+ * Create the workspace's rows once. A repeated installation keeps its ledger. Migration 1 made name,
+ * backfilled_users and backfill_total without a default, and nothing reads them. The backfill keeps its progress in
+ * ledger_backfilled.
  */
 export function open(
   db: SqlDatabase,
   workspaceId: string,
-  name: string,
   minimumMinutes: number,
 ): Promise<unknown> {
   return db.atomic([
     sql(
-      "INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, ?, 1, ?, 0, 0) ON CONFLICT (workspace_id) DO UPDATE SET name = excluded.name, active = 1",
-      [workspaceId, name, minimumMinutes],
+      "INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, '', 1, ?, 0, 0) ON CONFLICT (workspace_id) DO UPDATE SET active = 1",
+      [workspaceId, minimumMinutes],
     ),
     sql(
       "INSERT INTO ledger_totals (workspace_id, seconds, entries) VALUES (?, 0, 0) ON CONFLICT (workspace_id) DO NOTHING",

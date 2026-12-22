@@ -23,7 +23,7 @@ function receiver({ outside, variables }) {
       };
 }
 
-function node(postgres, memory, local) {
+function node(postgres, memory, local, installJob) {
   const observe = memory
     ? ""
     : `const jobs = server.addon.jobs.forInstallation(
@@ -72,16 +72,35 @@ function node(postgres, memory, local) {
       ${observe}`,
     constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
     finished: !memory,
+    installed: installJob
+      ? `
+      // The installation starts this job.
+      await finished(${JSON.stringify(installJob.job)},${JSON.stringify(installJob.succeeded)});`
+      : "",
     scheduled: memory
       ? ""
       : `const started = await server.addon.runSchedules();
-      assert.deepEqual(started.map(({job,status})=>[job,status]),schedules.map(job=>[job,"started"]));
+      assert.deepEqual(started.map(({job,status})=>[job,status]),schedules.map(job=>[job,${installJob ? `job===${JSON.stringify(installJob.job)}?"skipped":` : ""}"started"]));
       for (const outcome of started)
         if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);`,
   };
 }
 
-function worker(d1, local) {
+const database = 'const db = await runtime.getD1Database("DB");';
+
+/** Waits until the first run of each of these jobs has ended, and checks that it succeeded. */
+const receipts = (jobs) => `for (const job of ${jobs}) {
+        const subject = JSON.stringify([clock.workspaceId,clock.addonId,job]);
+        let status: string | undefined;
+        for (let poll=0; poll<jobPolls && (status===undefined || status==="running"); poll++) {
+          await delay(pollMs);
+          const receipt = await db.prepare("SELECT status FROM clockify_job_receipts WHERE subject_id = ?").bind(subject).first<{status:string}>();
+          status = receipt?.status;
+        }
+        assert.equal(status,"succeeded",job);
+      }`;
+
+function worker(d1, local, installJob) {
   return {
     imports: `import {build} from "esbuild";
       import {Miniflare, convertV4MiniflareOptions, Response as WorkerResponse} from "miniflare";
@@ -122,30 +141,27 @@ function worker(d1, local) {
     };`,
     constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
     finished: false,
+    installed: installJob
+      ? `
+      // The installation starts this job.
+      ${database}
+      ${receipts(JSON.stringify([installJob.job]))}`
+      : "",
     scheduled: d1
-      ? `assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);
-      const db = await runtime.getD1Database("DB");
-      for (const job of schedules) {
-        const subject = JSON.stringify([clock.workspaceId,clock.addonId,job]);
-        let status: string | undefined;
-        for (let poll=0; poll<jobPolls && (status===undefined || status==="running"); poll++) {
-          await delay(pollMs);
-          const receipt = await db.prepare("SELECT status FROM clockify_job_receipts WHERE subject_id = ?").bind(subject).first<{status:string}>();
-          status = receipt?.status;
-        }
-        assert.equal(status,"succeeded",job);
-      }`
+      ? `assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);${installJob ? "" : "\n      " + database}
+      ${receipts("schedules")}`
       : "",
   };
 }
 
-export function e2e({ runtime, store, outside, variables }) {
+/** `installJob` is the job that each installation starts, with the state that it ends in. */
+export function e2e({ runtime, store, outside, variables }, installJob) {
   const services = receiver({ outside, variables });
   const memory = store === "memory";
   const local =
     runtime === "worker"
-      ? worker(store === "d1", services)
-      : node(store === "postgres", memory, services);
+      ? worker(store === "d1", services, installJob)
+      : node(store === "postgres", memory, services, installJob);
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
@@ -171,7 +187,7 @@ export function e2e({ runtime, store, outside, variables }) {
       assert.equal(served.status,200);
       assert.deepEqual(await served.json(),expected);
       assert.equal((await get("/healthz")).status,200);
-      assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+      assert.ok((await clock.sendLifecycle("INSTALLED")).ok);${local.installed}
       const pages = [
         ...(manifest.components ?? []),
         ...(typeof manifest.settings==="string" ? [{path:manifest.settings,accessLevel:"ADMINS"}] : []),

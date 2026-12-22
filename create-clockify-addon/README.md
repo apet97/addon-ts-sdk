@@ -190,6 +190,12 @@ named job and returns `{ status: "started", subjectId }` or the refusal.
 Declare the operations on the job. The signed test checks that the job
 starts and, on Node SQL stores, that it succeeds.
 
+`"installed": { "start": "<job>" }` in `lifecycle` starts a job at each
+installation, also without a handler file. Clockify refuses the new installation
+token until the add-on has answered `INSTALLED`, so the hook itself has no
+Clockify client. The job waits until the token works. Its subject ID is the job
+name, so one run is open at a time when Clockify sends `INSTALLED` again.
+
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
 installation, with the installation's token. The period counts from the start of
@@ -241,6 +247,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                                                                                |
 | `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                                                                           |
 | `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                                                                                 |
+| `E_HANDLER_INSTALL_CLOCKIFY`                       | Clockify refuses the new token until `lifecycle.installed` has answered. Do the work in a job and start it with `"installed": { "start": "<job>" }`.                                           |
 | `E_SPLIT_WITHOUT_NEW_ENTRY`                        | `TIME_ENTRY_SPLIT` names only the first part of a split. Add `NEW_TIME_ENTRY`, which names the second part.                                                                                    |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                      |
 | `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`.                                                              |
