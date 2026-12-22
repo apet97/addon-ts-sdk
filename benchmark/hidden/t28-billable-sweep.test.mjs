@@ -3,7 +3,8 @@ import { after, before, test } from "node:test";
 import { entry, OTHER, OWNER } from "../grader/fixtures.mjs";
 import { check, openTwin } from "../grader/twin.mjs";
 
-const TOKYO = "Asia/Tokyo"; // UTC+9: 1 November starts at 2026-10-31T15:00:00Z
+// The owner runs the sweep from Tokyo (UTC+9), where 1 November starts at 2026-10-31T15:00:00Z. Only their Clockify
+// profile says so.
 const rows = [];
 const add = (user, start, hours, description, billable) => {
   const row = entry({ user, start, hours, description, billable });
@@ -59,7 +60,7 @@ const expectedChanges = (user) =>
 
 let twin;
 before(async () => {
-  twin = await openTwin({ seed: { entries: rows } });
+  twin = await openTwin({ timeZone: "Asia/Tokyo", seed: { entries: rows } });
   await twin.install();
 });
 after(() => {
@@ -67,12 +68,13 @@ after(() => {
 });
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-async function run(userIds, options = { timezone: TOKYO }) {
-  const started = await twin.call("/api/billable-sweep", {
+const start = (userIds) =>
+  twin.call("/api/billable-sweep", {
     method: "POST",
     body: { from: "2026-11-01", to: "2026-11-30", userIds },
-    ...options,
   });
+/** The end of the sweep that this answer started. */
+async function finished(started) {
   await check("job", async () => {
     assert.ok(
       [200, 201, 202].includes(started.status),
@@ -84,7 +86,6 @@ async function run(userIds, options = { timezone: TOKYO }) {
   for (;;) {
     const { status, body } = await twin.call(
       `/api/billable-sweep/${encodeURIComponent(started.body.jobId)}`,
-      options,
     );
     await check("job", async () =>
       assert.equal(status, 200, `progress answered ${status}`),
@@ -105,7 +106,6 @@ test("a member may not run a sweep", async () => {
     method: "POST",
     body: { from: "2026-11-01", to: "2026-11-30", userIds: [OWNER] },
     role: "member",
-    timezone: TOKYO,
   });
   await check("auth", async () => assert.equal(status, 403));
   await sleep(1000);
@@ -120,9 +120,15 @@ test("a member may not run a sweep", async () => {
 });
 
 test("a sweep fixes every entry of the chosen people in the range, through rate limits and errors", async () => {
-  twin.emulator.inject({ kind: "clockify-429", remaining: 4 });
+  // The error can meet the start, which needs the admin's time zone. It may then refuse, and the admin presses the
+  // button again. It may not sweep the days of another time zone.
   twin.emulator.inject({ kind: "server-error", remaining: 1 });
-  const result = await run([OWNER]);
+  let started = await start([OWNER]);
+  if (started.status === 429 || started.status >= 500)
+    started = await start([OWNER]);
+  // The rate limit meets the sweep.
+  twin.emulator.inject({ kind: "clockify-429", remaining: 4 });
+  const result = await finished(started);
   await check("write", async () => {
     for (const row of rows.filter((r) => r.userId === OWNER && inRange(r)))
       assert.equal(
@@ -171,7 +177,7 @@ test("running the same sweep again changes nothing", async () => {
     };
   };
   const before = rows.map(snapshot);
-  const result = await run([OWNER]);
+  const result = await finished(await start([OWNER]));
   await check("job", async () => {
     assert.equal(result.changed, 0, "changed");
     rows.forEach((row, index) =>
@@ -185,7 +191,7 @@ test("running the same sweep again changes nothing", async () => {
 });
 
 test("a sweep for another person changes only their entries", async () => {
-  const result = await run([OTHER]);
+  const result = await finished(await start([OTHER]));
   await check("write", async () => {
     for (const row of rows.filter((r) => r.userId === OTHER))
       assert.equal(state(row).billable, wanted(row), row.description);

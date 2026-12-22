@@ -79,7 +79,9 @@ describe("the events that a spec must receive", () => {
     ["NEW_TIMER_STARTED", []],
     ["NEW_PROJECT", []],
     ["CLIENT_UPDATED", []],
+    ["NEW_APPROVAL_REQUEST", []],
     ["APPROVAL_REQUEST_STATUS_UPDATED", []],
+    ["TIME_OFF_REQUESTED", []],
     ["TIME_OFF_REQUEST_APPROVED", []],
   ])("asks an add-on without tables that receives %s for %j", (event, missing) => {
     expect(asked(event)).toEqual(missing);
@@ -98,10 +100,13 @@ describe("the events that a spec must receive", () => {
     [["USER_DEACTIVATED_ON_WORKSPACE"], ["USER_ACTIVATED_ON_WORKSPACE"]],
     // An add-on that keeps who is away must also learn of a change, a rejection and a withdrawal.
     [["TIME_OFF_REQUEST_APPROVED"], timeOff.filter((name) => !name.endsWith("APPROVED"))],
-    [["TIME_OFF_REQUESTED"], []],
+    // A request waits for a decision, so a stored one goes stale without the events of the decision.
+    [["TIME_OFF_REQUESTED"], timeOff.slice(1)],
     [timeOff, []],
     // The recordings show no event that completes this one.
     [["NEW_INVOICE"], []],
+    [["NEW_APPROVAL_REQUEST"], ["APPROVAL_REQUEST_STATUS_UPDATED"]],
+    [["NEW_APPROVAL_REQUEST", "APPROVAL_REQUEST_STATUS_UPDATED"], []],
     // It brings each later state of a request, so nothing goes stale without NEW_APPROVAL_REQUEST.
     [["APPROVAL_REQUEST_STATUS_UPDATED"], []],
   ])("asks an add-on with tables that receives %j for %j", (events, missing) => {
@@ -160,6 +165,12 @@ describe("the events that a spec must receive", () => {
           code: "E_WEBHOOK_EVENTS",
           item: `webhooks.w.without.${Object.keys(without)[0]}`,
         });
+      expect(
+        refusal({ w: { events: "NEW_TIME_ENTRY", without: { TIMER_STOPED: reason } } }),
+      ).toMatchObject({
+        code: "E_WEBHOOK_EVENT_UNKNOWN",
+        item: "$.webhooks.w.without.TIMER_STOPED",
+      });
       // The last one is the placeholder of the advice, copied as it is.
       const [, copied] = /"TIMER_STOPPED": "(<.*>)"/.exec(
         refusal({ w: { events: "NEW_TIME_ENTRY" } })!.reason,
@@ -395,7 +406,7 @@ describe("the events that an add-on with tables needs are those that the emulato
   /** The rule for each event of a record must ask for exactly the others. */
   function follows(events: string[], record: string) {
     // A creation alone can be all that an add-on needs, except for a time entry and an expense.
-    const creation = /^NEW_|_CREATED$|^TIME_OFF_REQUESTED$/;
+    const creation = /^NEW_|_CREATED$/;
     for (const event of events.filter((name) => !creation.test(name)))
       expect(asked(event, tables).sort(), `${record}: ${event}`).toEqual(
         events.filter((name) => name !== event).sort(),
@@ -516,6 +527,26 @@ describe("the events that an add-on with tables needs are those that the emulato
     const events = story(sent);
     expect(events).toHaveLength(5);
     follows(events, "time-off request");
+  });
+
+  it("approval requests", async () => {
+    const { clock, sent, change } = await workspace(/APPROVAL_REQUEST/);
+    const states = { "2026-11-02": ["APPROVED", "WITHDRAWN_APPROVAL"], "2026-11-09": ["REJECTED"] };
+    for (const [monday, decisions] of Object.entries(states)) {
+      const day = (hour: string) => `${monday}T${hour}:00:00Z`;
+      await change("POST", "/time-entries", { start: day("09"), end: day("10") });
+      const request = { period: "WEEKLY", periodStart: day("00") };
+      const { id: approvalRequestId } = await change("POST", "/approval-requests", request);
+      for (const state of decisions)
+        await clock.act("approvals.updateStatus", { approvalRequestId, state });
+    }
+    expect(sent.map(({ event }) => event)).toEqual([
+      "NEW_APPROVAL_REQUEST",
+      "APPROVAL_REQUEST_STATUS_UPDATED",
+      "APPROVAL_REQUEST_STATUS_UPDATED",
+      "NEW_APPROVAL_REQUEST",
+      "APPROVAL_REQUEST_STATUS_UPDATED",
+    ]);
   });
 
   it("the status of a user", async () => {

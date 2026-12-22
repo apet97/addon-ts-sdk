@@ -14,7 +14,7 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 
 - [background-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/background-job.md): Add a background job with recovery
 - [deploy.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/deploy.md): Deploy
-- [import-in-step.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/import-in-step.md): Import from outside and keep in step
+- [import-in-step.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/import-in-step.md): Import from outside, keep in step, and undo
 - [link-page.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/link-page.md): Add a link page
 - [local-time.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/local-time.md): Read time in the user's day, week or month
 - [offline-test.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/offline-test.md): Write an offline test
@@ -26,6 +26,7 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 - [scheduled-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/scheduled-job.md): Add a scheduled job
 - [setting.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/setting.md): Add a setting
 - [spec.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec.md): Spec fields
+- [stop-timer.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/stop-timer.md): Stop a running timer
 - [ui-block.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/ui-block.md): Add a page or UI block
 - [webhook-handler.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/webhook-handler.md): Add a webhook handler
 

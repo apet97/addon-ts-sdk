@@ -171,7 +171,10 @@ serve(async (req, res, url) => {
         return send(res, 400, {
           error: "send from, to (YYYY-MM-DD) and userIds",
         });
-      const zone = claims.timezone || "UTC";
+      // Only the admin's Clockify profile names their time zone. No token does.
+      const users = await all(install, "{ws}/users");
+      const admin = users.find((user) => user.id === claims.user);
+      const zone = admin?.settings?.timeZone || "UTC";
       const next = new Date(Date.parse(to + "T00:00:00Z") + 86_400_000)
         .toISOString()
         .slice(0, 10);

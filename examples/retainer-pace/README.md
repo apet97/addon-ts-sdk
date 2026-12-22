@@ -34,8 +34,8 @@ which knows the rates.
 **Upgrade.** Migration 3 moves the entries that the earlier releases stored into the copy, so the totals are right
 before the first reconciliation.
 
-**Plan.** BASIC is the lowest plan of the add-on. A retainer period can last 92 days, and Clockify's documentation gives
-a report over more than 31 days from BASIC on. This was not measured on a FREE workspace.
+**Plan.** BASIC is the lowest plan of the add-on, because a retainer period can last 92 days. Measured: a FREE workspace
+refuses a report over 40 days. The exact limit, 31 days, is from Clockify's documentation.
 
 ## What the numbers mean
 

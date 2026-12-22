@@ -160,6 +160,10 @@ pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding 
 Reserve memory storage for local development. SQL stores check settings revisions and cascade
 installation deletion to dependent records. Each migration element must contain one SQL statement.
 Put a table and its index in separate elements of the same migration. A trailing semicolon is valid.
+The database keeps a digest of the statements of each version that ran. If a version has other
+statements at a later start, the add-on does not start, and the error names the version. Put back the
+statements that ran, and give the change a new version. A new layout of a statement is no change: you
+can change line breaks, comments, the last semicolon, and white space beside a bracket or a comma.
 Drain old workers before applying SDK migrations `v2` through `v4`. Migration `v2` preserves
 completed once-only keys, separates reconciliation by mode and initializes the confirmed
 deadline from each stored expiry. A running legacy lease with no dirty flag is retained as
@@ -418,7 +422,9 @@ The default `maxConcurrentJobs` is four across all state graphs of one instance.
 before any claim. Submit large imports in batches.
 
 Keep each row marker stable. A sent row is never sent again. One statement checks that the run
-still owns the job and marks the row sent; `send(marker, { signal })` runs right after it. Pass
+still owns the job and marks the row sent; `send(marker, { signal })` runs right after it and sends
+one write. When the run stops before that write leaves the add-on, the mark is taken back, and the
+next run sends the row. Pass
 `signal` to the request: it aborts when the run's lease ends. A worker that takes the job over
 reads an attempt it did not make back only after that lease end plus the 15 s attempt deadline,
 so a send still in flight is not mistaken for a refusal. Use `readBack(marker, row)` to find
@@ -439,7 +445,7 @@ and, from any handler, `ctx.jobs.rows(subjectId, { after, limit })` list up to `
 (default 500, at most 1,000) of the subject's current generation in row key order.
 
 `ctx.sleep(ms)` waits on the add-on's clock, the `now` given to `instantiate`, and checks the fence
-at least every quarter second, so a run that loses its job stops waiting. On a clock that stands
+every ten seconds and at the end, so a run that loses its job stops waiting. On a clock that stands
 still for three seconds, as in a test with a fixed `now`, it fails and says so. Pass it as `sleep` to the
 peer's `createClockifyLag` so read-backs and `resolveUncertainWrite` wait on the same clock in
 production and under a test's virtual time.

@@ -6,6 +6,7 @@ import type { ClockifyInstallationContext } from "../clockify/clockify-installat
 import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { addon } from "../generated/behavior-policy";
 import { ClockifySignatureParser } from "../clockify/clockify-signature-parser";
+import { jobFenceErrorOf } from "../jobs/fence";
 import { once } from "../shared/once";
 import { classifyClockifyFailure, type ClockifyFailure } from "./failures";
 import {
@@ -188,7 +189,7 @@ function boundWorkspace<Name extends AddonScopeOperationName>(
 
 /**
  * Once a fence refuses a request, the client refuses every later fence call and dispatch with the same error. An outer
- * retry that restarts a request cannot send it past a refused fence.
+ * retry that restarts a request cannot send it past a refused fence. A job's transport checks its fence itself.
  */
 function latchFences({
   fetch: dispatch = globalThis.fetch,
@@ -210,8 +211,15 @@ function latchFences({
   return {
     writeFence: latch(writeFence),
     repeatFence: latch(repeatFence),
-    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
-      refusal ? Promise.reject(refusal.error) : dispatch(input, init),
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (refusal) throw refusal.error;
+      try {
+        return await dispatch(input, init);
+      } catch (error) {
+        if (jobFenceErrorOf(error)) refusal ??= { error };
+        throw error;
+      }
+    },
   };
 }
 

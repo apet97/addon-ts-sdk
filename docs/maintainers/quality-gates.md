@@ -70,36 +70,38 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 
 1. **`npm run proofs:check`**: the proof list in `package.json` has at least one entry, and each entry names an npm script and explains its purpose. It also tests this check. `npm run proofs` lists the commands.
 2. **`npm run ship:test`**: runs `scripts/ship.sh` (the push to `main` that then follows CI) against a disposable remote and a stand-in for the GitHub CLI.
-3. **`npm run bench:agents:test`**: the statistics and scoring of the agent benchmark, and that a timed-out or interrupted run leaves no process.
-4. **`npm run verify:deps`**: `npm ls --workspaces --depth=0` resolves the workspace dependency tree.
-5. **`npm run type-check`**: `tsc -p tsconfig.typecheck.json` compiles `src`, the generator and `snippets`. `tsc -p tsconfig.tests.json` compiles every file under `tests` as ESM, as Vitest runs it, with the probes `tests/types/*.probe.ts`. `tests/typecheck-gate.test.ts` checks the compiler's file list. A weakened handler, job, UI or bridge type must fail its negative probes.
-6. **`npm run verify:generated`**: verifies schema provenance, generates into a temporary directory, compares with the committed `src/clockify/generated/**` and removes the files.
-7. **`npm run verify:marketplace-docs`**: the captured Marketplace files match their provenance.
-8. **`npm run verify:docs`**: active Markdown links and anchors, required builder navigation, the `@AGENTS.md` pointer in `CLAUDE.md`, stale claims and stale agent documents. Captured upstream snapshots, generated evidence, historical plans, archives and ignored local notes are outside the set.
-9. **`npm run build`**: ESM and CJS output with declarations. It also writes `src/clockify/generated/**` and `helper-operations.json` again. So `verify:generated` must come first: after a build it compares new files with new files and misses a stale committed file.
-10. **`npm run test:coverage`**: the Vitest projects `node` and `workerd` with V8 coverage of SDK source, without generated files, declarations and `src/testing/`. Floors: 97% statements, 92% branches, 98% functions, 98% lines. `npm run test:minimum` builds and runs the `node` project. `npm run test:replay` is the focused Clockify replay: component auth token, installed lifecycle, stored-token webhook verification and negative token and workspace cases.
-11. **`npm run lint`**: ESLint on the SDK, repository scripts, creator and Workers source. `repo/no-after-use-effect` rejects the unsupported `afterUseEffect` API. TypeScript files also fail on `@typescript-eslint/switch-exhaustiveness-check` and `@typescript-eslint/no-unnecessary-condition` (`addon-sdk/tsconfig.eslint.json`).
-12. **`npm run format:check`**: `addon-sdk/`, `scripts/`, `create-clockify-addon/` and `workers-compat/`. Vendored Marketplace docs, manifest schemas, generated models, build output, coverage and tarballs are ignored.
-13. **`npm run verify:public-api`**: the built ESM declarations of all 20 [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) match `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported base interfaces, with inherited runtime options. For an intended API change, run `npm run build`, then `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update`, and commit the snapshot diff.
-14. **`npm run verify:dist`**: imports the built ESM and CJS and boots the README quick start. A green `build` does not prove that the package imports.
-15. **`npm run audit:prod`**: `npm audit --omit=dev --json`.
-16. **`npm run audit:all`**: `npm audit --json`. Both audits must report 0 vulnerabilities.
-17. **`npm run test:creator:1`**: the first shard of the Vitest projects `creator` and `built`. `creator` holds each test file that uses `create-clockify-addon`, and `addon-sdk/vitest.config.mts` finds them by content. `built` (`addon-sdk/tests/*.built.test.ts`) runs generated projects against the built SDK, so `npm run build` comes first. These tests type-check whole projects and take most of the suite's time. `addon-sdk/tests/by-time.mts` divides the files between the shards by the time that they take. A new test file needs no entry there.
-18. **`npm run test:creator:2`**: the second shard.
-19. **`npm run test:creator:3`**: the third shard.
-20. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
-21. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
-22. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
-23. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
-24. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
-25. **`npm run verify:examples:1`**: `npm run verify` in the first half of the examples, without the step for planted bugs. Each example type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. `npm run verify:examples` runs both halves. `scripts/verify-examples.mjs` finds the examples and divides them by the time that they take, so a new example needs no entry.
-26. **`npm run verify:examples:2`**: the second half.
-27. **`npm run verify:planted:1`**: `npm run planted`, with every planted bug, in the first fifth of the examples whose `verify` has this step. A planted bug that no test notices is a warning in a project and fails here. `npm run verify:planted` runs all five parts.
-28. **`npm run verify:planted:2`**: the second part.
-29. **`npm run verify:planted:3`**: the third part.
-30. **`npm run verify:planted:4`**: the fourth part.
-31. **`npm run verify:planted:5`**: the fifth part.
-32. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
+3. **`npm run pair:test`**: the pair check finds changed source, links and output in a disposable checkout, and `local:setup` fetches and builds the SDK in a fresh copy with no sibling.
+4. **`npm run bench:agents:test`**: the statistics and scoring of the agent benchmark, that a timed-out or interrupted run leaves no process, that a run keeps its source, its server log, the result of its own verify and the emulator's refusals, and that the workspace and the tokens of the hidden tests are as Clockify's.
+5. **`npm run verify:deps`**: `npm ls --workspaces --depth=0` resolves the workspace dependency tree.
+6. **`npm run type-check`**: `tsc -p tsconfig.typecheck.json` compiles `src`, the generator and `snippets`. `tsc -p tsconfig.tests.json` compiles every file under `tests` as ESM, as Vitest runs it, with the probes `tests/types/*.probe.ts`. `tests/typecheck-gate.test.ts` checks the compiler's file list. A weakened handler, job, UI or bridge type must fail its negative probes.
+7. **`npm run verify:generated`**: verifies schema provenance, generates into a temporary directory, compares with the committed `src/clockify/generated/**` and removes the files.
+8. **`npm run verify:marketplace-docs`**: the captured Marketplace files match their provenance.
+9. **`npm run verify:docs`**: active Markdown links and anchors, required builder navigation, the `@AGENTS.md` pointer in `CLAUDE.md`, stale claims and stale agent documents. Captured upstream snapshots, generated evidence, historical plans, archives and ignored local notes are outside the set.
+10. **`npm run build`**: ESM and CJS output with declarations. It also writes `src/clockify/generated/**` and `helper-operations.json` again. So `verify:generated` must come first: after a build it compares new files with new files and misses a stale committed file.
+11. **`npm run harness:test`**: the type check and the tests of the [development harness](#manual-checks), offline against the emulator. It imports the built SDK.
+12. **`npm run test:coverage`**: the Vitest projects `node` and `workerd` with V8 coverage of SDK source, without generated files, declarations and `src/testing/`. Floors: 97% statements, 92% branches, 98% functions, 98% lines. `npm run test:minimum` builds and runs the `node` project. `npm run test:replay` is the focused Clockify replay: component auth token, installed lifecycle, stored-token webhook verification and negative token and workspace cases.
+13. **`npm run lint`**: ESLint on the SDK, repository scripts, creator and Workers source. `repo/no-after-use-effect` rejects the unsupported `afterUseEffect` API. TypeScript files also fail on `@typescript-eslint/switch-exhaustiveness-check` and `@typescript-eslint/no-unnecessary-condition` (`addon-sdk/tsconfig.eslint.json`).
+14. **`npm run format:check`**: `addon-sdk/`, `scripts/`, `create-clockify-addon/` and `workers-compat/`. Vendored Marketplace docs, manifest schemas, generated models, build output, coverage and tarballs are ignored.
+15. **`npm run verify:public-api`**: the built ESM declarations of all 20 [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) match `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported base interfaces, with inherited runtime options. For an intended API change, run `npm run build`, then `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update`, and commit the snapshot diff.
+16. **`npm run verify:dist`**: imports the built ESM and CJS and boots the README quick start. A green `build` does not prove that the package imports.
+17. **`npm run audit:prod`**: `npm audit --omit=dev --json`.
+18. **`npm run audit:all`**: `npm audit --json`. Both audits must report 0 vulnerabilities.
+19. **`npm run test:creator:1`**: the first shard of the Vitest projects `creator` and `built`. `creator` holds each test file that uses `create-clockify-addon`, and `addon-sdk/vitest.config.mts` finds them by content. `built` (`addon-sdk/tests/*.built.test.ts`) runs generated projects against the built SDK, so `npm run build` comes first. These tests type-check whole projects and take most of the suite's time. `addon-sdk/tests/by-time.mts` divides the files between the shards by the time that they take. A new test file needs no entry there.
+20. **`npm run test:creator:2`**: the second shard.
+21. **`npm run test:creator:3`**: the third shard.
+22. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
+23. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
+24. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
+25. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
+26. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
+27. **`npm run verify:examples:1`**: `npm run verify` in the first half of the examples, without the step for planted bugs. Each example type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. `npm run verify:examples` runs both halves. `scripts/verify-examples.mjs` finds the examples and divides them by the time that they take, so a new example needs no entry.
+28. **`npm run verify:examples:2`**: the second half.
+29. **`npm run verify:planted:1`**: `npm run planted`, with every planted bug, in the first fifth of the examples whose `verify` has this step. A planted bug that no test notices is a warning in a project and fails here. `npm run verify:planted` runs all five parts.
+30. **`npm run verify:planted:2`**: the second part.
+31. **`npm run verify:planted:3`**: the third part.
+32. **`npm run verify:planted:4`**: the fourth part.
+33. **`npm run verify:planted:5`**: the fifth part.
+34. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
 
 ### Scaffold gate
 

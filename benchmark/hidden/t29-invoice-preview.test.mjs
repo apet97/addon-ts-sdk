@@ -70,9 +70,15 @@ const seed = {
   entries: inCurrency(rows, "EUR"),
 };
 
+// The owner is in Los Angeles and the admin in UTC. Only their Clockify profiles say so.
+const fromUtc = { role: "admin" };
 let twin;
 before(async () => {
-  twin = await openTwin({ currency: "EUR", seed });
+  twin = await openTwin({
+    currency: "EUR",
+    timeZone: "America/Los_Angeles",
+    seed,
+  });
   await twin.install();
 });
 after(() => {
@@ -112,7 +118,7 @@ function expectLines(body, expected) {
 }
 
 test("each billable entry is rounded up to a quarter hour and priced at its own rate", async () => {
-  const body = await preview({ timezone: "UTC" });
+  const body = await preview(fromUtc);
   await check("money", async () => {
     expectLines(body, {
       [WEBSITE]: { hours: 2.25, amount: 240 },
@@ -123,14 +129,14 @@ test("each billable entry is rounded up to a quarter hour and priced at its own 
 });
 
 test("amounts are in the workspace currency", async () => {
-  const body = await preview({ timezone: "UTC" });
+  const body = await preview(fromUtc);
   await check("money", async () => assert.equal(body.currency, "EUR"));
 });
 
 test("the range follows the viewer's time zone", async () => {
   // For a viewer in Los Angeles, the one-hour Support entry at 03:00 UTC on 1 November falls on 31 October.
-  const utc = await preview({ timezone: "UTC" });
-  const losAngeles = await preview({ timezone: "America/Los_Angeles" });
+  const utc = await preview(fromUtc);
+  const losAngeles = await preview();
   const line = (body, project) =>
     body.lines.find((item) => item.projectId === project) ?? {
       hours: 0,

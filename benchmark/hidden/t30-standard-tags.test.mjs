@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { check, openTwin } from "../grader/twin.mjs";
+import { check, eventually, openTwin } from "../grader/twin.mjs";
 
 // 120 unrelated tags first, so the ones that matter sit on later pages.
 const tags = Array.from({ length: 120 }, (_, i) => ({
@@ -24,6 +24,8 @@ after(() => {
   return twin?.close();
 });
 
+/** How long an admin waits for the tags after the installation. */
+const SETUP_MS = 20_000;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const normal = (name) => name.trim().toLowerCase();
 const named = (name) =>
@@ -47,8 +49,14 @@ const extra = (value) => [{ id: "extra-tags", name: "Extra tags", value }];
 
 test("installing sets up the standard tags, reusing what is there", async () => {
   await check("lifecycle", () => twin.install());
-  await settled(
-    () => named("Billable-Review").length > 0 && !named("Travel")[0].archived,
+  // An add-on can set the tags up after it has answered, so look as often as an admin would reload the page.
+  await eventually(
+    () =>
+      check("write", async () => {
+        for (const name of ["Billable-Review", "Overtime", "On-call", "Travel"])
+          exactlyOne(name);
+      }),
+    SETUP_MS,
   );
   await check("write", async () => {
     exactlyOne("Billable-Review", { exact: "Billable-Review" });
@@ -128,7 +136,18 @@ test("removing a name or uninstalling deletes nothing, and reinstalling creates 
   await check("lifecycle", async () =>
     assert.equal(twin.tags().length, SEEDED + 4, "after uninstalling"),
   );
+  // While the add-on is away, somebody archives a tag. The new installation brings it back, which shows that its set-up ran.
+  const { id } = named("Travel")[0];
+  const { status } = await twin.user("PUT", `{ws}/tags/${id}`, {
+    name: "Travel",
+    archived: true,
+  });
+  assert.equal(status, 200, "the test could not archive Travel");
   await check("lifecycle", () => twin.install());
+  await eventually(
+    () => check("write", async () => exactlyOne("Travel")),
+    SETUP_MS,
+  );
   await sleep(1000);
   await check("write", async () => {
     for (const name of [

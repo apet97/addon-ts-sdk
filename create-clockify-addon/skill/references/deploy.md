@@ -41,6 +41,8 @@ Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run. Never pu
 
 Without `CLOCKIFY_PARENT_ORIGIN` under `[vars]`, the Worker runs for a developer workspace.
 
+Cloudflare limits the queries, the requests and the time of one run. `scheduled-job.md` has the numbers. The free plan allows 50 D1 queries in one run, and a job soon needs more.
+
 ## Deploy a Node project
 
 A Node project has no deploy command.
@@ -64,6 +66,6 @@ Clockify allows an add-on 50 requests per second in one workspace, for all isola
 
 ## Failures and keys
 
-Without `onError`, the runtime writes each failure to stderr as one redacted line (`logAddonError`). To send failures elsewhere, pass `onError` to `serve` or `worker`. An `AddonStorageError` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
+Without `onError`, the runtime writes each failure to stderr as one redacted line (`logAddonError`). It hides a text that has a word such as `token` or `key`, but keeps a code at the end of a text, such as `token_revoked`. To send failures elsewhere, pass `onError` to `serve` or `worker`. An `AddonStorageError` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
 
 To change `ADDON_KEY`, pass `createRotatingClockifyTokenCodec(newCodec, oldCodec)` as the codec. It writes with the new key and reads with either key.

@@ -14,6 +14,13 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import {
+  canonical,
+  read,
+  sha256,
+  specContent,
+  workflowFiles,
+} from "./approval.mjs";
 import { compileSpec, locate, peer, sdk } from "./compile.mjs";
 import {
   decisionRisks,
@@ -23,7 +30,8 @@ import {
   summarizeDecisions,
   unaskedDecisions,
 } from "./decisions.mjs";
-import { invariantHarness } from "./e2e.mjs";
+import { untestedDecisions, untestedRisks } from "./decision-proofs.mjs";
+import { invariantHarness, projectionTest } from "./e2e.mjs";
 import { returningEvents } from "./events.mjs";
 import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
@@ -74,16 +82,7 @@ import { recordRisks } from "./webhook-records.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
-/** The workflow's own files. The generator leaves the `workflow/` folder alone. */
-export const workflowFiles = Object.freeze({
-  request: "workflow/request.md",
-  spec: "addon.spec.json",
-  invariants: "workflow/invariants.ts",
-  proposal: "workflow/PROPOSAL.md",
-  approval: "workflow/approval.json",
-  /** Written by a passing verify, and given an `audit` entry by a passing audit after it. */
-  verified: "workflow/verified.json",
-});
+export { workflowFiles };
 
 /** The steps in order. `run` stops at the first one that is not done. */
 export const workflowSteps = Object.freeze([
@@ -104,27 +103,7 @@ const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
 const outputTail = 40;
 
-/** JSON with sorted keys, so two spellings of the same spec hash alike. */
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  return `{${Object.keys(value)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
-    .join(",")}}`;
-}
-
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const code = (value) => "`" + value + "`";
-
-async function read(directory, name) {
-  try {
-    return await readFile(join(directory, name), "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  }
-}
 
 async function put(directory, name, text) {
   await mkdir(join(directory, name, ".."), { recursive: true });
@@ -506,6 +485,7 @@ function risks(parts) {
   const { spec, plan, effects, outline, decisions, directory, tables } = parts;
   const found = [
     ...decisionRisks(decisions, spec),
+    ...untestedRisks(parts.untested),
     ...recordRisks(spec),
     ...outsideRisks(spec.outside),
     ...overwriteRisks(spec, plan, effects),
@@ -540,7 +520,7 @@ function risks(parts) {
       found.push(
         `${code("webhooks." + id)} calls no operation to read the current state, so it can only use the payload, which can be late or out of order. ${returningEvents(hook).length ? "Add an operation that reads the record to its uses." : "Use mode once if the payload is enough."}`,
       );
-  found.push(...lateDeletionRisks(spec.webhooks));
+  found.push(...lateDeletionRisks(spec));
   const listing = listingRule(plan.manifest);
   if (listing.status !== "pass")
     found.push(
@@ -659,17 +639,19 @@ async function draft(directory) {
       workflowFiles.invariants,
       "Export the suite as `export const invariants = defineInvariants({...})`.",
     );
-  if (!outline.invariants.length && !outline.settled.length)
+  const asked = request.replace(/^# Request\s*/, "").trim();
+  const decisions = decisionsOf(spec, plan, asked);
+  // The answers belong in the rules, so the questions come before the rules exist.
+  const unwritten =
+    !outline.invariants.length && !outline.settled.length
+      ? "Declare at least one business invariant, with a name, that the request implies."
+      : !outline.steps.length &&
+        "Declare at least one step that exercises the add-on.";
+  if (unwritten)
     refuse(
       "E_WORKFLOW",
       workflowFiles.invariants,
-      "Declare at least one business invariant, with a name, that the request implies.",
-    );
-  if (!outline.steps.length)
-    refuse(
-      "E_WORKFLOW",
-      workflowFiles.invariants,
-      "Declare at least one step that exercises the add-on.",
+      [unwritten, unanswered(decisions)].filter(Boolean).join(" "),
     );
   const effects = effectRows(plan, catalog);
   const tables = storedTables(
@@ -677,10 +659,12 @@ async function draft(directory) {
     peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
     plan.kept,
   );
-  const asked = request.replace(/^# Request\s*/, "").trim();
-  const decisions = decisionsOf(spec, plan, asked);
-  // The generator rewrites addon.spec.json in its own key order and adds $schema, so the spec is hashed by content.
-  const { $schema: _schema, ...content } = spec;
+  const untested = untestedDecisions(typescriptFor(directory), spec, [
+    invariantsText,
+    // The generator writes this test for a projection, so the approval need not wait for one.
+    ...(spec.projections ? [projectionTest(spec)] : []),
+  ]);
+  const content = specContent(spec);
   /** The proposal with this list of changes, and the digest that covers both. */
   const propose = async (changes) => {
     const proposal = await formatted(
@@ -692,6 +676,7 @@ async function draft(directory) {
         effects,
         outline,
         decisions,
+        untested,
         changes,
         directory,
         tables,
@@ -740,6 +725,7 @@ async function draft(directory) {
     spec,
     plan,
     decisions,
+    untested,
   };
 }
 
@@ -835,14 +821,24 @@ async function requireNoFindings(directory, result) {
   );
 }
 
-/** Refuse while a question that the spec raises has no entry in its `decisions` block. */
-function requireDecisions(decisions) {
+/** Each question without an answer, with its options and the edit of the spec. Undefined when all have one. */
+function unanswered(decisions) {
   const open = decisions.filter((state) => state.open);
   if (open.length)
+    return `The request leaves ${open.length === 1 ? "this question" : `these ${open.length} questions`} open. Ask the requester, write each answer in addon.spec.json, then propose again.\n\n${open.map(describeOpenDecision).join("\n\n")}`;
+}
+
+/** Refuse while a question that the spec raises has no entry in its `decisions` block. */
+function requireDecisions(decisions) {
+  const questions = unanswered(decisions);
+  if (questions)
     refuse(
       "E_WORKFLOW_UNDECIDED",
-      open.map(({ point }) => point.id).join(", "),
-      `The request leaves ${open.length === 1 ? "this question" : `these ${open.length} questions`} open. Ask the requester, write each answer in addon.spec.json, then propose again.\n\n${open.map(describeOpenDecision).join("\n\n")}`,
+      decisions
+        .filter((state) => state.open)
+        .map(({ point }) => point.id)
+        .join(", "),
+      questions,
     );
 }
 
@@ -881,6 +877,7 @@ export async function proposeAddon({ directory = "." } = {}) {
     effects: result.effects,
     decisions: summarizeDecisions(result.decisions),
     notAsked: unaskedDecisions(result.decisions),
+    untested: result.untested,
     invariants: [
       ...result.outline.invariants,
       ...result.outline.settled,
@@ -1220,7 +1217,7 @@ async function approvedInvariants(directory, state) {
       refusals: refusalLines(result.output),
       message:
         result.code === 0
-          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with faults and removal.`
+          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal and ${state.current.outline.faults.length ? "faults" : "no fault, because the file declares none"}.`
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
@@ -1552,10 +1549,12 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
   );
   if (worker) {
     const wrangler = (await read(target, "wrangler.toml")) ?? "";
-    if (wrangler.includes(placeholderD1))
+    if (wrangler.includes(placeholderD1)) {
+      const name = /^database_name\s*=\s*"([^"]+)"/m.exec(wrangler)?.[1];
       blockers.push(
-        "Replace the placeholder D1 database_id in wrangler.toml with the preview database.",
+        `wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create ${name ?? "<name>"} and write the ID that it prints there. This is the database for the preview.`,
       );
+    }
     // The Worker serves its manifest only with an https PUBLIC_BASE_URL, which is the preview URL.
     if (!/^PUBLIC_BASE_URL\s*=\s*"https:\/\//m.test(wrangler))
       blockers.push(

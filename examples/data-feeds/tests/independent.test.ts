@@ -284,10 +284,7 @@ test("the next refresh shows an edited and a deleted entry, and a timer started 
     billable: true,
     description: "Moved",
   });
-  // The recorded deletes are of other entry shapes, so the behaviour model decides this one: an owner may.
-  l.clock.configure({ decisions: "model" });
   await clockify(l, "DELETE", "/time-entries/" + entryId(3));
-  l.clock.configure({ decisions: "recorded" });
   const after = [
     `row,${APOLLO},Apollo,duration,seconds,,2700,known,`,
     `row,${BOREALIS},Borealis,duration,seconds,,16200,known,`,

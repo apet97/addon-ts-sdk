@@ -348,7 +348,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
             },
           },
           jobs: { index: {} },
-          // The questions that a list of time entries raises, each with an answer, as an approval needs.
+          // The questions that a list of time entries and a send from a job raise, each with an answer, as an approval needs.
           decisions: Object.fromEntries(
             Object.entries({
               "period.timeZone": "fixed",
@@ -356,6 +356,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
               "period.weekStart": "monday",
               "period.runningTimers": "counted",
               "period.entryTypes": "all",
+              "delivery.lostAnswer": "leave",
             }).map(([id, choice]) => [id, { choice, by: "answered" }]),
           ),
         }),
@@ -893,7 +894,11 @@ describe("the generated handler stub", () => {
 
 describe("the recipes", () => {
   it.each([
-    ["local-time.md", ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("]],
+    ["local-time.md", ["viewerCalendar(", "workedDays(", "workShifts("]],
+    [
+      "stop-timer.md",
+      ["stopTimer(", '"other-stopped"', "Date.parse(timeInterval.start) + LONGEST"],
+    ],
     [
       "outside-service.md",
       ["ctx.deliver(", ".fetch(address, {", "hook.problem(", "ctx.secrets.put("],

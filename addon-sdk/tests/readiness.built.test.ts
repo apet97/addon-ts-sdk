@@ -33,6 +33,7 @@ it(
       key: "pass",
       listing: "warn",
       decisions: "pass",
+      "decisions.tested": "pass",
       manifest: "pass",
       hsts: "pass",
       "auth.unsigned": "pass",
@@ -50,6 +51,7 @@ it(
       webhooks: "pass",
       "jobs.schedules": "pass",
       "jobs.work": "pass",
+      "work.seen": "pass",
       // The add-on uses no list with pages.
       "lists.complete": "skip",
       // The add-on updates no record.
@@ -65,6 +67,7 @@ it(
       errors: "pass",
       // The generated project has no rules of its own yet.
       invariants: "warn",
+      "jobs.messages": "skip",
       "twin.refusals": "pass",
     });
     expect(node.report.ready).toBe(true);

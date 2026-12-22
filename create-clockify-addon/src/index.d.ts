@@ -35,6 +35,7 @@ export type AddonSpecErrorCode =
   | "E_JOB_STATES"
   | "E_DECISION_CONTRADICTED"
   | "E_HANDLER_DELETE_CLOCKIFY"
+  | "E_HANDLER_INSTALL_CLOCKIFY"
   | "E_MISSING_HANDLER"
   | "E_UNUSED_HANDLER"
   | "E_GENERATED_DRIFT"
@@ -80,9 +81,15 @@ type Route = Hook & {
   readonly path?: string;
   readonly accessLevel?: "EVERYONE" | "ADMINS";
 };
+type InputKind =
+  "string" | "date" | "number" | "integer" | "boolean" | "string[]";
+/** The fields that a caller sends, by name, with the kind of each. A `?` marks one that can be missing. */
+type Inputs = Named<InputKind | `${InputKind}?`>;
 type Pages = {
   readonly actions?: Named<
     Route & {
+      readonly query?: Inputs;
+      readonly body?: Inputs;
       readonly start?: string;
       /** Who calls the action when no page of the add-on does. The proposal shows it. */
       readonly calledBy?: string;
@@ -90,7 +97,14 @@ type Pages = {
       readonly forOthers?: string;
     }
   >;
-  readonly views?: Named<Route>;
+  readonly views?: Named<Route & { readonly query?: Inputs }>;
+};
+/** A page that anyone with its address can open, without a Clockify token. */
+type Link = Hook & {
+  readonly title?: string;
+  readonly path?: string;
+  readonly submit?: boolean;
+  readonly feed?: boolean;
 };
 type Component = Route &
   Pages & {
@@ -217,7 +231,8 @@ type Setting = Readonly<
   } & (
     | { type: "NUMBER"; value: number; fractions?: boolean }
     | { type: "CHECKBOX"; value: boolean }
-    | { type: "TXT" | "LINK" | "USER_DROPDOWN_SINGLE"; value: string }
+    | { type: "TXT" | "LINK"; value?: string }
+    | { type: "USER_DROPDOWN_SINGLE"; value: string }
     | { type: "USER_DROPDOWN_MULTIPLE"; value: List<string> }
     | { type: "DROPDOWN_SINGLE"; value: string; allowedValues: List<string> }
     | {
@@ -251,6 +266,9 @@ interface Spec extends Pages {
   readonly minimalSubscriptionPlan?: CreateClockifyAddonOptions["plan"];
   readonly description?: string;
   readonly iconPath?: string;
+  /** An SVG file in the project. The add-on serves it at `iconPath`. */
+  readonly icon?: string;
+  readonly links?: Named<Link>;
   readonly scopes?: readonly string[];
   readonly acceptUnverifiedOperations?: readonly string[];
   /** The answers to the questions that the request leaves open, by decision ID. See `decisionPoints`. */
@@ -278,7 +296,7 @@ interface Spec extends Pages {
         readonly tabs: List<Tab>;
       });
   readonly lifecycle?: {
-    readonly installed?: Hook;
+    readonly installed?: { readonly start?: string };
     readonly deleted?: Named<never>;
     readonly statusChanged?: Hook;
     readonly settingsUpdated?: Hook;
@@ -348,6 +366,8 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** The add-on sends data to an outside service that it does not read. */
+  readonly sends?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
@@ -567,6 +587,8 @@ export interface ScopeCheckOptions {
 export interface ScopeFinding {
   readonly code:
     | "E_CALL_UNDECLARED"
+    | "E_HANDLER_DELETE_CLOCKIFY"
+    | "E_HANDLER_INSTALL_CLOCKIFY"
     | "E_OPERATION_UNUSED"
     | "E_HANDLER_STUB"
     | "E_CALL_DYNAMIC"
@@ -637,6 +659,11 @@ export interface ScopeReport {
   readonly findings: readonly ScopeFinding[];
   /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
   readonly packages: readonly string[];
+  /** The outside services to which each job sends messages with `ctx.deliver`. */
+  readonly messages: readonly {
+    readonly job: string;
+    readonly service: string;
+  }[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
@@ -676,11 +703,15 @@ export interface ScopeReport {
  * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to or taken off the start of a local day,
  * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
- * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`
- * (a `// wide-window: <reason>` comment accepts a window that only has to hold every entry),
- * the entry types that `timeEntriesIn` reads against `period.entryTypes`, and a read of finished entries only against
- * the choice `counted` of `period.runningTimers`: `timeEntriesIn` without `running: true`, and an add-on whose only
- * source of time is a report or a projection without timers.
+ * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets against
+ * `period.timeZone` (a `// wide-window: <reason>` comment accepts a window that only has to hold every entry), the first
+ * day of a week in `localPeriod` or a report request against `period.weekStart`, and `rounding` and `archived` of a
+ * report request against `period.rounding` and `records.archivedProjects`. The entry types that `timeEntriesIn` reads
+ * count against `period.entryTypes`, and so do the rows of a detailed report when no code looks at their `type`. A read
+ * of finished entries only counts against the choice `counted` of `period.runningTimers`: `timeEntriesIn` without
+ * `running: true`, and an add-on whose only source of time is a report or a projection without timers. The clock in
+ * place of the end that a timer lacks, or a read of timers that nothing looks for, counts against `skipped`. A value that
+ * the code gets later is not judged.
  * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
  * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
  * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, a message to the
@@ -1248,6 +1279,15 @@ export function proposeAddon(options?: {
   readonly notAsked: readonly {
     readonly id: string;
     readonly question: string;
+  }[];
+  /**
+   * The recorded answers that no rule and no step of the invariants tries, each with the record that a test of it
+   * needs. An add-on that does something else passes the invariants. They block nothing.
+   */
+  readonly untested: readonly {
+    readonly id: string;
+    readonly choice: string;
+    readonly needs: string;
   }[];
   readonly invariants: readonly string[];
 }>;

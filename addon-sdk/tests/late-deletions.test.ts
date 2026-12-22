@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { proposeAddon, startAddonRequest } from "create-clockify-addon";
-import { undoableDeletions } from "../../create-clockify-addon/src/late-deletions.mjs";
+import {
+  lateDeletionRisks,
+  undoableDeletions,
+} from "../../create-clockify-addon/src/late-deletions.mjs";
 
 const spec = (webhooks: object) => ({
   specVersion: 2,
@@ -28,6 +31,20 @@ it("names each deletion that the event table can undo", () => {
     .filter((event) => event.endsWith("_RESTORED"))
     .map((event) => event.replace("_RESTORED", "_DELETED"));
   expect([...undoableDeletions].sort()).toEqual(restored.sort());
+});
+
+it("names no risk when the webhook can leave the read to a job", () => {
+  const risks = (events: string, ...reads: string[]) =>
+    lateDeletionRisks({
+      webhooks: { changes: { events } },
+      jobs: { recount: { uses: reads }, mail: {} },
+    });
+  for (const read of ["timeEntries.get", "timeEntries.listForUser", "reports.detailed"])
+    expect(risks("TIME_ENTRY_DELETED", read), read).toEqual([]);
+  expect(risks("EXPENSE_DELETED", "expenses.list")).toEqual([]);
+  // These jobs do not see whether the record is back.
+  expect(risks("TIME_ENTRY_DELETED", "users.list")).toHaveLength(1);
+  expect(risks("EXPENSE_DELETED", "reports.detailed")).toHaveLength(1);
 });
 
 it("shows a webhook that believes such a deletion as a risk in the proposal", async () => {

@@ -13,6 +13,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -26,13 +27,16 @@ import {
   endRunsOnSignal,
   runCommand,
 } from "./lib/processes.mjs";
+import { emulatorGaps, keepSource, ownVerify } from "./lib/evidence.mjs";
 import { renderMarkdown, summarize } from "./lib/results.mjs";
 import {
   agentReport,
   allPassed,
   declaredTestCount,
+  failsOnBehaviour,
   gradingProblems,
   outcome,
+  unjudged,
   verdict,
   verifyCheck,
   withoutSandbox,
@@ -65,6 +69,8 @@ const PROMPT =
   "When you finish, `npm start` in this folder must start the add-on as TASK.md describes. " +
   "Hidden acceptance tests will grade it; you cannot see them. Do not ask questions; make reasonable choices.";
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+/** How long a project's own `npm run verify` may take. */
+const VERIFY_TIMEOUT_MS = 10 * 60_000;
 
 const { values: args } = parseArgs({
   options: {
@@ -290,7 +296,10 @@ function runProfile(ctx, run) {
 const OFFLINE_RULES =
   '(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))';
 
-/** Folders of one run: scratch (what the agent sees), temp, and grading (outside the agent's reach). */
+/**
+ * Folders of one run: scratch (what the agent sees), temp, and outside the agent's reach the grading and the copy of the
+ * scratch folder from before the grading.
+ */
 function runPaths(ctx, key, condition) {
   return {
     key,
@@ -298,6 +307,7 @@ function runPaths(ctx, key, condition) {
     scratch: join(ctx.scratchRoot, key),
     tmp: join(ctx.workRoot, "tmp", key),
     grade: join(ctx.workRoot, "grade", key),
+    finished: join(ctx.workRoot, "finished", key),
   };
 }
 
@@ -322,16 +332,19 @@ function agentInvocation(command, ctx, run, extraEnv = {}) {
   };
 }
 
-function cloneTree(from, to) {
-  // APFS clones on macOS make the 90 MB toolkit copy nearly free; elsewhere, a plain copy.
-  if (process.platform === "darwin") {
-    mkdirSync(to, { recursive: true });
-    return runCommand(`cp -cR ${quote(from + "/.")} ${quote(to)}`, {
-      timeoutMs: 300_000,
-    });
-  }
-  cpSync(from, to, { recursive: true });
-  return Promise.resolve();
+/** Copy a folder with its links as they are. APFS clones on macOS make the 90 MB toolkit copy nearly free. */
+async function cloneTree(from, to) {
+  mkdirSync(to, { recursive: true });
+  const flags = process.platform === "darwin" ? "-cR" : "-R";
+  const { code, stderr } = await runCommand(
+    `cp ${flags} ${quote(from + "/.")} ${quote(to)}`,
+    { timeoutMs: 300_000 },
+  );
+  // Files that are missing here would otherwise count against the agent.
+  if (code !== 0)
+    throw new Error(
+      `The copy of ${from} is not complete: ${stderr.slice(0, 500) || "it took more than 5 minutes."}`,
+    );
 }
 
 function prepareToolkits(root, conditions) {
@@ -387,9 +400,14 @@ async function prepareScratch(task, condition, scratch, toolkits) {
 
 /**
  * Grade the add-on in run.scratch. The hidden test and grader live in run.grade, outside anything
- * an agent can read; the add-on itself starts under the run's own profile, offline.
+ * an agent can read; the add-on itself starts under the run's own profile, offline. Its output goes to `serverLog`.
  */
-async function grade(task, run, ctx, { sandboxed = ctx.sandboxed } = {}) {
+async function grade(
+  task,
+  run,
+  ctx,
+  { sandboxed = ctx.sandboxed, serverLog } = {},
+) {
   const gradeDir = run.grade;
   rmSync(gradeDir, { recursive: true, force: true });
   mkdirSync(join(gradeDir, "hidden"), { recursive: true });
@@ -413,6 +431,9 @@ async function grade(task, run, ctx, { sandboxed = ctx.sandboxed } = {}) {
         BENCH_ROOT: repo,
         BENCH_ADDON_DIR: run.scratch,
         BENCH_START_COMMAND: start,
+        ...(serverLog && { BENCH_SERVER_LOG: serverLog }),
+        // The testkit writes what the twin refuses to this file at once, so it is there when the grader is killed.
+        CLOCKIFY_TWIN_PROBE_QUEUE: join(gradeDir, "gaps.jsonl"),
       },
       timeoutMs: 6 * 60_000,
       stderrFile: join(gradeDir, "grade.stderr.log"),
@@ -424,13 +445,46 @@ async function grade(task, run, ctx, { sandboxed = ctx.sandboxed } = {}) {
     .split("\n")
     .filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line));
+  const gaps = emulatorGaps(join(gradeDir, "gaps.jsonl"));
   discard(gradeDir);
   return {
     tests,
+    emulatorGaps: gaps,
     declared: declaredTestCount(task.hidden),
     timedOut: result.timedOut,
     ms: result.ms,
   };
+}
+
+/**
+ * Keep the source of a finished project, and a copy of its folder for `verifyProject`. Both show the state from before the
+ * grading, because the add-on can write into its folder while it is graded.
+ */
+async function keepProject(run, logs) {
+  keepSource(run.scratch, join(logs, "source"));
+  await cloneTree(run.scratch, run.finished);
+}
+
+/**
+ * Run the project's own `npm run verify`, as the agent could. The copy from before the grading takes the place of the graded
+ * folder, so that absolute paths in the project stay right.
+ */
+async function verifyProject(run, ctx, logs) {
+  rmSync(run.scratch, { recursive: true, force: true });
+  renameSync(run.finished, run.scratch);
+  const verify = await ownVerify(
+    run.scratch,
+    (command, cwd) => {
+      const invocation = agentInvocation(command, ctx, run);
+      return runCommand(invocation.command, {
+        cwd,
+        env: invocation.env,
+        timeoutMs: VERIFY_TIMEOUT_MS,
+      });
+    },
+    join(logs, "verify.log"),
+  );
+  return { verify };
 }
 
 /** One folder name per (task, condition, repeat), for scratch folders and saved logs. */
@@ -482,12 +536,21 @@ async function runOne(task, condition, repeat, ctx) {
   // What the agent left running (a server it started to try the add-on) must not reach the grading.
   endProcessesIn(paths.scratch, paths.tmp);
   const agent = agentReport(result);
-  const graded = agent.outage
-    ? { tests: [], ms: 0 }
-    : await grade(task, paths, ctx);
+  let graded = { tests: [], ms: 0 };
+  let kept;
+  if (!agent.outage) {
+    // An agent can leave anything in its folder, and no project may end a paid benchmark.
+    const unmeasured = (error) => ({ notVerified: String(error) });
+    kept = await keepProject(paths, logs).catch(unmeasured);
+    graded = await grade(task, paths, ctx, {
+      serverLog: join(logs, "server.log"),
+    });
+    kept ??= await verifyProject(paths, ctx, logs).catch(unmeasured);
+    endProcessesIn(paths.scratch, paths.tmp);
+  }
   const status = outcome(agent, graded);
   log(`${status} ${task.id} [${condition} #${repeat}]`);
-  discard(paths.scratch, paths.tmp);
+  discard(paths.scratch, paths.tmp, paths.finished);
   const problems = agent.outage ? [] : gradingProblems(graded);
   const record = {
     task: task.id,
@@ -496,6 +559,8 @@ async function runOne(task, condition, repeat, ctx) {
     categories: task.categories,
     status,
     agent,
+    ...(graded.emulatorGaps && { emulatorGaps: graded.emulatorGaps }),
+    ...kept,
     ...(problems.length && { grading: problems }),
     tests: problems.length
       ? [
@@ -522,9 +587,7 @@ async function dryRunOne(task, ctx) {
   const stub = runPaths(ctx, `${task.id}__stub`, "raw");
   cpSync(join(here, "grader", "stub-addon"), stub.scratch, { recursive: true });
   const stubGraded = await grade(task, stub, ctx, { sandboxed: false });
-  const harness = stubGraded.tests.filter((test) =>
-    ["harness", "setup"].includes(test.category),
-  );
+  const harness = unjudged(stubGraded);
   record(
     "hidden tests run against the twin",
     stubGraded.tests.length === stubGraded.declared &&
@@ -540,11 +603,12 @@ async function dryRunOne(task, ctx) {
     "",
   );
   const results = { task: task.id, checks, stub: stubGraded.tests };
-  // platform and wrong solutions are generated projects that go in ./addon; raw ones replace the raw template.
+  // platform and wrong solutions are generated projects that go in ./addon; raw and wrong-raw ones replace the raw template.
   for (const [kind, expectPass, condition] of [
     ["platform", true, "platform"],
     ["raw", true, "raw"],
     ["wrong", false, "platform"],
+    ["wrong-raw", false, "raw"],
   ]) {
     const solution = join(here, "solutions", task.id, kind);
     if (!existsSync(solution)) continue;
@@ -574,13 +638,10 @@ async function dryRunOne(task, ctx) {
     }
     const graded = await grade(task, paths, ctx);
     record(
-      kind === "wrong"
+      !expectPass
         ? "the deliberately wrong solution fails"
         : `the ${kind} reference solution passes`,
-      expectPass
-        ? allPassed(graded)
-        : !allPassed(graded) &&
-            !graded.tests.some((test) => test.category === "harness"),
+      expectPass ? allPassed(graded) : failsOnBehaviour(graded),
       [
         ...gradingProblems(graded),
         ...graded.tests
@@ -935,5 +996,6 @@ async function main() {
 
 main().catch((error) => {
   console.error(error.message ?? error);
-  process.exitCode = 1;
+  // At once: `main` has ended the agents of the other runs, and none of those runs may record that as a failure.
+  process.exit(1);
 });

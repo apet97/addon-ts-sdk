@@ -770,51 +770,90 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(await send("TIME_ENTRY_DELETED")).toBe(204);
   });
 
-  it("keeps an accepted delivery until its handler accepts it, and asks Clockify to send again", async () => {
+  it("keeps a failure listed when its replay finds the record busy with another replay", async () => {
     const entered = gate();
     const resume = gate();
-    const seen: string[] = [];
     let failing = true;
-    const { apps, clock, errors, ids, kept, send } = await open(store, () =>
+    const { apps, clock, ids, send } = await open(store, () =>
       defineAddon({
         ...base,
         webhooks: {
           entries: webhook({
             events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
-            async handler({ event }) {
-              seen.push(event);
-              if (seen.length === 1) {
-                entered.open();
-                await resume.opened;
-              }
-              const down = event === "TIME_ENTRY_DELETED" && failing;
-              return httpResponse({ status: down ? 503 : 204 });
+            async handler() {
+              if (failing) throw new Error("Down");
+              entered.open();
+              await resume.opened;
             },
           }),
         },
       }),
     );
-    const update = send("TIME_ENTRY_UPDATED");
-    await entered.opened;
-    expect(await send("TIME_ENTRY_DELETED")).toBe(202);
-    resume.open();
-    expect(await update).toBe(503);
-    expect(await kept()).toBe(1);
-    expect(await apps[0]!.failedWebhooks(ids)).toMatchObject([
-      { event: "TIME_ENTRY_DELETED", error: "HTTP 503" },
-    ]);
-    // Clockify sends the refused update again, and the deletion runs with it.
-    clock.now += 60_000;
+    expect(await send("TIME_ENTRY_UPDATED")).toBe(500);
+    clock.now += 1000;
+    expect(await send("TIME_ENTRY_DELETED")).toBe(500);
     failing = false;
-    expect(await send("TIME_ENTRY_UPDATED")).toBe(204);
-    expect(seen.slice(2)).toEqual(["TIME_ENTRY_DELETED", "TIME_ENTRY_UPDATED"]);
-    expect(await kept()).toBe(0);
-    // Only the deletion failed: the update was accepted each time.
-    expect(errors.map(String)).toEqual([
-      "Error: Stored webhook TIME_ENTRY_DELETED on /webhooks/time-entry-deleted returned HTTP 503.",
-    ]);
+    const events = [{ event: "TIME_ENTRY_UPDATED" }, { event: "TIME_ENTRY_DELETED" }];
+    const first = apps[0]!.replayWebhooks(ids);
+    await entered.opened;
+    // Clockify does not send a replayed delivery again, so only the list still knows the two refused ones.
+    expect(await apps.at(-1)!.replayWebhooks(ids)).toMatchObject(
+      events.map((failure) => ({ ...failure, outcome: "failed", status: 503 })),
+    );
+    expect(await apps[0]!.failedWebhooks(ids)).toMatchObject(events);
+    resume.open();
+    expect(await first).toMatchObject(events.map((failure) => ({ ...failure, outcome: "done" })));
     expect(await apps[0]!.failedWebhooks(ids)).toEqual([]);
   });
+
+  it.each([503, 429])(
+    "keeps an accepted delivery until its handler accepts it, and asks Clockify to send again after a %i",
+    async (refusal) => {
+      const entered = gate();
+      const resume = gate();
+      const seen: string[] = [];
+      let failing = true;
+      const { apps, clock, errors, ids, kept, send } = await open(store, () =>
+        defineAddon({
+          ...base,
+          webhooks: {
+            entries: webhook({
+              events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+              async handler({ event }) {
+                seen.push(event);
+                if (seen.length === 1) {
+                  entered.open();
+                  await resume.opened;
+                }
+                const down = event === "TIME_ENTRY_DELETED" && failing;
+                return httpResponse({ status: down ? refusal : 204 });
+              },
+            }),
+          },
+        }),
+      );
+      const update = send("TIME_ENTRY_UPDATED");
+      await entered.opened;
+      expect(await send("TIME_ENTRY_DELETED")).toBe(202);
+      resume.open();
+      expect(await update).toBe(503);
+      expect(await kept()).toBe(1);
+      expect(await apps[0]!.failedWebhooks(ids)).toMatchObject([
+        { event: "TIME_ENTRY_DELETED", error: `HTTP ${refusal}` },
+      ]);
+      // Clockify sends the refused update again, and the deletion runs with it.
+      clock.now += 60_000;
+      failing = false;
+      expect(await send("TIME_ENTRY_UPDATED")).toBe(204);
+      expect(seen.slice(2)).toEqual(["TIME_ENTRY_DELETED", "TIME_ENTRY_UPDATED"]);
+      expect(await kept()).toBe(0);
+      // Only the deletion failed: the update was accepted each time.
+      expect(errors.map(String)).toEqual([
+        `Error: Stored webhook TIME_ENTRY_DELETED on /webhooks/time-entry-deleted returned HTTP ${refusal}.`,
+      ]);
+      expect(await apps[0]!.failedWebhooks(ids)).toEqual([]);
+    },
+  );
 
   it("lists a delivery until an attempt succeeds, and tells each attempt when the first one that failed came", async () => {
     let failures = 2;
@@ -985,6 +1024,54 @@ describe.each(stores)("%s: deliveries about one record", (store) => {
     expect(seen).toEqual(["TIME_ENTRY_UPDATED"]);
     expect(await kept()).toBe(1);
     expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    expect(await kept()).toBe(0);
+  });
+
+  it("takes no delivery from a new installation when a run of the removed one ends", async () => {
+    const seen: string[] = [];
+    const held = new Map(
+      ["old update", "old deletion", "new update"].map((name) => [
+        name,
+        { entered: gate(), resume: gate() },
+      ]),
+    );
+    const { apps, emulator, ids, kept, send } = await open(store, () =>
+      defineAddon({
+        ...base,
+        webhooks: {
+          entries: webhook({
+            events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+            async handler({ payload }) {
+              seen.push(payload.description!);
+              const run = held.get(payload.description!);
+              run?.entered.open();
+              await run?.resume.opened;
+            },
+          }),
+        },
+      }),
+    );
+    /** Deliver an update that runs and a deletion that waits for it. */
+    async function deliverBoth(name: string) {
+      const update = send("TIME_ENTRY_UPDATED", { description: `${name} update` });
+      await held.get(`${name} update`)!.entered.opened;
+      expect(await send("TIME_ENTRY_DELETED", { description: `${name} deletion` })).toBe(202);
+      return { update };
+    }
+    const removed = await deliverBoth("old");
+    held.get("old update")!.resume.open();
+    await held.get("old deletion")!.entered.opened;
+    // Clockify gives a reinstall a new add-on ID. With the same one, only the generation tells the two apart.
+    const { installations } = apps[0]!.stores;
+    const installed = (await installations.load(ids.workspaceId, ids.addonId))!;
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    await installations.save(installed);
+    const current = await deliverBoth("new");
+    held.get("old deletion")!.resume.open();
+    expect(await removed.update).toBe(503);
+    held.get("new update")!.resume.open();
+    expect(await current.update).toBe(204);
+    expect(seen).toEqual(["old update", "old deletion", "new update", "new deletion"]);
     expect(await kept()).toBe(0);
   });
 

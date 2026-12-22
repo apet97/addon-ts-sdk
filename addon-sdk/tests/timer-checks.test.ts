@@ -1,55 +1,5 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { checkAddonScopes, generateFromSpec } from "create-clockify-addon";
-import { describe, expect, it, onTestFinished } from "vitest";
-
-const repository = resolve(import.meta.dirname, "../..");
-const timeoutMs = 300_000;
-
-/** A generated add-on with one job for each entry of `jobs`, whose handler has that code, and what the check says. */
-async function checked(
-  jobs: Record<string, string>,
-  { uses, lib = "", ...spec }: { uses: string[]; lib?: string; [part: string]: unknown },
-) {
-  const directory = await mkdtemp(join(tmpdir(), "timer-checks-"));
-  onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await generateFromSpec({
-    directory,
-    spec: {
-      specVersion: 2,
-      key: "timer-checks",
-      name: "Timer checks",
-      description: "Stops and counts running timers.",
-      runtime: "node",
-      store: "sqlite",
-      jobs: Object.fromEntries(Object.keys(jobs).map((id) => [id, { every: "hour", uses }])),
-      ...spec,
-    } as never,
-  });
-  await symlink(join(repository, "node_modules"), join(directory, "node_modules"), "junction");
-  await mkdir(join(directory, "src/lib"), { recursive: true });
-  await writeFile(join(directory, "src/lib/shared.ts"), `${lib}\nexport {};\n`);
-  for (const [id, code] of Object.entries(jobs))
-    await writeFile(
-      join(directory, `src/handlers/jobs.${id}.ts`),
-      `import { dayWindow, listAll, stopTimer, timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
-import * as shared from "../lib/shared.js";
-import type { JobHandler } from "../generated/handlers.js";
-const userId = "5eed00000000000000000002";
-const timer = { id: "5eed00000000000000000001", userId, timeInterval: { start: "2026-11-02T08:00:00Z" } };
-const handler: JobHandler<"jobs.${id}"> = async (ctx) => {
-${code}
-};
-export default handler;
-`,
-    );
-  const { findings, escapes } = await checkAddonScopes({ directory });
-  // The tests are about one call. Which other operations the job lists does not matter to them.
-  const about = ({ code }: { code: string }) =>
-    !["E_OPERATION_UNUSED", "E_SCOPE_UNUSED"].includes(code);
-  return { findings: findings.filter(about), escapes };
-}
+import { describe, expect, it } from "vitest";
+import { checked, timeoutMs } from "./checked-jobs";
 
 describe("a stop that ended another timer", { timeout: timeoutMs }, () => {
   const uses = ["timeEntries.listForUser", "timeEntries.updateForUser"];
@@ -139,7 +89,7 @@ describe("an add-on that counts running timers", { timeout: timeoutMs }, () => {
   const report = `await ctx.clockify.reports.detailed({
     dateRangeStart: "2026-11-02T00:00:00.000Z",
     dateRangeEnd: "2026-11-08T23:59:59.999Z",
-    detailedFilter: { page: 1, pageSize: 200 },
+    detailedFilter: { page: 1, pageSize: 1 },
   });`;
   const jobs = {
     finished: total(finished),
@@ -148,7 +98,8 @@ describe("an add-on that counts running timers", { timeout: timeoutMs }, () => {
     // These read the timers too, or the code decides it later.
     running: total('{ userId, types: ["REGULAR"], running: true }'),
     beside: total(finished, listed),
-    direct: "return { entries: await ctx.clockify.timeEntries.listForUser({ userId }) };",
+    direct:
+      "return { entries: await ctx.clockify.timeEntries.listForUser({ userId, 'page-size': 1 }) };",
     chosen: total('{ userId, types: ["REGULAR"], running: ctx.now() > 0 }'),
     // Another job of this add-on has the timers.
     reported: report,
@@ -180,8 +131,14 @@ describe("an add-on that counts running timers", { timeout: timeoutMs }, () => {
     expect((await found({ listed }, copy(false))).items).toEqual([]);
   });
 
-  it("may read them for another decision", async () => {
-    // A page can list the timers and count each one as zero seconds.
-    expect((await found(jobs, {}, "skipped")).items).toEqual([]);
+  it("may read them for the other decision when it leaves them out itself", async () => {
+    // A page can list the timers and count each one as zero seconds. decision-readings.test.ts has more of them.
+    const skips = `const week = dayWindow("2026-11-02", "2026-11-08", "UTC");
+  let count = 0;
+  for await (const entry of timeEntriesIn(ctx.clockify, week, { userId, types: ["REGULAR"], running: true }))
+    if (entry.timeInterval.end) count += 1;
+  return { count };`;
+    const { items } = await found({ ...jobs, skips }, {}, "skipped");
+    expect(items).toEqual(contradicted("jobs.running"));
   });
 });

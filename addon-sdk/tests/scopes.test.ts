@@ -41,11 +41,11 @@ it(
     const report = await check(ledger);
     expect(report.findings).toEqual([]);
     expect(report.scopes).toEqual({
-      declared: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
-      required: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
+      declared: ["TIME_ENTRY_READ", "USER_READ"],
+      required: ["TIME_ENTRY_READ", "USER_READ"],
     });
-    // The SDK calls what the projection needs; only the installation handler of the add-on calls Clockify.
-    expect(report.slots["lifecycle.installed"].calls).toEqual(["workspaces.get"]);
+    // The SDK makes the calls that the projection needs, and no code of the add-on calls Clockify.
+    expect(Object.values(report.slots).flatMap(({ calls }) => calls)).toEqual([]);
     const imported = await check(importer);
     expect(imported.findings).toEqual([]);
     // The page's start action calls the client only through src/lib/clockify.ts.
@@ -53,11 +53,11 @@ it(
       "projects.list",
       "users.list",
     ]);
-    const aliased = await variant(ledger, (at) =>
+    const aliased = await variant(importer, (at) =>
       edit(
-        at("src/handlers/lifecycle.installed.ts"),
-        "const workspace = await ctx.clockify.workspaces.get();",
-        "const { workspaces } = ctx.clockify;\n  const workspace = await workspaces.get();",
+        at("src/lib/clockify.ts"),
+        "  const users = await all(\n    (request) =>\n      clockify.users.list(",
+        "  const { users: people } = clockify;\n  const users = await all(\n    (request) =>\n      people.list(",
       ),
     );
     expect((await check(aliased)).ok).toBe(true);
@@ -101,7 +101,7 @@ it(
   async () => {
     const directory = await variant(ledger, async (at) => {
       const spec = JSON.parse(await readFile(at("addon.spec.json"), "utf8"));
-      spec.lifecycle.installed.uses.push("projects.list");
+      spec.lifecycle.settingsUpdated.uses = ["projects.list"];
       await writeFile(at("addon.spec.json"), JSON.stringify(spec));
       await edit(
         at("src/handlers/lifecycle.statusChanged.ts"),
@@ -111,13 +111,55 @@ it(
     });
     const report = await check(directory);
     expect(report.findings.map(({ code, item }) => [code, item])).toEqual([
-      ["E_OPERATION_UNUSED", "lifecycle.installed"],
       ["E_CALL_DYNAMIC", "lifecycle.statusChanged"],
+      ["E_OPERATION_UNUSED", "lifecycle.settingsUpdated"],
       ["E_SCOPE_UNUSED", "PROJECT_READ"],
     ]);
     expect(report.findings[2]?.message).toBe(
       "The manifest requests PROJECT_READ, but no handler calls an operation that needs it.",
     );
+  },
+  timeoutMs,
+);
+
+it.each([
+  ["ctx.clockify", 'await ctx.clockify.tags.list({ "page-size": 1 });'],
+  ["a cast", 'await (ctx as any).clockify.tags.list({ "page-size": 1 });'],
+  ["a pattern", 'const { clockify } = ctx as any; await clockify.tags.list({ "page-size": 1 });'],
+  ["a helper", "await tagsOf(ctx as never);"],
+])(
+  "refuses a hook without a client that calls Clockify through %s, and names the way out",
+  async (_, call) => {
+    const directory = await variant(ledger, async (at) => {
+      for (const hook of ["installed", "deleted"])
+        await writeFile(
+          at(`src/handlers/lifecycle.${hook}.ts`),
+          `import type { LifecycleHandler } from "../generated/handlers.js";
+type Changed = Parameters<LifecycleHandler<"lifecycle.statusChanged">>[0];
+const tagsOf = (ctx: Changed) => (ctx.clockify as any).tags.list({ "page-size": 1 });
+const handler: LifecycleHandler<"lifecycle.${hook}"> = async (ctx) => {
+  void tagsOf;
+  ${call}
+};
+export default handler;
+`,
+        );
+    });
+    const { findings } = await check(directory);
+    expect(new Set(findings.map(({ code, item }) => `${code} ${item}`))).toEqual(
+      new Set([
+        "E_HANDLER_INSTALL_CLOCKIFY lifecycle.installed",
+        "E_HANDLER_DELETE_CLOCKIFY lifecycle.deleted",
+      ]),
+    );
+    const { message } = findings.find(({ item }) => item === "lifecycle.installed")!;
+    expect(message).toContain("Clockify refuses the new installation token until");
+    expect(message).toContain('start it with "installed": { "start": "<job>" }');
+    const cli = spawnSync(process.execPath, [creator, directory, "--check", "--strict"], {
+      encoding: "utf8",
+    });
+    expect(cli.status).toBe(1);
+    expect(cli.stderr).toContain("E_HANDLER_INSTALL_CLOCKIFY");
   },
   timeoutMs,
 );

@@ -451,7 +451,8 @@ describe("a variable that the runtime reads itself, and one that belongs to no s
     "is declared without a service, and the project type-checks, passes its tests and is ready",
     async () => {
       const directory = await project(
-        handler("  if (!ctx.variables.LICENSE_KEY) return { ok: false };"),
+        // The generated end-to-end test sets each declared variable, so it accepts no answer from 500 up.
+        handler("  if (!ctx.variables.LICENSE_KEY) return new Response(null, { status: 503 });"),
         { variables },
       );
       expect(await codes(directory)).toEqual([]);

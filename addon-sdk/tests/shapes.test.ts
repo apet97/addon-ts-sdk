@@ -100,10 +100,8 @@ describe("a new add-on from a shape", { timeout: 180_000 }, () => {
     expect(failed.map(({ id }) => id)).toEqual(["scopes", "decisions"]);
     expect(failed[0]!.message).toMatch(/^E_DELIVERY_UNDECIDED [^\n]*$/);
     const { message } = failed[1]!;
-    const listed = [...message.matchAll(/^- (?:decisions\["([^"]+)"\]|(questions\.\w+)): /gm)];
-    expect(listed.map(([, decision, question]) => decision ?? question).sort()).toEqual(
-      [...open].sort(),
-    );
+    const listed = [...message.matchAll(/^- (?:decisions\[")?([\w.]+)(?:"\])?: /gm)];
+    expect(listed.map(([, id]) => id).sort()).toEqual([...open].sort());
     expect(message).toContain('- decisions["delivery.lostAnswer"]: send-again | leave (now leave)');
     expect(message).toContain("- questions.late: month | none | other (now month)");
     // The author may take a usual default. Only the requester knows the rest.

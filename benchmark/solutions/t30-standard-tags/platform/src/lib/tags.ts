@@ -4,8 +4,8 @@ import type { Context } from "../generated/context.js";
 
 export const STANDARD = ["Billable-Review", "Overtime", "On-call", "Travel"];
 
-/** The client of the two lifecycle handlers. Both list the same three tag operations. */
-type Clockify = Context["lifecycle.installed"]["clockify"];
+/** The client of the set-up job and of the settings handler. Both list the same three tag operations. */
+type Clockify = Context["jobs.setup"]["clockify"];
 type Tag = Awaited<ReturnType<Clockify["tags"]["list"]>>[number];
 
 const PASSES = 5;

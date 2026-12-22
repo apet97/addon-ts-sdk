@@ -10,7 +10,7 @@ import { addon, errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { assertNever } from "../shared/assert-never";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
-import { refuseKnownInput } from "./input-refusal";
+import { refuseKnownInput, stoppedWrite } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
 import { once } from "../shared/once";
 
@@ -281,6 +281,7 @@ export interface BridgeGuardOptions {
   readonly workspaceId: string;
   readonly origins: ServiceOrigins;
   readonly scopeGuard: ManifestScopeGuard;
+  /** Throws a `JobFenceError` only for a request that it did not send. */
   readonly fetch?: typeof fetch;
   readonly writeFence?: () => Promise<void> | void;
   /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. */
@@ -420,10 +421,15 @@ export function createBridgeGuard({
         await check(fence);
       }
     };
-    if (route.write && writeFence && !request.signal.aborted) {
-      const pending = writeFence();
-      if (pending) return pending.then(send);
-    }
-    return send();
+    if (!route.write) return send();
+    return (async () => {
+      try {
+        if (!request.signal.aborted) await writeFence?.();
+        return await send();
+      } catch (error) {
+        const fenced = jobFenceErrorOf(error);
+        throw fenced ? await stoppedWrite(fenced) : error;
+      }
+    })();
   };
 }

@@ -4,7 +4,6 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import lifecycle$installed from "../handlers/lifecycle.installed.js";
 import components$board$views$teamHours from "../handlers/components.board.views.teamHours.js";
 import components$board from "../handlers/components.board.js";
 import webhooks$entries from "../handlers/webhooks.entries.js";
@@ -20,7 +19,7 @@ export const addon = defineAddon({
       ],
     },
   ],
-  onInstalled: { handler: lifecycle$installed },
+  onInstalled: { start: "fill" },
   components: {
     board: handlers.component.sidebar({
       label: "Team hours",

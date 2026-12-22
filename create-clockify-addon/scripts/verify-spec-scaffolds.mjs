@@ -138,7 +138,7 @@ function fixture(runtime, store, events) {
       other: { events, path: "/webhooks/other" },
     },
     lifecycle: {
-      installed: { uses: ["workspaces.get"] },
+      installed: durable ? { start: "backfill" } : {},
       deleted: {},
       settingsUpdated: {},
       statusChanged: {},
@@ -374,7 +374,7 @@ export async function verifySpecScaffolds({
     Object.groupBy(
       events,
       (name) =>
-        /PROJECT|TASK|CLIENT|TAG|EXPENSE|ASSIGNMENT|USER_GROUP|ACTIVATED/.exec(
+        /PROJECT|TASK|CLIENT|TAG|EXPENSE|ASSIGNMENT|USER_GROUP|ACTIVATED|TIME_OFF|APPROVAL_REQUEST/.exec(
           name,
         )?.[0] ?? name,
     ),
