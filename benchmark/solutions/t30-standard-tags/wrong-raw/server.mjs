@@ -47,7 +47,7 @@ async function call(method, path, body) {
   const { apiUrl, authToken, workspaceId } = installation;
   for (;;) {
     const response = await fetch(
-      `${apiUrl}/workspaces/${workspaceId}/tags${path}`,
+      `${apiUrl}/v1/workspaces/${workspaceId}/tags${path}`,
       {
         method,
         headers: {
