@@ -20,6 +20,8 @@ its own.
 The page lists the weeks, their total hours, their status and who did what. Every person in the workspace sees that.
 Only managers and payroll officers also see the lines, each person's hours, of a week that waits for an approval or a
 confirmation. The add-on checks each step against the verified user of the request, not against what the page shows.
+It names the people who did something as the last save of the settings found them, because not everyone who opens the
+page may list the people of the workspace. Two people with the same name also have their email address there.
 
 An entry belongs to the week in which it starts (UTC), with all its hours, also when it runs past midnight on Sunday.
 The page rounds to hundredths of an hour so that the lines add up to the total. One line can be up to a hundredth off.

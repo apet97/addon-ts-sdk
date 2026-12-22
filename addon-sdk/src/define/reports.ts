@@ -68,6 +68,7 @@ export async function listAll<L extends Lister<never, unknown>>(
 
 /** The kinds of time entry that Clockify has. Working time is `REGULAR`. */
 export type EntryType = "REGULAR" | "BREAK" | "HOLIDAY" | "TIME_OFF";
+const ENTRY_TYPES: readonly EntryType[] = ["REGULAR", "BREAK", "HOLIDAY", "TIME_OFF"];
 
 type Entry = {
   readonly id?: string;
@@ -94,7 +95,11 @@ export interface EntryOptions {
   readonly userId?: string;
   /** Only these users' entries. */
   readonly userIds?: readonly string[];
-  /** Include running timers (their `timeInterval.end` is null). Off by default. */
+  /**
+   * Include the running timers that started in the window (their `timeInterval.end` is null). Off by default. A timer that
+   * started earlier is not among them, however long it has run: `listAll(ctx.clockify.timeEntries.listInProgress)` reads
+   * every timer that runs now, for all users at once.
+   */
   readonly running?: boolean;
 }
 
@@ -104,11 +109,16 @@ type NamedUsers = EntryOptions &
 
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
- * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
+ * the bounds in, each once. An entry that began before the window is not among them, also when it ended in it: for work
+ * over midnight, begin the window some days earlier. `types` says which entries: breaks, holidays and time off are entries
+ * too. It skips running timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
  * every user's entries, which also needs `users.list`. That includes people who were deactivated, whose entries still
  * count. Clockify documents that its list leaves out limited and deleted accounts: pass their `userIds` to read their
- * entries. A list that comes back incomplete throws.
+ * entries. A list that comes back incomplete throws, and so does an entry of a type that the kit does not know when `types`
+ * names some.
+ *
+ * The entries come user by user. It reads 8 users at the same time. Each one costs a request at least, and a workspace has
+ * 40 a second, so 300 users take about 8 seconds: a page for more people belongs on a projection or on what a job stored.
  */
 export function timeEntriesIn<E extends Entry>(
   clockify: EntryReader<E>,
@@ -142,23 +152,72 @@ export async function* timeEntriesIn<E extends Entry>(
   }
   const { types = "all" } = options;
   const { entriesStartingIn } = await import("@apet97/clockify115-sdk/dates");
-  const seen = new Set<string>();
-  for (const userId of new Set(users))
-    for await (const entry of entriesStartingIn(
+  const entriesOf = (userId: string) =>
+    entriesStartingIn(
       clockify.timeEntries as never,
       userId,
       window,
       COMPLETE_LIST,
-    )) {
-      const item = entry as unknown as E;
-      if (!options.running && !item.timeInterval?.end) continue;
-      if (types !== "all" && !types.some((type) => type === (item.type ?? "REGULAR"))) continue;
-      if (item.id !== undefined) {
-        if (seen.has(item.id)) continue;
-        seen.add(item.id);
-      }
-      yield item;
+    ) as unknown as AsyncIterable<E>;
+  let ended = false;
+  const wholeList = async (userId: string) => {
+    const entries: E[] = [];
+    for await (const entry of entriesOf(userId)) {
+      if (ended) break;
+      entries.push(entry);
     }
+    return entries;
+  };
+  const people = [...new Set(users)];
+  const seen = new Set<string>();
+  try {
+    // One user comes page by page, so a caller that stops early reads no page too many.
+    for await (const entries of people.length > 1
+      ? inOrder(people, wholeList)
+      : people.map(entriesOf))
+      for await (const item of entries) {
+        if (!options.running && !item.timeInterval?.end) continue;
+        if (types !== "all" && !types.includes(entryType(item))) continue;
+        if (item.id !== undefined) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+        }
+        yield item;
+      }
+  } finally {
+    ended = true;
+  }
+}
+
+/** The type of an entry. An unknown one throws: without it, a total would be too small and nobody would know. */
+function entryType({ id, type }: Entry): EntryType {
+  const known = ENTRY_TYPES.find((name) => name === (type ?? "REGULAR"));
+  if (!known)
+    throw new Error(
+      `Time entry ${id} has the type ${type}. The kit knows ${ENTRY_TYPES.join(", ")}.`,
+    );
+  return known;
+}
+
+/**
+ * How many reads of the kit are under way at the same time. With answers in 200 ms, 8 fill the budget of 40 requests a
+ * second, and a webhook that arrives meanwhile has 8 requests before it, not those of all users.
+ */
+const READS_AT_ONCE = 8;
+
+/** What `read` gives for each item, in the order of the items. */
+async function* inOrder<T, R>(
+  items: Iterable<T>,
+  read: (item: T) => Promise<R>,
+): AsyncGenerator<R, void, void> {
+  const reads: Promise<R>[] = [];
+  for (const item of items) {
+    const next = read(item);
+    // A failed read throws below, when its turn comes. Until then nobody waits for it.
+    next.catch(() => undefined);
+    if (reads.push(next) === READS_AT_ONCE) yield await (reads.shift() as Promise<R>);
+  }
+  for (const read of reads) yield await read;
 }
 
 /** The milliseconds a finished entry lasted, or 0 for a running or malformed one. */

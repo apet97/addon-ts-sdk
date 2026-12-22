@@ -10,6 +10,7 @@ import {
   assertNever,
   DEFAULT_THRESHOLDS,
   DEFAULT_TIME_ZONE,
+  LISTED_ALERTS,
   type Alert,
   type Tracked,
 } from "./budgets.js";
@@ -59,6 +60,9 @@ export function acknowledgeField(choices: readonly Alert[]) {
     allowedValues: choices.map(alertLabel),
     value: [],
     required: true,
+    ...(choices.length >= LISTED_ALERTS && {
+      description: `The newest ${LISTED_ALERTS}. If there are more, they follow when you acknowledge these.`,
+    }),
   });
 }
 

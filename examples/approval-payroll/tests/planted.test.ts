@@ -307,8 +307,15 @@ test("a page whose hours leave out a person fails the page check", () =>
 test("a page that names the wrong approver fails the page check", () =>
   pageBreaks(
     "handlers/components.payroll.ts",
-    "Approved by ${period.approval?.by",
-    "Approved by ${period.confirmation?.by",
+    "Approved by ${nameOf(config, period.approval?.by",
+    "Approved by ${nameOf(config, period.confirmation?.by",
+  ));
+
+test("a page that shows the ID of who did what fails the page check", () =>
+  pageBreaks(
+    "handlers/components.payroll.ts",
+    "nameOf(config, item.by)",
+    "item.by",
   ));
 
 test("a confirm form that carries another digest fails the page check", () =>
