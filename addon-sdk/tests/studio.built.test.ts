@@ -60,7 +60,11 @@ describe("add-on studio", () => {
             expect(events.filter(({ type }) => type === "restarting")).toHaveLength(restarting + 1),
           { timeout: restartMs, interval: pollMs },
         );
-        await expect(state()).rejects.toThrow();
+        // The old process can still answer for a moment after the event.
+        await vi.waitFor(() => expect(state()).rejects.toThrow(), {
+          timeout: restartMs,
+          interval: pollMs,
+        });
       };
       const act = async (body: object, from = origin) => {
         const response = await fetch(`${origin}/__studio/action`, {
