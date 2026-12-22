@@ -25,8 +25,10 @@ import {
 import { helperBugs, helpersWithoutBug } from "../../create-clockify-addon/src/planted/helpers.mjs";
 import { plantedVerdict } from "../../create-clockify-addon/src/planted/report.mjs";
 import {
+  commonIds,
   hiddenDifference,
   visibleDifference,
+  withoutRandomIds,
 } from "../../create-clockify-addon/src/planted/run.mjs";
 import { steady } from "../../create-clockify-addon/src/planted/steady.mjs";
 import { bundleAddon } from "../../create-clockify-addon/src/workflow.mjs";
@@ -153,6 +155,24 @@ describe("whether a bug has an effect", () => {
     expect(hiddenDifference(polled, [states("wait"), saw({ page: ["<p>done</p>"] })])).toBe(
       undefined,
     );
+  });
+
+  it("does not count an ID that the emulator draws at random, and counts another wrong ID", () => {
+    const [user, other, ...drawn] = [..."ab1234"].map((digit) => digit.repeat(24));
+    const stored = (entry: string, person: string) =>
+      saw({
+        "INSERT INTO lengths": [`["${entry}","${person}",3600]`],
+        [`GET /time-entries/${entry}`]: ["200"],
+      });
+    const compared = (person: string) => {
+      const rights = [stored(drawn[0]!, user!), stored(drawn[1]!, user!)] as const;
+      const known = commonIds(...rights);
+      const wrongs = [stored(drawn[2]!, person), stored(drawn[3]!, person)];
+      const [a, b, c, d] = [...rights, ...wrongs].map((seen) => withoutRandomIds(seen, known));
+      return [visibleDifference([a!, b!], [c!, d!]), hiddenDifference([a!, b!], [c!, d!])];
+    };
+    expect(compared(user!)).toEqual([undefined, undefined]);
+    expect(compared(other!)[0]).toMatchObject({ what: "INSERT INTO lengths" });
   });
 
   it("keeps how far a time is from the clock of the run, and hides only the reading itself", () => {

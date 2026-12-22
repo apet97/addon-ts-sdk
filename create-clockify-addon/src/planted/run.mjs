@@ -611,6 +611,37 @@ function takeNext(tests, found) {
 const same = (a = new Set(), b = new Set()) =>
   a.size === b.size && [...a].every((item) => b.has(item));
 
+/** An ID as Clockify writes one. */
+const clockifyId = /\b[0-9a-f]{24}\b/g;
+const idsIn = (seen) =>
+  new Set(
+    [...seen].flatMap(([what, bodies]) =>
+      [what, ...bodies].flatMap((text) => text.match(clockifyId) ?? []),
+    ),
+  );
+
+/** The IDs that two runs of one test have in common. */
+export function commonIds(first, second) {
+  const again = idsIn(second);
+  return new Set([...idsIn(first)].filter((id) => again.has(id)));
+}
+
+/**
+ * What a run showed, without the IDs that are not `known`. The emulator draws an ID at random when a test sends a
+ * delivery that it makes up, so such an ID says nothing about a bug, and no author can give it a fixed value.
+ */
+export function withoutRandomIds(seen, known) {
+  const hide = (text) =>
+    text.replace(clockifyId, (id) => (known.has(id) ? id : "~"));
+  const shown = new Map();
+  for (const [what, bodies] of seen)
+    shown.set(
+      hide(what),
+      new Set([...(shown.get(hide(what)) ?? []), ...[...bodies].map(hide)]),
+    );
+  return shown;
+}
+
 /**
  * The first thing that somebody can see (an answer, a request to Clockify, a stored row) and that differs with the
  * bug: the same in all runs without it (`rights`), and different in each run with it (`wrongs`).
@@ -820,7 +851,15 @@ export async function checkPlantedBugs({
       const [{ ms, sites, seen }, second] = first[index];
       const failed = first[index].find(({ ok }) => !ok);
       if (!failed) {
-        usable.push({ test, ms, sites, seen, seenAgain: second.seen });
+        const ids = commonIds(seen, second.seen);
+        const shown = (run) => withoutRandomIds(run.seen, ids);
+        usable.push({
+          test,
+          ms,
+          sites,
+          shown,
+          rights: first[index].map(shown),
+        });
         continue;
       }
       const single = await alone(test);
@@ -878,7 +917,7 @@ export async function checkPlantedBugs({
       const passed = [];
       const left = [...(bug.tests ?? usable)];
       while (left.length) {
-        const { test, ms, seen, seenAgain } = takeNext(left, found);
+        const { test, ms, shown, rights } = takeNext(left, found);
         if (unstable.has(test)) continue;
         const result = await against(test, ms);
         if (trials.ended) return;
@@ -888,7 +927,9 @@ export async function checkPlantedBugs({
           failures: failures + (result.ok ? 0 : 1),
         });
         if (result.ok) {
-          passed.push({ test, ms, rights: [seen, seenAgain], ...result });
+          const { called, applied } = result;
+          const wrong = shown(result);
+          passed.push({ test, ms, shown, rights, wrong, called, applied });
           continue;
         }
         if (!result.loaded && bug.kind === "declared")
@@ -918,9 +959,9 @@ export async function checkPlantedBugs({
       const met = kind !== "platform" || passed.some(({ applied }) => applied);
       let difference;
       let undecided;
-      for (const { test, ms, rights, seen } of met ? passed : []) {
+      for (const { test, ms, shown, rights, wrong } of met ? passed : []) {
         // Most bugs that no test notices show nothing in the first run, so nothing needs a second run.
-        if (!visibleDifference(rights.slice(0, 1), [seen])) continue;
+        if (!visibleDifference(rights.slice(0, 1), [wrong])) continue;
         // The third run without the bug has the same load beside it as the second one with it.
         const [wrongAgain, right] = await Promise.all([
           against(test, ms),
@@ -928,8 +969,8 @@ export async function checkPlantedBugs({
         ]);
         if (trials.ended) return;
         const runs = [
-          [...rights, right.seen],
-          [seen, wrongAgain.seen],
+          [...rights, shown(right)],
+          [wrong, shown(wrongAgain)],
         ];
         difference = visibleDifference(...runs);
         if (difference) break;
