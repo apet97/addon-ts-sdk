@@ -1,5 +1,6 @@
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { checkbox, dropdown, dropdownMultiple, number, text } from "../src/define";
+import { sql } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { installedVersions } from "./saved-settings";
 
@@ -10,7 +11,7 @@ const days = number({ name: "Days", value: 7 });
 function installation() {
   const db = createSqliteDatabase(":memory:");
   onTestFinished(() => db.close());
-  return installedVersions(db, "sqlite");
+  return { db, ...installedVersions(db, "sqlite") };
 }
 
 describe("a saved value that an update of the add-on no longer takes", () => {
@@ -165,6 +166,33 @@ describe("a saved value that an update of the add-on no longer takes", () => {
     const next = await start({ period: period("week", "year") });
     expect(await next.read()).toEqual({ period: "week" });
     expect([update.told().length, next.told().length]).toEqual([1, 1]);
+  });
+
+  it("stays remembered for a new installation when a save of the installation before it ends late", async () => {
+    const { db, start } = installation();
+    const update = await start({ period: period("week", "month") });
+    const { installations, settings } = update.stores;
+    const remembered = () =>
+      db.run(
+        sql("SELECT item_key FROM clockify_addon_data WHERE collection = 'kit/unfit-settings'"),
+      );
+    const write = settings.save;
+    vi.spyOn(settings, "save").mockImplementationOnce(async (input) => {
+      const result = await write(input);
+      const identity = { workspaceId: input.workspaceId, addonId: input.addonId };
+      const installed = await installations.load(identity.workspaceId, identity.addonId);
+      await installations.delete(identity);
+      await installations.save(installed!);
+      await db.run(
+        sql(
+          "INSERT INTO clockify_addon_data VALUES (?, ?, 'kit/unfit-settings', 'period', '1', 1, 0)",
+          [identity.workspaceId, identity.addonId],
+        ),
+      );
+      return result;
+    });
+    expect((await update.save({ period: "month" })).status).toBe(409);
+    expect(await remembered()).toHaveLength(1);
   });
 });
 

@@ -48,6 +48,7 @@ export function installedVersions(db: SqlDatabase, store: "sqlite" | "d1") {
     if (first) await sendLifecycle("INSTALLED");
     return {
       onError,
+      stores: app.stores,
       /** What the owner of the add-on read, as text. */
       told: () => onError.mock.calls.map(([error]) => (error as Error).message),
       /** The settings that a page of this instance reads. */

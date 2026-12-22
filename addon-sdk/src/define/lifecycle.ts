@@ -253,8 +253,14 @@ export function registerLifecycle(router: Router, services: Services) {
           });
           if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
           // The owner has heard of the old value only. A later update may not take the new one either.
-          const heard = kit.own(workspaceId, addonId);
-          for (const id of changed) await heard.delete(KIT_COLLECTIONS.unfitSettings, id);
+          const heard = kit.own(workspaceId, addonId, current.generation);
+          try {
+            for (const id of changed) await heard.delete(KIT_COLLECTIONS.unfitSettings, id);
+          } catch (error) {
+            // Another installation has taken the place of the one that saved. What the kit remembers is about its settings.
+            if (error instanceof InstallationRemoved) return { status: 409 };
+            throw error;
+          }
           return invoke(type, definition.onSettingsUpdated, request, claims, payload, {
             values,
             generation: current.generation,

@@ -28,6 +28,7 @@ const {
   userDropdownMultiple,
   link,
 } = source("define/index");
+const { KIT_COLLECTIONS } = source("define/kit-collections");
 const {
   generateTestKeys,
   signTestToken,
@@ -981,10 +982,42 @@ async function settingsWriteFence(
       signed.event(app, "SETTINGS_UPDATED", {
         settings: [{ id: "days", name: "days", value: 24 }],
       });
-    const { installations } = app.stores;
+    const { installations, settings: saved } = app.stores;
     const { getStatus } = installations;
+    const { save } = saved;
+    const memory = () => peer.runtime.kit.own("W", "X");
     try {
       await signed.install(peer);
+      if (page.kind === "managed") {
+        const before = await peer.stores.settings.load("W", "X");
+        saved.save = async (...args) => {
+          saved.save = save;
+          const result = await save(...args);
+          await remove();
+          await signed.install(peer);
+          await memory().put(KIT_COLLECTIONS.unfitSettings, "days", "reason");
+          return result;
+        };
+        const late = await change();
+        const after = await peer.stores.settings.load("W", "X");
+        r.equal(
+          "a settings save that ends after a reinstall changes nothing of the new installation",
+          [dialect, "save", "reinstall", "remember", "end the save"],
+          [
+            before.generation !== after.generation,
+            late,
+            entered,
+            writes,
+            after.values.days,
+            (await memory().get(KIT_COLLECTIONS.unfitSettings, "days"))?.value,
+          ],
+          [true, 409, 0, 0, before.values.days, "reason"],
+        );
+        r.count("late settings saves");
+      }
+      // The same values again change nothing, so the kit's next look at the installation is the last one before the handler.
+      await change();
+      entered = writes = 0;
       const previous = await peer.stores.settings.load("W", "X");
       installations.getStatus = async (...args) => {
         installations.getStatus = getStatus;
@@ -1019,6 +1052,7 @@ async function settingsWriteFence(
       );
       r.count("delayed settings preflights");
     } finally {
+      saved.save = save;
       installations.getStatus = getStatus;
       await remove();
       await Promise.all([peer.shutdown(), app.shutdown()]);
