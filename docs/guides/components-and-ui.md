@@ -65,6 +65,7 @@ Import these from `@apet97/clockify-addon-sdk/ui`. They do not verify tokens.
 | `date()`, `file()`, `hidden()`, dropdown `labels` | A day, the text of a file, a record ID, and a choice whose text differs from its value                                                                                          |
 
 - The page handler alone draws the page. After an action succeeds, the script asks the handler for the page again, with the token in the `x-addon-token` header.
+- The component token lives 30 minutes, and `pageScript()` does not renew it. An action after that answers `401`, and the page says "Your session expired. Open the page again." `bridge.refreshAddonToken()` asks Clockify for a new token. The kit does not use it, and how the new token arrives is not measured.
 - A form without `action` puts its fields in the page query, which `parseQuery()` reads. Several such forms keep each other's fields. `rowPart()` does the same for one page of a long list.
 - A refused action changes nothing on the page, so the typed input stays.
 - A component or settings path accepts the header only from the add-on's own origin: without `Sec-Fetch-Site: same-origin` it answers `403`, as a view does.
