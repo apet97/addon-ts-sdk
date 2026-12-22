@@ -196,7 +196,7 @@ export type ReportRewrite = (
 export interface FeedTwin {
   /** Pull a feed URL from the add-on, optionally in another format. */
   pull(url: string, format?: "json" | "csv"): Promise<Response>;
-  /** Change whether a roster member is an admin and an active member, as Clockify reports the roster to the add-on. */
+  /** Make a person of the workspace an admin or a plain member, or deactivate and activate them. */
   member(userId: string, change: { admin?: boolean; active?: boolean }): void;
   /** Answer the same query directly with the SDK's report query, on an unfaulted connection. */
   direct(
@@ -205,7 +205,7 @@ export interface FeedTwin {
   ): ReturnType<ReturnType<typeof reportQuery>["summary"]>;
   /** Rewrite the add-on's summary reports from now on. */
   rewrite(change: ReportRewrite | undefined): void;
-  /** The add-on's Clockify transport: roster changes and report rewrites applied. */
+  /** The add-on's Clockify transport, with the report rewrite applied. */
   transport(
     request: Request,
     next: (request: Request) => Promise<Response>,
@@ -216,11 +216,16 @@ export interface Lab extends FeedTwin {
   readonly clock: ReturnType<typeof emulateAddon>;
   readonly app: Awaited<ReturnType<CompiledAddon["ready"]>>;
   readonly ids: { readonly workspaceId: string; readonly addonId: string };
-  /** Define a feed as an admin in the page and return its URL. */
+  /** Define a feed in the page, as the workspace owner or as another admin, and return its URL. */
   create(
     definition: Record<string, unknown>,
+    user?: string,
   ): Promise<{ url: string; feed: string }>;
-  action(path: string, body: unknown): Promise<Record<string, unknown>>;
+  action(
+    path: string,
+    body: unknown,
+    user?: string,
+  ): Promise<Record<string, unknown>>;
   close(): Promise<void>;
 }
 
@@ -264,52 +269,36 @@ export const CREATE_DEFAULTS = {
   format: "json",
 } as const;
 
+type Member = {
+  id: string;
+  roles: { role: string }[];
+  memberships: { membershipType: string; membershipStatus: string }[];
+};
+
 /**
- * Give every roster member an active workspace membership, and return the controls over what Clockify tells the
- * add-on: roster changes, report rewrites and direct reports.
+ * Make the second person an admin beside the owner, and return the controls over what the add-on reads: the admins, the
+ * reports and the same reports read directly.
  */
 export function feedTwin(
   clock: ReturnType<typeof emulateAddon>,
   pullFrom: () => { fetchHandler(request: Request): Promise<Response> },
 ): FeedTwin {
-  for (const user of clock.state.users as {
-    id: string;
-    memberships: unknown[];
-  }[])
-    user.memberships = [
-      {
-        userId: user.id,
-        targetId: clock.workspaceId,
-        membershipType: "WORKSPACE",
-        membershipStatus: "ACTIVE",
-      },
-    ];
   let rewriting: ReportRewrite | undefined;
   const summary = `${clock.reportsUrl}/workspaces/${clock.workspaceId}/reports/summary`;
-  const roster = `${clock.backendUrl}/workspaces/${clock.workspaceId}/users`;
-  const members = new Map<string, { admin: boolean; active: boolean }>();
-  /** The twin answers as the installing user, so a roster change is applied to what Clockify reports to the add-on. */
-  async function listed(response: Response, request: Request) {
-    if (!response.ok) return response;
-    const query = new URL(request.url).searchParams;
-    const users = (await response.json()) as {
-      id: string;
-      roles?: unknown[];
-    }[];
-    return Response.json(
-      users
-        .filter(
-          (user) =>
-            members.get(user.id)?.active !== false ||
-            query.get("status") !== "ACTIVE",
-        )
-        .map((user) =>
-          members.get(user.id)?.admin === false && user.roles
-            ? { ...user, roles: [] }
-            : user,
-        ),
+  const member: FeedTwin["member"] = (userId, { admin, active }) => {
+    const user = (clock.state.users as Member[]).find(
+      ({ id }) => id === userId,
     );
-  }
+    const membership = user?.memberships.find(
+      ({ membershipType }) => membershipType === "WORKSPACE",
+    );
+    assert.ok(user && membership, `${userId} is in the workspace.`);
+    if (admin !== undefined)
+      user.roles = admin ? [{ role: "WORKSPACE_ADMIN" }] : [];
+    if (active !== undefined)
+      membership.membershipStatus = active ? "ACTIVE" : "INACTIVE";
+  };
+  member(OTHER, { admin: true });
   const client = createClockifyClient({
     addonToken: clock.authToken,
     fetch: refusalLog().watch(clock.fetch),
@@ -322,8 +311,6 @@ export function feedTwin(
         const body = (await request.clone().json()) as Record<string, unknown>;
         return rewriting(body, () => next(request));
       }
-      if (request.method === "GET" && request.url.split("?")[0] === roster)
-        return listed(await next(request), request);
       return next(request);
     },
     pull(url, format) {
@@ -331,12 +318,7 @@ export function feedTwin(
       if (format) target.searchParams.set("format", format);
       return pullFrom().fetchHandler(new Request(target));
     },
-    member(userId, change) {
-      members.set(userId, {
-        ...(members.get(userId) ?? { admin: true, active: true }),
-        ...change,
-      });
-    },
+    member,
     direct(query, measure) {
       let built = reportQuery(workspace, query.period).groupBy(
         ...((query.by.length
@@ -392,10 +374,11 @@ export async function lab(
   });
   assert.equal((await clock.sendLifecycle("INSTALLED")).status, 204);
   const ids = { workspaceId: clock.workspaceId, addonId: clock.addonId };
-  async function action(path: string, body: unknown) {
+  async function action(path: string, body: unknown, user = OWNER) {
     const response = await clock.sendFromComponent(path, {
       method: "POST",
       body,
+      user,
     });
     assert.equal(
       response.status,
@@ -410,11 +393,12 @@ export async function lab(
     app,
     ids,
     action,
-    async create(definition) {
-      const reply = await action("/actions/create", {
-        ...CREATE_DEFAULTS,
-        ...definition,
-      });
+    async create(definition, user) {
+      const reply = await action(
+        "/actions/create",
+        { ...CREATE_DEFAULTS, ...definition },
+        user,
+      );
       return { url: String(reply.url), feed: String(reply.feed) };
     },
     async close() {

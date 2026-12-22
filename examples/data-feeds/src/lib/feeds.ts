@@ -19,7 +19,7 @@ const MAX_DAYS = 366;
 const DAY_MS = 86_400_000;
 const ID = /^[0-9a-f]{24}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const ADMIN_ROLES = new Set(["WORKSPACE_ADMIN", "OWNER"]);
+const ADMIN_ROLES = new Set(["WORKSPACE_OWN", "WORKSPACE_ADMIN"]);
 
 export type Range =
   | { readonly kind: "fixed"; readonly from: string; readonly through: string }

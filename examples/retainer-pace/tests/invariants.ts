@@ -69,7 +69,9 @@ const finished = (world: InvariantWorld) =>
   (world.clock.state.entries as readonly TwinEntry[]).filter(
     (entry) => entry.timeInterval.end,
   );
-const iso = (at: number) => new Date(at).toISOString();
+/** Clockify keeps the start and the end of an entry in whole seconds. */
+const iso = (at: number) =>
+  new Date(Math.floor(at / 1000) * 1000).toISOString();
 
 async function send(
   world: InvariantWorld,
