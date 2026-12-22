@@ -29,7 +29,7 @@ The answer of `writeOnce` settles `sending`:
 - A value that was there before the first write is a person's, also when it is equal to the one that the add-on wants. Ask in the proposal whether the add-on may replace such values.
 - An uninstall deletes the rows. After a new installation, the add-on finds its old values as values of a person.
 
-To undo, write `before` where Clockify still shows `written`, and leave every other value alone. Not every value can go back to nothing. On a project, `null` as the person's rate in the member list takes the own rate away, and logged time keeps the rate that it has. Send the whole list: a member that it leaves out is removed from the project. For a person's rate in the workspace, no recording shows a way to clear it: write the rate of the workspace instead, and say so on the page.
+To undo, write `before` where Clockify still shows `written`, and leave every other value alone. Not every value can go back to nothing. On a project, `null` as the person's rate in the member list takes the own rate away, and logged time keeps the rate that it has. Send the whole list, each other member with their hourly rate and cost rate as read, and the user groups in `userGroups`: Clockify removes a member that the list leaves out, and clears a rate that a listed member is sent without. `projectMembershipsBody` from `@apet97/clockify115-sdk/updates` carries the members and their rates. For a person's rate in the workspace, no recording shows a way to clear it: write the rate of the workspace instead, and say so on the page.
 
 Test these cases:
 
