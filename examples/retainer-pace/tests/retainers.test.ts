@@ -353,6 +353,25 @@ test("reconciliation waits out a rate limit on each read and fails after the las
   await it.reconcile("failed");
 });
 
+test("a project list that Clockify sends in part leaves the clients of the projects as they are", async (t) => {
+  let cut = false;
+  const now = Date.now();
+  const it = await lab(t, "sqlite", {
+    entries: [entry(id(1), SITE, now - 3 * HOUR, now - HOUR)],
+    transport: (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      return cut && new URL(request.url).pathname.endsWith("/projects")
+        ? Response.json([], { headers: { "Content-Range": "items */3" } })
+        : clock.fetch(request);
+    },
+  });
+  await it.save({ target: "client", id: CLIENT });
+  assert.equal(active((await it.totals())[0]).used, 2 * 3600);
+  cut = true;
+  await it.reconcile("failed");
+  assert.equal(active((await it.totals())[0]).used, 2 * 3600);
+});
+
 test("the projection keeps two of the longest periods, so a carry has its previous period", () => {
   assert.equal(projections.time_entries.since?.days, 2 * MAX_PERIOD_DAYS);
 });

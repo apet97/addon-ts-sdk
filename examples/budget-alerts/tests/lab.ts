@@ -229,6 +229,7 @@ export async function lab(
   // Every request of the add-on passes here, also one of a transport: a request that the twin refuses gets a warning.
   Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   let overlap: (() => Promise<void>) | undefined;
+  let cut = false;
   const answer = withoutTimers(
     clock,
     options.amountsForbidden ? withoutRates(clock) : clock.fetch,
@@ -240,6 +241,8 @@ export async function lab(
       overlap = undefined;
       await meanwhile?.();
     }
+    if (cut && new URL(request.url).pathname.endsWith("/projects"))
+      return Response.json([], { headers: { "Content-Range": "items */4" } });
     return answer(request);
   };
   const codec = tokenCodec(
@@ -387,6 +390,10 @@ export async function lab(
     },
     late: send,
     change: apply,
+    /** Answer the project list without its rows. The answer says so in `Content-Range`. */
+    cutProjects() {
+      cut = true;
+    },
     /** Let something happen while the add-on waits for its next detailed report. */
     meanwhile(work: () => Promise<void>) {
       overlap = work;
