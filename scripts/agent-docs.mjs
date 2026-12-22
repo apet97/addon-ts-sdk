@@ -1226,7 +1226,7 @@ function references(types, scripts, projects) {
     "setting.md": recipe("Add a setting", [
       "Pick the kind. With `managed`, Clockify shows a form from the manifest. Each setting ID is a key of `ctx.settings` in every handler, with a type from the setting type. See the [setting fields](spec-parts.md#setting).",
       json("managed"),
-      "`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.",
+      "`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest. Clockify waits for its answer, so the handler has 7 s, and nobody saw Clockify send the event again. Clockify can also refuse a write for its rate limit. For work on many records, let the handler start a job with `ctx.jobs.start`, and send each write there with `writeOnce`, which waits and sends it again. See `background-job.md`. When the handler fails after a rate limit, or takes longer, the kit reports it with this advice.",
       "A `NUMBER` setting takes whole numbers only. Clockify's form accepts any number, so the add-on refuses 15.5 with HTTP 400 and a message that names the field, and `ctx.settings` keeps the earlier value. When a fraction makes sense, such as 7.5 hours, set `\"fractions\": true`. Then check each column and calculation that gets the value: an `INTEGER` column cannot hold 7.5 in PostgreSQL. The proposal shows which numbers the setting takes. The `number` field of a form on the add-on's own page works the same way. Clockify's form saves when a changed field loses focus, and each save sends one `SETTINGS_UPDATED`. A field that an admin empties arrives as 0, and -3 arrives as 3, so decide what 0 does. The proposal asks it as `settings.zero`.",
       'A `TXT` or `LINK` setting may leave out `value`, or give `""`, for an empty default. Clockify needs at least one character, so the manifest carries a single space, and `ctx.settings` reads a value of exactly one space as `""`.',
       'A dropdown of people (`USER_DROPDOWN_SINGLE` or `USER_DROPDOWN_MULTIPLE`) cannot start empty. The manifest needs a `value`, and at installation Clockify sets it to the person who installs the add-on. So "nobody chosen yet" is not possible with `managed`. When the request needs it, use `hosted`: the add-on draws the form and can offer "nobody". With `managed`, give any text as the `value`, such as `"installer"`, or `["installer"]` for `USER_DROPDOWN_MULTIPLE`, and treat an ID that `users.list` does not know as the installer.',
@@ -1434,6 +1434,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "- For an occurrence of a series, take the event ID and the original start, because all occurrences share the ID. In an iCal file, the original start is `RECURRENCE-ID`, or the start that the rule gives for an occurrence that nobody moved.",
         "- An event of several days is one piece for each day.",
         "- Do not match by day or by row number. An event that moves by one day is then booked twice.",
+        "- When a person moves a whole series, or one event and all that follow it, the original starts change. `seriesOf` then says which events belong together. It must give the old and the new events the same series. Some calendars give the later part of a series a new ID: return the old one for it.",
       ].join("\n"),
       "For each piece, store the occurrence, the day, the entry ID and a fingerprint of what the add-on wrote. `planImport` from `@apet97/clockify-addon-sdk/define` compares the source, the stored pieces and the current Clockify entries:",
       [
@@ -1441,12 +1442,12 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "| --- | --- |",
         "| The source has a new piece, or an event covers one more day | `create` |",
         "| The piece moved inside its day, or its title or length changed | `update` of the same entry |",
-        "| The event moved to another day | `create` on the new day and `remove` on the old day |",
+        "| The event, or its whole series, moved to another day or hour | `update` of the same entry, so it keeps its project and tags. Store the piece in place of `was`. |",
         "| The event lost a day, or the source lost the piece | `remove` |",
         "| A person changed the entry in Clockify | `left`, by `changed`. The version of the person wins, also when the source changes or loses the piece later. |",
         "| A person deleted the entry in Clockify | `left`, by `deleted`. Keep the stored row, or the next run creates the entry again. |",
-        "| The event moved to another day, and a person changed or deleted the old entry | `held` for the new day, `left` for the old one. A second entry would book the event twice. |",
-        "| The event moved to another day, and the old day is before the window | `held` for the new day. The old entry stays. |",
+        "| The event moved, and a person changed or deleted its entry | `left` with `moved`, the new place. Store the row there and write no entry. A second entry would book the event twice. |",
+        "| The event moved here from a day before the window | `held`. The old entry stays, so write no second one. |",
         "| A stored piece is outside the window | Nothing. |",
         "| An event has two pieces on one day | It throws. The occurrence lacks the original start. |",
       ].join("\n"),
@@ -1467,11 +1468,12 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
       "Test these cases:",
       [
         "- a second run, which changes nothing",
-        "- a moved event",
+        "- a moved event, whose entry keeps the project that a person gave it",
+        "- a whole series that moves to another hour or day, and one event with all that follow it",
         "- an event that lost a day",
         "- two occurrences of a series on one day",
-        "- an entry that a person changed, and then a move of its event",
-        "- an entry that a person deleted, and then a move of its event",
+        "- an entry that a person changed, and then a move of its event or its series",
+        "- an entry that a person deleted, and then a move of its event or its series",
         "- an equal entry that a person made first",
         "- an undo with an entry that a person changed, one that a person moved outside the days of the import, one that a person deleted and one that a person made",
         "- an undo of a past day, and the import after an undo",
@@ -1540,7 +1542,7 @@ return {
       ),
       "When a change must reach the open run, count the changes in `ctx.storage`. The run reads the count before its first page and again as its last step, and does the work once more when the count is another one. `--check` reports `E_START_UNREAD` for a start that a run can refuse and whose answer nobody reads.",
       "Make each run safe to repeat. Call `ctx.fence()` before each write outside the database, write the rows of a page in one transaction, and give every loop, page walk and retry a named bound.",
-      '`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most `policy.addon.hintCap` milliseconds, checks the fence and sends the read again. After a failure that can pass, such as a 500, it sends a read again too. All repeats of a call share one budget of `policy.addon.waits`. Read both values from `@apet97/clockify115-sdk/behavior`. It never repeats a write itself: send each write with `writeOnce` from `@apet97/clockify-addon-sdk/define`. `npm run verify` rejects a write without it when Clockify applies each repeat, such as a new time entry (`E_BARE_WRITE`): a job runs again after an error. A `// bare-write: <reason>` comment accepts one whose repeat does no harm. Clockify\'s own rate-limit refusal (a 429 whose `message` is "Too many requests!" or "Too many requests") comes before the write is applied, so `writeOnce` sends that write again after the wait it names or 1 s doubling up to 10 s, at most 10 times, and `ctx.clockify` checks the fence before each resend; refused every time, it returns `rate-limited`, safe to send in a later pass. It also resends a request that never left the add-on. After a 429 with any other body, a 5xx or a lost answer, it reads back and returns `applied` or `unresolved` for a later pass to reconcile. To finish with every record right when writes stay unresolved, work in bounded passes: list the records, send each change still missing with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update found missing is safe to send again; for a create, search for its marker first. Webhook and link handlers send each request once. Component page, action and view handlers call with the viewer\'s token: a read (GET or HEAD) answered 429 waits for the workspace pause and is sent again, at most twice; the transport never sends a write again, and `writeOnce` resends only after Clockify\'s own refusal.',
+      '`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most `policy.addon.hintCap` milliseconds, checks the fence and sends the read again. After a failure that can pass, such as a 500, it sends a read again too. All repeats of a call share one budget of `policy.addon.waits`. Read both values from `@apet97/clockify115-sdk/behavior`. It never repeats a write itself: send each write with `writeOnce` from `@apet97/clockify-addon-sdk/define`. `npm run verify` rejects a write without it when Clockify applies each repeat, such as a new time entry (`E_BARE_WRITE`): a job runs again after an error. A `// bare-write: <reason>` comment accepts one whose repeat does no harm. Clockify\'s own rate-limit refusal (a 429 whose `message` is "Too many requests!" or "Too many requests") comes before the write is applied, so `writeOnce` sends that write again after the wait it names or 1 s doubling up to 10 s, at most 10 times, and `ctx.clockify` checks the fence before each resend; refused every time, it returns `rate-limited`, safe to send in a later pass. It also resends a request that never left the add-on. When Clockify says no (a 4xx with its message), it returns `refused` with that `message` at once: store it for the person. After a 429 with any other body, a 5xx or a lost answer, it reads back and returns `applied` or `unresolved` for a later pass to reconcile. To finish with every record right when writes stay unresolved, work in bounded passes: list the records, send each change still missing with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update found missing is safe to send again; for a create, search for its marker first. Outside a job somebody waits for the answer: a person 25 s for a page, view, action or link, Clockify 7 s for a webhook or a lifecycle call. There the kit starts no wait that ends later: a read (GET or HEAD) answered 429 is sent again after the pause, at most twice, only when there is time for it and never in a webhook, which Clockify sends again; and `writeOnce` returns `rate-limited`, `not-sent` or `unresolved` at once. Throw `result.error` in a page or an action, and the kit answers how much is saved and when to try again.',
       `The handler type is \`JobHandler<"jobs.<id>">\`. ${has("AddonJobContext")}`,
       exampleFile("src/handlers/jobs.backfill.ts"),
       "The signed test starts each job and waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
@@ -2091,8 +2093,13 @@ export async function renderLlms(
     "  Send writes with `writeOnce` (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a",
     '  write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:',
     `  after \`Retry-After\` or ${value("retry.refusedWritePause")} ms doubling to ${value("retry.refusedWritePause") * value("retry.refusedWriteCap")} ms with jitter, at most ${value("retry.refusedWrites")} times, with the job's fence (or`,
-    "  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. After any other",
-    "  429, a timeout or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.",
+    "  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. When Clockify",
+    "  says no (a 4xx with its message), it returns `refused` with that `message` at once: show it. After any other 429, a timeout",
+    "  or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.",
+    "- A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause",
+    "  of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends",
+    "  them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without",
+    "  it, decide again in the next run of the job, or tell the person.",
     "- `ctx.clockify` does not send a write that breaks a measured input limit, such as a description that is too long. `writeOnce`",
     "  returns `refused` with Clockify's `message`: show it and do not send the same input again. A page action that lets the",
     "  error through answers 400 with that message.",
@@ -2102,8 +2109,10 @@ export async function renderLlms(
     "  its marker first. For an update, pass `read`: it runs before each send, and the write builds its body",
     "  (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit. `read` reads the record",
     "  last: another Clockify call after it can wait as long as a resend.",
-    `- Webhook and link handlers send each request once (${value("addon.peerRetries")} retries). Page, action and view handlers resend a read (GET or HEAD)`,
-    "  answered 429 after the workspace pause, at most twice, and never a write. In a job a rate-limited read waits at most",
+    "- Somebody waits for the answer to a request: a person 25 s for a page, view, action or link, Clockify 7 s for a webhook or a",
+    "  lifecycle call. The kit starts no wait that ends later. A read (GET or HEAD) answered 429 is sent again after the pause, at",
+    "  most twice, except in a webhook, which Clockify sends again. Give work that needs longer, such as changes of many records",
+    "  after a setting changed, to a job that the handler starts (`ctx.jobs.start`). In a job a rate-limited read waits at most",
     `  ${value("addon.hintCap")} ms and repeats up to ${value("addon.waits")} times. Clockify allows ${limit.limit} requests per ${limit.seconds} s per add-on and workspace.`,
     "- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first",
     `  page index is ${claim("rest.page-origin").label} per operation, so never treat a short or truncated walk as proof of absence.`,
@@ -2186,7 +2195,10 @@ export function checkRecipeNames(files) {
 export async function renderAgentDocs() {
   const projects = recipeProjects();
   const types = loadTypes(projects);
-  const scripts = JSON.parse(compile({})["package.json"]).scripts;
+  const { scripts } = JSON.parse(compile({})["package.json"]);
+  // npm runs these after typecheck and test, so they are no commands for the agent.
+  delete scripts.posttypecheck;
+  delete scripts.posttest;
   const files = {
     [`${skill}/SKILL.md`]: skillEntry(scripts),
     ...Object.fromEntries(

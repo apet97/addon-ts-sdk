@@ -469,10 +469,11 @@ request `reports.detailed`. After a 429 it waits for the time that `Retry-After`
 `X-RateLimit-Reset` names, at most `policy.addon.hintCap` (30 seconds), or `policy.addon.fallback`
 (1 second) when neither header names a time. It then checks the fence and sends the read again.
 After `policy.addon.waits` (5) repeats it returns the 429, and the read fails. The SDK's retry loop
-spends the same budget, and a failed fence check ends the call. It never repeats a write. Webhook and
-link handlers send each request once, so a webhook that meets a 429 answers 500 and Clockify delivers
-it again. Component page, action and view handlers, which call with the viewer's token, send a read (GET or HEAD) answered 429 again after the workspace
-pause, at most twice, and never a write. A failure that such a handler or a link handler lets through
+spends the same budget, and a failed fence check ends the call. It never repeats a write.
+Outside a job, a read (GET or HEAD) answered 429 is sent again after the workspace pause, at most twice, when the pause ends in
+[the time of the request](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/production-kit.md#the-time-of-a-request);
+a call during a longer pause gets the 429 at once. A webhook does not repeat a read: it answers 500 and Clockify delivers
+it again. A failure that a page, view, action, link or feed handler lets through
 gets the answer in [When Clockify fails in a route](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/production-kit.md#when-clockify-fails-in-a-route).
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.

@@ -40,8 +40,10 @@ const {
   verifyAddon,
 } = await import("../src/index.mjs");
 const { impactLines } = await import("../src/impact.mjs");
+const { nextSteps } = await import("../src/next-steps.mjs");
 const { openLine, openQuestions } = await import("../src/open-questions.mjs");
 const { shapes } = await import("../src/shapes.mjs");
+const { counted } = await import("../src/text.mjs");
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon <directory> --shape <shape> [--request <text|@file>] [--key <key>] [--name <name>]
@@ -175,6 +177,10 @@ function studioLine(event) {
 
 const keptLine = ({ item, message }) => `kept ${item}: ${message}`;
 
+/** The folder of a project, with how many handlers and scopes it has. */
+const sizeOf = ({ directory, handlers, scopes }) =>
+  `${directory} (${counted(handlers.length, "handler")}, ${counted(scopes.length, "scope")})`;
+
 /** The request text of --request: the text itself, or the content of the file after @. */
 const requestOf = (request) =>
   request?.startsWith("@") ? readFile(request.slice(1), "utf8") : request;
@@ -272,7 +278,7 @@ async function workflow(values, positionals) {
   } else if (step === "generate") {
     const result = await generateApprovedAddon({ directory });
     print(result, [
-      `Generated ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes).`,
+      `Generated ${sizeOf(result)}.`,
       ...result.kept.map(keptLine),
       result.stubs.length
         ? `Write the logic of: ${result.stubs.join(", ")}. Then run --workflow verify.`
@@ -410,6 +416,7 @@ try {
             await readFile(join(result.directory, "addon.spec.json"), "utf8"),
           ),
         ),
+        ...(await nextSteps(result.directory)),
       ].join("\n"),
     );
   } else if (values.studio) {
@@ -634,9 +641,15 @@ try {
       for (const line of (result.kept ?? []).map(keptLine)) console.log(line);
       const open = values.check && openLine(result.decisions);
       if (open) console.log(open);
-      console.log(
-        `${values.check || values.doctor ? "Checked" : "Generated"} ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes)`,
-      );
+      if (values.check || values.doctor)
+        console.log(`Checked ${sizeOf(result)}`);
+      else
+        console.log(
+          [
+            `Generated ${sizeOf(result)}`,
+            ...(await nextSteps(result.directory)),
+          ].join("\n"),
+        );
     }
   } else {
     if (positionals.length !== 1) {

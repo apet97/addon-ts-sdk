@@ -69,7 +69,7 @@ Clockify request
 | Add-on services | Claim-driven token exchange, settings, encoded path and query requests with bounded retries |
 | Installation workflows | Store contracts, encryption wrappers, lifecycle guards, webhook idempotency leases |
 | Browser integration | Hardened HTML and JSON responses, an exact-origin iframe bridge |
-| Rate limits | `writeOnce` and `ClockifyAddonClient` resend a write only after Clockify's own 429 refusal, which applies nothing: after `Retry-After` or 1 s doubling to 10 s with jitter, up to 10 times, with the job's lease checked before each resend. Other 429s, timeouts and 5xx are read back, never resent |
+| Rate limits | `writeOnce` and `ClockifyAddonClient` resend a write only after Clockify's own 429 refusal, which applies nothing: after `Retry-After` or 1 s doubling to 10 s with jitter, up to 10 times, with the job's lease checked before each resend. A start or stop of a timer and the delete of an invoice line do not name their record, so `ClockifyAddonClient` sends them once, and `writeOnce` again only with a `read`. Other 429s, timeouts and 5xx are read back, never resent |
 | Local host | `create-clockify-addon --host` runs the add-on against the twin and can make it send all 51 webhook events of the manifest schema, gated by the chosen plan and role (`--trigger <event>`) |
 | Plans and roles | `--ready --plan PLAN` checks the add-on's operations against a plan; `planGuard` from `@apet97/clockify115-sdk` refuses a call the plan or settings would refuse, and `checkRole` gives the measured answer for a role |
 | Deploy | Workers spec projects have `npm run deploy`: it verifies, creates the D1 database, deploys with `wrangler` and checks the deployed `/manifest` |

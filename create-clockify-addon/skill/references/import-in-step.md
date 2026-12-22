@@ -8,6 +8,7 @@ Give each event an `occurrence`. It must stay the same in every read of the sour
 - For an occurrence of a series, take the event ID and the original start, because all occurrences share the ID. In an iCal file, the original start is `RECURRENCE-ID`, or the start that the rule gives for an occurrence that nobody moved.
 - An event of several days is one piece for each day.
 - Do not match by day or by row number. An event that moves by one day is then booked twice.
+- When a person moves a whole series, or one event and all that follow it, the original starts change. `seriesOf` then says which events belong together. It must give the old and the new events the same series. Some calendars give the later part of a series a new ID: return the old one for it.
 
 For each piece, store the occurrence, the day, the entry ID and a fingerprint of what the add-on wrote. `planImport` from `@apet97/clockify-addon-sdk/define` compares the source, the stored pieces and the current Clockify entries:
 
@@ -15,12 +16,12 @@ For each piece, store the occurrence, the day, the entry ID and a fingerprint of
 | --- | --- |
 | The source has a new piece, or an event covers one more day | `create` |
 | The piece moved inside its day, or its title or length changed | `update` of the same entry |
-| The event moved to another day | `create` on the new day and `remove` on the old day |
+| The event, or its whole series, moved to another day or hour | `update` of the same entry, so it keeps its project and tags. Store the piece in place of `was`. |
 | The event lost a day, or the source lost the piece | `remove` |
 | A person changed the entry in Clockify | `left`, by `changed`. The version of the person wins, also when the source changes or loses the piece later. |
 | A person deleted the entry in Clockify | `left`, by `deleted`. Keep the stored row, or the next run creates the entry again. |
-| The event moved to another day, and a person changed or deleted the old entry | `held` for the new day, `left` for the old one. A second entry would book the event twice. |
-| The event moved to another day, and the old day is before the window | `held` for the new day. The old entry stays. |
+| The event moved, and a person changed or deleted its entry | `left` with `moved`, the new place. Store the row there and write no entry. A second entry would book the event twice. |
+| The event moved here from a day before the window | `held`. The old entry stays, so write no second one. |
 | A stored piece is outside the window | Nothing. |
 | An event has two pieces on one day | It throws. The occurrence lacks the original start. |
 
@@ -69,11 +70,12 @@ Run the undo in the job that imports. A second job could delete while the import
 Test these cases:
 
 - a second run, which changes nothing
-- a moved event
+- a moved event, whose entry keeps the project that a person gave it
+- a whole series that moves to another hour or day, and one event with all that follow it
 - an event that lost a day
 - two occurrences of a series on one day
-- an entry that a person changed, and then a move of its event
-- an entry that a person deleted, and then a move of its event
+- an entry that a person changed, and then a move of its event or its series
+- an entry that a person deleted, and then a move of its event or its series
 - an equal entry that a person made first
 - an undo with an entry that a person changed, one that a person moved outside the days of the import, one that a person deleted and one that a person made
 - an undo of a past day, and the import after an undo

@@ -1,4 +1,5 @@
 import { decisionPoints } from "./decisions.mjs";
+import { counted } from "./text.mjs";
 
 /** Each decision and question of a spec with `by: "open"`: the code follows its choice, and nobody made it. */
 function openIn({ decisions, questions }) {
@@ -17,7 +18,6 @@ function openIn({ decisions, questions }) {
   ].filter(({ entry }) => entry?.by === "open");
 }
 
-const counted = (count) => `${count} question${count === 1 ? "" : "s"}`;
 const lines = (questions) =>
   questions.map(
     ({ field, values, usual, entry }) =>
@@ -34,7 +34,7 @@ export function openQuestions(spec) {
   const ask = open.filter(({ usual }) => !usual);
   const take = open.filter(({ usual }) => usual);
   return [
-    `${counted(open.length)} ${open.length === 1 ? "is" : "are"} open in addon.spec.json: the code follows a choice that nobody made. Set "choice" to the answer and "by" to "answered". Where the answer is another value, change the code and workflow/invariants.ts too.`,
+    `${counted(open.length, "question")} ${open.length === 1 ? "is" : "are"} open in addon.spec.json: the code follows a choice that nobody made. Set "choice" to the answer and "by" to "answered". Where the answer is another value, change the code and workflow/invariants.ts too.`,
     ...(ask.length
       ? ["Find the answer in the request, or ask the requester:", ...lines(ask)]
       : []),
@@ -52,7 +52,7 @@ export function openLine(decisions) {
   const open = decisions.filter(({ by }) => by === "open");
   return (
     open.length > 0 &&
-    `open ${counted(open.length)} in addon.spec.json: ${open.map(({ id }) => id).join(", ")}. --ready and --deploy refuse until each has an answer.`
+    `open ${counted(open.length, "question")} in addon.spec.json: ${open.map(({ id }) => id).join(", ")}. --ready and --deploy refuse until each has an answer.`
   );
 }
 
