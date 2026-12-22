@@ -273,8 +273,8 @@ A request such as "Show managers who logged under their expected hours last week
 
 1. Look for the answer in the request. If the request states it, record it as `answered` and give the words of the request as the `reason`.
 2. Ask the person every other question, in one message. Copy the example and the options from the proposal.
-3. Record what they say as `answered`. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. The proposal shows the reviewer which answers are yours. Never record a guess as `answered`.
-4. Read "Not asked" in the proposal. The spec has the part for those questions, but the request does not mention them. The words are English, so read this list with care for a request in another language. Record an answer when the add-on does one of those things.
+3. Record what they say as `answered`. The choice `custom` needs a `reason` that states the rule. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. The proposal shows the reviewer which answers are yours. Never record a guess as `answered`.
+4. Read "Not asked" in the proposal. Only a word in the request is missing for those questions. `propose` prints them too. The words are English, so read this list with care for a request in another language. Record an answer when the add-on does one of those things.
 
 Write the answers in `addon.spec.json`:
 
@@ -299,7 +299,7 @@ Run `--workflow propose` again. It formats the invariants, checks the spec and w
 
 `propose` refuses with `E_WORKFLOW_FINDINGS` what a later step would refuse: an operation above the lowest plan, memory storage, the placeholder key, a migration that fails, a type error or a wrong option in the invariants, and a step that calls an action, view, page, webhook or setting that the spec does not have. It lists every finding with its advice and writes no proposal. Correct all of them, then propose again. Set `CLOCKIFY_TEST_POSTGRES_URL` for a PostgreSQL add-on, or its migrations do not run here.
 
-Then stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.
+Then stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and the questions that were not asked, and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.
 
 `--unattended` records an approval without a person and marks it `mode: "unattended"`. Use it only when the person explicitly tells you to record their approval for them. Say so in your report. The audit warns about an unattended approval, and the preview lists it as a blocker.
 

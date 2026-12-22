@@ -44,7 +44,7 @@
       "reason": "Each report request sets rounding to false and the code does not round durations."
     },
     "people.viewers": {
-      "choice": "admins",
+      "choice": "recipients",
       "by": "defaulted",
       "reason": "Only an admin defines a feed. Whoever has the secret URL of a feed gets its data, until the admin revokes it or loses the role."
     },

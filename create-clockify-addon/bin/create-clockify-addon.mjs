@@ -214,6 +214,11 @@ async function workflow(values, positionals) {
       `Wrote ${result.proposal} (digest ${result.digest}).`,
       `${result.effects.length} Clockify operations, ${result.invariants.length} invariants, ${result.decisions.length} decisions.`,
       ...(approval?.changes ?? []),
+      ...(result.notAsked.length
+        ? [
+            `Not asked, because the request has no word for them: ${result.notAsked.map(({ id }) => id).join(", ")}. If the add-on does one of these things, record the answer too.`,
+          ]
+        : []),
       ...(open.length
         ? [
             `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal shows each question with an example and the spec edit that answers it.`,

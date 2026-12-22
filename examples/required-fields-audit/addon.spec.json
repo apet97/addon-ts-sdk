@@ -75,9 +75,9 @@
       "reason": "The add-on computes no duration. It only checks whether an entry has an end and which required fields it lacks."
     },
     "people.viewers": {
-      "choice": "own",
+      "choice": "admins-and-own",
       "by": "defaulted",
-      "reason": "The page lists the entries of the person who opens it."
+      "reason": "The sidebar lists the entries of the person who opens it. The settings page, for admins only, shows a count for every user."
     },
     "people.covered": {
       "choice": "everyone",

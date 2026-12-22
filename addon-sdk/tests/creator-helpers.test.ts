@@ -484,6 +484,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           decisions: Object.fromEntries(
             Object.entries({
               "period.timeZone": "viewer",
+              "people.viewers": "own",
               "period.weekStart": "monday",
               "period.runningTimers": "counted",
               "period.entryTypes": "all",

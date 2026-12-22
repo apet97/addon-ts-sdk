@@ -97,9 +97,9 @@
       "reason": "The report is read with rounding off and the seconds of each entry are added as logged. Only the printed hours are rounded."
     },
     "people.viewers": {
-      "choice": "admins",
+      "choice": "recipients",
       "by": "defaulted",
-      "reason": "The alerts page is for admins only."
+      "reason": "Only admins open the alerts page. The webhook URL that an admin sets receives each alert."
     },
     "money.amount": {
       "choice": "billable",

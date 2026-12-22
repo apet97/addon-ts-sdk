@@ -1083,6 +1083,8 @@ export async function checkAddonScopes(options = {}) {
       const choice = spec.decisions?.[decision]?.choice;
       // A list of types can also be sorted out in the code, after a read of all.
       if (!choice || choice === reading || choice === "chosen") continue;
+      // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
+      if (reading === "viewer" && choice === "user") continue;
       const option = decisionPoints
         .find((point) => point.id === decision)
         .options.find((item) => item.id === choice);

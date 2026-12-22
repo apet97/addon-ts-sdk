@@ -689,7 +689,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   option does to it. The answers go into `decisions` in `addon.spec.json`, as `answered` or as
   `defaulted` with a reason. `--workflow approve` refuses with `E_WORKFLOW_UNDECIDED` while a question
   has no answer. The project gets the choices in `src/generated/decisions.ts`, and the spec check
-  reports `E_DECISION_CONTRADICTED` when a handler uses another time zone than the recorded one.
+  reports `E_DECISION_CONTRADICTED` when a handler uses another time zone than the recorded one. The
+  viewer's time zone is accepted for `user`.
 - `create-clockify-addon [directory] --impact <operation>[,<operation>]` (and `findAddonImpact`) lists each add-on,
   handler and file line that uses a Clockify operation, directly or through a helper of the SDK or the kit, and
   what runs the handler. `--impact @drift-report.json` takes the drifted operations of a `clockify-ts-sdk` drift
@@ -703,6 +704,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   The digest covers the list. For an approved add-on without a change it prints one line. The approval record keeps
   a copy of what it approved, with a hash that finds an edit of the record. Without an intact copy the proposal says
   that the changes are unknown. A record from before this version has none.
+- `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
+  because the request has no word for them. `proposeAddon` returns them as `notAsked`.
+- The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
+  spec contradict each other.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
   `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
   database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,

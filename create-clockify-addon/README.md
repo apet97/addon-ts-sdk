@@ -445,7 +445,8 @@ time zone in which a week starts, who may see the result, which amount and curre
 and what happens to archived projects and deleted entries. The spec raises most of them: an
 operation in a `uses` list, a webhook event, a `date` input, a page or a table. Some need a word of
 the request as well, such as "managers" or "budget". No word answers or removes a question. The
-words are English. "Not asked" in the proposal lists the questions that only lack the word. Each
+words are English. "Not asked" in the proposal lists the questions that only lack the word, and
+`propose` and the prompt of `approve` print them too. Each
 question comes with fixed example data and what each option does to it. Write each answer in
 `decisions` in `addon.spec.json`:
 
@@ -463,13 +464,17 @@ question comes with fixed example data and what each option does to it. Write ea
 ```
 
 `by` is `answered` when the requester gave the answer, and `defaulted` with a `reason` when the
-author chose for them; the proposal shows which. `approve` refuses with `E_WORKFLOW_UNDECIDED`
+author chose for them; the proposal shows which. The choice `custom` of `period.rounding` needs a
+`reason` with the rule in both cases. `approve` refuses with `E_WORKFLOW_UNDECIDED`
 while a question has no entry, and lists each open question, its options and the spec edit that
 answers it. The approval covers the answers, so a changed answer needs a new approval.
 The generator writes the choices to `src/generated/decisions.ts` for the project's code.
 `npm run spec:check` reports `E_DECISION_CONTRADICTED` for a handler that gives `ctx.days`,
 `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` records, or
-that reads other entry types than `period.entryTypes` records. The kit cannot check the other answers in code; the reviewer and the invariants cover them.
+that reads other entry types than `period.entryTypes` records. It accepts the viewer's time zone for
+`user`, because on a page of the viewer's own entries both are one person. The proposal lists a risk
+when `people.viewers` and the access level of a page disagree. The kit cannot check the other answers
+in code; the reviewer and the invariants cover them.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks

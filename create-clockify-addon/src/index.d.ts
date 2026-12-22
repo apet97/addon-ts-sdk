@@ -345,6 +345,8 @@ export interface DecisionPoint {
     readonly id: string;
     readonly label: string;
     readonly example: string;
+    /** The choice says nothing without a `reason`, also when the requester gave it. */
+    readonly needsReason?: true;
   }[];
   /** The default that an author can take when the requester did not answer, where one is defensible. */
   readonly suggestion?: { readonly choice: string; readonly reason: string };
@@ -1089,6 +1091,11 @@ export function proposeAddon(options?: {
   readonly effects: readonly WorkflowEffect[];
   /** The questions that the spec and the request raise, with the recorded answers. An open one blocks the approval. */
   readonly decisions: readonly DecisionReport[];
+  /** The questions that only lack a word in the request. They block nothing. */
+  readonly notAsked: readonly {
+    readonly id: string;
+    readonly question: string;
+  }[];
   readonly invariants: readonly string[];
 }>;
 
@@ -1097,7 +1104,7 @@ export function proposeAddon(options?: {
  * E_WORKFLOW_UNDECIDED while a question has no entry in `decisions`; the reason
  * lists each open question, its options and the spec edit that answers it. It refuses with
  * E_WORKFLOW_FINDINGS what proposeAddon refuses, since the files can change after it. It shows the
- * proposal digest and asks for a one-time code at an interactive terminal, and refuses with
+ * proposal digest and the questions that were not asked, asks for a one-time code at an interactive terminal, and refuses with
  * E_WORKFLOW_APPROVAL without a TTY or when an agent or CI variable (such as CLAUDECODE,
  * CODEX_SANDBOX or CI) is set. `unattended: true` skips the confirmation and records
  * `mode: "unattended"`, which the audit reports as a warning and the preview as a blocker.

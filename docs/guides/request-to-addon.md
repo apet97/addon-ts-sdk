@@ -44,7 +44,8 @@ Other requests raise `period.rounding`, `money.amount`, `money.currency`, `recor
 or `records.deletedEntries`. Each question shows fixed example data and what each option does to it.
 The spec raises most questions. Some need a word of the request too, so that a request about hours
 gets no question about money. No word answers or removes a question. The words are English: the
-proposal lists the questions that only lack the word under "Not asked".
+proposal lists the questions that only lack the word under "Not asked", and `propose` and `approve`
+print them.
 
 Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
 it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.
@@ -78,7 +79,7 @@ matches them. It shows:
 - risks: each operation that deletes or overwrites a record in Clockify, with who can start it,
   writes that a retry could apply twice, operations without evidence of add-on access,
   fields that need a higher plan than the lowest plan of the add-on, tables that uninstall does not
-  empty, and a missing description or icon
+  empty, a page that is open to other people than the recorded viewers, and a missing description or icon
 - after an earlier approval, the changes since then: scopes, operations, webhooks, handlers, job
   states, migrations, invariants, decisions and each other field of the spec
 
@@ -95,7 +96,7 @@ and the proposal. If any of them changes afterwards, `generate`, `verify`, `audi
 refuse with `E_WORKFLOW_UNAPPROVED` until the new proposal is approved. When an invariant turns out
 to be wrong during the build, change it and get a new approval rather than weakening it.
 
-`approve` shows the proposal digest and asks the reviewer to type a one-time code back, and it
+`approve` shows the proposal digest and the questions that were not asked. It asks the reviewer to type a one-time code back, and it
 records `mode: "attended"`. It refuses with `E_WORKFLOW_APPROVAL` when stdin or stderr is not an
 interactive terminal, or when a variable that coding agents or CI set is present (`CLAUDECODE`,
 `CLAUDE_CODE_ENTRYPOINT`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_THREAD_ID`,

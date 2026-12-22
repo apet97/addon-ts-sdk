@@ -37,6 +37,7 @@ Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan
 - `team-managers`: The owner and the admins, for all records. A team manager, for the people whom they manage. Mark sees the hours of Ivan and Lea. Petra manages a project and no people, so she is refused.
 - `project-managers`: The owner and the admins, for all records. A project manager, for the projects that they manage. Petra sees the hours on "Website" and on no other project. Mark is refused.
 - `chosen`: The people whom an admin picks in the add-on, whatever their Clockify role is. Ana picks Petra and Lea. Both see the hours of all six people, and Mark is refused.
+- `recipients`: The owner and the admins, for all records. Whoever holds a link or gets a message that an admin set up, for what it contains, also a person outside the workspace. Ana sends the link for "Website" to the client. The client sees the hours on "Website" and has no Clockify account. Mark has no link, so he is refused.
 - `everyone`: Every person, for all records. Ivan sees the hours of Olga and of everyone else.
 
 ### `records.deletedEntries`: What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?
@@ -52,7 +53,7 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 
 ### Not asked
 
-The spec has the part for these questions, but the request does not mention them. If the add-on does one of these things, or if the request is not in English, record the answer in `decisions`.
+Only a word in the request is missing for these questions. If the add-on does one of these things, or if the request is not in English, record the answer in `decisions`.
 
 - `period.timeZone`: In which time zone does a day, a week or a month start?
 - `period.weekStart`: On which day does a week start?

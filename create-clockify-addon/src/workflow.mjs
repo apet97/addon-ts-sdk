@@ -21,6 +21,7 @@ import {
   describeOpenDecision,
   renderDecisions,
   summarizeDecisions,
+  unaskedDecisions,
 } from "./decisions.mjs";
 import {
   isWorkerSecret,
@@ -821,6 +822,7 @@ export async function proposeAddon({ directory = "." } = {}) {
     }),
     effects: result.effects,
     decisions: summarizeDecisions(result.decisions),
+    notAsked: unaskedDecisions(result.decisions),
     invariants: [
       ...result.outline.invariants,
       ...result.outline.settled,
@@ -871,8 +873,8 @@ const approvalMode = (approval) =>
 const unattendedNote = (approval) =>
   `The approval by ${approval.approvedBy} was recorded unattended (--unattended), so no person confirmed it at a terminal.`;
 
-/** Show the digest at the terminal and ask the person to type a one-time code back. */
-async function confirmAtTerminal({ by, digest, target }) {
+/** Show the digest and the questions that were not asked at the terminal, and ask the person to type a one-time code back. */
+async function confirmAtTerminal({ by, digest, notAsked, target }) {
   const marker = agentMarkers.find((name) => process.env[name]);
   if (marker)
     refuse(
@@ -896,6 +898,10 @@ async function confirmAtTerminal({ by, digest, target }) {
     process.stderr.write(
       `Approve ${where.startsWith("..") ? join(target, workflowFiles.proposal) : where} as ${by}.\nProposal digest: ${digest}\n`,
     );
+    if (notAsked.length)
+      process.stderr.write(
+        `Not asked, because the request has no word for them:\n${notAsked.map(({ id, question }) => `- ${id}: ${question}\n`).join("")}If the add-on does one of these things, stop here and have the answer recorded.\n`,
+      );
     const answer = await terminal.question(
       `Type ${challenge} to approve exactly this proposal: `,
     );
@@ -943,6 +949,7 @@ export async function approveAddon({
     await confirmAtTerminal({
       by: by.trim(),
       digest: state.current.digest,
+      notAsked: unaskedDecisions(state.current.decisions),
       target,
     });
   const approval = {

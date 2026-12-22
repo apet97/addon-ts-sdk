@@ -72,6 +72,34 @@ const peopleReads = [
   "users.findUserTeamManagers",
   "userGroups.list",
 ];
+/** Operations that read records of people or of a client: what one person may not see of another. */
+const recordReads = [
+  ...timeReads,
+  "timeEntries.listInProgress",
+  "timeEntries.getMultipleTimeEntries",
+  "sharedReports.view",
+  "approvals.list",
+  "expenses.list",
+  "expenses.get",
+  "expenses.downloadReceipt",
+  "expenseReport.generateDetailedReportV1",
+  "invoices.list",
+  "invoices.get",
+  "invoices.filter",
+  "invoices.export",
+  "invoicePayments.list",
+  "timeOff.list",
+  "balances.listForPolicy",
+  "balances.getForUser",
+  "balanceAssignment.getBalanceAssignmentsForUserAndPolicy",
+  "scheduling.list",
+  "scheduling.listPerProject",
+  "scheduling.listOnProject",
+  "scheduling.getUsersCapacityFiltered",
+  "scheduling.getUserCapacity",
+  "schedulingDeprecated.getProjectTotals",
+  "memberProfiles.get",
+];
 /** Events that tell an add-on about a time entry as it changes. */
 const entryEvents = [
   "NEW_TIME_ENTRY",
@@ -81,9 +109,13 @@ const entryEvents = [
 ];
 /** The words for a role that Clockify has no single setting for. "Admin" and "project manager" name one. */
 const roleWords =
-  /\b(?:(?<!\b(?:team|project) )managers?|(?:team|account|group|department)[ -]leads?|team leaders?|supervisors?|boss(?:es)?|approvers?|(?:my|your|his|her|their|the) team)\b/gi;
+  /\b(?:(?<!\b(?:team|project) )managers?|(?:team|account|group|department|division)[ -](?:leads?|heads?)|heads? of (?:the )?(?:department|division)|team leaders?|supervisors?|superiors|fore(?:man|men)|boss(?:es)?|approvers?|(?:my|your|his|her|their|the) (?:team|crew))\b/gi;
+/**
+ * The words for money. "Payroll" is not here: a request for payroll hours has no amount. A bare "rate" or "spent"
+ * is not either: a utilization rate is no price, and people spend time.
+ */
 const moneyWords =
-  /\b(?:costs?|revenue|profit(?:s|able|ability)?|amounts?(?! of (?:time|hours))|budgets?|rates?(?![- ]limit)|pric(?:e|es|ing)|fees?|money|(?<!(?:time|hours) )spent|earn(?:ed|ings)|currenc(?:y|ies)|USD|EUR|GBP|dollars?|euros?)\b|[$€£]/gi;
+  /\b(?:costs?|revenue|margins?|mark-?ups?|wages?|salar(?:y|ies)|(?:invoice|labou?r) values?|owe[sd]?|profit(?:s|able|ability)?|amounts?(?! of (?:time|hours))|budgets?|(?:hourly|daily|day|billable|billing|cost|pay|labou?r|overtime|exchange|default|new|old|our|their|(?:client|project|task|user|member|person|employee|contractor)(?:'s)?) rates?(?![- ]limit)|pric(?:e|es|ing)|fees?|money|how much (?:(?:we|was|is|has been|had been) )?spent|earn(?:ed|ings)|currenc(?:y|ies)|USD|EUR|GBP|dollars?|euros?)\b|[$€£]/gi;
 
 const peopleScene =
   'The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).';
@@ -101,7 +133,7 @@ export const decisionPoints = Object.freeze([
       { jobs: true, words: true },
     ],
     words:
-      /\b(?:today|yesterday|tomorrow|daily|weekly|monthly|days?|weeks?|weekends?|months?|midnight|time ?zones?|timesheets?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b/gi,
+      /\b(?:today|yesterday|tomorrow|daily|(?:bi)?weekly|monthly|days?|weeks?|fortnight(?:s|ly)?|weekends?|months?|midnight|time ?zones?|timesheets?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b/gi,
     scene:
       "Ana works in Belgrade (UTC+1). She starts an entry at 00:30 on Monday 12 January 2026, her time. That is 23:30 on Sunday 11 January in UTC, and 18:30 on Sunday in New York, where Mark works.",
     options: [
@@ -153,7 +185,8 @@ export const decisionPoints = Object.freeze([
       { events: entryEvents, stores: true, words: true },
       { jobs: true, words: true },
     ],
-    words: /\b(?:weekly|weeks?|weekends?|mondays?|sundays?|saturdays?)\b/gi,
+    words:
+      /\b(?:(?:bi)?weekly|weeks?|weekends?|fortnight(?:s|ly)?|mondays?|sundays?|saturdays?)\b/gi,
     scene:
       "Ana logs 4 hours on Sunday 11 January 2026. Her Clockify profile starts the week on Monday. Mark's profile starts it on Sunday.",
     options: [
@@ -262,7 +295,7 @@ export const decisionPoints = Object.freeze([
     raisedBy: [{ uses: timeReads, words: true }],
     // "Rounded to 2 decimals" is about the printed figure, not about the time.
     words:
-      /\bround(?:ed|ing|s)?\b(?! to (?:\d+ decimals?|the cent)\b)|\b(?:nearest|quarter[- ]hours?|\d+[- ]minute (?:steps|increments|blocks))\b/gi,
+      /\bround(?:ed|ing|s)?\b(?! to (?:\d+ decimals?|the cent)\b)|\b(?:nearest|quarter[- ]hours?|(?:\d+|five|six|ten|fifteen|thirty)[- ]minute (?:steps|increments|blocks|units))\b/gi,
     scene:
       "Ana has three entries of 20 minutes and 40 seconds each: 1 hour and 2 minutes in all.",
     options: [
@@ -282,6 +315,7 @@ export const decisionPoints = Object.freeze([
       {
         id: "custom",
         label: "A rule of the add-on's own, which the reason states.",
+        needsReason: true,
         example:
           "With the rule that the total goes to the nearest quarter hour, 1:02 becomes 1:00.",
       },
@@ -298,7 +332,7 @@ export const decisionPoints = Object.freeze([
     question:
       'Who may see the result or get the message? Who counts as a "manager" or a "team lead"?',
     raisedBy: [
-      { uses: [...peopleReads, ...reports], pages: true },
+      { uses: [...peopleReads, ...recordReads], pages: true },
       { events: entryEvents, stores: true, pages: true },
       { words: true },
     ],
@@ -344,6 +378,13 @@ export const decisionPoints = Object.freeze([
           "The people whom an admin picks in the add-on, whatever their Clockify role is.",
         example:
           "Ana picks Petra and Lea. Both see the hours of all six people, and Mark is refused.",
+      },
+      {
+        id: "recipients",
+        label:
+          "The owner and the admins, for all records. Whoever holds a link or gets a message that an admin set up, for what it contains, also a person outside the workspace.",
+        example:
+          'Ana sends the link for "Website" to the client. The client sees the hours on "Website" and has no Clockify account. Mark has no link, so he is refused.',
       },
       {
         id: "everyone",
@@ -402,9 +443,11 @@ export const decisionPoints = Object.freeze([
       // A webhook handler lists people to find the one of its event.
       { uses: peopleLists, outsideWebhooks: true },
       { uses: peopleLists, words: true },
+      // A report by person has the time of people who left.
+      { uses: reports, words: true },
     ],
     words:
-      /\b(?:inactive|deactivated|former|active) (?:users?|people|members?|employees?)\b/gi,
+      /\b(?:(?:inactive|deactivated|former|active) (?:users?|people|members?|employees?|colleagues?|staff)|(?:users?|people|members?|employees?|colleagues?|staff|everyone|everybody|anyone) (?:who|that) (?:have |has |had )?left)\b/gi,
     scene:
       "Lea logged 30 hours in March. An admin deactivated her account in April.",
     options: [
@@ -499,7 +542,7 @@ export const decisionPoints = Object.freeze([
     group: "records",
     question: "Do archived projects count?",
     raisedBy: [{ uses: ["projects.list"] }, { uses: timeReads, words: true }],
-    words: /\b(?:archived?|closed|old|active) projects?\b/gi,
+    words: /\b(?:archived?|closed|completed|finished|old|active) projects?\b/gi,
     scene:
       'The project "Website 2025" has 120 logged hours. An admin archived it in December.',
     options: [
@@ -555,7 +598,7 @@ const quoted = (value) => "`" + value + "`";
 const list = (items) =>
   new Intl.ListFormat("en-GB", { type: "conjunction" }).format(items);
 
-/** Refuse a `decisions` block that names an unknown point or choice, or that gives a default no reason. */
+/** Refuse a `decisions` block that names an unknown point or choice, or whose choice lacks the reason that it needs. */
 export function checkDecisions(decisions) {
   for (const [id, entry] of Object.entries(decisions ?? {})) {
     const point = byId.get(id);
@@ -566,17 +609,29 @@ export function checkDecisions(decisions) {
         item,
         `Unknown decision. The decisions are ${[...byId.keys()].join(", ")}.`,
       );
-    if (!point.options.some((option) => option.id === entry.choice))
+    const chosen = point.options.find((option) => option.id === entry.choice);
+    if (!chosen)
       refuse(
         "E_SPEC_SCHEMA",
         item + ".choice",
         `Expected one of ${point.options.map((option) => option.id).join(", ")}.`,
       );
-    if (entry.reason !== undefined && !entry.reason.trim())
+    // A reason has a letter or a digit, and is not the "<...>" text of the printed edit.
+    if (
+      entry.reason !== undefined &&
+      (!/[\p{L}\p{N}]/u.test(entry.reason) ||
+        /^\s*<[^<>]*>\s*$/.test(entry.reason))
+    )
       refuse(
         "E_SPEC_SCHEMA",
         item + ".reason",
-        "Write the reason, or leave the field out.",
+        "Write the reason in words of your own, or leave the field out.",
+      );
+    if (chosen.needsReason && entry.reason === undefined)
+      refuse(
+        "E_SPEC_SCHEMA",
+        item + ".reason",
+        `${quoted(entry.choice)} needs a reason that states the rule.`,
       );
   }
 }
@@ -666,16 +721,16 @@ function hintsIn(point, request) {
 /**
  * Where each decision stands for a spec and its request. A point is `required` when one of its rules holds,
  * and `open` when it is required and the spec's `decisions` block has no entry for it. It is `unasked` when
- * the spec has the part for it and only the word in the request is missing.
+ * only the word in the request is missing: the spec has the part for it, or a rule needs nothing but the word.
  */
 export function decisionsOf(spec, slots, request = "") {
   return decisionPoints.map((point) => {
     const { raised, withWord } = reasons(point, { spec, slots });
     const hints = hintsIn(point, request);
-    const byWord =
-      hints.length > 0 &&
-      (withWord.length > 0 ||
-        point.raisedBy.some((rule) => Object.keys(rule).join() === "words"));
+    const lacksWord =
+      withWord.length > 0 ||
+      point.raisedBy.some((rule) => Object.keys(rule).join() === "words");
+    const byWord = hints.length > 0 && lacksWord;
     const triggers = [...new Set([...raised, ...(byWord ? withWord : [])])];
     const required = raised.length > 0 || byWord;
     const entry = spec.decisions?.[point.id];
@@ -686,7 +741,7 @@ export function decisionsOf(spec, slots, request = "") {
       required,
       ...(entry && { entry }),
       open: required && !entry,
-      unasked: !required && !entry && withWord.length > 0,
+      unasked: !required && !entry && lacksWord,
     };
   });
 }
@@ -717,11 +772,23 @@ function why({ triggers, hints, required }) {
   return `Asked because ${[...triggers, ...(hints.length ? [said(hints)] : [])].join("; ")}.`;
 }
 
+/** The questions that were not asked, by ID, for the output of the commands. */
+export const unaskedDecisions = (states) =>
+  states
+    .filter(({ unasked }) => unasked)
+    .map(({ point: { id, question } }) => ({ id, question }));
+
 /** The lines to add to `decisions` in addon.spec.json to answer one point. */
 export function decisionEdit({ id, options, suggestion }) {
   const choices = `<${options.map((option) => option.id).join(" | ")}>`;
   return [
     `When the requester answered: ${entryLine(id, choices, "answered")}`,
+    ...options
+      .filter(({ needsReason }) => needsReason)
+      .map(
+        (option) =>
+          `When the answer is ${option.id}, state the rule: ${entryLine(id, option.id, "answered", "<the rule>")}`,
+      ),
     suggestion
       ? `To take the usual default: ${entryLine(id, suggestion.choice, "defaulted", suggestion.reason)}`
       : `When you choose for the requester: ${entryLine(id, choices, "defaulted", "<why this reading>")}`,
@@ -786,16 +853,55 @@ export function renderDecisions(states) {
       "",
       "### Not asked",
       "",
-      "The spec has the part for these questions, but the request does not mention them. If the add-on does one of these things, or if the request is not in English, record the answer in `decisions`.",
+      "Only a word in the request is missing for these questions. If the add-on does one of these things, or if the request is not in English, record the answer in `decisions`.",
       "",
       ...unasked.map(({ point }) => `- ${quoted(point.id)}: ${point.question}`),
     );
   return lines;
 }
 
+/** Where the recorded viewers and the access levels of the same spec contradict each other. */
+function viewerRisks(choice, spec) {
+  const pages = Object.entries(spec.components ?? {}).flatMap(([id, page]) => [
+    { id: `components.${id}`, ...page },
+    ...Object.entries(page.views ?? {}).map(([view, route]) => ({
+      id: `components.${id}.views.${view}`,
+      ...route,
+      // A view of a page for admins is for admins too.
+      ...(page.accessLevel === "ADMINS" && { accessLevel: "ADMINS" }),
+    })),
+  ]);
+  const links = Object.keys(spec.links ?? {});
+  const forEveryone = pages.filter((page) => page.accessLevel !== "ADMINS");
+  const recorded = `${quoted("people.viewers")} is ${quoted(choice)}`;
+  const names = (ids) => list(ids.map(quoted));
+  if (choice === "admins" || choice === "recipients") {
+    const found = [];
+    // A page without views shows the add-on's own records without an operation in its uses.
+    const reading = forEveryone.filter(
+      (page) => page.uses?.length || (spec.migrations?.length && !page.views),
+    );
+    if (reading.length)
+      found.push(
+        `${recorded}, but every person can open ${names(reading.map(({ id }) => id))}. Set accessLevel ADMINS there, or correct the decision.`,
+      );
+    if (choice === "admins" && links.length)
+      found.push(
+        `${recorded}, but whoever holds the link ${names(links.map((id) => "links." + id))} sees what it shows. The choice for that is ${quoted("recipients")}.`,
+      );
+    return found;
+  }
+  return pages.length && !forEveryone.length && !links.length
+    ? [
+        `${recorded}, but only admins can open the pages of the add-on. The other people see a result only if the add-on sends it to them.`,
+      ]
+    : [];
+}
+
 /** Risks that the decisions show: words of the request that no question covers, and answers the spec cannot keep. */
 export function decisionRisks(states, spec) {
-  const found = [];
+  const viewers = spec.decisions?.["people.viewers"]?.choice;
+  const found = viewers ? viewerRisks(viewers, spec) : [];
   for (const { point, hints, required, entry } of states)
     if (!required && !entry && hints.length)
       found.push(
