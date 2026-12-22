@@ -1,4 +1,5 @@
 import { operationAt } from "./operations";
+import { cloneOf } from "../shared/clone";
 
 /** The header that the Clockify twin puts on each answer of its own. */
 export const TWIN_HEADER = "X-Clockify-Emulator";
@@ -67,7 +68,7 @@ export function refusalLog(): RefusalLog {
       const isQuiet = quiet?.();
       const response = await fetch(request);
       if (isQuiet || !isRefusal(response)) return response;
-      const body = (await response.clone().json()) as {
+      const body = (await cloneOf(response).json()) as {
         operation: string | null;
         parameter: string | null;
         reason: string;

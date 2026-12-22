@@ -1,5 +1,6 @@
 import { JobFenceError } from "../jobs/fence";
 import { findCause } from "../shared/cause";
+import { cloneOf } from "../shared/clone";
 import { once } from "../shared/once";
 
 const loadErrors = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/errors"));
@@ -13,8 +14,8 @@ async function sentBody(request: Request): Promise<unknown> {
   const type = request.headers.get("content-type") ?? "";
   try {
     return type.startsWith("multipart/form-data")
-      ? Object.fromEntries(await request.clone().formData())
-      : await request.clone().json();
+      ? Object.fromEntries(await cloneOf(request).formData())
+      : await cloneOf(request).json();
   } catch {
     // Without a readable body no limit applies, so Clockify decides.
     return undefined;

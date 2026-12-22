@@ -220,11 +220,24 @@ function analyse(ts, directory, catalog, library = false) {
     const { line } = file.getLineAndCharacterOfPosition(node.getStart());
     return `${relative(directory, file.fileName).split(sep).join("/")}:${line + 1}`;
   };
-  const isClientFn = (type) =>
-    type.getCallSignatures().length > 0 &&
-    (type.symbol?.declarations ?? []).some((declaration) =>
-      resolve(declaration.getSourceFile().fileName).startsWith(sdkRoot),
+  const filesOf = (type) =>
+    (type.symbol?.declarations ?? []).map(
+      (declaration) => declaration.getSourceFile().fileName,
     );
+  const isOfClient = (type) =>
+    filesOf(type).some((file) => resolve(file).startsWith(sdkRoot));
+  /**
+   * Whether a type is a call of the client. The kit gives the calls of `ctx.clockify` a type of its own, without the
+   * options that change nothing there. Such a call still answers with the client's promise.
+   */
+  function isClientFn(type) {
+    const calls = type.getCallSignatures();
+    if (!calls.length || isOfClient(type)) return calls.length > 0;
+    return (
+      filesOf(type).some((file) => packageOf(file) === sdk) &&
+      calls.some((call) => isOfClient(call.getReturnType()))
+    );
+  }
   const member = (type, name, node) => {
     const property = type?.getProperty(name);
     return property && checker.getTypeOfSymbolAtLocation(property, node);

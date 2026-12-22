@@ -218,6 +218,8 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
     const atomic = fencedAtomic(store, run, fence, proceed);
     try {
       await fence();
+      // The process can shut down while the fence reads the lease.
+      proceed();
       const result = await job.run({
         owner,
         receiptId,
