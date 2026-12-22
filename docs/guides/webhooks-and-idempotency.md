@@ -1,120 +1,100 @@
 # Webhooks and Idempotency
 
-## Mental model
-
-Webhook safety has two independent gates: authenticate the delivery for the correct installation,
-then make processing idempotent. A valid signature does not make retries impossible, and an
-idempotency key does not authenticate the sender.
-
-Assume at-least-once delivery. The stable event key identifies the work; the lease owner identifies
-one processing attempt.
+Verify each delivery for its installation, then do its work once. A valid signature does not stop a
+repeat, and an idempotency key does not authenticate the sender. Clockify sends a delivery again after
+a timeout or a server failure, so assume at-least-once delivery.
 
 ## What Clockify sends
 
-Clockify sends a `POST` to the registered webhook path with `clockify-signature`,
-`clockify-webhook-event-type`, and an event body. The signature must match the webhook token stored
-for the verified installation and route. The signed claims must contain nonblank `workspaceId` and
-`addonId` context.
-
-Clockify can redeliver an event after a timeout or server failure, so the same business event may
-arrive more than once.
+A `POST` to the registered path with `clockify-signature`, `clockify-webhook-event-type` and the body
+of the event. The signature must match the webhook token stored for the installation and the route.
+The signed claims must have a nonblank `workspaceId` and `addonId`.
 
 ## What the SDK does
 
-`withClockifyVerifiedWebhookRequest()` requires an expected event type and exactly one token source:
-a fixed `expectedWebhookAuthToken` or `getExpectedWebhookAuthToken`. With a lookup, the wrapper
-first verifies the signature JWT, event, and nonblank installation context, then calls the lookup
-with verified `workspaceId`, `addonId`, and `eventType`, compares the resolved stored token, and only
-then invokes the handler.
+### With `defineAddon`
 
-A missing event type, a missing or ambiguous token source, or a non-function lookup are
-configuration mistakes, not verification failures — `withClockifyVerifiedWebhookRequest()` throws
-immediately when called with one, instead of registering a handler that silently 401s every real
-delivery. Pass `onError` to observe a lookup that resolves to no stored token at request time
-(e.g. an unrecognized installation) before the 401 is returned.
+The SDK verifies each delivery and runs your handler. A webhook has one of two modes:
 
-The Node and Fetch adapters bound and buffer the request body before route verification. Their
-default maximum is 1 MiB, and an oversized body returns `413` before the webhook handler. Express
-body parsing and limits belong to the host application.
-
-`normalizeClockifyWebhookPath()` reduces an absolute HTTP(S) URL to its path, collapses repeated
-slashes, adds a missing leading slash, and removes a trailing slash. Use the helper when you store
-paths from `INSTALLED` and when you look them up. With `normalizeClockifyWebhookPath(path, { baseUrl })`,
-a base ending in `/apps/time` strips that prefix from `/apps/time/webhooks/expense`, yielding
-`/webhooks/expense`. The helper matches whole path segments. The lower-level wrapper accepts
-`getExpectedWebhookAuthToken: createClockifyInstallationWebhookTokenLookup(store, path, { baseUrl })`. This keeps a live value such as
-`//webhooks/time-entry` equal to the registered `/webhooks/time-entry` path.
-
-`runClockifyIdempotentWebhook()` claims an owner-specific lease, returns `duplicate` without running
-work when the key is busy or complete, and calls `release` after a throw, HTTP 429, or a status
-of 500 or greater. Other results complete the key. If both `work` and cleanup fail, the helper
-preserves the `work` error. A failed release after a retryable response propagates once.
-
-With `defineAddon`, use `reconcile`, the default, for changes to an entity. `once` drops a delivery
-whose key was handled before. It fits only work that must not run twice, for an event that happens
-once for each record, such as `NEW_PROJECT`. It is wrong for an event that can return to an earlier
-state. An entry that goes from 1 h to 2 h and back to 1 h sends the first body again, and so does an
-entry that is deleted, restored and deleted: `once` drops that last change. `create-clockify-addon`
-refuses such a spec with `E_WEBHOOK_MODE`.
+- `reconcile` (the default), for changes to a record.
+- `once` drops a delivery whose body it handled before. Use it only for work that must not run twice,
+  for an event that occurs once for each record, such as `NEW_PROJECT`. An entry that goes from 1 h to
+  2 h and back to 1 h sends the first body again. So does an entry that is deleted, restored and
+  deleted: `once` drops that last change. `create-clockify-addon` refuses such a spec with
+  `E_WEBHOOK_MODE`.
 
 Deliveries about one record of one installation run one after another, in both modes, across every
-event, webhook and process of the add-on. The record is the one that the event names: every event of
-a time entry names the entry, and so do those of an approval, an expense, an assignment and a
-time-off request. A changed rate names a person and a project, and both together are the record. A
-`key` on a `reconcile` webhook replaces the record. Deliveries with the same key then share one turn.
+event, webhook and process. The record is the one that the event names: every event of a time entry
+names the entry, and so do those of an approval, an expense, an assignment and a time-off request. A
+changed rate names a person and a project, and the two together are the record. A `key` on a
+`reconcile` webhook replaces the record.
 
-A delivery that finds its record busy is stored, and Clockify gets 202 at once. The delivery that has
-the turn then runs the handler of each stored one:
+A delivery that finds its record busy is stored, and Clockify gets 202. The delivery that has the turn
+then runs the handler of each stored one:
 
-- Each event gets its own handler. Of several deliveries of one event, `reconcile` runs only the last
-  one to arrive, with its payload. That can be an old one that Clockify sent again, because a delivery
-  has nothing that orders it. `once` runs each distinct one.
-- A stored delivery stays until its handler accepts it. When it fails, the running delivery answers
-  HTTP 503. Clockify sends that one again, and the stored one runs with it. So for up to 24 hours,
-  each delivery about that record gets 503 while a stored one fails, and its own handler, which
-  accepted it, runs again with each attempt. After 24 hours the stored one is dropped, and
-  `failedWebhooks` still lists it.
-- `onError` hears each failure of a stored delivery. `failedWebhooks` lists it, also after an answer of
-  4xx. It does not list the running delivery when its own handler accepted it.
-- After three passes that all found new deliveries, the running delivery answers 503 too.
-- When Clockify sends the running delivery again, that repeat gets 503 and is not stored. So when the
-  process that has the turn dies or answers too late, Clockify still sends its delivery again. That
-  one runs the stored deliveries too. In the recordings Clockify tried again after 18 to 61 seconds,
-  then 11 minutes later, then 31 minutes later.
+- Each event has its own handler. Of several deliveries of one event, `reconcile` runs only the last to
+  arrive, with its payload. That can be an old one that Clockify sent again, because nothing orders
+  deliveries. `once` runs each distinct one.
+- A stored delivery stays until its handler accepts it. While it fails, the running delivery answers 503,
+  Clockify sends it again, and the stored one runs with it. So for up to 24 hours each delivery about
+  that record gets 503, and its own handler runs again with each attempt. Then the stored one is dropped,
+  and `failedWebhooks` still lists it.
+- `onError` hears each failure of a stored delivery. `failedWebhooks` lists it, also after a 4xx answer.
+  It does not list the running delivery when its own handler accepted it.
+- After three passes that all found new deliveries, the running delivery answers 503.
+- A repeat of the running delivery gets 503 and is not stored. So when the process with the turn stops
+  or answers too late, Clockify sends the delivery again, and that one runs the stored ones too. In the
+  recordings, Clockify tried again after 18 to 61 seconds, then 11 and 31 minutes later.
 - While `replayWebhooks` has the turn, a new delivery gets 503, because Clockify does not send a
   replayed one again.
 
-An error of an earlier pass goes to `onError`. SQL acquisitions that expire while waiting for the
-database fail before the handler runs.
+A SQL acquisition that expires while it waits for the database fails before the handler runs.
+`failedWebhooks` lists each failed delivery once, with the number of attempts and the time of the first
+failure. It leaves the list when an attempt succeeds, or when a newer delivery of its event replaces it
+before it runs. `ctx.receivedAt` is the time of that first failure, or else the time of arrival.
 
-`failedWebhooks` lists each delivery that failed, once, with the number of its attempts and the time of
-the first one that failed. It goes off the list when an attempt succeeds, or when a newer delivery of the
-same event took its place before it ran. `ctx.receivedAt` in the handler is that time too, or the time at
-which the delivery arrived when no attempt has failed.
+A payload can be old. Read the current record in the handler, also for `TIME_ENTRY_DELETED` and
+`EXPENSE_DELETED`: a person can restore a record before an old deletion arrives.
+`deliveredEntry(ctx.clockify, ctx)` reads the time entry of a delivery, `currentRecord(ctx, read)` any
+other record. The entry has `tagIds`, `taskId`, `projectId` and `userId`, and no `tags`, `task`, `project`
+and `user`. Both give `undefined` when the record is gone:
 
-A payload can still be old, because Clockify sends a refused delivery again later. Read the current
-state in the handler, also for `TIME_ENTRY_DELETED` and `EXPENSE_DELETED`: a person can restore the
-record before an old deletion arrives. `deliveredEntry(ctx.clockify, ctx)` reads the time entry of a
-delivery, and `currentRecord(ctx, read)` any other record. The entry has `tagIds`, `taskId`, `projectId` and
-`userId`, and no `tags`, `task`, `project` and `user`. Both give `undefined` when the record is gone:
+- Clockify answers "not found" with HTTP 404, or with the recorded 400 "Time entry doesn't belong to
+  Workspace". It can do so for a short time for a new record, so both read again for up to 3.75 seconds.
+  For a deletion they read once.
+- A delivery that reports a new record then fails, so that Clockify sends it again. When an attempt 15
+  seconds later or more does not find the record, somebody deleted it.
+- Another refusal, such as 401 or 403, says nothing about the record. The delivery fails, and Clockify
+  sends it again.
 
-- Clockify says "not found" with HTTP 404 or with the recorded 400 "Time entry doesn't belong to
-  Workspace". It can say the same for a short time about a record that it has just created, so both read
-  again for up to 3.75 seconds. For a deletion they read once.
-- An event that reports a new record then fails, so that Clockify sends it again. When an attempt 15
-  seconds later or more does not find the record either, somebody deleted it.
-- Every other refusal, such as 401 or 403, says nothing about the record. It fails the delivery, and
-  Clockify sends it again.
+In a job that has a stored ID, `recordOrGone(read)` reads once and gives `undefined` when the record is
+gone. To compare which state is newer, call `ctx.now()` before the read.
 
-Outside a delivery, for example in a job that looks after an entry whose ID it stored, `recordOrGone(read)` reads once
-and gives `undefined` when Clockify no longer has the record.
+### With your own builder add-on
 
-A reading is as old as its request, so to compare which state is newer, take `ctx.now()` before the read.
+`withClockifyVerifiedWebhookRequest()` needs the expected event type and exactly one token source:
+`expectedWebhookAuthToken` or `getExpectedWebhookAuthToken`. A wrong setup throws when you call the
+function. With a lookup, the wrapper verifies the signature, the event and the claims, calls the lookup
+with `workspaceId`, `addonId` and `eventType`, compares the token and then calls your handler. `onError`
+also reports a lookup that finds no token. The answer is then 401.
+
+The Node and Fetch adapters read the body before verification, at most 1 MiB by default. A larger body
+gets 413. With Express, the host parses the body and limits it.
+
+`normalizeClockifyWebhookPath()` turns an absolute URL into its path, removes repeated and trailing
+slashes and adds the leading one. With `{ baseUrl }` that ends in `/apps/time`, it turns
+`/apps/time/webhooks/expense` into `/webhooks/expense`; it matches whole segments. Use it when you store
+the paths of `INSTALLED` and when you look them up. `createClockifyInstallationWebhookTokenLookup(store,
+path, { baseUrl })` does this for the wrapper, so `//webhooks/time-entry` matches `/webhooks/time-entry`.
+
+`runClockifyIdempotentWebhook()` claims a lease for one owner. When the key is busy or complete, it
+returns `duplicate` and runs nothing. A throw, a 429 or a 5xx calls `release`, so a later delivery can
+claim the key. Another result completes the key. When the lease is lost before completion, it throws.
+When `work` and the release both fail, it keeps the error of `work`.
 
 ## Which events to receive
 
-One kind of change can arrive with more than one event. The recorded deliveries show which change sends
-which events:
+The recorded deliveries show which change of a time entry sends which events:
 
 | Change of a time entry                      | Events                                                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -126,44 +106,34 @@ which events:
 | A running timer is split                    | The same three events. `TIMER_STOPPED` does not come, and the second part still runs                         |
 | An entry is deleted, and a person undoes it | `TIME_ENTRY_DELETED`, then `TIME_ENTRY_RESTORED` and `NEW_TIME_ENTRY`, both with the ID of the deleted entry |
 
-So an add-on that follows `NEW_TIME_ENTRY`, `TIMER_STOPPED`, `TIME_ENTRY_UPDATED` and
-`TIME_ENTRY_DELETED` gets each change in the table, except the start of a timer. `NEW_TIME_ENTRY` can
-name an entry that the add-on already knows, or one that still runs: read the entry and do not count
-events. An expense that comes back sends only `EXPENSE_RESTORED`.
+So `NEW_TIME_ENTRY`, `TIMER_STOPPED`, `TIME_ENTRY_UPDATED` and `TIME_ENTRY_DELETED` give each change in
+the table, except the start of a timer. `NEW_TIME_ENTRY` can name an entry that the add-on knows, or
+one that still runs: read the entry, and do not count events. An expense that comes back sends only
+`EXPENSE_RESTORED`.
 
 `create-clockify-addon` refuses a spec that receives one of these events and misses another that
-completes it (`E_WEBHOOK_EVENTS`). An add-on with tables of its own needs every event that changes,
+completes it (`E_WEBHOOK_EVENTS`). An add-on with its own tables needs every event that changes,
 removes or restores a record that it follows. A request that waits for a decision is such a record,
-also for an add-on that asks only for the new ones: only `TIME_OFF_REQUEST_WITHDRAWN` tells that a
-person took a time-off request back, and only `APPROVAL_REQUEST_STATUS_UPDATED` tells that a submitted
-timesheet was approved, rejected or withdrawn. To leave an event out on purpose, write the reason in
-the webhook's `without` field. The proposal shows it.
+also when the add-on asks only for new requests: only `TIME_OFF_REQUEST_WITHDRAWN` tells that a person
+took a time-off request back, and only `APPROVAL_REQUEST_STATUS_UPDATED` tells that a timesheet was
+approved, rejected or withdrawn. To leave out an event on purpose, give the reason in the `without`
+field of the webhook. The proposal shows it.
 
-## What your application must do
+## What your own builder add-on must do
 
-Persist each webhook token server-side by installation, event type, and declared path. Bind the
-path in the lookup closure because `getExpectedWebhookAuthToken` receives verified installation and
-event context, not a path.
-
-Choose a stable event key from verified installation context, event type, and a provider/business
-event identifier. The ID of a record identifies the record, not one change of it. Do not use a random value or processing timestamp as the key, and do not include a
-credential. Give every processing attempt a distinct nonblank owner and a bounded lease duration.
-
-Use a durable lease store in production. Distributed `claim`, `complete`, and `release` operations
-must be atomic and conditional on the current owner; an unguarded read-then-write implementation is
-not sufficient. Keep the business write idempotent or transactional as well—the lease coordinates
-attempts but is not a substitute for a business-data transaction.
-
-By default, `InMemoryClockifyIdempotencyLeaseStore` retains every completed entry. A long-lived
-process can therefore grow its lease map without bound. Set `completedTtlMs`,
-`maxCompletedEntries`, or both to bound completed-entry retention. The store removes expired
-entries during `size()` calls. When `completedTtlMs` is set, it also removes expired entries during
-normal operations. Use a durable store in production. Its completed-entry TTL must cover
-Clockify's retry window.
+- Store each webhook token on the server, by installation, event type and path. The lookup gets no path,
+  so bind it in the lookup.
+- Make the key from the verified installation, the event type and an identifier of the change. The ID
+  of a record names the record, not one change of it. Do not use a random value, a processing time or a
+  credential.
+- Give each attempt its own nonblank owner and a bounded lease time.
+- In production, use a durable lease store. `claim`, `complete` and `release` must be atomic and depend
+  on the current owner. Keep the business write idempotent or in a transaction: the lease is no
+  substitute.
+- Keep completed keys longer than Clockify retries. `InMemoryClockifyIdempotencyLeaseStore` keeps all
+  of them by default; bound them with `completedTtlMs` or `maxCompletedEntries`.
 
 ## Smallest correct path
-
-Use the descriptor to select the expected event and stored token path:
 
 ```typescript
 addon.registerVerifiedWebhook(
@@ -190,40 +160,27 @@ addon.registerVerifiedWebhook(
 );
 ```
 
-Here `eventKey` and `enqueueDurably` belong to the application. The runner generates a unique
-owner for each attempt when `owner` is omitted. `InMemoryClockifyIdempotencyLeaseStore.claimState()`
-returns `acquired`, `in_progress`, or `completed`. Implement the same atomic operation in the
-durable store and enable `distinguishInProgress` to receive the duplicate reason. The example
-acknowledges a completed duplicate and asks for retry while another attempt might still fail.
-A boolean-only store yields no duplicate reason, so the example also retries that case.
+`eventKey` and `enqueueDurably` are your code. Without `owner`, the runner makes one for each attempt.
+`claimState()` of the store returns `acquired`, `in_progress` or `completed`; with
+`distinguishInProgress`, the result has this reason. The example accepts a completed duplicate and asks
+for a repeat while another attempt can still fail, also when the store gives no reason.
 
 ## Failure behavior
 
-- Missing, duplicate, invalid, wrong-event, contextless, or stored-token-mismatched requests return
-  `401 Unauthorized` before business logic runs.
-- Returning `undefined` or a blank value from `getExpectedWebhookAuthToken` also returns `401`; this
-  missing expected credential is not a scaffold `503`.
-- If the token lookup throws, the router contains the failure as `500`; returning no token and a
-  storage outage are operationally different cases and should be monitored differently.
-- An oversized Node/Fetch body returns `413 Payload Too Large` before verification. Express uses the
-  host's configured limit.
-- A failed lease claim returns `duplicate` without invoking work. Your application chooses the
-  response policy for that state.
-- Successful work completes the lease. A throw, 429, or 5xx releases it so a later delivery may
-  reclaim the key. If ownership is lost before completion, the helper throws rather than claiming
-  success.
+- A missing, duplicate or invalid credential, a wrong event, a missing context or another token gives
+  `401` before your code runs. So does a lookup that returns no token.
+- A lookup that throws gives `500`. Monitor it apart from the 401: it is a storage failure.
+- A body above the limit of the Node or Fetch adapter gives `413` before verification.
 
 ## Prove it
 
-Run the request, adapter, and lease regressions:
+In an integration test against your production store, deliver one key at the same time. Check that one
+callback owns the lease, that a throw, a 429 and a 5xx can be claimed again, and that a completed
+result cannot. The SDK tests of this contract:
 
 ```bash
 npm test -w @apet97/clockify-addon-sdk -- tests/request-verification.test.ts tests/webhook-idempotency.test.ts tests/adapters.test.ts tests/adapters-node-server.test.ts
 ```
-
-In an integration test, deliver the same event key concurrently, confirm only one callback owns the
-lease, then prove that a thrown callback, 429, and 5xx results can be reclaimed while a completed result
-cannot. Repeat against the production store implementation, not only the in-memory test store.
 
 ## Reference
 
