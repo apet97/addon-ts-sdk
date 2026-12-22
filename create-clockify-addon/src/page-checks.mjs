@@ -339,6 +339,7 @@ export function pageFindings({
   for (const file of files) visit(file);
 
   const findings = [];
+  const paged = slots.some(({ type }) => type === "Component");
   for (const { id, route, descriptor } of slots.filter(
     (slot) => slot.unoffered,
   )) {
@@ -354,14 +355,16 @@ export function pageFindings({
       ...(stubs && { stub: true }),
       message:
         `${id} has no button, and no code names its path ${route.path}, so nobody can call it. ` +
-        (query.length
-          ? `A form sends its fields in the body, so declare ${query.join(", ")} under body and not under query, then draw`
-          : "Draw") +
-        ` a form with action: "${route.path}" on a page. ` +
-        (button
-          ? "An action that needs no fields gets a button when you move it under the actions of a component. "
-          : "") +
-        "When only a caller outside the pages uses the action, name that caller in calledBy of the action in addon.spec.json.",
+        (paged
+          ? (query.length
+              ? `A form sends its fields in the body, so declare ${query.join(", ")} under body and not under query, then draw`
+              : "Draw") +
+            ` a form with action: "${route.path}" on a page. ` +
+            (button
+              ? "An action that needs no fields gets a button when you move it under the actions of a component. "
+              : "") +
+            "When only a caller outside the pages uses the action, name that caller in calledBy of the action in addon.spec.json."
+          : "The add-on has no page, and an action needs none: name its caller in calledBy of the action in addon.spec.json. When a person must start it in Clockify, declare a component and move the action under its actions."),
     });
   }
   for (const { id, slot, at } of empty) {

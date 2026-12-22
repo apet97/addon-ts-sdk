@@ -352,6 +352,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_BARE_WRITE`                                     | Send the write with `writeOnce`, and store that it was sent. A job runs again after an error, and Clockify applies this write each time. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.                                                                 |
 | `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.                                                                                          |
 | `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                                                                             |
+| `E_EXPENSE_UNITS`                                  | Send the `amount` of an expense in major units, `12.5` for 12.50. Clockify takes rates and invoice amounts in minor units, but not this one.                                                                                                                                            |
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                                                                                       |
 | `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                                                                                                                      |
 | `E_OTHER_STOPPED`                                  | Look for the answer `other-stopped` of `stopTimer`, and tell the person that the timer that they had just started has ended. A `// other-stopped: <reason>` comment accepts a stop where that cannot matter.                                                                            |
@@ -518,7 +519,9 @@ that a tool can read. The checks are:
   `// hours-fraction: <reason>` comment above it says why the number is whole or
   is no number of hours. A value with the name of an `INTEGER` column is whole,
   when no input for a fraction has that name. A read of `amount` of a detailed report row fails with
-  `E_ROUNDED_AMOUNT` (`// rounded-amount: <reason>` accepts it), and time added
+  `E_ROUNDED_AMOUNT` (`// rounded-amount: <reason>` accepts it), an expense whose
+  `amount` is a value times 100 fails with `E_EXPENSE_UNITS`
+  (`// expense-units: <reason>`), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
   the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), and a `stopTimer`
