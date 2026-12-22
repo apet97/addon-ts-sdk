@@ -126,9 +126,7 @@ export async function deployAddon({
   const name = wrangler && tomlValue(wrangler, "name");
   if (!name) fail("wrangler.toml must name the Worker (name = ...).");
 
-  const { outside } = JSON.parse(
-    (await read(target, "addon.spec.json")) ?? "{}",
-  );
+  const spec = JSON.parse((await read(target, "addon.spec.json")) ?? "{}");
 
   if (force)
     log(
@@ -217,7 +215,7 @@ export async function deployAddon({
   const scratch = await mkdtemp(join(tmpdir(), "clockify-deploy-"));
   try {
     const secretArgs = [];
-    if (store !== "memory" || outside) {
+    if (store !== "memory" || spec.outside || spec.variables) {
       const listed = await wranglerRun(
         ["secret", "list", "--name", name, "--format", "json"],
         "wrangler secret list",
@@ -229,7 +227,7 @@ export async function deployAddon({
         listed.code === 0 &&
         new RegExp(`"name"\\s*:\\s*"${secret}"`).test(listed.output);
       const values = workerVariables({
-        outside,
+        spec,
         directory: target,
         vars: (variable) => tomlValue(wrangler, variable),
         env: process.env,

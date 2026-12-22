@@ -359,6 +359,7 @@ function analyse(ts, directory, catalog, library = false) {
 
   const readOutside = outsideReader({
     ts,
+    program,
     checker,
     bare,
     packageOf,
@@ -418,7 +419,7 @@ function analyse(ts, directory, catalog, library = false) {
     };
     const visit = (node) => {
       const seen = !library && readOutside(node);
-      if (seen) outside.push({ ...seen, at: where(node) });
+      if (seen) outside.push({ ...seen, at: where(seen.node ?? node) });
       const read = clockRead(node);
       if (read)
         clocks.push({
@@ -547,6 +548,8 @@ export async function checkAddonScopes(options = {}) {
   /** Operations that only unimplemented generated stubs declare. */
   const pending = new Set();
   const services = new Set();
+  /** The npm packages whose code a handler runs. Nothing here looks inside them. */
+  const external = new Set();
   let unwritten = false;
   for (const slot of plan.slots) {
     if (slot.start) continue;
@@ -595,9 +598,12 @@ export async function checkAddonScopes(options = {}) {
         shown.push(call);
       }
       for (const seen of found?.outside ?? []) {
-        if (seen.kind === "use") services.add(seen.service);
-        const finding = outsideFinding(id, seen);
-        const place = finding && `${finding.code} ${seen.at}`;
+        if (seen.kind === "use")
+          for (const service of seen.services) services.add(service);
+        if (seen.kind === "package") external.add(seen.name);
+        const finding = outsideFinding(id, seen, spec.outside);
+        const place =
+          finding && `${finding.code} ${seen.at} ${seen.name ?? ""}`;
         if (!finding || reported.has(place)) continue;
         reported.add(place);
         findings.push(finding);
@@ -754,6 +760,7 @@ export async function checkAddonScopes(options = {}) {
     slots,
     findings,
     escapes,
+    packages: [...external].sort(),
   };
 }
 

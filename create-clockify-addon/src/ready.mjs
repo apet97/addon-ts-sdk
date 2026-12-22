@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { outsideCheck } from "./outside.mjs";
+import { outsideCheck, packageCheck } from "./outside.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -86,6 +86,7 @@ export const readinessGuidance = {
   key: manifestDocs + "#top-level-properties",
   listing: publishing + "#how-to-create-add-on",
   outside: publishing + "#data-protection",
+  packages: publishing + "#data-protection",
   runtime: checklist + "#configurations",
   manifest: manifestDocs,
   hsts: publishing + "#data-protection",
@@ -389,13 +390,15 @@ async function scopes(directory) {
     report = await checkAddonScopes({ directory });
   } catch (error) {
     if (!(error instanceof AddonSpecError)) throw error;
-    return {
-      id: "scopes",
-      status: "fail",
-      message: `The scope check could not run: ${error.reason}`,
-    };
+    return [
+      {
+        id: "scopes",
+        status: "fail",
+        message: `The scope check could not run: ${error.reason}`,
+      },
+    ];
   }
-  return report.ok
+  const check = report.ok
     ? {
         id: "scopes",
         status: "pass",
@@ -413,6 +416,7 @@ async function scopes(directory) {
           .map(({ code, message }) => `${code} ${message}`)
           .join(" "),
       };
+  return [check, ...packageCheck(report.packages)];
 }
 
 /** Check a spec project against the Marketplace review rules that local code can show. */
@@ -431,7 +435,7 @@ export async function checkAddonReadiness(options = {}) {
       throw error;
     checks.push({ id: "spec", status: "fail", message: error.message });
   }
-  if (checks[0].status === "pass") checks.push(await scopes(directory));
+  if (checks[0].status === "pass") checks.push(...(await scopes(directory)));
   const read = (name) =>
     readFile(join(directory, name), "utf8").catch(() => "");
   const [spec, manifest, pkg, wrangler, ignore] = await Promise.all(
@@ -475,7 +479,7 @@ export async function checkAddonReadiness(options = {}) {
           message: `The manifest key is ${compiled.key}.`,
         },
     listing(compiled),
-    ...outsideCheck(parsed.outside, directory, wrangler),
+    ...outsideCheck(parsed, directory, wrangler),
   );
   if (checks[0].status === "pass")
     checks.push(...(await runtime(directory, target.store, options.signal)));

@@ -2,6 +2,7 @@ import {
   OUTSIDE_LOCAL_ORIGIN,
   operatorVariables,
   type OutsideDeclarations,
+  type VariableDeclarations,
 } from "../define/outside";
 
 /** A call of the add-on to an outside service, as the receiver got it. */
@@ -32,9 +33,10 @@ const examples = {
   text: "Example",
 } as const;
 
-/** Stand in for every outside service of an add-on on this machine, so that a test sends nothing to the internet. */
+/** Stand in for every outside service of an add-on on this machine, so that a test sends nothing to the internet. `variables` are the declarations of the add-on's own variables. */
 export async function outsideReceiver(
   outside: OutsideDeclarations | undefined,
+  variables?: VariableDeclarations,
 ): Promise<OutsideReceiver> {
   // A variable, so that a bundler of the portable testing entry leaves the Node module alone.
   const name: string = "node:http";
@@ -71,7 +73,7 @@ export async function outsideReceiver(
     origin,
     variables: {
       ...Object.fromEntries(
-        operatorVariables(outside).map(({ name, type }) => [name, examples[type]]),
+        operatorVariables(outside, variables).map(({ name, type }) => [name, examples[type]]),
       ),
       [OUTSIDE_LOCAL_ORIGIN]: origin,
     },

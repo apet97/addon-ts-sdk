@@ -74,8 +74,8 @@ deploys to the Cloudflare account that `wrangler login` signed in to, as the Wor
    environment, or 32 new random bytes. The key goes to Cloudflare through a private temporary file
    that is deleted afterwards. It is never printed or written to the project. A redeploy keeps the
    existing secret.
-   For the services in `outside` of the spec, it takes each secret and address from the environment
-   and reads the other variables under `[vars]` in `wrangler.toml`. It refuses to deploy when one is
+   For the services in `outside` and the `variables` of the spec, it takes each secret and address from
+   the environment and reads the other variables under `[vars]` in `wrangler.toml`. It refuses to deploy when one is
    missing or malformed, and names it.
 4. It bundles `src/index.ts` into `dist/deploy` with the same build as the workflow preview and runs
    `wrangler deploy`. Without `PUBLIC_BASE_URL` under `[vars]` in `wrangler.toml`, the first deploy

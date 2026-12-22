@@ -95,7 +95,9 @@ export {
   type OutsideServices,
   type OutsideVariable,
   type TypedOutsideService,
+  type VariableDeclarations,
   type WithOutside,
+  type WithVariables,
 } from "./outside";
 export type { JobPeriod, ScheduleOutcome } from "./schedules";
 export {

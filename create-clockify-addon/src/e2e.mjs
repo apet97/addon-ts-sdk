@@ -1,14 +1,14 @@
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
-/** What a generated test adds when the spec declares outside services: a local receiver stands in for them. */
-function receiver(outside) {
-  return outside
+/** What a generated test adds when the spec declares outside services or operator variables: a local receiver stands in for the services and gives each variable an example value. */
+function receiver({ outside, variables }) {
+  return outside || variables
     ? {
         imports: `
       import {outsideReceiver} from "@apet97/clockify-addon-sdk/testing";
       import {metadata} from "../src/generated/operations.js";`,
         start: `
-      const outside = await outsideReceiver(metadata.outside);
+      const outside = await outsideReceiver(${outside ? "metadata.outside" : "undefined"}${variables ? ", metadata.variables" : ""});
       t.after(()=>outside.close());`,
         env: "env:outside.variables,",
         bindings: "...outside.variables,",
@@ -139,8 +139,8 @@ function worker(d1, local) {
   };
 }
 
-export function e2e({ runtime, store, outside }) {
-  const services = receiver(outside);
+export function e2e({ runtime, store, outside, variables }) {
+  const services = receiver({ outside, variables });
   const memory = store === "memory";
   const local =
     runtime === "worker"
@@ -320,7 +320,7 @@ function twinTarget({ runtime, store }, local) {
  */
 export function twinHelper(spec) {
   const memory = spec.store === "memory";
-  const services = receiver(spec.outside);
+  const services = receiver(spec);
   const target = twinTarget(spec, services);
   return `import type {TestContext} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";

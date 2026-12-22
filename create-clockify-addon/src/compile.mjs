@@ -622,6 +622,7 @@ export function compileSpec(
     scopes,
     acceptUnverifiedOperations,
     outside: spec.outside,
+    variables: spec.variables,
   };
   const { defineAddon } = peer(sdk + "/define", directory);
   const paged =

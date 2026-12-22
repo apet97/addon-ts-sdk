@@ -28,6 +28,7 @@ import {
   operatorVariables,
   outsideLines,
   outsideRisks,
+  variableLines,
 } from "./outside.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
@@ -510,6 +511,9 @@ function renderProposal({ request, spec, plan, effects, outline, decisions }) {
     ]),
     section("Settings", settings),
     section("Outside services", outsideLines(spec.outside)),
+    ...(spec.variables
+      ? [section("Operator variables", variableLines(spec.variables))]
+      : []),
     section("Plan of API effects", [
       effects.length
         ? `Clockify operations the add-on calls: ${effects.length} (${reads.length} read, ${writes.length} write). Effects and retry safety come from the behaviour model in ${code(client + "/behavior")}, with its evidence label.`
@@ -1159,7 +1163,7 @@ function freePort() {
 export const placeholderD1 = "00000000-0000-0000-0000-000000000000";
 
 /** Start the Node bundle offline with throwaway settings and compare its served manifest with manifest.json. */
-async function tryNodeBundle(bundle, manifest, { store, outside }) {
+async function tryNodeBundle(bundle, manifest, { store, outside, variables }) {
   const scratch = await mkdtemp(join(tmpdir(), "clockify-preview-"));
   const port = await freePort();
   const env = {
@@ -1186,7 +1190,7 @@ async function tryNodeBundle(bundle, manifest, { store, outside }) {
   const receiver = await peer(
     "@apet97/clockify-addon-sdk/testing",
     join(bundle, ".."),
-  ).outsideReceiver(outside);
+  ).outsideReceiver(outside, variables);
   const child = spawn(process.execPath, [bundle], {
     cwd: scratch,
     env: {
@@ -1311,7 +1315,7 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
     blockers.push(
       `${unattendedNote(state.approval)} Have a person run --workflow approve at a terminal before deploying.`,
     );
-  const variables = operatorVariables(spec.outside, target);
+  const variables = operatorVariables(spec, target);
   let deploy;
   const files = [entry, "manifest.json"];
   await writeFile(

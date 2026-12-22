@@ -202,7 +202,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
       reportAddonError(report, error, { source: "router" });
     }
   };
-  const outside = await openOutside(definition.outside, options);
+  const outside = await openOutside(definition.outside, options, definition.variables);
   const stores = await openStores(definition, options, report);
   const kit = await openKit(
     stores.db,

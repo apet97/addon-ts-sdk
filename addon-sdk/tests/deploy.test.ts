@@ -131,27 +131,33 @@ describe("create-clockify-addon --deploy", { timeout: 60_000 }, () => {
           mail: {
             address: { variable: "MAIL_API_URL" },
             sends: ["hours"],
-            variables: { MAIL_FROM: { type: "email", description: "The sender." } },
+            variables: {
+              MAIL_FROM: { type: "email", description: "The sender." },
+              MAIL_API_KEY: { type: "secret", description: "The key." },
+            },
           },
         },
+        variables: { LICENSE_KEY: { type: "secret", description: "The license." } },
       }),
     );
     const missing = await deployAddon({ directory }).catch((error: unknown) => error);
     expect((missing as Error).message).toContain("Set MAIL_API_URL");
     expect((missing as Error).message).toContain("Set MAIL_FROM");
+    expect((missing as Error).message).toContain("Set LICENSE_KEY");
     expect(await calls()).not.toContain("deploy --config");
     const text = await readFile(at("wrangler.toml"), "utf8");
     await writeFile(at("wrangler.toml"), `${text}\n[vars]\nMAIL_FROM = "a@example.com"\n`);
     const url = "https://mail.example.com/secret-path";
-    process.env.MAIL_API_URL = url;
+    const secrets = { MAIL_API_URL: url, MAIL_API_KEY: "key-1", LICENSE_KEY: "license-1" };
+    Object.assign(process.env, secrets);
     onTestFinished(() => {
-      delete process.env.MAIL_API_URL;
+      for (const name of Object.keys(secrets)) delete process.env[name];
     });
     const refused = await deployAddon({ directory }).catch((error: unknown) => error);
     expect((refused as Error).message).toContain("deploy refused by the fake");
     expect((refused as Error).message).not.toContain(url);
-    expect(JSON.parse(await readFile(at("secret.seen"), "utf8"))).toMatchObject({
-      MAIL_API_URL: url,
+    expect(JSON.parse(await readFile(at("secret.seen"), "utf8"))).toEqual({
+      ...secrets,
       ADDON_KEY: expect.any(String),
     });
   });

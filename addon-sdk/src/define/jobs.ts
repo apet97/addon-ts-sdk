@@ -41,6 +41,7 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     | "links"
     | "storage"
     | "outside"
+    | "variables"
     | "now"
   > & {
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
@@ -133,7 +134,10 @@ type Bind = (
   spec: OperationList,
   fence: Fence,
 ) => Promise<
-  Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "outside" | "now">
+  Pick<
+    AddonJobContext<Uses>,
+    "settings" | "clockify" | "links" | "storage" | "outside" | "variables" | "now"
+  >
 >;
 
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;

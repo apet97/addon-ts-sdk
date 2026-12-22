@@ -43,6 +43,7 @@ The handler type is `JobHandler<"jobs.<id>">`.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
 - `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
+- `variables`: The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one.
 - `progress`: Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run.
 - `subjectId`: The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run.
 - `kind`: The kind given to `start`, else the job's own kind.

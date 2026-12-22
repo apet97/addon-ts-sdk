@@ -73,7 +73,9 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
     // Another value of an operator variable needs another instance. The key stays in this isolate's memory.
     const used = [
       OUTSIDE_LOCAL_ORIGIN,
-      ...operatorVariables(compiled.definition.outside).map(({ name }) => name),
+      ...operatorVariables(compiled.definition.outside, compiled.definition.variables).map(
+        ({ name }) => name,
+      ),
     ];
     const key = JSON.stringify([config, used.map((name) => variables[name])]);
     const instances = cache.get(owner) ?? new Map<string, Promise<AddonInstance>>();

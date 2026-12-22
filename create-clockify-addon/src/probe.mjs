@@ -184,7 +184,7 @@ export async function main(load, output) {
   const errors = [];
   const outside = await (
     await load("@apet97/clockify-addon-sdk/testing")
-  ).outsideReceiver(addon.definition.outside);
+  ).outsideReceiver(addon.definition.outside, addon.definition.variables);
   let app;
   const handler = (request) => app.fetchHandler(request);
   const timings = [];
@@ -469,7 +469,7 @@ export async function main(load, output) {
     [
       clock.authToken,
       secret,
-      ...operatorSecrets(addon.definition.outside, outside.variables),
+      ...operatorSecrets(addon.definition, outside.variables),
     ].some((value) => text.includes(value)) || jwt.test(text);
   check(
     "logs.redacted",

@@ -25,6 +25,21 @@ import { refuse } from "./schema.mjs";
 const specName = "addon.spec.json";
 const generated = "src/generated/";
 const handlers = "src/handlers/";
+/** The blocks of a spec that change the text of the files that a project may edit. The text depends on which are there. */
+const sample = {
+  outside: { sample: { address: { typedBy: "ADMINS" }, sends: ["text"] } },
+  variables: { SAMPLE: { type: "text", description: "text" } },
+};
+const outsideBlocks = [
+  {},
+  { variables: sample.variables },
+  sample,
+  {
+    outside: {
+      sample: { ...sample.outside.sample, variables: sample.variables },
+    },
+  },
+];
 const owned = (name) =>
   name.startsWith(generated) ||
   name === "manifest.json" ||
@@ -390,13 +405,44 @@ export async function generateFromSpec(options = {}) {
   }
   const remove = await drift(directory, output);
   const previous = before && project(plan, {}, before);
-  // The first outside service changes the generated tests and AGENTS.md. A file that is still the text without it follows.
-  const { outside, ...local } = plan.spec;
-  const plain = before && outside && project({ ...plan, spec: local }, {});
-  const follows = async (name) =>
-    plain?.[name] !== undefined &&
-    plain[name] !== output[name] &&
-    (await readFile(at(name), "utf8")) === (await formatted(name, plain[name]));
+  // The first or last outside service or operator variable changes the generated tests and AGENTS.md. A file that is
+  // still the text for a spec with another set of them follows.
+  const others = before
+    ? outsideBlocks.map((block) =>
+        project(
+          {
+            ...plan,
+            spec: {
+              ...plan.spec,
+              outside: undefined,
+              variables: undefined,
+              ...block,
+            },
+          },
+          {},
+        ),
+      )
+    : [];
+  const follows = async (name) => {
+    const texts = new Set(others.map((other) => other[name]));
+    texts.delete(output[name]);
+    texts.delete(undefined);
+    if (!texts.size) return false;
+    const text = await readFile(at(name), "utf8");
+    for (const other of texts)
+      if (text === (await formatted(name, other))) return true;
+    return false;
+  };
+  if (
+    output[envExample] &&
+    (await exists(at(envExample))) &&
+    !isEnvExample(await readFile(at(envExample), "utf8"))
+  )
+    refuse(
+      "E_SPEC_TARGET",
+      envExample,
+      "This file is your own, and the generator writes one with this name. Declare its variables in `variables` in addon.spec.json, then delete or rename the file.",
+    );
   const switched =
     before &&
     (before.runtime !== plan.spec.runtime || before.store !== plan.spec.store);

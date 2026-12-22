@@ -44,7 +44,7 @@ Declare each service in `outside`: whose address it is, what the add-on sends or
 }
 ```
 
-A handler calls a service only through `ctx.outside.<id>`. `npm run verify` rejects a call of `fetch` by itself or of a network module (`E_OUTSIDE_UNDECLARED`), an address in the code (`E_OUTSIDE_ADDRESS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). It does not look inside an npm package, so do not add a package that calls the service: call its HTTP API.
+A handler calls a service only through `ctx.outside.<id>`. `npm run verify` rejects a call of `fetch` by itself or of a network module (`E_OUTSIDE_UNDECLARED`), an address in the code (`E_OUTSIDE_ADDRESS`), a body for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). It does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.
 
 ```ts
 import {
@@ -96,13 +96,15 @@ export default handler;
 For a service with `url` or `variable`:
 
 - `variables`: The operator's values, checked at startup. Never log a secret one.
-- `fetch`: Call the service. `path` continues its declared address, and `""` is the address itself. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
+- `fetch`: Call the service. `path` continues its declared address, and `""` is the address itself. A query in the declared address stays in each call. A service without `sends` takes no body. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
 
 For a service with `typedBy`:
 
 - `variables`: The operator's values, checked at startup. Never log a secret one.
 - `problem`: Why the add-on does not call this address, for the person who typed it, or `undefined` for a public https address.
-- `fetch`: Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and nothing is sent. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
+- `fetch`: Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and nothing is sent. A service without `sends` takes no body. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
+
+Declare a variable that belongs to no service, such as a license key, in `variables` of the spec, and read it on `ctx.variables`.
 
 The add-on refuses to start while a variable is missing or malformed, and the message names it. `.env.example` lists the variables with their meaning. Never log a secret one.
 
