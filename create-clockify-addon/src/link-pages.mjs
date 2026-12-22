@@ -6,7 +6,7 @@ const linkContext = "clockify-addon-link:v1";
 /** How many links to one page a run opens, the newest first. */
 const maxOpened = 3;
 
-/** A codec for an add-on without a SQL store. The SDK would else seal its links with a key that nobody sees. */
+/** A codec with a key of its own, for a run that ends with this process. Nobody can read what it sealed afterwards. */
 export async function memoryCodec(load) {
   const { createClockifyAesGcmTokenCodec } = await load(
     "@apet97/clockify-addon-sdk",

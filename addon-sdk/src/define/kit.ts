@@ -202,6 +202,10 @@ export const CLOCKIFY_KIT_MIGRATIONS: readonly SqlMigration[] = [
 function checkPart(collection: string, key?: string) {
   if (typeof collection !== "string" || !collectionPattern.test(collection))
     throw new TypeError("Name a collection with 1 to 128 letters, digits, _ . : or -.");
+  checkKey(collection, key);
+}
+
+function checkKey(_collection: string, key?: string) {
   if (key !== undefined && (typeof key !== "string" || !key || key.length > MAX_KEY_LENGTH))
     throw new TypeError(`Use a key of 1 to ${MAX_KEY_LENGTH} characters.`);
 }
@@ -239,6 +243,8 @@ type Generation = string | undefined;
 export interface Kit {
   /** With `generation`, every write and delete is refused once that installation generation is gone. */
   data(workspaceId: string, addonId: string, generation?: string): WorkspaceData;
+  /** The same for the kit's own collections, `KIT_COLLECTIONS`. `data` refuses their names. */
+  own(workspaceId: string, addonId: string, generation?: string): WorkspaceData;
   dataVersion(workspaceId: string, addonId: string): Promise<number>;
   /** Move the version only from `from`. Returns false when another process moved it. */
   setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
@@ -366,15 +372,15 @@ function memoryKit(
     slots.set(id(w, a), created);
     return created;
   }
-  function data(w: string, a: string, generation?: Generation): WorkspaceData {
+  function data(w: string, a: string, generation?: Generation, check = checkPart): WorkspaceData {
     const handle: WorkspaceData = {
       async get<T>(collection: string, key: string) {
-        checkPart(collection, key);
+        check(collection, key);
         const item = (await slot(w, a))?.data.get(collection)?.get(key);
         return item && { key, value: JSON.parse(item.text) as T, revision: item.revision };
       },
       async put(collection, key, value, options = {}) {
-        checkPart(collection, key);
+        check(collection, key);
         checkRevision(options.expectedRevision);
         const text = encode(value);
         const current = await slot(w, a, true, generation);
@@ -388,7 +394,7 @@ function memoryKit(
         return { ok: true, revision };
       },
       async delete(collection, key, options = {}) {
-        checkPart(collection, key);
+        check(collection, key);
         checkRevision(options.expectedRevision);
         const items = (await slot(w, a, false, generation))?.data.get(collection);
         const existing = items?.get(key);
@@ -405,7 +411,7 @@ function memoryKit(
         collection: string,
         options: { prefix?: string; after?: string; limit?: number } = {},
       ) {
-        checkPart(collection);
+        check(collection);
         const limit = pageSize(options.limit);
         const items = [...((await slot(w, a))?.data.get(collection) ?? new Map()).entries()]
           .filter(
@@ -427,6 +433,7 @@ function memoryKit(
   }
   return {
     data,
+    own: (w, a, generation) => data(w, a, generation, checkKey),
     async dataVersion(w, a) {
       return (await slot(w, a))?.version ?? 0;
     },
@@ -624,12 +631,12 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
   const addonScoped = (table: Table) => table.columns.includes("addon_id");
   const scoped = (table: Table) => (addonScoped(table) ? where : "workspace_id = ?");
   const params = (table: Table, w: string, a: string) => (addonScoped(table) ? [w, a] : [w]);
-  function data(w: string, a: string, generation?: Generation): WorkspaceData {
+  function data(w: string, a: string, generation?: Generation, check = checkPart): WorkspaceData {
     const scope = [w, a];
     const own = installed(w, a, generation);
     const handle: WorkspaceData = {
       async get<T>(collection: string, key: string) {
-        checkPart(collection, key);
+        check(collection, key);
         const row = await firstRow(
           db,
           sql(
@@ -646,7 +653,7 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         );
       },
       async put(collection, key, value, options = {}) {
-        checkPart(collection, key);
+        check(collection, key);
         const expected = options.expectedRevision;
         checkRevision(expected);
         const text = encode(value);
@@ -676,7 +683,7 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         return { ok: false };
       },
       async delete(collection, key, options = {}) {
-        checkPart(collection, key);
+        check(collection, key);
         checkRevision(options.expectedRevision);
         const conditional = options.expectedRevision !== undefined;
         const guarded = generation !== undefined;
@@ -701,7 +708,7 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         collection: string,
         options: { prefix?: string; after?: string; limit?: number } = {},
       ) {
-        checkPart(collection);
+        check(collection);
         const limit = pageSize(options.limit);
         const { prefix, after } = options;
         if (prefix !== undefined && typeof prefix !== "string")
@@ -736,6 +743,7 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
   }
   return {
     data,
+    own: (w, a, generation) => data(w, a, generation, checkKey),
     async dataVersion(w, a) {
       const row = await firstRow(
         db,

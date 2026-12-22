@@ -26,8 +26,6 @@ const MAX_SUBJECT_LENGTH = 256;
 const MAX_CREDENTIAL_LENGTH = 4096;
 const LINK_CONTEXT = "clockify-addon-link:v1";
 
-/** The kit storage collection that holds the current credential of each feed link. Uninstall deletes it. */
-export const FEED_LINK_COLLECTION = "clockify:feed-links";
 /** The query parameter that carries a feed link credential. A client can send `Authorization: Bearer <credential>` instead. */
 export const FEED_KEY_PARAMETER = "key";
 

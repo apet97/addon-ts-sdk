@@ -1253,6 +1253,15 @@ function references(types, scripts, projects) {
       `The handler types are \`LinkHandler<"links.<id>">\` and \`LinkSubmitHandler<"links.<id>.submit">\`. The submit handler also gets \`body\`. A \`FormError\` from \`parseForm\` becomes HTTP 400 with the field errors. ${has("LinkContext")}`,
       stub("link", "links.decide"),
       stub("link", "links.decide.submit"),
+      "In a test, `open` of `startTwin` opens the link as the client does, and sends the form of the page. In an invariant suite, `world.open` does the same.",
+      block(
+        "ts",
+        `const page = await twin.open(link);
+assert.equal(page.status, 200);
+assert.match(page.body, /client-42/);
+// The values of the form, as the submit handler gets them in ctx.body.
+assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
+      ),
       "## A page for a client who comes back",
       [
         "| The request | Take | Why |",
@@ -1551,6 +1560,46 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "- an undo of a past day, and the import after an undo",
       ].join("\n"),
     ]),
+    "own-values.md": recipe("Change a value that people change too", [
+      "Use this when the add-on writes a field that a person can also edit in Clockify, such as the rate of a project, a tag or a custom field. Clockify does not say who wrote a value, so the add-on knows only what it stored itself. For time entries that follow a calendar, `import-in-step.md` already does this.",
+      "For each record and field, store a row before the first write:",
+      [
+        "- `before`: the value that Clockify showed then. An undo needs it.",
+        "- `written`: the last value of the add-on that Clockify showed. Empty at first.",
+        "- `sending`: the value of a write whose outcome is not known yet. Store it before you call `writeOnce`, so that a run that stops after the send leaves it behind.",
+      ].join("\n"),
+      "Read the record directly before each write, in `read` of `writeOnce`. Clockify has no write that only applies to an unchanged record. Then compare:",
+      [
+        "| Clockify shows | Whose value it is | The add-on |",
+        "| --- | --- | --- |",
+        "| `sending` | The add-on's: the write arrived, although its answer was lost. | sets `written` to it, clears `sending` and decides again. |",
+        "| `written`, or `before` while `written` is empty | Nobody changed it since. | may write. |",
+        "| Anything else | A person's. | writes nothing, and shows both values on a page. |",
+      ].join("\n"),
+      "The answer of `writeOnce` settles `sending`:",
+      [
+        "| Status | What to store |",
+        "| --- | --- |",
+        "| `applied` | `written` gets the value, `sending` is empty. |",
+        "| `refused`, `rate-limited`, `not-sent`, `not-needed` | Nothing was applied: only clear `sending`. |",
+        "| `unresolved` | Keep `sending`. The next run compares again and settles it. |",
+      ].join("\n"),
+      [
+        "- Settle `sending` before anything else writes the same record. When two imports each believe that they wrote the value, the undo of both takes it back twice.",
+        "- A person can allow the add-on to replace their value. The value stays the person's until Clockify shows the new one: the action that answered 200 only started the change, and Clockify can still refuse the write.",
+        "- A value that was there before the first write is a person's, also when it is equal to the one that the add-on wants. Ask in the proposal whether the add-on may replace such values.",
+        "- An uninstall deletes the rows. After a new installation, the add-on finds its old values as values of a person.",
+      ].join("\n"),
+      "To undo, write `before` where Clockify still shows `written`, and leave every other value alone. Not every value can go back to nothing: no operation of Clockify clears the first own rate of a person. Write the rate of the workspace instead, and say so on the page.",
+      "Test these cases:",
+      [
+        "- a person changes the value, and then the add-on wants another one",
+        "- a write whose answer is lost (`disconnect-after-write` in the emulator), and the next run",
+        "- a write that Clockify refuses after a person allowed it",
+        "- two imports of the same value, one of them with a lost answer, and the undo of both",
+        "- an undo of a value that a person changed",
+      ].join("\n"),
+    ]),
     "import-job.md": recipe("The job that keeps an import in step", [
       "`import-in-step.md` has its spec and rules. It keeps the next two weeks of one person in step. Read your source where it reads `ctx.storage`.",
       stub("sync", "jobs.sync"),
@@ -1578,17 +1627,17 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
       stub("managers", "webhooks.timers"),
       "`people` is never empty. For a project or person without an active manager, it holds the owner and the admins, and `standIn` is true. Say this in the message. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when no active manager exists.",
       "`projectManagers` reads the projects in `entities` of the role. Clockify gives the people of a team manager in this form (measured). No recording shows the projects of a project manager, so check one in a developer workspace first. The helper throws when a project manager comes without this list.",
-      "The emulator starts without a manager. In a test, give people their roles before the add-on reads them:",
+      "The emulator starts with two people, the owner and a member, and without a manager. In a test, add the people that the rule needs:",
       block(
         "ts",
-        `const { clock } = await startTwin(t);
-const other = clock.state.users.find((user) => user.id !== clock.userId);
-Object.assign(other!, {
-  roles: [
-    { role: "PROJECT_MANAGER", entities: [{ id: projectId, name: "Website" }] },
-    { role: "TEAM_MANAGER", entities: [{ id: userId, name: "Ivan" }] },
-  ],
-});`,
+        `const twin = await startTwin(t);
+const [project] = (await twin.user("GET", "/projects")).body;
+const ivan = twin.addPerson({ name: "Ivan" });
+const lea = twin.addPerson({ name: "Lea", manages: [ivan, project.id] });
+twin.addPerson({ name: "Former lead", manages: [ivan], left: true });
+twin.addPerson({ name: "Ada", role: "admin" });
+// Each call returns the ID. Call the add-on as this person:
+const page = await twin.call("/api/team", { user: lea });`,
       ),
       "Test a project with two managers, a project without a manager and a project whose manager is deactivated.",
       "## A view for team managers",
@@ -1689,6 +1738,8 @@ return {
         '- `call(path, { method, body, role })`: calls the route as the add-on\'s page does, with a fresh signed viewer token in `x-addon-token` and the same-origin headers. `role: "member"` or `"admin"` signs it for another role.',
         "- `user(method, path, body)`: acts as the workspace owner on the emulated Clockify API, under `/workspaces/{id}`, to seed what the handler reads and to read back what it changed. The emulator sends the webhooks of a change to the add-on before it answers, so the next line can check what a webhook handler did.",
         "- `anonymous(path)`: calls without a token or page headers. Expect 401.",
+        "- `open(link, form)`: opens a [link page](link-page.md) or a feed as a person without an account does. With `form`, it sends the form of the page.",
+        "- `addPerson({ name, manages, role, left })`: adds a person and returns the ID, for `user` of `call`. `manages` lists IDs of people and projects.",
         "- `runSchedules({ at })`: lets time pass until `at`, an ISO instant, then starts the scheduled jobs that are due, and a set-up that has not finished, and waits for each to end. It returns each job's `status`, `result` or `error`. Without `at`, one hour passes.",
         "- `advance(ms)` and `now()`: let time pass, and read the time that a handler gets from `ctx.now()`.",
         "- `finished(subjectId)`: waits for a job to end and returns its final state. It fails when the job takes more than 2 hours on the add-on's clock.",
@@ -1995,7 +2046,7 @@ When a person must approve the add-on before you write it, follow \`request-work
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists the fields. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Its stub shows how to call each operation in \`uses\` on \`ctx.clockify\`, or the helper of the SDK to use instead. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the time entries, \`projection.md\`. For mail, chat or another service, \`outside-service.md\`. For totals by day, week or month, \`local-time.md\`. To end a running timer, \`stop-timer.md\`. For names, managers and people who left, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`.
+4. Write each new handler file. Its stub shows how to call each operation in \`uses\` on \`ctx.clockify\`, or the helper of the SDK to use instead. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the time entries, \`projection.md\`. For mail, chat or another service, \`outside-service.md\`. For totals by day, week or month, \`local-time.md\`. To end a running timer, \`stop-timer.md\`. For names, managers and people who left, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`. For a value that people change too, such as a rate, \`own-values.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. Recipe: \`offline-test.md\`.
 6. Finish: run \`npm run format\`, then \`npm run verify\`. It fails while a handler that calls Clockify, or a webhook, job, action, view, link or projection, is still the generated stub. It prints \`warning E_PLANTED_BUG\` for each planted bug that no test notices: write the check that the message names. \`npm run ready\` tries every bug. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
 7. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.

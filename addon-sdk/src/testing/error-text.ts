@@ -1,4 +1,6 @@
 import { redactClockifyError } from "../clockify/clockify-observability";
+import type { AddonErrorContext, AddonErrorReporter } from "../shared/addon";
+import { withOwnErrors } from "../shared/own-errors";
 
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 
@@ -20,3 +22,11 @@ export function reportedText(error: unknown): string {
   }
   return texts.join(" Caused by: ");
 }
+
+/** The reporter of a local host: it gets the redacted error of a log, and the text that tells its author why. */
+export const withErrorText = (
+  report: (error: unknown, context: AddonErrorContext, text: string) => void,
+): AddonErrorReporter =>
+  withOwnErrors((error, context) =>
+    report(redactClockifyError(error), context, reportedText(error)),
+  );

@@ -26,6 +26,7 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 - [offline-test.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/offline-test.md): Write an offline test
 - [open-questions.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/open-questions.md): Answer the open questions
 - [outside-service.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/outside-service.md): Talk to a service outside Clockify
+- [own-values.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/own-values.md): Change a value that people change too
 - [people.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/people.md): Find people: who works here, who left, who manages
 - [projection.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/projection.md): Keep a copy of time entries
 - [readiness.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/readiness.md): Run the readiness check
