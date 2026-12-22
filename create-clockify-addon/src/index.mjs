@@ -1,6 +1,6 @@
 import { lstat, mkdir, open, readdir, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { placeholderKey } from "./ready.mjs";
+import { placeholderKey } from "./spec-rules.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
 export { AddonSpecError } from "./schema.mjs";

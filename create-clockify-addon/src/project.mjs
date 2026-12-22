@@ -96,7 +96,7 @@ export default [
   }
 ];`;
 
-const tsconfig = {
+export const tsconfig = {
   compilerOptions: {
     target: "ES2022",
     module: "NodeNext",

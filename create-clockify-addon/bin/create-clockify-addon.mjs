@@ -79,7 +79,8 @@ Options:
   --workflow <step>            The request-to-add-on workflow, one step at a time, or run for all steps in order:
                                start     write workflow/request.md, a starter addon.spec.json and workflow/invariants.ts
                                propose   write workflow/PROPOSAL.md: the questions the request leaves open, spec,
-                                         plan of API effects, invariants and risks
+                                         plan of API effects, invariants and risks. It refuses, with
+                                         one list, what a later step would refuse without the code
                                approve   record a person's approval of the current proposal (needs --by); it shows
                                          the proposal digest and asks for a one-time code at an interactive terminal.
                                          It refuses while a question has no answer in decisions in addon.spec.json

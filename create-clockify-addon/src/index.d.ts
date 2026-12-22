@@ -39,7 +39,8 @@ export type AddonSpecErrorCode =
   | "E_SPEC_TARGET"
   | "E_WORKFLOW"
   | "E_WORKFLOW_UNAPPROVED"
-  | "E_WORKFLOW_UNDECIDED";
+  | "E_WORKFLOW_UNDECIDED"
+  | "E_WORKFLOW_FINDINGS";
 
 export class AddonSpecError extends Error {
   constructor(code: AddonSpecErrorCode, item: string, reason: string);
@@ -939,7 +940,12 @@ export interface WorkflowEffect {
   readonly callers: readonly string[];
 }
 
-/** Write workflow/PROPOSAL.md from the request, the spec and the invariants. */
+/**
+ * Write workflow/PROPOSAL.md from the request, the spec and the invariants. It refuses with
+ * E_WORKFLOW_FINDINGS, and writes no proposal, when a later step would refuse the spec or the
+ * invariants. The reason lists each finding with its advice. It loads workflow/invariants.ts in a
+ * process of its own, without running a step, and runs the migrations on an empty database.
+ */
 export function proposeAddon(options?: {
   readonly directory?: string;
 }): Promise<{

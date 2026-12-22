@@ -160,7 +160,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     const proposal = await readFile(at("workflow/PROPOSAL.md"), "utf8");
     expect(proposal).toContain('- Page `components.panel`: sidebar "Tag short entries", ADMINS');
     expect(proposal).toContain(
-      "- Route `components.panel.views.csv`, ADMINS, calls `timeEntries.get`.",
+      "- Route `components.panel.views.csv`, GET `/views/csv`, ADMINS, calls `timeEntries.get`.",
     );
     expect(proposal).not.toContain("Page `components.panel.views.csv`");
   });

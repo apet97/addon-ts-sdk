@@ -226,6 +226,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
+  STANDARD.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
@@ -481,6 +483,17 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - A scheduled job can have a period in minutes: `every` takes `5 minutes`, `10 minutes`,
   `15 minutes`, `20 minutes` and `30 minutes` as well as `hour` and `day`. The recipe
   `scheduled-job.md` says what a period promises.
+- `--workflow propose` refuses, before a person approves, what a later step would refuse and that needs
+  no generated code. `E_WORKFLOW_FINDINGS` lists every finding with its advice, and no proposal is written:
+  an operation that needs a higher plan than `minimalSubscriptionPlan`, memory storage, the placeholder
+  key, a migration that fails on an empty database, a type error in `workflow/invariants.ts`, an unknown
+  or refused option of the harness, the emulator or a fault, and a step that calls an action, view, page,
+  webhook or setting that the spec does not have.
+- The proposal shows each route with its method, path and access level, also an action with `start` and
+  the job that it starts. It shows the settings inside groups, and for each setting the description and who can
+  change it. "Risks to review" names the fields of each operation that need a higher plan, such as
+  `billable: true` of `timeEntries.createForUser` on FREE, and each table without a `workspace_id` column. The
+  text of every proposal changes, so an approval that covered the earlier text needs a new one.
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,
   amount, currency, archived projects and deleted entries. Each question has an example and what each

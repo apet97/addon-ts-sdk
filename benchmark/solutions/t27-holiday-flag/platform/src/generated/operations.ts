@@ -5,7 +5,7 @@ export const metadata = {
   description:
     "Flags time entries that start on a company holiday and makes them non-billable.",
   schemaVersion: "1.3",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "STANDARD",
   runtime: "node",
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE", "TIME_OFF_READ", "USER_READ"],

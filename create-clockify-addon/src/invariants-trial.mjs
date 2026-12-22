@@ -1,0 +1,238 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { compileSpec } from "./compile.mjs";
+import { database } from "./probe.mjs";
+import { uses } from "./spec-rules.mjs";
+
+/**
+ * Run by `invariantFindings` in a process of its own, since it loads the author's file. It writes the findings as
+ * JSON. No handler exists yet, so no step and no rule runs: the harness only builds the emulator of each run.
+ */
+
+const file = "workflow/invariants.ts";
+const [, , input, output] = process.argv;
+const { directory, spec, known } = JSON.parse(await readFile(input, "utf8"));
+const findings = [];
+const report = (code, message) => {
+  if (!findings.some((item) => item.message === message))
+    findings.push({ code, message });
+};
+const text = (error) =>
+  (error instanceof Error ? error.message : String(error)).split("\n")[0];
+const plain = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Report each name of an object that its type does not have, and each text outside a fixed list. */
+function names(value, shape, place) {
+  if (
+    typeof value === "string" &&
+    shape?.values &&
+    !shape.values.includes(value)
+  )
+    report(
+      "E_INVARIANTS_OPTION",
+      `${file}: ${place} is ${JSON.stringify(value)}. Use one of ${shape.values.join(", ")}.`,
+    );
+  if (!plain(value) || !shape?.props) return;
+  for (const [name, item] of Object.entries(value)) {
+    if (Object.hasOwn(shape.props, name))
+      names(item, shape.props[name], `${place}.${name}`);
+    else
+      report(
+        "E_INVARIANTS_OPTION",
+        `${file}: ${place} has the unknown name ${JSON.stringify(name)}, which has no effect. Use one of ${Object.keys(shape.props).join(", ")}.`,
+      );
+  }
+}
+
+/** A fault that names an unknown option, or an operation that the add-on never calls, never happens. */
+function checkFault(fault, called) {
+  const place = `the fault ${JSON.stringify(fault)}`;
+  const own = ["webhook-lost", "webhook-repeat"];
+  if (own.includes(fault.kind)) {
+    names(fault, { props: { kind: {}, remaining: {} } }, place);
+    return false;
+  }
+  const allowed = known.faults[fault.kind];
+  if (!allowed) {
+    report(
+      "E_INVARIANTS_OPTION",
+      `${file}: ${place} has an unknown kind. Use one of ${[...Object.keys(known.faults), ...own].join(", ")}.`,
+    );
+    return false;
+  }
+  names(
+    fault,
+    { props: Object.fromEntries(allowed.map((name) => [name, {}])) },
+    place,
+  );
+  if (
+    typeof fault.operation === "string" &&
+    (fault.caller ?? "addon") === "addon" &&
+    !called.has(fault.operation)
+  )
+    report(
+      "E_INVARIANTS_UNKNOWN_PART",
+      `${file}: ${place} never happens: no uses list of addon.spec.json has ${fault.operation}. The operations are ${[...called].join(", ") || "none"}. Correct the name, add the operation to uses, or remove the fault.`,
+    );
+  return true;
+}
+
+const whole = (value, least) => Number.isSafeInteger(value) && value >= least;
+
+/** The numbers that decide how much the harness tests. A wrong one makes it pass without a test. */
+function checkNumbers({ runs, length, faultRate, seed }) {
+  const wrong = (name, value, need) =>
+    report(
+      "E_INVARIANTS_OPTION",
+      `${file}: ${name} is ${JSON.stringify(value) ?? String(value)}. Use ${need}.`,
+    );
+  if (runs !== undefined && !whole(runs, 1))
+    wrong("runs", runs, "a whole number from 1");
+  if (length !== undefined && !whole(length, 1))
+    wrong("length", length, "a whole number from 1");
+  if (seed !== undefined && !Number.isSafeInteger(seed))
+    wrong("seed", seed, "a whole number");
+  if (faultRate !== undefined && !(faultRate >= 0 && faultRate <= 1))
+    wrong("faultRate", faultRate, "a number from 0 to 1");
+}
+
+async function checkSuite(suite, manifest, checkInvariants) {
+  const called = new Set(uses(spec));
+  names(suite, known.suite, "invariants");
+  for (const list of [
+    suite.invariants,
+    suite.settled,
+    suite.removed,
+    suite.upgrade?.invariants,
+  ])
+    for (const rule of list ?? [])
+      names(rule, known.rule, `the rule ${JSON.stringify(rule.name)}`);
+  for (const step of suite.steps)
+    names(step, known.step, `the step ${JSON.stringify(step.name)}`);
+  checkNumbers(suite);
+  const versions = (spec.migrations ?? []).map(({ version }) => version);
+  const from = suite.upgrade?.from;
+  if (suite.upgrade && !versions.some((version) => version > from))
+    report(
+      "E_INVARIANTS_OPTION",
+      `${file}: upgrade.from is ${from}, but addon.spec.json has no migration after it (${versions.join(", ") || "it has none"}). Name the last version of the earlier release, or remove upgrade.`,
+    );
+  const faults = (suite.faults ?? []).filter((fault) =>
+    checkFault(fault, called),
+  );
+  if (findings.length) return;
+
+  // The harness itself builds the emulators, so each option meets the check that the invariants test makes.
+  const each = typeof suite.emulator === "function";
+  const empty = {
+    definition: {},
+    compile: async () => ({ manifest }),
+    instantiate: async () => ({
+      fetchHandler: async () => new Response(null, { status: 204 }),
+      shutdown: async () => {},
+    }),
+  };
+  let last = suite.seed;
+  const refuses = (seed, message) =>
+    report(
+      "E_INVARIANTS_OPTION",
+      `${file}: the harness refuses the options${seed === undefined ? "" : ` of the run with seed ${seed}`}: ${message}`,
+    );
+  const result = await checkInvariants({
+    addon: empty,
+    invariants: [],
+    steps: [{ name: "nothing", run() {} }],
+    length: 0,
+    runs: each ? suite.runs : 1,
+    seed: suite.seed,
+    cleanup: false,
+    database: async () => ({ db: {} }),
+    emulator(seed, drawn) {
+      last = seed;
+      const options = each ? suite.emulator(seed, drawn) : suite.emulator;
+      names(options, known.emulator, "emulator");
+      return options;
+    },
+    setup({ clock }) {
+      const { plan } = clock.environment();
+      if (!clock.plans.includes(plan))
+        report(
+          "E_INVARIANTS_OPTION",
+          `${file}: emulator.plan is ${JSON.stringify(plan)}. Use one of ${clock.plans.join(", ")}.`,
+        );
+      for (const fault of faults) {
+        try {
+          clock.inject({ remaining: 1, ...fault });
+        } catch (error) {
+          report(
+            "E_INVARIANTS_OPTION",
+            `${file}: the emulator refuses the fault ${JSON.stringify(fault)}: ${text(error)}`,
+          );
+        }
+        clock.clearFaults();
+      }
+    },
+  }).catch((error) => {
+    refuses(last, text(error));
+    return { failures: [] };
+  });
+  for (const { message, seed } of result.failures) refuses(seed, message);
+}
+
+/** Run the migrations of the spec, one version after the other, on an empty database of its store. */
+async function checkMigrations({ store, migrations = [] }) {
+  if (!migrations.length) return;
+  // D1 is SQLite. Miniflare is not there before npm install, so SQLite in memory runs its statements.
+  const engine = store === "d1" ? "sqlite" : store;
+  const storage = await database(engine, (name) => import(name));
+  if (storage.skip) return;
+  try {
+    const { CLOCKIFY_INSTALLATIONS_TABLE_SQL, migrate, sql } =
+      await import("@apet97/clockify-addon-sdk/stores/sql");
+    // A table of the add-on may reference the installations, which the SDK creates first.
+    await storage.db.run(sql(CLOCKIFY_INSTALLATIONS_TABLE_SQL));
+    const sorted = migrations
+      .toSorted((a, b) => a.version - b.version)
+      .map(({ version, statements }) => ({
+        version,
+        statements: statements.map((statement) =>
+          typeof statement === "string"
+            ? statement
+            : (statement.sql ?? statement[store]),
+        ),
+      }));
+    for (const [index, { version }] of sorted.entries())
+      try {
+        await migrate(storage.db, {
+          namespace: "proposal",
+          migrations: sorted.slice(0, index + 1),
+        });
+      } catch (error) {
+        report(
+          "E_MIGRATION_FAILS",
+          `addon.spec.json: migration ${version} fails on an empty ${engine} database: ${text(error)} Correct its statements.`,
+        );
+        return;
+      }
+  } finally {
+    await storage.close?.();
+  }
+}
+
+const { manifest } = compileSpec(spec, { directory, source: directory });
+await checkMigrations(spec);
+try {
+  const { checkInvariants } =
+    await import("@apet97/clockify-addon-sdk/testing");
+  const { invariants } = await import(
+    pathToFileURL(join(directory, file)).href
+  );
+  await checkSuite(invariants, manifest, checkInvariants);
+} catch (error) {
+  report("E_INVARIANTS_LOAD", `${file} does not load: ${text(error)}`);
+}
+await writeFile(output, JSON.stringify(findings));
+// A timer or a socket that the file opened must not hold the process.
+process.exit(0);
