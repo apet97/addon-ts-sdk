@@ -137,7 +137,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `create-clockify-addon --check` reports `E_EXPENSE_UNITS` for an expense whose `amount` is a value times 100. Clockify
   takes this amount in major units, but rates and invoice amounts in minor units, so the expense became 100 times too high
   and no check saw it. Migration: send the amount without the factor. In a category with a unit price it is the number of
-  units. Where that number needs the factor, give the reason in a `// expense-units: <reason>` comment above the call.
+  units. Where the 100 is a price or a number of units, give the reason in a `// expense-units: <reason>` comment above
+  the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with

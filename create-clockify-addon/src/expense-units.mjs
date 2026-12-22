@@ -65,7 +65,7 @@ export function expenseChecks({ ts, values, bodyOf }) {
       says: (id, at) =>
         `${id} multiplies the amount of ${operation} by 100 at ${at}.`,
       advice:
-        "Clockify takes this amount in major units, 12.5 for 12.50, so the expense becomes 100 times too high. Send the amount without the factor. If it is a number of units that needs the factor, write a // expense-units: <reason> comment above the line.",
+        "Clockify takes this amount in major units, 12.5 for 12.50. If the 100 makes minor units of it, the expense becomes 100 times too high: send the amount without it. If the 100 is a price or a number of units, it is right: write a // expense-units: <reason> comment above the line.",
     };
   }
   return { expenseInMinorUnits };

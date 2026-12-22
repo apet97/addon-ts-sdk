@@ -32,9 +32,9 @@ describe("the check of the amount of an expense", { timeout: 300_000 }, () => {
         at: "src/handlers/jobs.sync.ts:11",
         message:
           "jobs.sync multiplies the amount of expenses.create by 100 at src/handlers/jobs.sync.ts:11. Clockify takes this " +
-          "amount in major units, 12.5 for 12.50, so the expense becomes 100 times too high. Send the amount without the " +
-          "factor. If it is a number of units that needs the factor, write a // expense-units: <reason> comment above the " +
-          "line.",
+          "amount in major units, 12.5 for 12.50. If the 100 makes minor units of it, the expense becomes 100 times too " +
+          "high: send the amount without it. If the 100 is a price or a number of units, it is right: write a " +
+          "// expense-units: <reason> comment above the line.",
       },
     ]);
     for (const [wrong, lib] of [
@@ -73,18 +73,18 @@ describe("the check of the amount of an expense", { timeout: 300_000 }, () => {
 
   it("accepts the factor under a comment with a reason, and lists it", async () => {
     const report = await addon();
-    const units = (comment: string) => `${comment}\n  ${book("days * 100")}`;
+    const allowanceOf = (comment: string) => `${comment}\n  ${book("days * 100")}`;
     const accepted = await report(
-      units("// expense-units: the unit is one page, and a day has 100"),
+      allowanceOf("// expense-units: the travel allowance is 100.00 a day"),
     );
     expect(accepted.findings).toEqual([]);
     expect(accepted.escapes).toEqual([
       expect.objectContaining({
         operation: "expenses.create",
-        reason: "the unit is one page, and a day has 100",
+        reason: "the travel allowance is 100.00 a day",
       }),
     ]);
-    const { findings } = await report(units("// expense-units:"));
+    const { findings } = await report(allowanceOf("// expense-units:"));
     expect(findings[0]?.message).toContain("The expense-units comment above gives no reason.");
   });
 });
