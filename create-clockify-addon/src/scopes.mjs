@@ -18,6 +18,7 @@ import { project } from "./project.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
 import { refuse } from "./schema.mjs";
 import { formatted, sameText } from "./text.mjs";
+import { bare, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
 
@@ -39,20 +40,6 @@ const readings = {
     chosen: "reads a list of entry types",
   },
 };
-
-/** Parentheses, a cast or a non-null assertion around an expression. */
-const wraps = (ts, node) =>
-  ts.isParenthesizedExpression(node) ||
-  ts.isAsExpression(node) ||
-  ts.isTypeAssertionExpression(node) ||
-  ts.isNonNullExpression(node) ||
-  (ts.isSatisfiesExpression && ts.isSatisfiesExpression(node));
-
-/** Strip parentheses, casts and non-null assertions, so `(ctx.clockify as any).x.y` still resolves. */
-function bare(ts, node) {
-  while (wraps(ts, node)) node = node.expression;
-  return node;
-}
 
 /** The text of a name that the source shows, or undefined for a computed one. */
 function nameText(ts, name) {

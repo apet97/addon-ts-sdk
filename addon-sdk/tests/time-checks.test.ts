@@ -85,6 +85,10 @@ const body = 'const body = timeEntryUpdate.body(entry, { description: "x" });';
 describe("the checks of code that works with time", { timeout: timeoutMs }, () => {
   it("rejects a limit in hours that is multiplied without rounding", async () => {
     const directory = await addon();
+    const constants = `const CAST = 3_600_000 as const;
+const CHECKED = (60 * 60 * 1000) satisfies number;
+const UNIT = { hour: 3_600_000 } as const;
+void [CAST, CHECKED, UNIT];`;
     for (const [wrong, factor] of [
       ["if (length > maxHours * 3_600_000) return;", "maxHours"],
       ["if (length > maxHours * 60 * 60 * 1000) return;", "maxHours"],
@@ -102,11 +106,15 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
       ["if (length > Math.floor(maxHours * HOUR)) return;", "maxHours"],
       ["const longest = (maxHours * HOUR);\n  if (length > longest) return;", "maxHours"],
       ["if (length > over(maxHours)) return;", "hours"],
+      // The type of a constant shows its value, also through a cast and in an object.
+      ["if (length > maxHours * CAST) return;", "maxHours"],
+      ["if (length > (maxHours as number) * (CHECKED satisfies number)) return;", "maxHours"],
+      ["if (length > maxHours * UNIT.hour) return;", "maxHours"],
     ] as const) {
       const [finding, ...more] = await checked(
         directory,
         wrong,
-        wrong.includes("over(") ? "const over = (hours: number) => hours * HOUR;" : "",
+        wrong.includes("over(") ? "const over = (hours: number) => hours * HOUR;" : constants,
       );
       expect(more, wrong).toEqual([]);
       expect(finding, wrong).toMatchObject({ code: "E_HOURS_FRACTION", item: "jobs.cap" });
@@ -138,10 +146,12 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
       "void ([length].length * HOUR);",
       "void (([length].length + 1) * HOUR);",
       "for (let i = 0; i < 24; i++) void new Date(i * HOUR);",
+      "for (let i = -3; i < 3; i++) void (i * HOUR);",
       "const days = [length].length;\n  if (length > days * 24 * HOUR) return;",
       "if (length > 1.5 * HOUR) return;",
       // Rounded in the next step.
       "const ms = maxHours * HOUR;\n  if (length > Math.round(ms)) return;",
+      "if (length > Math.round((maxHours * HOUR) as number)) return;",
       "if (length / 60_000 > Math.round((maxHours * HOUR) / 60_000)) return;",
     ])
       expect(await checked(directory, right), right).toEqual([]);
