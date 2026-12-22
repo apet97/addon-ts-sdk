@@ -431,9 +431,11 @@ test("the view asks Clockify for the role of the viewer", async (t) => {
   assert.deepEqual(await call("/api/team"), { status: 200, body: { people: everyone } });
   const team = () => call("/api/team", { user: String(other.id) });
   assert.deepEqual(await team(), { status: 403, body: { error: "This list is for team managers." } });
-  const entities = [{ id: clock.userId, name: "Owner" }];
+  // Clockify sends more about a person of the team than the ID. The page gets the name that the person has now.
+  const entities = [{ id: clock.userId, name: "Former name", membershipStatus: "ACTIVE", source: null }];
   Object.assign(other, { roles: [{ role: "TEAM_MANAGER", entities }] });
-  assert.deepEqual(await team(), { status: 200, body: { people: entities } });
+  const people = everyone.filter(({ id }) => id === clock.userId);
+  assert.deepEqual(await team(), { status: 200, body: { people } });
 });`,
       );
       await passes(directory);
