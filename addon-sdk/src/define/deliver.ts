@@ -75,6 +75,8 @@ export interface DeliveryMessage {
    * A person's decision to try a message again: a higher number than before. It starts over a message that the
    * receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have
    * arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
+   * It also ends the wait that the receiver asked for when it got this message, with a 429 for example, because the
+   * person can know that the receiver answers again. If it does not, its next answer starts a new wait.
    */
   readonly attempt?: number;
 }

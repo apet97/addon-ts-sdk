@@ -882,6 +882,19 @@ describe("ctx.deliver", () => {
     expect(await it.deliver({ id: "w2", to: addresses[0] })).toMatchObject({ status: "delivered" });
   });
 
+  it("ends the wait after a 429 when a person raises the attempt, and waits again when the receiver asks again", async () => {
+    const it = await bench();
+    it.receiver.answerNext({ status: 429, retryAfter: 600 }, { status: 429, retryAfter: 600 });
+    expect(await it.deliver({ id: "1" })).toMatchObject({ status: "waiting" });
+    expect(await it.deliver({ id: "2" })).toMatchObject({ status: "waiting" });
+    expect(it.receiver.calls).toHaveLength(1);
+    expect(await it.deliver({ id: "1", attempt: 2 })).toMatchObject({ status: "waiting" });
+    expect(await it.deliver({ id: "2" })).toMatchObject({ status: "waiting" });
+    expect(it.receiver.calls).toHaveLength(2);
+    expect(await it.deliver({ id: "1", attempt: 3 })).toMatchObject({ status: "delivered" });
+    expect(await it.deliver({ id: "2" })).toMatchObject({ status: "delivered" });
+  });
+
   it("gives up after the deadline on a receiver that never answers and on a name that is never found, once for a run", async () => {
     const silent = await bench();
     silent.receiver.answerNext("no-answer");

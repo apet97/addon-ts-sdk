@@ -8952,13 +8952,13 @@ export interface EverydayFault {
     readonly name: DefaultName;
     /** Whether it can happen to this add-on, or why it is left out. */
     readonly applies: (facts: Declared) => boolean | string;
-    /** The step beside it: one that delivers events of an entry, or any. */
-    readonly entry?: boolean;
     /**
      * Why nothing in this add-on can meet it, although it applies. It still plays, so that the runs of a seed stay the
      * same, and the report gives this reason in place of "Never came".
      */
     readonly misses?: (facts: Declared) => string | undefined;
+    /** The step beside it: one that delivers events of an entry, or any. */
+    readonly entry?: boolean;
     /** Whether the steps beside it change one entry more than once, or never: a later delivery repairs some mistakes. */
     readonly again?: boolean;
     /** Only a scheduled job can repair it. After every other fault the redeliveries are enough for the rules. */
@@ -12055,6 +12055,8 @@ export interface DeliveryMessage {
      * A person's decision to try a message again: a higher number than before. It starts over a message that the
      * receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have
      * arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
+     * It also ends the wait that the receiver asked for when it got this message, with a 429 for example, because the
+     * person can know that the receiver answers again. If it does not, its next answer starts a new wait.
      */
     readonly attempt?: number;
 }
