@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { createServer, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
@@ -13,7 +11,10 @@ import {
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
-import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
+import {
+  outsideReceiver,
+  refusalLog,
+} from "@apet97/clockify-addon-sdk/testing";
 import {
   emulateAddon,
   type AddonEmulator,
@@ -115,24 +116,6 @@ export function running(id: string, projectId: string, start: number) {
 
 type Payload = ReturnType<typeof entry> | ReturnType<typeof running>;
 
-async function receiver(t: TestContext) {
-  const received: { headers: IncomingHttpHeaders; body: string }[] = [];
-  const state = { status: 204 };
-  const server = createServer((request, response) => {
-    let body = "";
-    request.setEncoding("utf8");
-    request.on("data", (chunk: string) => (body += chunk));
-    request.on("end", () => {
-      received.push({ headers: request.headers, body });
-      response.writeHead(state.status).end();
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const { port } = server.address() as AddressInfo;
-  return { origin: `http://127.0.0.1:${port}`, received, state };
-}
-
 /**
  * Answer a detailed report without the running timers. Clockify does not list them there, and the emulator has no
  * recording of a report while a timer runs.
@@ -215,12 +198,16 @@ export async function lab(
       readonly from: number;
       readonly stored: (site: {
         readonly workspaceId: string;
+        readonly destination: string;
       }) => readonly SqlStatement[];
     };
   } = {},
 ) {
   const { db, close } = await open(store);
-  const inbox = await receiver(t);
+  const inbox = await outsideReceiver(addon.definition.outside);
+  inbox.answer = () => 204;
+  t.after(() => inbox.close());
+  let offset = 0;
   const clock = emulateAddon({
     manifest,
     role: "owner",
@@ -268,7 +255,7 @@ export async function lab(
         ),
       }),
       {
-        env: { OUTSIDE_LOCAL_ORIGIN: inbox.origin },
+        env: inbox.variables,
         port: 0,
         publicOrigin: manifest.baseUrl,
         parentOrigin: "https://app.clockify.me",
@@ -277,6 +264,7 @@ export async function lab(
         db,
         codec,
         schedule: "manual",
+        now: () => Date.now() + offset,
       },
     );
   let server = await start(options.upgrade?.from);
@@ -284,8 +272,13 @@ export async function lab(
   t.after(close);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
   if (options.upgrade) {
-    await db.atomic(options.upgrade.stored(clock));
     await server.close();
+    await db.atomic(
+      options.upgrade.stored({
+        workspaceId: clock.workspaceId,
+        destination: inbox.origin + "/alerts",
+      }),
+    );
     server = await start();
   }
   const jobs = server.addon.jobs.forInstallation(
@@ -361,6 +354,10 @@ export async function lab(
     inbox,
     action,
     settled,
+    /** Move the add-on's clock. */
+    later(ms: number) {
+      offset += ms;
+    },
     /** Save the settings and wait for the recompute that the save starts. */
     async configure(values: Readonly<Record<string, string>> = {}) {
       const saved = await action("/actions/configure", {

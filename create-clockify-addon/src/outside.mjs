@@ -133,7 +133,7 @@ export function packageCheck(packages) {
         {
           id: "packages",
           status: "warn",
-          message: `The handlers run code from ${list(packages)}. The check does not look inside a package. Confirm that none of them calls a host. If one does, call that service with ctx.outside instead.`,
+          message: `The handlers run code from ${list(packages)}. The check does not look inside a package. Confirm that none of them calls a host. If one does, declare that service in \`outside\` and use ctx.outside or ctx.deliver instead.`,
         },
       ]
     : [];

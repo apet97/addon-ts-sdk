@@ -40,12 +40,15 @@ add-on that is built on the wrong one passes its own tests. So the proposal asks
 | `people.covered`       | Whose records does the result contain?                  |
 | `people.inactiveUsers` | Do deactivated users count?                             |
 
-Other requests raise `period.rounding`, `money.amount`, `money.currency`, `records.archivedProjects`
-or `records.deletedEntries`. Each question shows fixed example data and what each option does to it.
+Other requests raise `period.rounding`, `money.amount`, `money.currency`, `records.archivedProjects`,
+`records.deletedEntries` or `delivery.lostAnswer`. Each question shows fixed example data and what each option does to it.
 The spec raises most questions. Some need a word of the request too, so that a request about hours
 gets no question about money. No word answers or removes a question. The words are English: the
 proposal lists the questions that only lack the word under "Not asked", and `propose` and `approve`
 print them.
+
+A number field of the settings form raises `settings.zero`. Clockify stores a field that an admin
+empties as 0, so the proposal asks what 0 does.
 
 Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
 it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.

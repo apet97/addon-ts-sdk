@@ -483,6 +483,13 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           runtime: "node",
           store: "sqlite",
           components: { hours: { type: "sidebar", views: { week: { uses: [entryList] } } } },
+          outside: {
+            search: {
+              address: { url: "https://search.example.com" },
+              sends: ["the words to find"],
+            },
+          },
+          jobs: { index: {} },
           // The questions that a list of time entries raises, each with an answer, as an approval needs.
           decisions: Object.fromEntries(
             Object.entries({
@@ -507,12 +514,28 @@ describe("a direct call of an operation whose time window Clockify reads on the 
         parser: "typescript",
       });
       await writeFile(join(directory, `src/handlers/${view}.ts`), source);
+      const search = "the service takes a search by POST";
+      await writeFile(
+        join(directory, "src/handlers/jobs.index.ts"),
+        `import type { JobHandler } from "../generated/handlers.js";
+
+const handler: JobHandler<"jobs.index"> = async (ctx) => {
+  // raw-send: ${search}
+  const found = await ctx.outside.search.fetch("/find", { method: "POST" });
+  return { status: found.status };
+};
+export default handler;
+`,
+      );
 
       const result = await verifyAddon({ directory, offline: false });
       const step = result.checks.find(({ id }) => id === "verify");
       expect(step?.ok, step?.message).toBe(true);
       expect(step?.message).toContain(
         `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
+      );
+      expect(step?.message).toMatch(
+        /accepted E_RAW_SEND jobs\.index .* at src\/handlers\/jobs\.index\.ts:5, .* Reason given: the service takes/,
       );
       expect(step?.message).toMatch(
         new RegExp(`^accepted E_HOURS_FRACTION ${view} .* Reason given: ${rate}$`, "m"),
@@ -1018,11 +1041,17 @@ describe("the generated handler stub", () => {
 });
 
 describe("the recipes", () => {
-  it(
-    "local-time.md recommends a spec and a handler that pass verify",
-    async () => {
+  it.each([
+    ["local-time.md", ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("]],
+    [
+      "outside-service.md",
+      ["ctx.deliver(", ".fetch(address, {", "hook.problem(", "ctx.secrets.put("],
+    ],
+  ])(
+    "%s recommends a spec and handlers that pass verify",
+    async (name, calls) => {
       const recipe = await readFile(
-        resolve(kit, "../create-clockify-addon/skill/references/local-time.md"),
+        resolve(kit, "../create-clockify-addon/skill/references", name),
         "utf8",
       );
       const blocks = (language: string) =>
@@ -1030,12 +1059,15 @@ describe("the recipes", () => {
           ([, text]) => text!,
         );
       const sources = blocks("ts");
-      for (const name of ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("])
-        expect(sources.join("\n")).toContain(name);
+      for (const call of calls) expect(sources.join("\n")).toContain(call);
       const directory = await project(
         JSON.parse(blocks("json")[0]!) as object,
+        // A block without a handler type is a part of a test.
         Object.fromEntries(
-          sources.map((source) => [/(?:View|Job)Handler<"([^"]+)">/.exec(source)![1]!, source]),
+          sources.flatMap((source) => {
+            const slot = /\w+Handler<"([^"]+)">/.exec(source)?.[1];
+            return slot ? [[slot, source]] : [];
+          }),
         ),
       );
       const result = verify(directory);

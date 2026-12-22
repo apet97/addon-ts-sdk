@@ -24,8 +24,10 @@ const covered = "people.covered";
 const inactive = "people.inactiveUsers";
 const amount = "money.amount";
 const currency = "money.currency";
+const zero = "settings.zero";
 const archived = "records.archivedProjects";
 const deleted = "records.deletedEntries";
+const lostAnswer = "delivery.lostAnswer";
 
 /** Hours of all users in a range of UTC days, finished entries only. */
 const allUsers = [zone, running, covered, inactive];
@@ -53,12 +55,12 @@ const entryEvents = [
 ];
 
 export const decisionRequests: readonly DecisionRequest[] = [
-  { task: "t01-long-entry-flag", open: [], stated: [running] },
+  { task: "t01-long-entry-flag", open: [zero], stated: [running] },
   { task: "t02-default-description", open: [running], stated: [] },
   { task: "t03-project-task-template", open: [], stated: [] },
   { task: "t04-client-tag", open: [], stated: [] },
   { task: "t05-billable-hashtags", open: [running], stated: [] },
-  { task: "t06-cap-entry-length", open: [], stated: [running] },
+  { task: "t06-cap-entry-length", open: [zero], stated: [running] },
   // A deleted entry is stated. A restored one is not.
   { task: "t07-entry-counter", open: [types, running, viewers, deleted], stated: [] },
   { task: "t08-ticket-keys", open: [running], stated: [] },
@@ -81,8 +83,8 @@ export const decisionRequests: readonly DecisionRequest[] = [
   },
   { task: "t20-admin-archive-tag", open: [], stated: [viewers] },
   { task: "t21-notes-uninstall", open: [], stated: [] },
-  { task: "t22-daily-target", open: [types], stated: [zone, running, viewers] },
-  { task: "t23-overtime-job", open: [types, viewers], stated: [...allUsers, week] },
+  { task: "t22-daily-target", open: [types, zero], stated: [zone, running, viewers] },
+  { task: "t23-overtime-job", open: [types, viewers, zero], stated: [...allUsers, week] },
   { task: "t24-fill-descriptions", open: [types], stated: [zone, running, viewers] },
   { task: "t25-entry-count", open: [], stated: [types, ...allUsers, viewers] },
   {
@@ -102,7 +104,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
   // A person without hours is listed, so a deactivated person changes the list.
   {
     task: "t32-under-hours",
-    open: [types, viewers, inactive],
+    open: [types, viewers, inactive, zero],
     stated: [zone, week, running, covered],
   },
   { task: "t33-team-hours-board", open: [viewers], stated: [running, types, deleted] },
@@ -147,7 +149,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       jobs: { check: { every: "day", uses: ["reports.summary"] } },
       ...stores,
     },
-    open: [types, zone, week, running, viewers, inactive],
+    open: [types, zone, week, running, viewers, inactive, lostAnswer],
     stated: [],
   },
   {
@@ -200,7 +202,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // A detailed report can show amounts.
-    open: [types, zone, running, amount, currency],
+    open: [types, zone, running, amount, currency, lostAnswer],
     stated: [viewers],
   },
   {

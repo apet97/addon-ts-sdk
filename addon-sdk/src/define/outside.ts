@@ -1,6 +1,7 @@
 import { brandClass } from "../shared/brand";
 import { isCanonicalLoopbackUrlString } from "../shared/loopback";
 import { AddonDefinitionError } from "./common";
+import type { Deliver } from "./deliver";
 
 /** One variable that the operator sets, for an outside service or for the add-on itself. */
 export interface OutsideVariable {
@@ -51,9 +52,8 @@ export interface TypedOutsideService<V extends string = string> {
   problem(address: string): string | undefined;
   /**
    * Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and
-   * nothing is sent. A service without `sends` takes no body. The answer must be
-   * complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx
-   * answer is the result.
+   * nothing is sent. A service without `sends` takes no body. The answer must be complete within 10 seconds, or 30 for a
+   * GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
    */
   fetch(address: string, init?: RequestInit): Promise<Response>;
 }
@@ -64,10 +64,15 @@ export type OutsideServices<D> = {
     ? TypedOutsideService<VariableNames<D[K]>>
     : OutsideService<VariableNames<D[K]>>;
 };
-/** A handler context with `ctx.outside` typed for the declarations `D`. Each member of a union keeps its own fields. */
-export type WithOutside<C, D> = C extends unknown
-  ? Omit<C, "outside"> & { readonly outside: OutsideServices<D> }
-  : never;
+/** A handler context with `ctx.outside` and a job's `ctx.deliver` typed for the declarations `D`. Each member of a union keeps its own fields. */
+export type WithOutside<C, D> = C extends { readonly deliver: Deliver<never> }
+  ? Omit<C, "outside" | "deliver"> & {
+      readonly outside: OutsideServices<D>;
+      readonly deliver: Deliver<Extract<keyof D, string>>;
+    }
+  : C extends unknown
+    ? Omit<C, "outside"> & { readonly outside: OutsideServices<D> }
+    : never;
 /** A handler context with `ctx.variables` typed for the declarations `V`. */
 export type WithVariables<C, V> = C extends unknown
   ? Omit<C, "variables"> & {
@@ -260,7 +265,7 @@ function continued(service: string, base: string, path: string): URL {
   );
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path) || !(query || target.pathname.startsWith(prefix)))
     throw new OutsideAddressError(
-      `ctx.outside.${service}.fetch takes a path that continues the declared address of ${service}, not another address.`,
+      `Give a path that continues the declared address of ${service}, not another address.`,
     );
   // The query of the declared address can hold a key or a signature, so each call keeps it.
   target.search = [url.search, target.search]
@@ -268,6 +273,30 @@ function continued(service: string, base: string, path: string): URL {
     .filter(Boolean)
     .join("&");
   return target;
+}
+
+/** One address of a service, for a call with the checks of `ctx.outside.<id>.fetch()`. */
+export interface OutsideTarget {
+  /** The whole address. It can hold a token, so do not store or log it. */
+  readonly address: string;
+  /** Why the add-on does not call a typed address, as far as its text tells. `call` throws it too. */
+  readonly refused: OutsideAddressError | undefined;
+  /**
+   * Call it. `leaves` runs directly before the request leaves, so a call that fails without it sent nothing. A larger
+   * answer than `maxAnswerBytes` fails.
+   */
+  call(init?: RequestInit, leaves?: () => void, maxAnswerBytes?: number): Promise<Response>;
+}
+
+export interface OpenedOutside {
+  /** `ctx.outside`. Its type is `never`, which fits the typed services of every handler. */
+  readonly services: never;
+  /**
+   * The target that a service's `fetch` calls for the same first argument: a typed address, or a path that continues the
+   * declared one. Throws for a path that leaves it, for a service that `outside` does not declare, and with a `body` for
+   * one that it declares without `sends`.
+   */
+  target(service: string, to: string, body: boolean): OutsideTarget;
 }
 
 /** The operator's values of the declared variables. */
@@ -287,90 +316,94 @@ export interface OutsideEnv {
   readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
 }
 
-/** Make `ctx.outside`. Its type is `never`, which fits the typed services of every handler. Refuses to start with a missing or malformed operator variable. */
+/** Open the outside services. Refuses to start with a missing or malformed operator variable. */
 export async function openOutside(
-  outside: OutsideDeclarations | undefined,
+  outside: OutsideDeclarations = {},
   { variables = {}, resolveHost }: OutsideEnv,
   own?: VariableDeclarations,
-): Promise<never> {
+): Promise<OpenedOutside> {
   const problems = variableProblems(outside, variables, own);
   if (problems.length)
     throw new AddonDefinitionError(
       `The add-on does not start. ${problems.map(({ message }) => message).join(" ")}`,
     );
-  if (!outside || !Object.keys(outside).length) return Object.freeze({}) as never;
+  const declared = new Map(Object.entries(outside));
+  const undeclared = (service: string): never => {
+    throw new AddonDefinitionError(
+      `ctx.deliver("${service}", …) names no service of this add-on. Declare it in "outside" of addon.spec.json, as in "${service}": { "address": { "typedBy": "ADMINS" }, "sends": ["<what the add-on sends>"] }, and run npm run regenerate.`,
+    );
+  };
+  if (!declared.size) return { services: Object.freeze({}) as never, target: undeclared };
   const [{ boundedFetch }, { validateWebhookUrl }] = await Promise.all([
     import("@apet97/clockify115-sdk/bounded-fetch"),
     import("@apet97/clockify115-sdk/webhooks"),
   ]);
   const local = (variables[OUTSIDE_LOCAL_ORIGIN] || undefined) as string | undefined;
   const transport = globalThis.fetch;
-  /** `before` runs under the deadline and the caller's signal, and nothing is sent when it throws. */
-  const call = (url: URL, init?: RequestInit, before?: () => Promise<void>) =>
-    boundedFetch({
-      deadlineMs: /^(?:get|head)$/i.test(init?.method ?? "GET")
-        ? READ_DEADLINE_MS
-        : SEND_DEADLINE_MS,
-      maxResponseBytes: MAX_ANSWER_BYTES,
-      fetch: async (input, options) => {
-        await before?.();
-        options?.signal?.throwIfAborted();
-        return transport(input, options);
-      },
-    })(local ? local + url.pathname + url.search : url.href, { ...init, redirect: "manual" });
+  const refuse = (reason: string) =>
+    new OutsideAddressError(`The address is not allowed: ${reason}.`);
 
   const problem = (address: string) => {
     if (local && parseUrl(address)?.origin === local) return;
     const checked = validateWebhookUrl(address);
     return checked.ok ? undefined : checked.reason.replace(/^webhook URL/, "the address");
   };
-  async function callTyped(address: string, init?: RequestInit) {
-    const reason = problem(address);
-    if (reason) throw new OutsideAddressError(`The add-on does not call it: ${reason}.`);
-    const url = new URL(address);
-    return call(url, init, async () => {
-      // A name that cannot be resolved here fails in the call itself.
-      const found = local ? [] : ((await resolveHost?.(url.hostname).catch(() => [])) ?? []);
-      if (
-        found.some((ip) => !validateWebhookUrl(`https://${ip.includes(":") ? `[${ip}]` : ip}`).ok)
-      )
-        throw new OutsideAddressError(
-          "The add-on does not call it: the name of the host belongs to a private address.",
-        );
-    });
+  /** The text of an address can name a public host whose name belongs to a private address. */
+  async function checkName(hostname: string) {
+    // A name that cannot be resolved here fails in the call itself.
+    const found = local ? [] : ((await resolveHost?.(hostname).catch(() => [])) ?? []);
+    if (found.some((ip) => !validateWebhookUrl(`https://${ip.includes(":") ? `[${ip}]` : ip}`).ok))
+      throw refuse("the name of the host belongs to a private address");
   }
-  const services = Object.entries(outside).map(([id, { address, sends, variables: named }]) => {
-    const values = operatorValues(named, variables);
+
+  function target(service: string, to: string, body: boolean): OutsideTarget {
+    const { address, sends } = declared.get(service) ?? undeclared(service);
     // The person who approved the add-on read that it sends nothing there.
-    const checkBody = (init?: RequestInit) => {
-      if (init?.body != null && !sends?.length)
-        throw new OutsideAddressError(
-          `outside.${id} does not say that the add-on sends anything there, and this call has a body. Say in sends what it is.`,
+    if (body && !sends?.length)
+      throw new OutsideAddressError(
+        `outside.${service} does not say that the add-on sends anything there, and this call has a body. Say in sends what it is.`,
+      );
+    const typed = "typedBy" in address;
+    const reason = typed ? problem(to) : undefined;
+    const refused = reason === undefined ? undefined : refuse(reason);
+    const { href } = typed
+      ? { href: to }
+      : continued(
+          service,
+          "url" in address ? address.url : (variables[address.variable] as string),
+          to,
         );
-    };
-    if ("typedBy" in address)
-      return [
-        id,
-        {
-          variables: values,
-          problem,
-          fetch: async (to: string, init?: RequestInit) => {
-            checkBody(init);
-            return callTyped(to, init);
+    return {
+      address: href,
+      refused,
+      async call(init, leaves, maxAnswerBytes = MAX_ANSWER_BYTES) {
+        if (refused) throw refused;
+        const url = new URL(href);
+        return boundedFetch({
+          deadlineMs: /^(?:get|head)$/i.test(init?.method ?? "GET")
+            ? READ_DEADLINE_MS
+            : SEND_DEADLINE_MS,
+          maxResponseBytes: maxAnswerBytes,
+          // The lookup of the name runs under the deadline and the caller's signal, and nothing is sent when it throws.
+          fetch: async (input, options) => {
+            if (typed) await checkName(url.hostname);
+            options?.signal?.throwIfAborted();
+            leaves?.();
+            return transport(input, options);
           },
-        },
-      ];
-    const base = "url" in address ? address.url : (variables[address.variable] as string);
-    return [
-      id,
-      {
-        variables: values,
-        fetch: async (path: string, init?: RequestInit) => {
-          checkBody(init);
-          return call(continued(id, base, path), init);
-        },
+        })(local ? local + url.pathname + url.search : url.href, { ...init, redirect: "manual" });
       },
-    ];
-  });
-  return Object.freeze(Object.fromEntries(services)) as never;
+    };
+  }
+
+  const services = [...declared].map(([id, { address, variables: named }]) => [
+    id,
+    {
+      variables: operatorValues(named, variables),
+      fetch: async (to: string, init?: RequestInit) =>
+        target(id, to, init?.body != null).call(init),
+      ...("typedBy" in address && { problem }),
+    },
+  ]);
+  return { services: Object.freeze(Object.fromEntries(services)) as never, target };
 }

@@ -1,84 +1,70 @@
-import {
-  OutsideAddressError,
-  type TypedOutsideService,
+import type {
+  DeliveryMessage,
+  HandlerContext,
 } from "@apet97/clockify-addon-sdk/define";
-import type { WriteOutcome } from "@apet97/clockify-addon-sdk/jobs";
-import { hmac } from "@noble/hashes/hmac.js";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
-import type { Alert } from "./budgets.js";
+import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
+import { database, type Alert } from "./budgets.js";
 
 /** The header with the alert ID. A receiver can drop a second copy by it. */
 export const ID_HEADER = "x-budget-alerts-id";
 /** The header with `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. */
 export const SIGNATURE_HEADER = "x-budget-alerts-signature";
+/** The name of the signing secret in `ctx.secrets`. */
+export const SIGNING_SECRET = "signing";
 /** The shortest signing secret that the settings accept. */
 export const MIN_SECRET_LENGTH = 32;
-const UNREACHED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
 
 /**
- * Post one signed alert as JSON, with time in seconds and money in minor units of `currency`. A 2xx answer delivers
- * it. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer or a lost connection may have delivered
- * it, so it is not sent again.
+ * The signing secret, or undefined while none is saved. Release 1 kept it as plain text in the table `config`: the first
+ * call after the update moves it to `ctx.secrets` and empties the column.
  */
-export async function send(
-  service: TypedOutsideService,
+export async function signingSecret(
+  ctx: Pick<HandlerContext, "db" | "secrets" | "workspaceId">,
+): Promise<string | undefined> {
+  const db = database(ctx.db);
+  const [row] = await db.run(
+    sql(
+      "SELECT old_secret FROM config WHERE workspace_id = ? AND old_secret IS NOT NULL",
+      [ctx.workspaceId],
+    ),
+  );
+  const saved = await ctx.secrets.get(SIGNING_SECRET);
+  if (!row) return saved;
+  // Save before the column is emptied: a process that stops in between loses nothing, and the next call ends the move.
+  const secret = saved ?? sqlText(row.old_secret, "old_secret");
+  if (saved === undefined) await ctx.secrets.put(SIGNING_SECRET, secret);
+  await db.run(
+    sql("UPDATE config SET old_secret = NULL WHERE workspace_id = ?", [
+      ctx.workspaceId,
+    ]),
+  );
+  return secret;
+}
+
+/** One alert as a signed message, with time in seconds and money in minor units of `currency`. */
+export function alertMessage(
   workspaceId: string,
   alert: Alert,
   destination: string,
   secret: string,
-): Promise<WriteOutcome> {
-  const body = JSON.stringify({
+): DeliveryMessage {
+  return {
     id: alert.id,
-    workspaceId,
-    project: { id: alert.projectId, name: alert.projectName },
-    budget: alert.unit,
-    threshold: alert.percent,
-    used: alert.used,
-    limit: alert.budget,
-    currency: alert.currency,
-    periodStart: new Date(alert.periodStart).toISOString(),
-    crossing: alert.crossing,
-    raisedAt: new Date(alert.raisedAt).toISOString(),
-  });
-  // raw-clock: the receiver compares the signature's time with the real clock
-  const timestamp = Math.floor(Date.now() / 1000);
-  const mac = hmac(
-    sha256,
-    new TextEncoder().encode(secret),
-    new TextEncoder().encode(`${timestamp}.${body}`),
-  );
-  let answer: Response;
-  try {
-    answer = await service.fetch(destination, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        [ID_HEADER]: alert.id,
-        [SIGNATURE_HEADER]: `t=${timestamp},v1=${bytesToHex(mac)}`,
-      },
-      body,
-    });
-  } catch (error) {
-    if (error instanceof OutsideAddressError)
-      return { status: "refused", reason: error.message };
-    const cause: unknown = error instanceof Error ? error.cause : undefined;
-    return cause instanceof Error &&
-      "code" in cause &&
-      typeof cause.code === "string" &&
-      UNREACHED.has(cause.code)
-      ? {
-          status: "refused",
-          reason: "The address did not accept a connection.",
-        }
-      : {
-          status: "possibly-committed",
-          cause: "The connection ended without an answer.",
-        };
-  }
-  await answer.body?.cancel();
-  if (answer.ok) return { status: "created", targetId: alert.id };
-  return answer.status >= 500
-    ? { status: "possibly-committed", cause: `HTTP ${answer.status}` }
-    : { status: "refused", reason: `HTTP ${answer.status}` };
+    to: destination,
+    headers: { [ID_HEADER]: alert.id },
+    sign: { header: SIGNATURE_HEADER, secret },
+    body: {
+      id: alert.id,
+      workspaceId,
+      project: { id: alert.projectId, name: alert.projectName },
+      budget: alert.unit,
+      threshold: alert.percent,
+      used: alert.used,
+      limit: alert.budget,
+      currency: alert.currency,
+      periodStart: new Date(alert.periodStart).toISOString(),
+      crossing: alert.crossing,
+      raisedAt: new Date(alert.raisedAt).toISOString(),
+    },
+  };
 }

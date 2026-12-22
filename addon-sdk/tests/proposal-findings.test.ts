@@ -10,7 +10,7 @@ import {
   runWorkflow,
   startAddonRequest,
 } from "create-clockify-addon";
-import { planFacts } from "../../create-clockify-addon/src/spec-rules.mjs";
+import { planFacts, planRule } from "../../create-clockify-addon/src/spec-rules.mjs";
 import { storedTables } from "../../create-clockify-addon/src/stored-tables.mjs";
 
 /** A spec that every later step accepts. Each test plants one mistake in it or in the invariants. */
@@ -141,21 +141,62 @@ const kinds = ["save"] as const;`,
   });
 
   it("names the plan that an operation needs, and shows the fields that need a higher one", async () => {
-    const managers = { ...spec, jobs: { count: { uses: ["users.findUserTeamManagers"] } } };
-    expect(await refused(managers)).toContain(
-      "plan: Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: users.findUserTeamManagers needs STANDARD (team-managers).",
+    const holidays = { ...spec, jobs: { count: { uses: ["holidays.list"] } } };
+    expect(await refused(holidays)).toContain(
+      "plan: Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: holidays.list needs STANDARD (time-off).",
     );
-    expect(await proposed({ ...managers, minimalSubscriptionPlan: "STANDARD" })).toContain(
+    expect(await proposed({ ...holidays, minimalSubscriptionPlan: "STANDARD" })).toContain(
       "lowest plan STANDARD",
     );
 
-    const entries = { ...spec, jobs: { count: { uses: ["timeEntries.createForUser"] } } };
-    const billable =
-      /- `timeEntries\.createForUser` works on FREE, the lowest plan, .*BASIC is needed for `billable: true`/;
-    expect(await proposed(entries)).toMatch(billable);
-    const basic = await proposed({ ...entries, minimalSubscriptionPlan: "BASIC" });
+    const entries = { ...spec, jobs: { count: { uses: ["timeEntries.create"] } } };
+    expect(await proposed(entries)).toMatch(
+      /- `timeEntries\.create` works on FREE, the lowest plan, .*BASIC is needed for `billable: true`/,
+    );
+    const basic = await proposed({
+      ...spec,
+      jobs: { count: { uses: ["timeEntries.createForUser"] } },
+      minimalSubscriptionPlan: "BASIC",
+    });
     expect(basic).not.toContain("`billable: true`");
     expect(basic).toContain("PRO is needed for custom fields.");
+  });
+
+  it("refuses a webhook or a job that changes other people's records on a plan without this feature", async () => {
+    const example = JSON.parse(
+      await readFile(
+        resolve(import.meta.dirname, "../../examples/long-entry-flag/addon.spec.json"),
+        "utf8",
+      ),
+    );
+    const on = (minimalSubscriptionPlan: string, parts: object = example) =>
+      planRule(import.meta.dirname, { minimalSubscriptionPlan }, parts);
+    expect(on("FREE")).toEqual({
+      id: "plan",
+      status: "fail",
+      message:
+        "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: timeEntries.update needs BASIC (time-tracking, edit-time-for-others) for the record of another user, and webhooks.entries acts for the whole workspace.",
+    });
+    expect(on("BASIC").status).toBe("pass");
+    // The proposal says it before a person reads it.
+    const uses = ["timeEntries.createForUser"];
+    expect(await refused({ ...spec, jobs: { count: { uses } } })).toContain(
+      "plan: Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: timeEntries.createForUser needs BASIC (time-tracking, add-time-for-others) for the record of another user, and jobs.count acts for the whole workspace.",
+    );
+    // A projection calls its handlers with the same token as a webhook or a job.
+    expect(
+      on("FREE", { projections: { entries: { source: "timeEntries", changed: { uses } } } }),
+    ).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("projections.entries.changed acts for the whole workspace."),
+    });
+    // An action works with the rights of the person who starts it, and that person's own records need no plan.
+    expect(on("FREE", { actions: { log: { uses } } })).toEqual({
+      id: "plan",
+      status: "warn",
+      message:
+        "timeEntries.createForUser needs BASIC (time-tracking, add-time-for-others) for the record of another user. If actions.log can change one, raise minimalSubscriptionPlan in addon.spec.json.",
+    });
   });
 
   it("knows a text for each condition of the SDK's plan table", async () => {
@@ -374,6 +415,7 @@ const queue = ["/none"];`,
         "people.viewers": answer("admins"),
         "people.inactiveUsers": answer("active-only"),
         "records.archivedProjects": answer("active-only"),
+        "settings.zero": answer("value"),
       },
     };
     const { directory } = await project(decided);
@@ -603,7 +645,7 @@ const queue = ["/none"];`,
       jobs: undefined,
       migrations: undefined,
       actions: undefined,
-      components: { goals: { type: "sidebar", uses: ["users.findUserTeamManagers"] } },
+      components: { goals: { type: "sidebar", uses: ["holidays.list"] } },
     };
     const message = await refused(next, suite({ step: 'await world.action("/actions/save");' }));
     for (const part of ["plan: ", "storage: ", "key: ", "E_INVARIANTS_UNKNOWN_PART"])

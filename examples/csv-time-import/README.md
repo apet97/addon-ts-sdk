@@ -45,6 +45,8 @@ An entry that was deleted or moved in Clockify after an import is not there any 
 
 ## What it does not do
 
+- It does not run on the FREE plan. The add-on adds entries for other people, and Clockify's documentation gives this from
+  the BASIC plan on. So BASIC is the lowest plan of the add-on. It was not measured on a FREE workspace.
 - It does not change or delete an entry.
 - It does not create a user, project, task or tag.
 - It does not start a timer, and a running timer does not count as an entry that is already there.

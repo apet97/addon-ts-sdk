@@ -3,8 +3,7 @@ export const cronLine = 'crons = ["*/5 * * * *"]';
 
 const dayMinutes = 1440;
 const periods = { hour: 60, day: dayMinutes };
-/** A job is due one minute before its period ends (`SCHEDULE_MARGIN_MS`), and starts less than five minutes after. */
-const early = 1;
+/** A job is due when its period ends, and starts less than five minutes after. */
 const late = 5;
 
 /** The values of one cron field, or undefined when it holds something else than numbers, ranges and steps. */
@@ -90,8 +89,8 @@ export function cronAdvice(wrangler, spec) {
         !minutes.size ||
         [...minutes].some((at) =>
           Array.from(
-            { length: early + late },
-            (_, after) => (at + period - early + after) % dayMinutes,
+            { length: late },
+            (_, after) => (at + period + after) % dayMinutes,
           ).every((next) => !minutes.has(next)),
         )
       );

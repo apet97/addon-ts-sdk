@@ -518,6 +518,7 @@ const steps: InvariantStep[] = [
         "fail-after",
         "drop-after",
         "refuse",
+        "wait",
       ]);
       world.note(`  sink: ${fault}`);
       labOf(world).sink.faults.push(fault);
@@ -575,7 +576,7 @@ export function payrollInvariants(sink: Sink) {
       return payrollTwin([runningEntry(weeks), ...edgeEntries(weeks)], weeks);
     },
     env: {
-      variables: { OUTSIDE_LOCAL_ORIGIN: sink.origin },
+      variables: sink.variables,
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
           "base64",

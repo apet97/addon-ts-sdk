@@ -33,6 +33,21 @@ export const addon = defineAddon({
       statements: ["ALTER TABLE budgets ADD COLUMN schedule TEXT"],
     },
     {
+      version: 3,
+      description:
+        "Count the saves of the settings, let the signing secret leave the table and keep an alert that waits for an admin.",
+      statements: [
+        "ALTER TABLE config RENAME TO config_before",
+        "CREATE TABLE config (workspace_id TEXT NOT NULL PRIMARY KEY, thresholds TEXT NOT NULL, destination TEXT, old_secret TEXT, time_zone TEXT NOT NULL, evaluated_at BIGINT NOT NULL, saves INTEGER NOT NULL DEFAULT 0)",
+        "INSERT INTO config (workspace_id, thresholds, destination, old_secret, time_zone, evaluated_at) SELECT workspace_id, thresholds, destination, secret, time_zone, evaluated_at FROM config_before",
+        "DROP TABLE config_before",
+        "ALTER TABLE alerts RENAME TO alerts_before",
+        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, number INTEGER NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, crossing INTEGER NOT NULL, used BIGINT NOT NULL, budget BIGINT NOT NULL, currency TEXT, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'blocked', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, acknowledged_at BIGINT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, number), UNIQUE (workspace_id, project_id, unit, period_start, percent, crossing))",
+        "INSERT INTO alerts (workspace_id, alert_id, number, project_id, project_name, unit, percent, period_start, crossing, used, budget, currency, raised_at, delivery, reason, acknowledged_at) SELECT workspace_id, alert_id, number, project_id, project_name, unit, percent, period_start, crossing, used, budget, currency, raised_at, delivery, reason, acknowledged_at FROM alerts_before",
+        "DROP TABLE alerts_before",
+      ],
+    },
+    {
       version: 4,
       statements: [
         "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, billable, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
@@ -51,6 +66,7 @@ export const addon = defineAddon({
       },
     }),
   ],
+  delivery: { lostAnswer: "leave" },
   onDeleted: lifecycle$deleted,
   actions: {
     configure: handlers.action({

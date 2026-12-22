@@ -10,12 +10,12 @@ import {
 } from "@apet97/clockify115-sdk/reports";
 import type { ProjectionReconciledHandler } from "../generated/handlers.js";
 import {
-  alerts,
   budgetsOf,
   configOf,
   database,
   evaluate,
   localDay,
+  openAlerts,
   periodOf,
   saveBudgets,
   type Budget,
@@ -23,6 +23,7 @@ import {
   type Period,
   type Spent,
 } from "../lib/budgets.js";
+import { signingSecret } from "../lib/delivery.js";
 import { deliverAlerts } from "../lib/jobs.js";
 
 type Handler =
@@ -98,6 +99,8 @@ const handler: Handler = async (ctx) => {
   const db = database(ctx.db);
   const now = ctx.now();
   const { clockify, workspaceId } = ctx;
+  // The plain text of release 1 leaves the table in the first hourly run, also when no alert goes out.
+  await signingSecret(ctx);
   const config = await configOf(db, workspaceId);
   const { workspaceSettings } = await clockify.workspaces.get();
   const projects = await listAll(clockify.projects.list, { archived: false });
@@ -124,7 +127,7 @@ const handler: Handler = async (ctx) => {
       [workspaceId, ...config.thresholds],
     ),
   ]);
-  if ((await alerts(db, workspaceId, { pending: true, limit: 1 })).length)
+  if ((await openAlerts(db, workspaceId, 0, 1)).length)
     await deliverAlerts(ctx.jobs);
 };
 export default handler;

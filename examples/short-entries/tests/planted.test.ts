@@ -40,6 +40,12 @@ for (const [mistake, file, original, replacement] of [
     "String(Math.round(ctx.settings.minimumMinutes))",
   ],
   [
+    "a page that takes a minimum of 0 for the default",
+    PAGE,
+    "String(ctx.settings.minimumMinutes)",
+    "String(ctx.settings.minimumMinutes || 5)",
+  ],
+  [
     "a page without the shortest entry",
     PAGE,
     "items: entries,",

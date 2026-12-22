@@ -17,6 +17,11 @@ export type Outcome<R, Details = unknown> =
   | { readonly status: "failed"; readonly error: string }
   | ({ readonly status: "interrupted"; readonly error: string } & Details);
 
+/** A receipt stays this long after its run started. The next start of its subject deletes the older ones. */
+export const JOB_RECEIPT_DAYS = 7;
+/** The most receipts that one start deletes. A start stays short while it works through a long history. */
+export const MAX_RECEIPTS_PER_CLEANUP = 500;
+
 export type JobReceipt = {
   readonly id: string;
   readonly subjectId: string;
@@ -61,16 +66,20 @@ export async function readReceipt(db: SqlDatabase, id: string): Promise<JobRecei
   }
 }
 
-/** When the latest run of a subject started, or `undefined` when it never ran. */
+/**
+ * From when the next period of a scheduled job counts, or `undefined` when it never ran: the time of the check that
+ * started its last run, or the start of a run that something else than the schedule started. A run starts some time after
+ * its check, and not always the same time.
+ */
 export async function lastStart(db: SqlDatabase, subjectId: string): Promise<number | undefined> {
   const row = await firstRow(
     db,
     sql(
-      "SELECT started_at FROM clockify_job_receipts WHERE subject_id = ? ORDER BY started_at DESC LIMIT 1",
+      "SELECT COALESCE(scheduled_at, started_at) AS counted_from FROM clockify_job_receipts WHERE subject_id = ? ORDER BY started_at DESC LIMIT 1",
       [subjectId],
     ),
   );
-  return row && sqlInt(row.started_at, "started_at");
+  return row && sqlInt(row.counted_from, "counted_from");
 }
 
 export interface JobRun<T extends JobStateTableSpec> {
@@ -85,6 +94,7 @@ export async function beginRun<T extends JobStateTableSpec>(
   subject: JobSubject<T> | (NewSubject<T> & { id: string; generation: string; leaseMs: number }),
   kind: Kind<T>,
   owner: string,
+  scheduledAt?: number,
 ): Promise<JobRun<T> | undefined> {
   const time = now();
   const receiptId = crypto.randomUUID();
@@ -106,13 +116,15 @@ export async function beginRun<T extends JobStateTableSpec>(
     ...changes,
     sql(
       `INSERT INTO clockify_job_receipts
-      (id, subject_id, generation, workspace_id, addon_id, kind, owner, status, started_at)
-      SELECT ?, id, generation, workspace_id, addon_id, kind, running_owner, 'running', ? FROM clockify_job_subjects
+      (id, subject_id, generation, workspace_id, addon_id, kind, owner, status, started_at, scheduled_at)
+      SELECT ?, id, generation, workspace_id, addon_id, kind, running_owner, 'running', ?, ? FROM clockify_job_subjects
       WHERE id = ? AND generation = ? AND running_owner = ? AND state = ? AND revision = ?
         AND ${lease.sql} RETURNING id`,
       [
         receiptId,
         time,
+        // A check that names a time to come would hold the next runs back.
+        scheduledAt === undefined ? null : Math.min(scheduledAt, time),
         subject.id,
         subject.generation,
         owner,
@@ -120,6 +132,14 @@ export async function beginRun<T extends JobStateTableSpec>(
         existing ? subject.revision + 1 : 1,
         ...lease.params,
       ],
+    ),
+    // The new receipt is the latest, so the schedule still finds the last start. A repair ends each receipt of an open run.
+    sql(
+      `DELETE FROM clockify_job_receipts WHERE id IN (
+        SELECT id FROM clockify_job_receipts WHERE subject_id = ? AND status <> 'running' AND started_at < ?
+        ORDER BY started_at LIMIT ${MAX_RECEIPTS_PER_CLEANUP}
+      ) AND EXISTS (SELECT 1 FROM clockify_job_receipts WHERE id = ?)`,
+      [subject.id, time - JOB_RECEIPT_DAYS * 86_400_000, receiptId],
     ),
   ]);
   const row = results[changes.length].length === 1 ? results[0].at(0) : undefined;

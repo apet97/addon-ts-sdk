@@ -47,7 +47,7 @@
     "minimalSubscriptionPlan": {
       "enum": ["FREE", "BASIC", "STANDARD", "PRO", "ENTERPRISE"],
       "default": "FREE",
-      "description": "The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it."
+      "description": "The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it. A webhook, job, lifecycle hook or link page that adds or changes time entries needs BASIC, because it reaches the entries of other people."
     },
     "runtime": {
       "enum": ["node", "worker"],
@@ -164,7 +164,7 @@
         }
       },
       "maxProperties": 1,
-      "description": "A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, the seven time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection."
+      "description": "A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection."
     },
     "migrations": {
       "type": "array",
@@ -177,7 +177,7 @@
       "patternProperties": {
         "^[A-Za-z][A-Za-z0-9_-]{0,63}$": { "$ref": "#/definitions/outside" }
       },
-      "description": "Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(). The proposal shows each one, and a call to any other host is refused."
+      "description": "Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(), and a job sends it messages with ctx.deliver. The proposal shows each one, and a call to any other host is refused."
     },
     "variables": {
       "$ref": "#/definitions/variables",
@@ -859,7 +859,7 @@
             "hour",
             "day"
           ],
-          "description": "Start the job once per period for each active installation. The period counts from the start of the last run."
+          "description": "Start the job once per period for each active installation. The period counts from the check that started the last run."
         },
         "kind": {
           "$ref": "#/definitions/name",

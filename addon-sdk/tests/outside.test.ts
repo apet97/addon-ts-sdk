@@ -31,15 +31,14 @@ type Hooked = { hook: TypedOutsideService };
 async function open(outside: OutsideDeclarations, more: object = {}, values: object = {}) {
   const receiver = await outsideReceiver(outside);
   onTestFinished(() => receiver.close());
-  const services = (await openOutside(outside, {
+  const { services } = await openOutside(outside, {
     variables: { ...valid, ...values, OUTSIDE_LOCAL_ORIGIN: receiver.origin },
     ...more,
-  })) as unknown as {
-    mail: OutsideService;
-    chat: OutsideService;
-    hook: TypedOutsideService;
+  });
+  return {
+    receiver,
+    services: services as { mail: OutsideService; chat: OutsideService; hook: TypedOutsideService },
   };
-  return { receiver, services };
 }
 
 const addon = (outside?: OutsideDeclarations) =>
@@ -80,6 +79,7 @@ describe("the operator's variables", () => {
       ["MAIL_API_KEY", "bad\nkey"],
       ["MAIL_FROM", "not-an-address"],
       ["OUTSIDE_LOCAL_ORIGIN", "https://mail.example.com"],
+      ["OUTSIDE_LOCAL_ORIGIN", "http://10.0.0.8"],
     ] as const) {
       const error = await start({ ...valid, [name]: value });
       expect(error?.message, `${name}=${value}`).toContain(`${name} is malformed`);
@@ -221,11 +221,9 @@ describe("a call to an outside service", () => {
     const never = () => new Promise<never>(() => undefined);
     const sent = vi.fn(never);
     vi.stubGlobal("fetch", sent);
-    const { hook: silent } = (await openOutside({ hook }, {})) as unknown as Hooked;
-    const { hook: unresolved } = (await openOutside(
-      { hook },
-      { resolveHost: never },
-    )) as unknown as Hooked;
+    const { hook: silent } = (await openOutside({ hook }, {})).services as Hooked;
+    const { hook: unresolved } = (await openOutside({ hook }, { resolveHost: never }))
+      .services as Hooked;
     for (const [service, method, ms, calls] of [
       [silent, "POST", 10_000, 1],
       [silent, "GET", 30_000, 1],
@@ -280,6 +278,8 @@ describe("a call to an outside service", () => {
       "https://169.254.169.254/latest",
       "https://[::1]/a",
       "https://printer.local/a",
+      // A local origin allows itself and nothing else.
+      "http://127.0.0.1:1/a",
       "nonsense",
     ]) {
       expect(services.hook.problem(address), address).toEqual(expect.any(String));
@@ -295,13 +295,13 @@ describe("a call to an outside service", () => {
   });
 
   it("refuses a public name that belongs to a private address, before it sends", async () => {
-    const services = (await openOutside(
+    const { services } = await openOutside(
       { hook },
       { resolveHost: () => Promise.resolve(["93.184.216.34", "10.0.0.7"]) },
-    )) as unknown as { hook: TypedOutsideService };
-    await expect(services.hook.fetch("https://hooks.example.com/a")).rejects.toBeInstanceOf(
-      OutsideAddressError,
     );
+    await expect(
+      (services as { hook: TypedOutsideService }).hook.fetch("https://hooks.example.com/a"),
+    ).rejects.toBeInstanceOf(OutsideAddressError);
   });
 
   it("follows no redirect and refuses an answer over the size limit", async () => {

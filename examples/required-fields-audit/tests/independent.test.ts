@@ -78,28 +78,19 @@ function entry(
   };
 }
 
-/**
- * The add-on's way to the emulator. The emulator has no recording of an add-on's read of an entry deleted through its API
- * and answers 501. Clockify answers 400, as for an entry it never had (the Clockify SDK's api-behavior.md, "Deleted
- * entry"). `during` runs while the answer to a request is on its way, and can give another answer.
- */
+/** Clockify's answer to the read of an entry that it does not have, or does not show yet. */
 const notFound = () =>
   Response.json(
     { code: 501, message: "Time entry doesn't belong to Workspace" },
     { status: 400 },
   );
+/** `during` runs while the answer to a request is on its way, and can give another answer. */
 const clockifyFetch =
   (during?: (request: Request) => unknown) =>
   async (request: Request, next: (request: Request) => Promise<Response>) => {
     const response = await next(request.clone());
     const other = await during?.(request);
-    if (other instanceof Response) return other;
-    if (
-      response.status !== 501 ||
-      !(await response.clone().text()).includes("read of a deleted record")
-    )
-      return response;
-    return notFound();
+    return other instanceof Response ? other : response;
   };
 
 async function start(
@@ -347,21 +338,10 @@ test("the stop of a timer counts as a change", async (t) => {
 
 test("both parts of a split entry count as a change and are listed", async (t) => {
   const app = await start(t);
-  const { record } = await app.clock.act("timeEntries.split", {
+  await app.clock.act("timeEntries.split", {
     timeEntryId: SEEDED_ENTRY.slice(1),
     at: "2026-12-15T09:30:00Z",
   });
-  // Clockify reports the first part as updated and the second as new (measured 2026-12-22). The emulator sends only
-  // TIME_ENTRY_SPLIT, which the add-on does not follow.
-  const [first, second] = record as Record<string, unknown>[];
-  for (const [event, part] of [
-    ["TIME_ENTRY_UPDATED", first!],
-    ["NEW_TIME_ENTRY", second!],
-  ] as const) {
-    const { id, description, projectId, timeInterval } = part;
-    const body = recorded({ id, description, projectId, timeInterval });
-    assert.equal((await app.clock.sendWebhook(event, body)).status, 204);
-  }
   assert.equal(await app.received(), "Entry changes received for you: 2.");
   assert.deepEqual(await app.missing(), [
     "2026-12-15T09:30:00Z · Own finished entry · missing project",
@@ -483,15 +463,22 @@ test("an entry that Clockify still returns after its deletion leaves the list wi
 });
 
 test("an entry that Clockify does not return right after its restore is listed by the next backfill", async (t) => {
-  const trailing = onNextRead();
-  const app = await start(t, undefined, { during: trailing.during });
+  let hidden = 0;
+  const app = await start(t, undefined, {
+    during: ({ method, url }) => {
+      if (!hidden || method !== "GET" || !url.endsWith(SEEDED_ENTRY)) return;
+      hidden -= 1;
+      return notFound();
+    },
+  });
   await app.backfill();
   await app.save("DELETE", SEEDED_ENTRY);
-  trailing.arm(notFound);
+  // One read for each event of the undo: TIME_ENTRY_RESTORED and NEW_TIME_ENTRY.
+  hidden = 2;
   await app.clock.act("timeEntries.restore", {
     timeEntryId: SEEDED_ENTRY.slice(1),
   });
-  assert.equal(trailing.armed(), false);
+  assert.equal(hidden, 0);
   assert.deepEqual(await app.missing(), []);
   await app.pass(61_000);
   assert.equal(await app.backfill(), "succeeded");
@@ -780,14 +767,15 @@ test("a backfill keeps an entry that is restored while the backfill reads it", a
   const restore = onNextRead();
   const app = await start(t, undefined, { during: restore.during });
   await app.backfill();
-  const { body } = await app.user("GET", "/time-entries" + SEEDED_ENTRY);
-  lose(app);
+  // The add-on does not hear of the deletion.
+  refuseNext(app);
+  await app.save("DELETE", SEEDED_ENTRY);
   await app.pass(1_000);
-  restore.arm(async () => {
-    app.clock.state.entries.push(body);
-    const reply = await app.clock.sendWebhook("TIME_ENTRY_RESTORED", body);
-    assert.ok(reply.ok);
-  });
+  restore.arm(() =>
+    app.clock.act("timeEntries.restore", {
+      timeEntryId: SEEDED_ENTRY.slice(1),
+    }),
+  );
   assert.equal(await app.backfill(), "succeeded");
   assert.equal(restore.armed(), false);
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);

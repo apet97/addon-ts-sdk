@@ -1,5 +1,5 @@
 import type { Context } from "../generated/context.js";
-import { batch, batchId, readBack, send } from "./destination.js";
+import { batch, exportMessage } from "./destination.js";
 import { people } from "./people.js";
 import {
   allPeriods,
@@ -60,8 +60,9 @@ export async function prepareJob(ctx: Context["jobs.prepare"]) {
 
 /**
  * Export one confirmed period for one attempt. It checks the time once more before the first send, marks the
- * period as sending, and sends through the job's row ledger: a run that resumes after a crash or a lost answer
- * reads the batch back from the payroll system instead of sending it again.
+ * period as sending, and gives the batch to `ctx.deliver`: a run that resumes after a crash or a lost answer asks the
+ * payroll system for the batch instead of sending it again. A batch that has to wait and never arrived is queued again,
+ * so the next run checks the time before it sends.
  */
 export async function exportJob(ctx: Job) {
   const { start, attempt } = ctx.data as { start: string; attempt: number };
@@ -101,18 +102,24 @@ export async function exportJob(ctx: Job) {
     return period.export?.status ?? "stale";
   const { destination } = await people(ctx.storage);
   const body = batch(ctx.workspaceId, period);
-  const row = await ctx.processRow({
-    rowKey: `attempt-${attempt}`,
-    marker: batchId(ctx.workspaceId, start),
-    send: () => send(ctx.outside.payroll, destination, body),
-    readBack: (marker) => readBack(ctx.outside.payroll, destination, marker),
-  });
+  const sent = await ctx.deliver(
+    "payroll",
+    exportMessage(destination, body, attempt),
+  );
   await ctx.fence();
   const at = ctx.now();
   const result = await update(ctx.storage, start, (current) => {
     if (current?.export?.attempt !== attempt) return "stale";
-    switch (row.status) {
-      case "created":
+    const refused = (reason: string): Period => ({
+      ...current,
+      export: { attempt, status: "refused", reason, at },
+      history: [
+        ...current.history,
+        { event: "export-refused", by: SYSTEM, at, detail: reason },
+      ],
+    });
+    switch (sent.status) {
+      case "delivered":
         return {
           ...current,
           stage: "exported",
@@ -120,33 +127,33 @@ export async function exportJob(ctx: Job) {
           history: [...current.history, { event: "exported", by: SYSTEM, at }],
         };
       case "refused":
+        return refused(sent.reason);
+      case "waiting":
+        if (sent.until === null) return refused(sent.reason);
+        if (sent.mayHaveArrived) return "sending";
         return {
           ...current,
-          export: { attempt, status: "refused", reason: row.reason, at },
-          history: [
-            ...current.history,
-            { event: "export-refused", by: SYSTEM, at, detail: row.reason },
-          ],
+          export: { attempt, status: "queued", reason: sent.reason, at },
         };
-      case "possibly-committed":
+      case "unknown":
         return current.export.status === "uncertain"
           ? "uncertain"
           : {
               ...current,
-              export: { attempt, status: "uncertain", reason: row.reason, at },
+              export: { attempt, status: "uncertain", reason: sent.reason, at },
               history: [
                 ...current.history,
                 {
                   event: "export-uncertain",
                   by: SYSTEM,
                   at,
-                  detail: row.reason,
+                  detail: sent.reason,
                 },
               ],
             };
     }
   });
-  return typeof result === "string" ? result : row.status;
+  return typeof result === "string" ? result : sent.status;
 }
 
 /** After a time entry event, compare that person's time in the entry's period with the period's line. */

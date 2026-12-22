@@ -21,4 +21,6 @@ export const decisions = {
   "records.archivedProjects": "active-only",
   /** What happens to the add-on's own record of a time entry that is deleted or restored in Clockify? The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. */
   "records.deletedEntries": "follow",
+  /** The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again? No. A message may be lost. The add-on shows that it does not know whether the message arrived. */
+  "delivery.lostAnswer": "leave",
 } as const;

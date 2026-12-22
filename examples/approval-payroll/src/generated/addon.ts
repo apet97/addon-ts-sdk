@@ -18,6 +18,7 @@ import jobs$reconcile from "../handlers/jobs.reconcile.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
+  delivery: { lostAnswer: "leave" },
   actions: {
     save: handlers.action({
       accessLevel: "ADMINS",

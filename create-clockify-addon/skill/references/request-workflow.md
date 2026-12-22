@@ -38,7 +38,7 @@ Steps act as users and Clockify do:
 | Call                                                          | Does                                                                                                    |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `world.userFetch(userId)`                                     | Calls the twin as a person. The twin delivers the matching webhooks.                                    |
-| `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting.                                                                                      |
+| `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting. Draw 0 for a number too: an emptied field arrives as 0.                              |
 | `world.runSchedules()`                                        | Moves the twin clock, which is also `ctx.now()`, an hour ahead and runs the jobs that are due.          |
 | `world.now()`                                                 | The time a handler reads from `ctx.now()`. Date the records of a step and a rule about "today" from it. |
 | `world.action(path)`                                          | Presses a page button.                                                                                  |
@@ -168,10 +168,10 @@ async function resize(world: InvariantWorld, entry: TwinEntry) {
 
 /**
  * A length, most often at the minimum in force. An entry of exactly the minimum is not short, and one that is a second
- * shorter is, so a minimum that is rounded shows.
+ * shorter is, so a minimum that is rounded shows. Every entry has a length, also with a minimum of 0.
  */
 function seconds(world: InvariantWorld) {
-  const at = limit(world);
+  const at = Math.max(limit(world), 2);
   return world.random.pick([at - 1, at, 5400])!;
 }
 
@@ -352,8 +352,8 @@ export const invariants = defineInvariants({
     {
       name: "an admin changes the minimum",
       async run(world) {
-        // The setting takes fractions.
-        const value = world.random.pick([1, 2.5, 8.3, 60])!;
+        // The setting takes fractions. Clockify stores an emptied field as 0.
+        const value = world.random.pick([0, 2.5, 8.3, 60])!;
         const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
           settings: [
             {
@@ -404,7 +404,7 @@ The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. 
 
 Run `--workflow propose` again. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. An operation that names no record, such as the stop of a timer, says so in place of a retry safety. The risks list each operation that deletes or overwrites a record, with who can start it, each write that a retry could apply twice, each operation without evidence of add-on access, and the fields that need a higher plan than `minimalSubscriptionPlan`, such as `billable: true` on FREE. When the add-on sends such a field, raise the plan. Fix what the risks show, then propose again.
 
-`propose` refuses with `E_WORKFLOW_FINDINGS` what a later step would refuse: an operation above the lowest plan, memory storage, the placeholder key, a migration that fails, a type error or a wrong option in the invariants, and a step that calls an action, view, page, webhook or setting that the spec does not have. It lists every finding with its advice and writes no proposal. Correct all of them, then propose again. `approve` checks the files again. The invariants can import packages, files in `workflow/` and `src/generated/*`, also before `generate` runs. Set `CLOCKIFY_TEST_POSTGRES_URL` for a PostgreSQL add-on, or its migrations do not run here.
+`propose` refuses with `E_WORKFLOW_FINDINGS` what a later step would refuse: an operation above the lowest plan, a webhook or job that adds or changes other people's time on FREE, memory storage, the placeholder key, a migration that fails, a type error or a wrong option in the invariants, and a step that calls an action, view, page, webhook or setting that the spec does not have. It lists every finding with its advice and writes no proposal. Correct all of them, then propose again. `approve` checks the files again. The invariants can import packages, files in `workflow/` and `src/generated/*`, also before `generate` runs. Set `CLOCKIFY_TEST_POSTGRES_URL` for a PostgreSQL add-on, or its migrations do not run here.
 
 Then stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and the questions that were not asked, and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.
 
@@ -416,7 +416,7 @@ The approval covers exactly the reviewed files. If the request, the spec or the 
 
 ## 5. Generate and complete
 
-`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.
+`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, `outside-service.md` for a service outside Clockify, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.
 
 ## 6. Verify, audit and package
 

@@ -19,6 +19,8 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 
 ## What it does not do
 
+- It does not run on the FREE plan. The add-on saves entries of other people, and Clockify's documentation gives this from
+  the BASIC plan on. So BASIC is the lowest plan of the add-on. It was not measured on a FREE workspace.
 - It does not check entries that were saved before it was installed.
 - A new threshold does not check existing entries again. It decides for each entry when it is next saved. Until then, the
   entry keeps the flag it has, also after a change to 0, and the page says so.

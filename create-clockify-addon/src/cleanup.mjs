@@ -2,8 +2,7 @@
 const kitTable = /^clockify_/;
 const installations = "clockify_installations";
 
-/** The names of the add-on's own tables. */
-export async function addonTables(db) {
+async function tableNames(db) {
   const tables = await db.run({
     sql:
       db.dialect === "postgres"
@@ -11,9 +10,29 @@ export async function addonTables(db) {
         : "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 4) <> '_cf_'",
     params: [],
   });
-  return tables
-    .map(({ name }) => String(name))
-    .filter((name) => !kitTable.test(name));
+  return tables.map(({ name }) => String(name));
+}
+
+/** The names of the add-on's own tables. */
+export const addonTables = async (db) =>
+  (await tableNames(db)).filter((name) => !kitTable.test(name));
+
+/** Every table with its rows as text, the kit's tables included: a handler may copy a secret anywhere. */
+export async function tableTexts(db) {
+  const texts = [];
+  for (const name of await tableNames(db)) {
+    const rows = await db.run({
+      sql: `SELECT * FROM "${name.replaceAll('"', '""')}"`,
+      params: [],
+    });
+    texts.push([
+      name,
+      JSON.stringify(rows, (_, value) =>
+        typeof value === "bigint" ? String(value) : value,
+      ),
+    ]);
+  }
+  return texts;
 }
 
 /**

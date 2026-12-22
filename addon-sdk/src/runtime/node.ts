@@ -168,9 +168,10 @@ export async function serve(
     const app = instance;
     if ((options.schedule ?? "timer") === "timer" && app.schedules.length) {
       let pending: Promise<void> | undefined;
+      const { now = Date.now } = options;
       const tick = () => {
         pending ??= app
-          .runSchedules()
+          .runSchedules({ now: now() })
           .then(
             () => undefined,
             (error: unknown) => reportAddonError(onError, error, { source: "node-http-adapter" }),

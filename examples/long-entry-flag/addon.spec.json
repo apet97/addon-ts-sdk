@@ -4,6 +4,7 @@
   "key": "long-entry-flag",
   "name": "Long entry flag",
   "description": "Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "components": {
@@ -91,6 +92,11 @@
       "choice": "admins",
       "by": "answered",
       "reason": "The request asks to show the list to admins."
+    },
+    "settings.zero": {
+      "choice": "off",
+      "by": "defaulted",
+      "reason": "An emptied field must not flag every entry. With 0, the page says that no threshold is set."
     },
     "records.deletedEntries": {
       "choice": "follow",

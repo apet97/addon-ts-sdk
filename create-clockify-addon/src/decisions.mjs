@@ -1,11 +1,12 @@
 import { givesReason, refuse } from "./schema.mjs";
+import { settingFields } from "./setting-advice.mjs";
 
 /**
  * The decision points of a request: questions with more than one valid reading, which no test of the
  * add-on can answer. A point applies when one of its `raisedBy` rules holds. Every condition of a rule
  * reads the spec, except `words`, which needs a word of the point in the request. A word can so raise a
  * question, and no word answers or removes one. A rule that lacks only the word puts the point in the
- * proposal's list of questions that were not asked.
+ * proposal's list of questions that were not asked. A point without `words` depends on the spec alone.
  */
 
 /** Operations that read records of a period, so the period's bounds need a time zone. */
@@ -538,6 +539,36 @@ export const decisionPoints = Object.freeze([
     ],
   },
   {
+    id: "settings.zero",
+    group: "settings",
+    question: "Clockify stores an emptied number field as 0. What does 0 do?",
+    raisedBy: [{ numberFields: true }],
+    scene:
+      "An admin sets from how many hours the add-on flags an entry. The admin empties the field, and Clockify stores 0. Then Ana logs 2 hours.",
+    options: [
+      {
+        id: "off",
+        label: "0 switches the rule off, and the add-on says so.",
+        example:
+          "The add-on does not flag Ana's entry. Its page says that no limit is set.",
+      },
+      {
+        id: "value",
+        label: "0 is a number like any other.",
+        example:
+          "Every entry has at least 0 hours, so the add-on flags Ana's entry and all others.",
+      },
+      {
+        id: "custom",
+        needsReason: true,
+        label:
+          "Another rule, or one rule for each field. The reason states it.",
+        example:
+          "With the rule that 0 stands for the default of 8 hours, the add-on does not flag Ana's entry.",
+      },
+    ],
+  },
+  {
     id: "records.archivedProjects",
     group: "records",
     question: "Do archived projects count?",
@@ -590,6 +621,35 @@ export const decisionPoints = Object.freeze([
       reason:
         "Clockify holds the entries. The add-on's lists and totals must agree with it.",
     },
+  },
+  {
+    id: "delivery.lostAnswer",
+    group: "delivery",
+    question:
+      "The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again?",
+    raisedBy: [{ jobs: true, words: true }],
+    // The strict check finds each ctx.deliver without an answer, so the proposal does not list it as not asked.
+    checkedInCode: true,
+    words:
+      /\b(?:slack|discord|(?:microsoft|ms) teams|e-?mails?|mails?|sms|webhook (?:url|address)|outgoing webhooks?|zapier|payroll (?:system|service|provider)|notif(?:y|ies|ied|ications?))\b/gi,
+    scene:
+      "The add-on posts Ana's weekly report to another service. The connection breaks before the answer comes. The service may have the report, or it may not.",
+    options: [
+      {
+        id: "send-again",
+        label:
+          "Yes. The receiver may get a message twice, with the same ID each time, so that it can drop the second one.",
+        example:
+          "The report surely arrives when the service works again. If the service had it already and does not look at the ID, Ana's report is there twice.",
+      },
+      {
+        id: "leave",
+        label:
+          "No. A message may be lost. The add-on shows that it does not know whether the message arrived.",
+        example:
+          "Ana's report is never there twice. If the service did not get it, a person must notice that and act.",
+      },
+    ],
   },
 ]);
 
@@ -700,6 +760,18 @@ const conditions = {
     ...Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
     ...kept.map(({ id }) => `${quoted(id)} has an hourly job`),
   ],
+  numberFields: (_, { spec }) => {
+    const fields =
+      spec.settings?.kind === "managed" ? settingFields(spec.settings) : [];
+    const ids = fields
+      .filter(({ field }) => field.type === "NUMBER" && !field.readOnly)
+      .map(({ field }) => quoted(field.id));
+    return ids.length
+      ? [
+          `the setting${ids.length > 1 ? "s" : ""} ${list(ids)} ${ids.length > 1 ? "take" : "takes"} a number`,
+        ]
+      : [];
+  },
 };
 
 /** What the spec says about a point: the reasons that it applies, and those that need a word of the request. */
@@ -719,7 +791,7 @@ function reasons(point, facts) {
 /** The words of the request that touch a point, each once, as the request spells it first. */
 function hintsIn(point, request) {
   const seen = new Map();
-  for (const [word] of request.matchAll(point.words))
+  for (const [word] of point.words ? request.matchAll(point.words) : [])
     if (!seen.has(word.toLowerCase())) seen.set(word.toLowerCase(), word);
   return [...seen.values()];
 }
@@ -747,7 +819,7 @@ export function decisionsOf(spec, { slots, kept }, request = "") {
       required,
       ...(entry && { entry }),
       open: required && !entry,
-      unasked: !required && !entry && lacksWord,
+      unasked: !required && !entry && lacksWord && !point.checkedInCode,
     };
   });
 }

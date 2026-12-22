@@ -8363,7 +8363,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 export * from "./requests.js";
 export { INVARIANT_JOB_PROGRESS, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
-export { outsideReceiver, type OutsideCall, type OutsideReceiver } from "./outside.js";
+export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
@@ -8648,9 +8648,8 @@ export interface CheckInvariantsOptions {
      * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
      * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
      * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's.
-     * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
-     * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
-     * allow only recorded answers.
+     * `decisions` defaults to `"model"`: a request no recording covers is answered from the behaviour model's observed
+     * outcomes instead of a local 501. Set `decisions: "recorded"` to allow only recorded answers.
      */
     readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
     /**
@@ -8816,15 +8815,30 @@ export interface OutsideCall {
     readonly headers: Headers;
     readonly body: string;
 }
-export interface OutsideReceiver {
+/**
+ * How the receiver answers one call: a response, an HTTP status, a status with `Retry-After`, or a fault. `broken-body`
+ * answers 200 and breaks the connection inside the body. `drop` takes the call and closes the connection without an
+ * answer. `no-answer` takes the call and never answers.
+ */
+export type OutsideAnswer = Response | number | {
+    readonly status: number;
+    readonly retryAfter: number | string;
+} | "broken-body" | "drop" | "no-answer";
+export interface OutsideReceiver extends AsyncDisposable {
     /** The loopback origin that gets every call to an outside service. */
     readonly origin: string;
     /** A valid example value for each operator variable, and `OUTSIDE_LOCAL_ORIGIN`. Pass it to the add-on as its `env` or `variables`. */
     readonly variables: Readonly<Record<string, string>>;
     /** The calls so far, oldest first. */
     readonly calls: readonly OutsideCall[];
-    /** How the receiver answers. Replace it in a test. The default is HTTP 200 with `{}`. */
-    answer: (call: OutsideCall) => Response | Promise<Response>;
+    /** Answer the next calls with these, in this order. After them, `answer` answers. */
+    answerNext(...answers: OutsideAnswer[]): void;
+    /**
+     * How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200
+     * with `{"ok":true}`, which is also what the Slack Web API says about a message that it took.
+     */
+    answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
+    /** Close the server and every connection that still waits. */
     close(): Promise<void>;
 }
 /** Stand in for every outside service of an add-on on this machine, so that a test sends nothing to the internet. `variables` are the declarations of the add-on's own variables. */
@@ -9912,6 +9926,7 @@ export interface JobStore<T extends JobStateTableSpec = typeof STANDARD_JOB_STAT
         readonly after?: string;
         readonly limit?: number;
     }): Promise<JobRow[]>;
+    /** The receipt of a run. It stays for seven days after the run started. Then the next start of the subject deletes it. */
     getReceipt(id: string): Promise<JobReceipt | undefined>;
     /** Returns the number of receipts interrupted by this sweep. */
     repairInterrupted(): Promise<number>;
@@ -10072,6 +10087,10 @@ export type Outcome<R, Details = unknown> = {
     readonly status: "interrupted";
     readonly error: string;
 } & Details);
+/** A receipt stays this long after its run started. The next start of its subject deletes the older ones. */
+export declare const JOB_RECEIPT_DAYS = 7;
+/** The most receipts that one start deletes. A start stays short while it works through a long history. */
+export declare const MAX_RECEIPTS_PER_CLEANUP = 500;
 export type JobReceipt = {
     readonly id: string;
     readonly subjectId: string;
@@ -10085,7 +10104,11 @@ export type JobReceipt = {
     readonly finishedAt: number;
 } & Outcome<unknown>));
 export declare function readReceipt(db: SqlDatabase, id: string): Promise<JobReceipt | undefined>;
-/** When the latest run of a subject started, or `undefined` when it never ran. */
+/**
+ * From when the next period of a scheduled job counts, or `undefined` when it never ran: the time of the check that
+ * started its last run, or the start of a run that something else than the schedule started. A run starts some time after
+ * its check, and not always the same time.
+ */
 export declare function lastStart(db: SqlDatabase, subjectId: string): Promise<number | undefined>;
 export interface JobRun<T extends JobStateTableSpec> {
     readonly subject: JobSubject<T>;
@@ -10097,7 +10120,7 @@ export declare function beginRun<T extends JobStateTableSpec>({ db, states, now 
     id: string;
     generation: string;
     leaseMs: number;
-}), kind: Kind<T>, owner: string): Promise<JobRun<T> | undefined>;
+}), kind: Kind<T>, owner: string, scheduledAt?: number): Promise<JobRun<T> | undefined>;
 export declare function interruption(store: Storage): {
     readonly status: "interrupted";
     readonly error: string;
@@ -10194,6 +10217,14 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
     repairInterrupted(): Promise<number>;
     shutdown(): Promise<void>;
 }
+/** What the schedule adds to a start: the time of the check that found the job due. The next period counts from it. */
+export interface Scheduled {
+    readonly scheduledAt?: number;
+}
+/** A runner for the kit's own schedule. */
+export interface ScheduledRunner<T extends JobStateTableSpec> extends JobRunner<T> {
+    start<R>(job: StartJob<T, R> & Scheduled): Promise<JobStart<R>>;
+}
 /** Share one runner across requests to enforce the local concurrency limit. */
 export declare function createJobRunner<const T extends JobStateTableSpec = typeof STANDARD_JOB_STATES>(db: SqlDatabase, options?: JobRunnerOptions<T>): JobRunner<T>;
 export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxConcurrentJobs" | "shutdownWaitMs">): {
@@ -10215,7 +10246,7 @@ export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxCon
         status: "running";
     }>): void;
 };
-export declare function runnerWithLifecycle<T extends JobStateTableSpec>(db: SqlDatabase, options: JobRunnerOptions<T>, local: ReturnType<typeof jobLifecycle>): JobRunner<T>;
+export declare function runnerWithLifecycle<T extends JobStateTableSpec>(db: SqlDatabase, options: JobRunnerOptions<T>, local: ReturnType<typeof jobLifecycle>): ScheduledRunner<T>;
 export {};
 ```
 
@@ -10512,7 +10543,9 @@ export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
 export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
+export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
+export type { AddonSecrets } from "./secrets.js";
 export { workedDays, workShifts, type WorkShift } from "./shifts.js";
 export { parseCsv, parseTime, type ParsedCsv, type ParsedTime } from "./parse.js";
 export { stopTimer, type StopTimerResult } from "./timers.js";
@@ -11029,6 +11062,143 @@ export declare function deliveredEntry<E>(clockify: EntryGetter<E>, delivery: En
 export {};
 ```
 
+### define/deliver.d.ts
+
+```ts
+import type { FencedAtomic } from "../jobs/fence.js";
+import { type AddonErrorReporter } from "../shared/addon.js";
+import { type SqlDatabase } from "../stores/sql.js";
+import { type OpenedOutside } from "./outside.js";
+/**
+ * What the add-on does with a message when the receiver's answer is lost: a 5xx, a broken connection or no answer.
+ * `send-again`: send the same message again, so the receiver may get it twice. `leave`: do not send it again, so it
+ * may be lost. The spec records the choice as the decision `delivery.lostAnswer`.
+ */
+export type LostAnswer = "send-again" | "leave";
+/**
+ * What a 2xx answer means: the service took the message, it refused this message for good, or the credentials or the
+ * address are wrong and a person must correct them. The reason becomes the `reason` of the result.
+ */
+export type DeliveryAnswer = "accepted" | {
+    readonly refused: string;
+} | {
+    readonly blocked: string;
+};
+/** One message to a service outside Clockify. */
+export interface DeliveryMessage {
+    /**
+     * The ID of the message: 1 to 200 visible ASCII characters, the same in every call for this message. Each send
+     * carries it in the `idempotency-key` header, so a receiver can drop a repeat. The same ID for another service is
+     * another message.
+     */
+    readonly id: string;
+    /**
+     * Where to send it, as in `ctx.outside.<id>.fetch()`: the address that a person typed, or a path that continues the
+     * declared address (`""` is the address itself). Read a typed address again for each call, so that a corrected one counts.
+     */
+    readonly to: string;
+    /** The body, sent as JSON. The first call stores its exact text, and each send posts that text, whatever a later call gives. */
+    readonly body: object;
+    /** More request headers, such as `authorization`. */
+    readonly headers?: Readonly<Record<string, string>>;
+    /** Sign each send: `header` carries `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. */
+    readonly sign?: {
+        readonly header: string;
+        readonly secret: string;
+    };
+    /**
+     * Where the service tells whether it has the message, written as `to`. It must answer 200 when it has the message, and
+     * 404 when it never accepted it and will not accept it later. After a lost answer the add-on asks there before it
+     * decides anything. When the address of `to` changed since the send, the add-on does not ask: another receiver cannot
+     * say what the first one has.
+     */
+    readonly readBack?: string;
+    /**
+     * What a 2xx answer means, from its parsed JSON body. Give it for a service that answers 200 for a failure too and
+     * names the failure in the body, as the Slack Web API does with `"ok": false`. Without it, each 2xx answer counts as
+     * `delivered`. `refused` ends the message, and `blocked` lets it wait for a person with `until: null`. When the body
+     * does not tell whether the service has the message, throw: the message is then `unknown`, and `onError` gets the
+     * error. It is `unknown` too when the body breaks off, is not JSON or has more than 1 MiB.
+     */
+    readonly readAnswer?: (body: unknown) => DeliveryAnswer;
+    /** The most sends to one address. 10 when omitted. */
+    readonly maxSends?: number;
+    /**
+     * A person's decision to try a message again: a higher number than before. It starts over a message that the
+     * receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have
+     * arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
+     */
+    readonly attempt?: number;
+}
+/** Where a message stands after a call of `ctx.deliver`. `sends` counts the sends to the present address. */
+export type DeliveryResult = 
+/** The receiver answered 2xx, or it has the message. Final. */
+{
+    readonly status: "delivered";
+    readonly sends: number;
+}
+/** The receiver refused this message for good, and it does not have it. Only a higher `attempt` sends it again. */
+ | {
+    readonly status: "refused";
+    readonly reason: string;
+    readonly sends: number;
+}
+/**
+ * Not delivered yet. Keep the message and call `ctx.deliver` for it in each later run: the call sends it when it is
+ * due. `until` is the time of the next send. `null` waits for a person: the address or a repeat was refused, or the
+ * limit of sends is reached. Correct the address or raise `attempt`.
+ */
+ | {
+    readonly status: "waiting";
+    readonly reason: string;
+    readonly until: number | null;
+    /** True after a lost answer, when the receiver may have the message already. */
+    readonly mayHaveArrived: boolean;
+    readonly sends: number;
+}
+/**
+ * The receiver may have the message, and nobody knows: its answer was lost, or it answered 2xx and `readAnswer` could
+ * not read that answer. With `leave`, and after a 2xx answer, the add-on does not send it again by itself. With
+ * `readBack`, a later call asks the receiver again.
+ */
+ | {
+    readonly status: "unknown";
+    readonly reason: string;
+    readonly sends: number;
+};
+/**
+ * Bring one message to a service in `outside` of the spec, across job runs and restarts, with the checks of
+ * `ctx.outside.<id>.fetch()`. Each call sends at most once and never waits: a message that has to wait stays stored, and
+ * a later call for the same `id` sends it when it is due. After a 429 or an address that does not answer, other
+ * messages to the same address wait too, so a receiver that hangs holds up a run once. When they may go again, a message
+ * that waited goes before one that failed. A helper that gets `ctx.deliver` as a parameter names the services that it
+ * sends to: `Deliver<"hook">`.
+ */
+export interface Deliver<Service extends string = string> {
+    (service: Service, message: DeliveryMessage): Promise<DeliveryResult>;
+}
+export declare const DELIVERIES_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_addon_deliveries (\n        workspace_id TEXT NOT NULL,\n        addon_id TEXT NOT NULL,\n        service TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        address TEXT NOT NULL,\n        body TEXT,\n        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'delivered', 'refused', 'unknown')),\n        sends INTEGER NOT NULL,\n        may_have_arrived INTEGER NOT NULL,\n        unread INTEGER NOT NULL DEFAULT 0,\n        claim TEXT,\n        reason TEXT,\n        due_at BIGINT,\n        hold_until BIGINT NOT NULL,\n        tried_at BIGINT,\n        updated_at BIGINT NOT NULL,\n        PRIMARY KEY (workspace_id, addon_id, service, message_id),\n        FOREIGN KEY (workspace_id, addon_id)\n          REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE\n      )";
+export declare const DEFAULT_MAX_SENDS = 10;
+/** A send without a recorded answer after this time belongs to a run that stopped. */
+export declare const DELIVERY_CLAIM_MS = 60000;
+/** The first wait before a message is sent again. It doubles up to `MAX_RETRY_MS`. */
+export declare const FIRST_RETRY_MS: number;
+/** What `ctx.deliver` needs from the add-on: the answer that its spec records, and its opened services. */
+export interface DeliveryRules {
+    readonly lostAnswer: LostAnswer | undefined;
+    readonly target: OpenedOutside["target"];
+}
+/** `ctx.deliver` of one job run. A send starts only in a transaction that checks that the run owns its job. */
+export declare function deliveries({ db, now, workspaceId, addonId, atomic, lostAnswer, target, onError, }: DeliveryRules & {
+    readonly db: SqlDatabase;
+    readonly now: () => number;
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly atomic: FencedAtomic;
+    readonly onError: AddonErrorReporter | undefined;
+}): Deliver;
+```
+
 ### define/import-plan.d.ts
 
 ```ts
@@ -11098,6 +11268,27 @@ export interface ImportPlan<T> {
  * stored row of such a piece: without it, the next run creates the entry again. Entries outside `window` are not touched.
  */
 export declare function planImport<T>(input: ImportPlanInput<T>): ImportPlan<T>;
+```
+
+### define/secrets.d.ts
+
+```ts
+import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store.js";
+import type { WorkspaceData } from "./kit.js";
+/**
+ * The add-on's own secrets of one installation, such as a signing secret, the token of a bot or a private calendar
+ * address. The kit encrypts each value with the key that protects the installation token. Uninstall deletes them.
+ */
+export interface AddonSecrets {
+    /** The secret with this name, or `undefined`. */
+    get(name: string): Promise<string | undefined>;
+    /** Save a secret, or replace it. For one secret per person, put the user ID in the name. */
+    put(name: string, value: string): Promise<void>;
+    /** Delete a secret. Returns whether there was one. */
+    delete(name: string): Promise<boolean>;
+}
+/** Secrets kept in `storage`. The name and the installation are authenticated, so a value read in another place fails. */
+export declare function addonSecrets(storage: WorkspaceData, workspaceId: string, addonId: string, codec: ClockifyTokenCodec | undefined, durable: boolean): AddonSecrets;
 ```
 
 ### define/shifts.d.ts
@@ -11497,7 +11688,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     installationJobs: (identity: {
         readonly workspaceId: string;
         readonly addonId: string;
-    }, waitUntil?: WaitUntil) => import("./jobs.js").AddonJobs;
+    }, waitUntil?: WaitUntil) => import("./jobs.js").ScheduledJobs;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
     linkContext: (request: ContextRequest, route: LinkRoute, credential: string, writes: SentWrites) => Promise<LinkContext<Uses> | undefined>;
     verification: {
@@ -11532,6 +11723,7 @@ import { type Collection } from "./common.js";
 import { action, job, linkPage, component, type ComponentType, type DeclaredRoute, type RouteList, view, webhook, type Component, type HandlerContext, type HandlerResponse, type HostedSettings, type Result, type Route, type View, type Webhook } from "./handlers.js";
 import type { Preset } from "../jobs/preset.js";
 import { type JobDefinition } from "./jobs.js";
+import type { LostAnswer } from "./deliver.js";
 import type { Link } from "./links.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
 import { type DeclaredProjection } from "./projections.js";
@@ -11589,8 +11781,12 @@ interface Metadata extends PolicyInput {
     readonly installMigrations?: readonly InstallMigration[];
     /** Local copies of Clockify records that the SDK keeps correct. Make each with `defineProjection`. They need an SQL store. */
     readonly projections?: readonly DeclaredProjection[];
-    /** The services outside Clockify that the add-on talks to, by ID. A handler calls them on `ctx.outside`. */
+    /** The services outside Clockify that the add-on talks to, by ID. A handler calls them on `ctx.outside`, and a job sends them messages with `ctx.deliver`. */
     readonly outside?: OutsideDeclarations;
+    /** How `ctx.deliver` treats a message to one of these services. */
+    readonly delivery?: {
+        readonly lostAnswer: LostAnswer;
+    };
     /** The variables that the operator sets for the add-on itself, by name. A handler reads them on `ctx.variables`. */
     readonly variables?: VariableDeclarations;
     /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
@@ -11660,6 +11856,7 @@ export {};
 
 ```ts
 import type { WorkspaceData } from "./kit.js";
+import type { AddonSecrets } from "./secrets.js";
 import type { WebhookEventName, WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifyComponent } from "../clockify/generated/v1_6.js";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle.js";
@@ -11700,10 +11897,12 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly db: SqlDatabase | undefined;
     /** JSON storage confined to this installation. Uninstall deletes it. */
     readonly storage: WorkspaceData;
-    /** The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call. */
+    /** The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call. */
     readonly outside: unknown;
     /** The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one. */
     readonly variables: Readonly<Record<string, string>>;
+    /** The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. A value that the operator sets for every installation is a variable, not one of these. */
+    readonly secrets: AddonSecrets;
     /**
      * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
      * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
@@ -11954,7 +12153,11 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     handle(request: AddonRequest): Promise<AddonResponse>;
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
     readonly fetchHandler: (request: Request, waitUntil?: WaitUntil) => Promise<Response>;
-    /** Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. */
+    /**
+     * Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. When your
+     * own scheduler calls it, give `now`, the time for which it planned the call: then no job starts before its period
+     * ends. Without `now` a job can start up to a minute early, because such calls are late by a different time each time.
+     */
     runSchedules(options?: {
         readonly now?: number;
         readonly waitUntil?: WaitUntil;
@@ -12341,6 +12544,7 @@ export declare function decide(stored: StoredEntry | undefined, seen: Observatio
 ### define/outside.d.ts
 
 ```ts
+import type { Deliver } from "./deliver.js";
 /** One variable that the operator sets, for an outside service or for the add-on itself. */
 export interface OutsideVariable {
     /** `secret`: printable ASCII, kept in a secret store. `email`: `a@b.example` or `Name <a@b.example>`. `text`: one line. */
@@ -12388,9 +12592,8 @@ export interface TypedOutsideService<V extends string = string> {
     problem(address: string): string | undefined;
     /**
      * Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and
-     * nothing is sent. A service without `sends` takes no body. The answer must be
-     * complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx
-     * answer is the result.
+     * nothing is sent. A service without `sends` takes no body. The answer must be complete within 10 seconds, or 30 for a
+     * GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
      */
     fetch(address: string, init?: RequestInit): Promise<Response>;
 }
@@ -12402,8 +12605,13 @@ export type OutsideServices<D> = {
         };
     } ? TypedOutsideService<VariableNames<D[K]>> : OutsideService<VariableNames<D[K]>>;
 };
-/** A handler context with `ctx.outside` typed for the declarations `D`. Each member of a union keeps its own fields. */
-export type WithOutside<C, D> = C extends unknown ? Omit<C, "outside"> & {
+/** A handler context with `ctx.outside` and a job's `ctx.deliver` typed for the declarations `D`. Each member of a union keeps its own fields. */
+export type WithOutside<C, D> = C extends {
+    readonly deliver: Deliver<never>;
+} ? Omit<C, "outside" | "deliver"> & {
+    readonly outside: OutsideServices<D>;
+    readonly deliver: Deliver<Extract<keyof D, string>>;
+} : C extends unknown ? Omit<C, "outside"> & {
     readonly outside: OutsideServices<D>;
 } : never;
 /** A handler context with `ctx.variables` typed for the declarations `V`. */
@@ -12440,6 +12648,28 @@ export declare function variableProblems(outside: OutsideDeclarations | undefine
     readonly name: string;
     readonly message: string;
 }[];
+/** One address of a service, for a call with the checks of `ctx.outside.<id>.fetch()`. */
+export interface OutsideTarget {
+    /** The whole address. It can hold a token, so do not store or log it. */
+    readonly address: string;
+    /** Why the add-on does not call a typed address, as far as its text tells. `call` throws it too. */
+    readonly refused: OutsideAddressError | undefined;
+    /**
+     * Call it. `leaves` runs directly before the request leaves, so a call that fails without it sent nothing. A larger
+     * answer than `maxAnswerBytes` fails.
+     */
+    call(init?: RequestInit, leaves?: () => void, maxAnswerBytes?: number): Promise<Response>;
+}
+export interface OpenedOutside {
+    /** `ctx.outside`. Its type is `never`, which fits the typed services of every handler. */
+    readonly services: never;
+    /**
+     * The target that a service's `fetch` calls for the same first argument: a typed address, or a path that continues the
+     * declared one. Throws for a path that leaves it, for a service that `outside` does not declare, and with a `body` for
+     * one that it declares without `sends`.
+     */
+    target(service: string, to: string, body: boolean): OutsideTarget;
+}
 /** The operator's values of the declared variables. */
 export declare function operatorValues(declared?: VariableDeclarations, values?: Readonly<Record<string, unknown>>): never;
 export interface OutsideEnv {
@@ -12448,8 +12678,8 @@ export interface OutsideEnv {
     /** Find the IP addresses of a host name, so that a typed name of a private host is refused. The Node runtime supplies it. */
     readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
 }
-/** Make `ctx.outside`. Its type is `never`, which fits the typed services of every handler. Refuses to start with a missing or malformed operator variable. */
-export declare function openOutside(outside: OutsideDeclarations | undefined, { variables, resolveHost }: OutsideEnv, own?: VariableDeclarations): Promise<never>;
+/** Open the outside services. Refuses to start with a missing or malformed operator variable. */
+export declare function openOutside(outside: OutsideDeclarations | undefined, { variables, resolveHost }: OutsideEnv, own?: VariableDeclarations): Promise<OpenedOutside>;
 export {};
 ```
 
@@ -12459,10 +12689,11 @@ export {};
 import type { JobCompletion, JobRefusal } from "../jobs/runner.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Machine } from "./job-machines.js";
-import { type AddonJobs } from "./jobs.js";
+import { type ScheduledJobs } from "./jobs.js";
 /**
- * How often a scheduled job starts for each active installation, counted from the start of its last run. A period in
- * minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a Worker.
+ * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
+ * period in minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a
+ * Worker.
  */
 export type JobPeriod = "5 minutes" | "10 minutes" | "15 minutes" | "20 minutes" | "30 minutes" | "hour" | "day";
 /** The length of each job period. */
@@ -12470,9 +12701,14 @@ export declare const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>>;
 /** How often the Node runtime checks for due scheduled jobs. A Worker uses its cron trigger. */
 export declare const SCHEDULE_TICK_MS = 300000;
 /**
- * How long before the end of its period a job may start again. A run starts a moment after the check that found it due,
- * and a timer or a cron trigger is not exact. Without this margin the check one period later comes too soon, and the
- * job waits for the next one.
+ * How long before the end of its period a job may start when the check gives the time for which it was planned, as both
+ * runtimes do. Two such checks are a period apart, except that a machine sets its clock right in small steps.
+ */
+export declare const SCHEDULE_CLOCK_STEP_MS = 1000;
+/**
+ * How long before the end of its period a job may start when the check gives no time. The application's own scheduler
+ * makes such a check, and it comes late by a different time each time. Without this margin a check that is less late than
+ * the last one comes too soon, and the job waits for the next one.
  */
 export declare const SCHEDULE_MARGIN_MS = 60000;
 type Identity = {
@@ -12495,11 +12731,17 @@ export type ScheduleOutcome = Identity & {
 /** A scheduled job runs again after it ends, so its start kind must leave each final state. */
 export declare function checkSchedule(machine: Omit<Machine, "table">): void;
 /**
- * Start each due scheduled job once. A job is due when its period has passed since its last run started, however long
- * that run took, and when no run is open. A scheduled run uses the job name as its subject ID and expects the revision
- * it judged due, so processes that share a store start it once per period.
+ * Start each due scheduled job once. A job is due when its period has passed between the check that started its last run
+ * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
+ * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
+ * subject ID and expects the revision it judged due, so the processes start it once per period.
  */
-export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => AddonJobs, now: () => number): Promise<ScheduleOutcome[]>;
+export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => ScheduledJobs, 
+/** The time of this check, and how long before the end of its period a job may start. */
+{ at: checkedAt, marginMs }: {
+    readonly at: number;
+    readonly marginMs: number;
+}): Promise<ScheduleOutcome[]>;
 export {};
 ```
 
@@ -12508,9 +12750,11 @@ export {};
 ```ts
 import { type JobConcurrency, type JobContext, type JobRow, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject, type RepairingJobSubject } from "../jobs/index.js";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
+import { type Scheduled } from "../jobs/runner.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Fence } from "./context.js";
+import { type Deliver, type DeliveryRules } from "./deliver.js";
 import type { SentWrites } from "./failures.js";
 import { type JobProgress, type Kit } from "./kit.js";
 import { type Machine } from "./job-machines.js";
@@ -12519,7 +12763,15 @@ import type { AddonEvent } from "./observe.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
-export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "outside" | "variables" | "now"> & {
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "outside" | "variables" | "secrets" | "now"> & {
+    /**
+     * Send one message to a service in `outside` of the spec, by its ID: `ctx.deliver("hook", { id, to, body })`. The
+     * kit stores the message before the first send, and sends the same text again when it is safe. Each call sends at
+     * most once and never waits, so call it for each message that is not final in every scheduled run. The decision
+     * `delivery.lostAnswer` in the spec says what happens after a lost answer. The generated context names the services
+     * with `WithOutside`; without a declaration there is nothing to send to.
+     */
+    readonly deliver: Deliver<never>;
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
         readonly done: number;
@@ -12594,11 +12846,15 @@ export interface AddonJobs {
         readonly limit?: number;
     }): Promise<JobRow[]>;
 }
+/** The jobs of one installation for the kit's own schedule. */
+export interface ScheduledJobs extends AddonJobs {
+    start(name: string, options?: StartOptions & Scheduled): ReturnType<AddonJobs["start"]>;
+}
 type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "outside" | "variables" | "now">>;
+type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "outside" | "variables" | "secrets" | "now">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 /** The stored ID of a subject: subject IDs are unique within one installation. */
@@ -12607,8 +12863,8 @@ export declare const scopedSubjectId: (workspaceId: string, addonId: string, id:
 export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
-export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, observe?: (event: AddonEvent) => void): Promise<{
-    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void, owner?: string, writes?: SentWrites) => AddonJobs;
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, observe?: (event: AddonEvent) => void, delivery?: DeliveryRules): Promise<{
+    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void, owner?: string, writes?: SentWrites) => ScheduledJobs;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;
@@ -13246,7 +13502,9 @@ export interface WorkerContext {
 export declare function worker(compiled: CompiledAddon, options?: WorkerOptions): {
     fetch(request: Request, env?: object, ctx?: WorkerContext): Promise<Response>;
     /** Start due scheduled jobs from a cron trigger. The add-on origin comes from PUBLIC_BASE_URL. */
-    scheduled(_event: unknown, env?: object, ctx?: WorkerContext): Promise<void>;
+    scheduled(event: {
+        readonly scheduledTime?: number;
+    }, env?: object, ctx?: WorkerContext): Promise<void>;
 };
 ```
 

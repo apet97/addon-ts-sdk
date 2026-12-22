@@ -346,6 +346,7 @@ function addonSource({ bindings, spec, slots }, managed) {
       .map(({ id, descriptor }) => `${id.split(".")[2]}:${render(descriptor)}`);
     return `projections.${name}${hooks.length ? `.with({${hooks.join(",")}})` : ""}`;
   });
+  const lostAnswer = spec.decisions?.["delivery.lostAnswer"];
   return `import {defineAddon${spec.settings?.kind === "hosted" ? ",hostedSettings" : ""}} from "${define}";
     import {${imports.join(",")}} from "./operations.js";
     ${helpers.size ? `import {${[...helpers].join(",")}} from "./handlers.js";` : ""}
@@ -355,7 +356,7 @@ function addonSource({ bindings, spec, slots }, managed) {
       .filter((s) => !s.start)
       .map(({ id }) => `import ${local(id)} from "../handlers/${id}.js";`)
       .join("\n")}
-    export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${projections.length ? `projections:[${projections.join(",")}],` : ""} ${fields} });`;
+    export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${projections.length ? `projections:[${projections.join(",")}],` : ""} ${lostAnswer ? `delivery:{lostAnswer:${quote(lostAnswer.choice)}},` : ""} ${fields} });`;
 }
 
 const sampleValues = {

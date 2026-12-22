@@ -17,6 +17,7 @@ import { installAdvice } from "./install-advice.mjs";
 import { any, sourceReader } from "./invariants-source.mjs";
 import { project, tsconfig } from "./project.mjs";
 import { refuse } from "./schema.mjs";
+import { settingFields } from "./setting-advice.mjs";
 
 /**
  * What the approved workflow/invariants.ts can show wrong before any code is generated: its types, the routes,
@@ -249,16 +250,6 @@ function partsOf(plan) {
         ? settingFields(plan.spec.settings).map(({ field }) => field.id)
         : [],
   };
-}
-
-/** Each field of a managed settings form, with the tab and the group that hold it. */
-export function settingFields(settings) {
-  return settings.tabs.flatMap((tab) => [
-    ...(tab.settings ?? []).map((field) => ({ field, tab })),
-    ...(tab.groups ?? []).flatMap((group) =>
-      (group.settings ?? []).map((field) => ({ field, tab, group })),
-    ),
-  ]);
 }
 
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

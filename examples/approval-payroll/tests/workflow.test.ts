@@ -346,6 +346,40 @@ test("a refused export waits for payroll to try again, and then goes once", asyn
   }
 });
 
+test("a payroll system that asks to wait gets the week later, with the time as it is then", async () => {
+  for (const changed of [false, true]) {
+    await using world = await lab();
+    await world.configure();
+    world.sink.faults.push("wait");
+    await world.throughConfirm(WEEK);
+    await world.idle();
+    assert.equal((await world.period(WEEK))?.export?.status, "queued");
+    if (changed) {
+      const target = world
+        .entries()
+        .find(({ timeInterval }) => timeInterval.start.startsWith(WEEK));
+      assert.ok(target);
+      await world.edit(target.id, (entry) => ({
+        ...entry,
+        timeInterval: {
+          ...entry.timeInterval,
+          end: new Date(
+            Date.parse(entry.timeInterval.end) + HOUR,
+          ).toISOString(),
+        },
+      }));
+    }
+    await world.hourly();
+    // Nobody has the batch yet, so a change reopens the week, and the old lines are never sent.
+    assert.equal(
+      (await world.period(WEEK))?.stage,
+      changed ? "changed" : "exported",
+    );
+    assert.equal(world.sink.commitsOf(WEEK), changed ? 0 : 1);
+    assert.equal(world.sink.received.length, changed ? 1 : 2);
+  }
+});
+
 test("a process that stops while the payroll system holds the answer resumes and does not send twice", async () => {
   await using world = await lab({ leaseMs: 2_000 });
   await world.configure();

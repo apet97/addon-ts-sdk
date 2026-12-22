@@ -1,4 +1,4 @@
-import { settingFields } from "./invariants-check.mjs";
+import { settingFields } from "./setting-advice.mjs";
 import { planLimits } from "./spec-rules.mjs";
 
 /** The parts of the proposal that say what the spec makes: the add-on, its settings, its tables and its plan. */

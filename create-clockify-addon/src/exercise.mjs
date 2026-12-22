@@ -1,5 +1,7 @@
+import { tableTexts } from "./cleanup.mjs";
 import { actionsScript } from "./compile.mjs";
 import { handlerFile } from "./scopes.mjs";
+import { saveSecrets } from "./secret-fields.mjs";
 import { routeEvidence } from "./stubs.mjs";
 import { unmet } from "./traffic.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
@@ -173,8 +175,8 @@ const gone = "a record that is gone";
  * send wrong input, and let Clockify fail. Each check says what broke, and warns about what this run could not show.
  */
 export function createExercise(options) {
-  const { app, clock, traffic, storage, plan, pages, errors, directory } =
-    options;
+  const { app, clock, traffic, storage, plan, pages, errors, typed } = options;
+  const { directory } = options;
   const { schedules, webhookExamples } = options.fixtures;
   const slots = plan.slots.filter(({ route }) => route);
   const jobs = plan.slots.filter(({ type }) => type === "Job");
@@ -565,6 +567,52 @@ export function createExercise(options) {
     );
   }
 
+  /** Type a secret into each field that a page has for one, and look for it in every table. */
+  async function typedSecrets() {
+    const { db } = storage;
+    const shown = [];
+    for (const { path } of pages) {
+      const { value: page } = await expecting(() => visit(path));
+      shown.push(await page.text());
+    }
+    const inPlain = new Set();
+    const { saved, refused } = await saveSecrets(
+      shown,
+      async (path, body) => {
+        const { value: run } = await expecting(() =>
+          runs.during(`POST ${path}`, () =>
+            answered(() => options.sendRoute(path, { method: "POST", body })),
+          ),
+        );
+        // After each form, because the next one may replace what this one stored.
+        if (db)
+          for (const [table, text] of await tableTexts(db))
+            if (text.includes(typed)) inPlain.add(table);
+        return run.value.ok;
+      },
+      typed,
+    );
+    const fields = join([...saved, ...refused]);
+    if (!db || !fields) return;
+    checks.push({
+      id: "secrets.stored",
+      ...(inPlain.size
+        ? {
+            status: "fail",
+            message: `A secret that a person types (${fields}) is stored in plain text in ${join([...inPlain])}. Keep it with ctx.secrets.put(name, value), read it with ctx.secrets.get(name), and take it out of the table.`,
+          }
+        : refused.length
+          ? {
+              status: "warn",
+              message: `Not checked: the add-on did not accept an example secret in ${join(refused)}. Check that it keeps the secret with ctx.secrets and in no table.`,
+            }
+          : {
+              status: "pass",
+              message: `No table holds a typed secret in plain text (${fields}).`,
+            }),
+    });
+  }
+
   return {
     async run() {
       await runs.settle();
@@ -576,6 +624,7 @@ export function createExercise(options) {
       lists();
       await wrongInput();
       await outage();
+      await typedSecrets();
       await runs.settle();
       return checks;
     },

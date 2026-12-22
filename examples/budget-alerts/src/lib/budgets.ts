@@ -103,8 +103,9 @@ export type Tracked = Budget & {
 export interface Config {
   readonly thresholds: readonly number[];
   readonly destination: string | null;
-  readonly secret: string | null;
   readonly timeZone: string;
+  /** How many times an admin saved the settings. */
+  readonly saves: number;
 }
 
 /** The start of the budget period that contains a moment: its local day and hour, and that instant. */
@@ -129,7 +130,7 @@ export interface Alert {
   readonly currency: string | null;
   readonly raisedAt: number;
   readonly delivery:
-    "pending" | "delivered" | "refused" | "uncertain" | "unsent";
+    "pending" | "blocked" | "delivered" | "refused" | "uncertain" | "unsent";
   readonly reason: string | null;
   readonly acknowledgedAt: number | null;
 }
@@ -339,7 +340,7 @@ export async function configOf(
   const row = (
     await db.run(
       sql(
-        "SELECT thresholds, destination, secret, time_zone FROM config WHERE workspace_id = ?",
+        "SELECT thresholds, destination, time_zone, saves FROM config WHERE workspace_id = ?",
         [workspaceId],
       ),
     )
@@ -348,8 +349,8 @@ export async function configOf(
     return {
       thresholds: DEFAULT_THRESHOLDS,
       destination: null,
-      secret: null,
       timeZone: DEFAULT_TIME_ZONE,
+      saves: 0,
     };
   const thresholds = thresholdsOf(sqlText(row.thresholds, "thresholds"));
   if ("invalid" in thresholds)
@@ -357,8 +358,8 @@ export async function configOf(
   return {
     thresholds,
     destination: sqlOptionalText(row.destination, "destination") ?? null,
-    secret: sqlOptionalText(row.secret, "secret") ?? null,
     timeZone: sqlText(row.time_zone, "time_zone"),
+    saves: sqlInt(row.saves, "saves"),
   };
 }
 
@@ -586,7 +587,14 @@ export async function evaluate(
 
 function alertOf(row: SqlRow): Alert {
   const delivery = (
-    ["pending", "delivered", "refused", "uncertain", "unsent"] as const
+    [
+      "pending",
+      "blocked",
+      "delivered",
+      "refused",
+      "uncertain",
+      "unsent",
+    ] as const
   ).find((value) => value === row.delivery);
   if (!delivery)
     throw new TypeError(`Unknown delivery ${String(row.delivery)}.`);
@@ -625,16 +633,35 @@ export async function alertCount(
   return sqlInt(row?.n, "n");
 }
 
-/** The most recent alerts of a workspace, newest first, or the oldest of those that wait for their delivery. */
+/** The most recent alerts of a workspace, newest first. */
 export async function alerts(
   db: SqlDatabase,
   workspaceId: string,
-  { pending = false, limit = 100 } = {},
+  limit = 100,
 ): Promise<Alert[]> {
   const rows = await db.run(
     sql(
-      `SELECT * FROM alerts WHERE workspace_id = ? ${pending ? "AND delivery = 'pending' ORDER BY number" : "ORDER BY number DESC"} LIMIT ?`,
+      "SELECT * FROM alerts WHERE workspace_id = ? ORDER BY number DESC LIMIT ?",
       [workspaceId, limit],
+    ),
+  );
+  return rows.map(alertOf);
+}
+
+/**
+ * The oldest alerts after number `after` whose delivery is open: `pending` goes out when it is due, and `blocked`
+ * after an admin corrects the address or saves the settings again.
+ */
+export async function openAlerts(
+  db: SqlDatabase,
+  workspaceId: string,
+  after: number,
+  limit: number,
+): Promise<Alert[]> {
+  const rows = await db.run(
+    sql(
+      "SELECT * FROM alerts WHERE workspace_id = ? AND number > ? AND delivery IN ('pending', 'blocked') ORDER BY number LIMIT ?",
+      [workspaceId, after, limit],
     ),
   );
   return rows.map(alertOf);

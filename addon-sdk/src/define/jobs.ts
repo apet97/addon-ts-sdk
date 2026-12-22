@@ -7,7 +7,6 @@ import {
   migrateJobs,
   type JobContext,
   type JobRow,
-  type JobRunner,
   type JobRunnerOptions,
   type JobStart,
   type JobStateTableSpec,
@@ -16,13 +15,19 @@ import {
 } from "../jobs";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { MAX_TIMER_MS } from "../jobs/options";
-import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
+import {
+  runnerLifecycle,
+  runnerWithLifecycle,
+  type Scheduled,
+  type ScheduledRunner,
+} from "../jobs/runner";
 import { loadSubject, recoverSubject } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Fence } from "./context";
+import { deliveries, type Deliver, type DeliveryRules } from "./deliver";
 import type { SentWrites } from "./failures";
 import { boundGeneration, type JobProgress, type Kit } from "./kit";
 import { storedKind, type Machine } from "./job-machines";
@@ -44,8 +49,17 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     | "storage"
     | "outside"
     | "variables"
+    | "secrets"
     | "now"
   > & {
+    /**
+     * Send one message to a service in `outside` of the spec, by its ID: `ctx.deliver("hook", { id, to, body })`. The
+     * kit stores the message before the first send, and sends the same text again when it is safe. Each call sends at
+     * most once and never waits, so call it for each message that is not final in every scheduled run. The decision
+     * `delivery.lostAnswer` in the spec says what happens after a lost answer. The generated context names the services
+     * with `WithOutside`; without a declaration there is nothing to send to.
+     */
+    readonly deliver: Deliver<never>;
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
       readonly done: number;
@@ -135,6 +149,11 @@ export interface AddonJobs {
   ): Promise<JobRow[]>;
 }
 
+/** The jobs of one installation for the kit's own schedule. */
+export interface ScheduledJobs extends AddonJobs {
+  start(name: string, options?: StartOptions & Scheduled): ReturnType<AddonJobs["start"]>;
+}
+
 type Identity = { readonly workspaceId: string; readonly addonId: string };
 type Bind = (
   spec: OperationList,
@@ -142,7 +161,7 @@ type Bind = (
 ) => Promise<
   Pick<
     AddonJobContext<Uses>,
-    "settings" | "clockify" | "links" | "storage" | "outside" | "variables" | "now"
+    "settings" | "clockify" | "links" | "storage" | "outside" | "variables" | "secrets" | "now"
   >
 >;
 
@@ -241,12 +260,13 @@ export async function startRunners(
   onError?: AddonErrorReporter,
   kit?: Kit,
   observe: (event: AddonEvent) => void = () => undefined,
+  delivery?: DeliveryRules,
 ) {
   const local = runnerLifecycle(options);
   const now = options?.now ?? Date.now;
   const leaseTimers = options?.autoRenew ?? db?.dialect !== "d1";
   const retrying = new Set<string>();
-  const runners = new Map<JobStateTableSpec, JobRunner<JobStateTableSpec>>();
+  const runners = new Map<JobStateTableSpec, ScheduledRunner<JobStateTableSpec>>();
   const byKind = new Map<string, { machine: Machine; kind: string }>();
   if (machines.length) {
     if (!db) throw new AddonDefinitionError("Jobs require SQL storage");
@@ -297,7 +317,7 @@ export async function startRunners(
     owner?: string,
     /** Learns that the request started a job. */
     writes?: SentWrites,
-  ): AddonJobs {
+  ): ScheduledJobs {
     const scoped = (id: string) => scopedSubjectId(workspaceId, addonId, id);
     async function lookup(subjectId: string) {
       if (!db || !runners.size) return;
@@ -369,7 +389,7 @@ export async function startRunners(
       );
       (timer as unknown as { unref?: () => void }).unref?.();
     }
-    const jobs: AddonJobs = {
+    const jobs: ScheduledJobs = {
       async status(subjectId) {
         return (await lookup(subjectId))?.subject;
       },
@@ -426,6 +446,7 @@ export async function startRunners(
           expectedRevision: expectedRevision ?? existing?.subject.revision,
           expectedGeneration: existing?.subject.generation,
           create: existing ? undefined : { workspaceId, addonId, data },
+          scheduledAt: input.scheduledAt,
           run: async (context) => {
             // A denied Clockify request ends the run as interrupted, even when the handler catches the client's error.
             let denied: JobFenceError | undefined;
@@ -451,6 +472,15 @@ export async function startRunners(
                 kind,
                 data: context.subject.data,
                 jobs: forInstallation({ workspaceId, addonId }, bind, waitUntil, `job ${name}`),
+                deliver: deliveries({
+                  db: db!,
+                  now,
+                  workspaceId,
+                  addonId,
+                  atomic: context.fencedAtomic,
+                  onError,
+                  ...delivery!,
+                }),
                 async sleep(ms) {
                   if (!Number.isFinite(ms) || ms < 0)
                     throw new RangeError("Sleep a finite, non-negative number of milliseconds.");

@@ -425,7 +425,7 @@ describe("declarations", () => {
       [
         expect.objectContaining({
           message:
-            "The request was signed for https://api.clockify.me/api/v1, outside parent origin https://developer.clockify.me in developer mode. Match the parent origin and developer mode to the Clockify environment.",
+            "The request was signed for https://api.clockify.me/api, outside parent origin https://developer.clockify.me in developer mode. Match the parent origin and developer mode to the Clockify environment.",
           cause: expect.objectContaining({
             message: "Check the Clockify developer workspace and origins.",
           }),
@@ -974,7 +974,7 @@ describe("signed lifecycle", { timeout: 20000 }, () => {
     const [row] = await db.run(sql("SELECT * FROM clockify_installations"));
     expect(row.auth_token).toMatch(/^enc:v2:/);
     expect(row.webhooks_json).toContain("enc:v2:");
-    expect(row.backend_url).toBe(emulator.backendUrl);
+    expect(row.backend_url).toBe("https://api.clockify.me/api");
     const { installations } = app.stores;
     expect((await installations.load(ids.workspaceId, ids.addonId))?.authToken).toBe(
       emulator.authToken,
@@ -3160,6 +3160,8 @@ describe("durable jobs", () => {
       expect(queries.map((query) => query.sql.split(/\s+/)[2])).toEqual([
         "clockify_job_subjects",
         "clockify_job_leases",
+        // The new receipt, then the deletion of the old ones.
+        "clockify_job_receipts",
         "clockify_job_receipts",
       ]);
       return atomic([...queries, sql("UPDATE clockify_job_receipts SET status = 'invalid'")]);
