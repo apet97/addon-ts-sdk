@@ -8396,7 +8396,7 @@ export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addon
 import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
 import type { AddonInstance } from "../define/instance.js";
 import type { AddonEvent } from "../define/observe.js";
-import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
+import { type SqlDatabase, type SqlMigration } from "../stores/sql.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
@@ -11251,6 +11251,7 @@ export {};
 
 ```ts
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import type { ClockifySchemaVersion } from "../clockify/clockify-manifest.js";
 import type { FencedAtomic } from "../jobs/fence.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Collection } from "./common.js";
@@ -11410,10 +11411,10 @@ type AnyJob = JobDefinition<Uses, Values>;
  * Add what each projection needs to the add-on's own webhooks and jobs: one subscription for each event, on its own
  * path, and one hourly job.
  */
-export declare function withProjections(projections: readonly DeclaredProjection[] | undefined, own: {
+export declare function withProjections(projections: readonly DeclaredProjection[] | undefined, given: {
     readonly webhooks?: Collection<AnyWebhook>;
     readonly jobs?: Readonly<Record<string, AnyJob>>;
-}): {
+}, schemaVersion: ClockifySchemaVersion | undefined): {
     webhooks?: Collection<AnyWebhook>;
     jobs?: Readonly<Record<string, AnyJob>>;
 };
