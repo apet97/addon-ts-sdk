@@ -2,6 +2,12 @@ import { brandClass } from "../shared/brand";
 import { isCanonicalLoopbackUrlString } from "../shared/loopback";
 import { AddonDefinitionError } from "./common";
 import type { Deliver } from "./deliver";
+import { once } from "../shared/once";
+
+const loadBoundedFetch = /* @__PURE__ */ once(
+  () => import("@apet97/clockify115-sdk/bounded-fetch"),
+);
+const loadWebhooks = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/webhooks"));
 
 /** One variable that the operator sets, for an outside service or for the add-on itself. */
 export interface OutsideVariable {
@@ -335,8 +341,8 @@ export async function openOutside(
   };
   if (!declared.size) return { services: Object.freeze({}) as never, target: undeclared };
   const [{ boundedFetch }, { validateWebhookUrl }] = await Promise.all([
-    import("@apet97/clockify115-sdk/bounded-fetch"),
-    import("@apet97/clockify115-sdk/webhooks"),
+    loadBoundedFetch(),
+    loadWebhooks(),
   ]);
   const local = (variables[OUTSIDE_LOCAL_ORIGIN] || undefined) as string | undefined;
   const transport = globalThis.fetch;

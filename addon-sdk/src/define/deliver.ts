@@ -12,6 +12,11 @@ import {
 } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import { OutsideAddressError, type OpenedOutside, type OutsideTarget } from "./outside";
+import { once } from "../shared/once";
+
+const loadBoundedFetch = /* @__PURE__ */ once(
+  () => import("@apet97/clockify115-sdk/bounded-fetch"),
+);
 
 /**
  * What the add-on does with a message when the receiver's answer is lost: a 5xx, a broken connection or no answer.
@@ -293,8 +298,7 @@ type Answer =
 
 /** Send one request. The status decides, and only a `judge` gets the body of a 2xx answer. */
 async function exchange(target: OutsideTarget, init: RequestInit, judge?: Judge): Promise<Answer> {
-  const { parseRetryAfterMs, ResponseTooLargeError } =
-    await import("@apet97/clockify115-sdk/bounded-fetch");
+  const { parseRetryAfterMs, ResponseTooLargeError } = await loadBoundedFetch();
   let status: number | undefined;
   let retryAfter: string | null = null;
   let says: Outcome | undefined;
