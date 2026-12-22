@@ -48,7 +48,11 @@ test("the rules hold", async () => {
 });
 `,
     );
-    const { checks, ready } = await checkAddonReadiness({ directory, audit: false });
+    const { checks, ready } = await checkAddonReadiness({
+      directory,
+      audit: false,
+      planted: false,
+    });
     const found = (id: string) => checks.find((check) => check.id === id);
     expect(found("invariants")).toMatchObject({ status: "pass" });
     expect(found("twin.refusals")).toMatchObject({
