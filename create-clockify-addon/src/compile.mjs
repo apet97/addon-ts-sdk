@@ -540,7 +540,7 @@ export const helperExamples = {
   ],
   projectNames: [
     "const names = await projectNames(ctx.clockify);",
-    `projectNames comes from "${sdk}/define". It gives a Map from project ID to name, archived projects included.`,
+    `projectNames comes from "${sdk}/define". It gives a Map from project ID to name, archived projects included. Two projects with one name have their client beside it.`,
   ],
   workspaceCurrency: [
     "const currency = await workspaceCurrency(ctx.clockify);",

@@ -27,6 +27,21 @@ export interface Days {
 
 type Sums = Map<string | null, number>;
 
+/** The label of each project. Two projects with one name have their client beside it. */
+function projectLabels(
+  projects: ReadonlyMap<string, { name: string; client: string }>,
+): ReadonlyMap<string, string> {
+  const uses = new Map<string, number>();
+  for (const { name } of projects.values())
+    uses.set(name, (uses.get(name) ?? 0) + 1);
+  return new Map(
+    [...projects].map(([id, { name, client }]) => [
+      id,
+      (uses.get(name) ?? 0) > 1 ? `${name} (${client || "no client"})` : name,
+    ]),
+  );
+}
+
 /**
  * Add up the working time of everybody that starts on these days. One report holds the entries of all people, 200 in
  * each request. Reading them person by person takes a request for each, and Clockify allows 50 a second.
@@ -53,7 +68,7 @@ export async function teamReport(
   );
   const people: Sums = new Map();
   const projects: Sums = new Map();
-  const projectNames = new Map<string, string>();
+  const named = new Map<string, { name: string; client: string }>();
   const add = (sums: Sums, id: string | null, seconds: number) =>
     sums.set(id, (sums.get(id) ?? 0) + seconds);
   let total = 0;
@@ -64,7 +79,11 @@ export async function teamReport(
     total += seconds;
     add(people, row.userId || null, seconds);
     add(projects, project, seconds);
-    if (project && row.projectName) projectNames.set(project, row.projectName);
+    if (project && row.projectName)
+      named.set(project, {
+        name: row.projectName,
+        client: row.clientName ?? "",
+      });
   }
   const lines = (sums: Sums, names: ReadonlyMap<string, string>) =>
     [...sums].map(([id, seconds]) => ({
@@ -74,7 +93,7 @@ export async function teamReport(
   return {
     // The report has these names too, but only userNames keeps two people with one name apart.
     people: lines(people, await userNames(clockify)),
-    projects: lines(projects, projectNames),
+    projects: lines(projects, projectLabels(named)),
     seconds: total,
   };
 }

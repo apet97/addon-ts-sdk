@@ -8,11 +8,10 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MEMBER = "0000000000000000000000b2";
 
-interface Named {
+interface Project {
   readonly id: string;
   readonly name: string;
-}
-interface Project extends Named {
+  readonly clientName?: string;
   readonly public: boolean;
   readonly memberships?: readonly { readonly userId: string }[] | null;
 }
@@ -62,10 +61,16 @@ function personName(users: readonly InvariantUser[], id: string) {
   return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
 }
 
+/** The label of a project. Two projects of the page with one name have their client beside it. */
+function projectName(shown: readonly Project[], { name, clientName }: Project) {
+  const namesakes = shown.filter((item) => item.name === name);
+  return namesakes.length > 1 ? `${name} (${clientName || "no client"})` : name;
+}
+
 /** What the page must show: the sums of the twin's own entries. Two people or projects with one name have a line each. */
 function expected(world: InvariantWorld, from: string, to: string) {
   const { users, entries } = world.clock.state;
-  const projects = world.clock.state.projects as Named[];
+  const projects = world.clock.state.projects as readonly Project[];
   const lines = new Map<string, { name: string; time: number }>();
   let total = 0;
   for (const { userId, projectId, type, timeInterval } of entries) {
@@ -81,6 +86,9 @@ function expected(world: InvariantWorld, from: string, to: string) {
     ] as const)
       lines.set(id, { name, time: time + (lines.get(id)?.time ?? 0) });
   }
+  const shown = projects.filter(({ id }) => lines.has(id));
+  for (const project of shown)
+    lines.get(project.id)!.name = projectName(shown, project);
   const hours = (time: number) => (time / HOUR).toFixed(2);
   return {
     total: hours(total),

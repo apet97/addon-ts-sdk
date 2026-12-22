@@ -29,5 +29,11 @@
     "from": "accessLevel: \"ADMINS\"",
     "to": "accessLevel: \"EVERYONE\"",
     "all": true
+  },
+  {
+    "bug": "an add-on that shows two projects with one name alike",
+    "file": "src/lib/report.ts",
+    "from": "(uses.get(name) ?? 0) > 1",
+    "to": "(uses.get(name) ?? 0) > 2"
   }
 ]

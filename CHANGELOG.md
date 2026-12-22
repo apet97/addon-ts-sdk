@@ -281,7 +281,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `projectNames` adds the client to a name that two projects share, such as `Site (Acme)` and `Site (no client)`. Before,
   both had the same label in tables, forms, messages and files, such as the alerts of the shape `threshold-alert` and the
   CSV file of `scheduled-export`. Migration: where a rule, a test or a reader of such a file compares the label
-  with the name of the project, expect the client beside a shared name, or compare the ID.
+  with the name of the project, expect the client beside a shared name, or compare the ID. The page of the shape
+  `team-report` does the same for the projects that it shows.
 - The kit keeps its own values in `clockify_addon_data` under names with a slash, such as `kit/secrets` and `kit/setup`.
   `ctx.storage` refuses such a name, so an add-on cannot overwrite them.
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
