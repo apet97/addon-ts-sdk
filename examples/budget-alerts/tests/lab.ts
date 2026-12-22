@@ -116,28 +116,6 @@ export function running(id: string, projectId: string, start: number) {
 
 type Payload = ReturnType<typeof entry> | ReturnType<typeof running>;
 
-/**
- * Answer a detailed report without the running timers. Clockify does not list them there, and the emulator has no
- * recording of a report while a timer runs.
- */
-function withoutTimers(clock: AddonEmulator, next: typeof fetch): typeof fetch {
-  const { entries } = clock.state as unknown as {
-    entries: Payload[];
-  };
-  return async (input, init) => {
-    const request = new Request(input, init);
-    if (!request.url.endsWith("/reports/detailed")) return next(request);
-    const held = [...entries];
-    const finished = held.filter(({ timeInterval: { end } }) => end !== null);
-    entries.splice(0, entries.length, ...finished);
-    try {
-      return await next(request);
-    } finally {
-      entries.splice(0, entries.length, ...held);
-    }
-  };
-}
-
 function withoutRates(clock: AddonEmulator): typeof fetch {
   const report = `${clock.reportsUrl}/workspaces/${clock.workspaceId}/reports/detailed`;
   return async (input, init) => {
@@ -229,10 +207,7 @@ export async function lab(
   // Every request of the add-on passes here, also one of a transport: a request that the twin refuses gets a warning.
   Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   let overlap: (() => Promise<void>) | undefined;
-  const answer = withoutTimers(
-    clock,
-    options.amountsForbidden ? withoutRates(clock) : clock.fetch,
-  );
+  const answer = options.amountsForbidden ? withoutRates(clock) : clock.fetch;
   const clockify: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     if (request.url.endsWith("/reports/detailed")) {
