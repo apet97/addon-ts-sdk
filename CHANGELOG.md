@@ -95,6 +95,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait, also when `writeOnce` has a `read` and the write does not use its record. `E_HOURS_FRACTION`: a
   number of hours times 3600 or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`.
   Migration: use `writeOnce` with `read`, `hoursToMilliseconds` and `stopTimer`.
+- `create-clockify-addon --check` reports `E_OTHER_STOPPED` for a `stopTimer` in a project that never looks for the answer
+  `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
+  the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
+  tell the person, or give the reason in a `// other-stopped: <reason>` comment above the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
@@ -494,6 +498,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   read that Clockify refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
+- `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
+  every field of the entry. Before, an edit that a person made during the tag calls was lost, and an entry that they
+  shortened became long again.
 - `time-ledger` counts a stopped timer, a restored entry and the first part of a split entry at
   once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
 - `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
@@ -850,6 +857,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   the CLI's structured fields and stderr prefix (never the agent's answer), t28's re-run test
   compares entry state and `changed` rather than counting update requests, and new reference
   solutions cover t12 and t19 (raw) and t26–t30 (platform).
+- The platform reference solutions of t09, t27 and t28 read the record directly before they save it, and decide again from
+  that read. Before, they wrote a tag name that a person had just changed, flagged an entry that had moved to a working
+  day, and swept an entry that had moved out of the month. `solution-edits.built.test.ts` changes the record during the
+  add-on's other calls.
 - `npm run generate:behavior` also copies the model's `errors.match` matchers. `npm run docs:agents`
   reads documented constants through the type checker, so a constant that reads the model renders
   its value.

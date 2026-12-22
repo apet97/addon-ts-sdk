@@ -17,11 +17,12 @@ import {
   type EmulateAddonOptions,
 } from "@apet97/clockify115-testkit/addon";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import { Pool } from "pg";
 import expected from "../manifest.json" with { type: "json" };
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
-import { calendarOf, localDay } from "../src/lib/periods.js";
+import { calendarOf } from "../src/lib/periods.js";
 import { summaries } from "../src/lib/retainers.js";
 
 export const stores = ["sqlite", "postgres"] as const;
@@ -71,28 +72,6 @@ export function entry(
       start: second(start),
       end: end === null ? null : second(end),
     },
-  };
-}
-
-/**
- * Answer a detailed report without the running timers. Clockify does not list them there, and the emulator has no
- * recording of a report while a timer runs.
- */
-function withoutTimers(clock: AddonEmulator, next: typeof fetch): typeof fetch {
-  const { entries } = clock.state as unknown as {
-    entries: ReturnType<typeof entry>[];
-  };
-  return async (input, init) => {
-    const request = new Request(input, init);
-    if (!request.url.endsWith("/reports/detailed")) return next(request);
-    const held = [...entries];
-    const finished = held.filter(({ timeInterval: { end } }) => end !== null);
-    entries.splice(0, entries.length, ...finished);
-    try {
-      return await next(request);
-    } finally {
-      entries.splice(0, entries.length, ...held);
-    }
   };
 }
 
@@ -200,12 +179,9 @@ export async function lab(
         publicOrigin: manifest.baseUrl,
         parentOrigin: "https://app.clockify.me",
         publicKey: clock.publicKeyPem,
-        fetch: withoutTimers(
-          clock,
-          options.amountsForbidden
-            ? withoutRates(clock)
-            : (options.transport?.(clock) ?? clock.fetch),
-        ),
+        fetch: options.amountsForbidden
+          ? withoutRates(clock)
+          : (options.transport?.(clock) ?? clock.fetch),
         db: options.wrap ? options.wrap(db) : db,
         codec,
         schedule: "manual",
@@ -305,7 +281,7 @@ export async function lab(
         hours: 40,
         period: "days",
         days: 30,
-        startDay: localDay(Date.now() - 10 * DAY, "UTC"),
+        startDay: dayIn(Date.now() - 10 * DAY, "UTC"),
         timeZone: "UTC",
         rollover: "none",
         ...body,

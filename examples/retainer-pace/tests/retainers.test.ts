@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { policy } from "@apet97/clockify115-sdk/behavior";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { projections } from "../src/generated/projections.js";
-import { localDay, MAX_PERIOD_DAYS } from "../src/lib/periods.js";
+import { MAX_PERIOD_DAYS } from "../src/lib/periods.js";
 import { amountText, type Summary } from "../src/lib/retainers.js";
 import { APP, CLIENT, entry, HOUR, lab, OTHER, SITE, stores } from "./lab.js";
 
@@ -27,7 +28,7 @@ for (const store of stores) {
     for (const timeZone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
       for (const user of users) user.settings.timeZone = timeZone;
       const html = await (await it.clock.sendComponent("/settings")).text();
-      const today = localDay(Date.now(), timeZone);
+      const today = dayIn(Date.now(), timeZone);
       assert.match(
         html,
         new RegExp(`name="timeZone"[^>]* value="${timeZone}"`),
@@ -350,6 +351,25 @@ test("reconciliation waits out a rate limit on each read and fails after the las
     operation: "workspaces.get",
   });
   await it.reconcile("failed");
+});
+
+test("a project list that Clockify sends in part leaves the clients of the projects as they are", async (t) => {
+  let cut = false;
+  const now = Date.now();
+  const it = await lab(t, "sqlite", {
+    entries: [entry(id(1), SITE, now - 3 * HOUR, now - HOUR)],
+    transport: (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      return cut && new URL(request.url).pathname.endsWith("/projects")
+        ? Response.json([], { headers: { "Content-Range": "items */3" } })
+        : clock.fetch(request);
+    },
+  });
+  await it.save({ target: "client", id: CLIENT });
+  assert.equal(active((await it.totals())[0]).used, 2 * 3600);
+  cut = true;
+  await it.reconcile("failed");
+  assert.equal(active((await it.totals())[0]).used, 2 * 3600);
 });
 
 test("the projection keeps two of the longest periods, so a carry has its previous period", () => {
