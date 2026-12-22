@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   id,
+  OTHER,
   OWNER,
   person,
   startOffice,
@@ -19,14 +20,10 @@ const WEDNESDAY = "2026-12-23T09:00:00Z";
 const people = (count: number) =>
   Array.from({ length: count }, (_, index) => person(index + 1));
 const ids = (...numbers: number[]) => numbers.map(id);
-const manager = (number: number, ...team: number[]) =>
+const manager = (number: number, ...team: string[]) =>
   person(number, {
-    roles: [
-      { role: "TEAM_MANAGER", entities: ids(...team).map((id) => ({ id })) },
-    ],
+    roles: [{ role: "TEAM_MANAGER", entities: team.map((id) => ({ id })) }],
   });
-const ofLastWeek = (...numbers: number[]) =>
-  numbers.map((n) => timesheet(n, id(n), "2026-12-14", "2026-12-20"));
 
 test("250 holidays stop nothing, and the one of today counts", async (t) => {
   const holidays = Array.from({ length: 250 }, (_, index) => ({
@@ -90,7 +87,11 @@ test("a message that Slack does not take goes out in a later run, once, without 
   };
   await runs(MORNING[0]!);
   assert.equal(slack.messages.length, 1);
-  await runs(...MORNING.slice(1), "2026-12-21T09:15:00Z", "2026-12-21T09:20:00Z");
+  await runs(
+    ...MORNING.slice(1),
+    "2026-12-21T09:15:00Z",
+    "2026-12-21T09:20:00Z",
+  );
   assert.deepEqual(taken.sort(), [OWNER, ...ids(1, 2)]);
   assert.equal(slack.messages.length, 6);
 });
@@ -164,8 +165,14 @@ test("approval requests in another form stop the run, and the tab says so", asyn
 test("the managers get the reminder on Wednesday, and an admin when they are away", async (t) => {
   const { runs, slack, tab } = await startOffice(t, {
     seed: {
-      users: [manager(1, 3), manager(2, 4), person(3), person(4), person(5)],
-      approvals: ofLastWeek(3, 4),
+      users: [
+        manager(1, OTHER, id(3)),
+        manager(2, id(4)),
+        ...[3, 4, 5].map((n) => person(n)),
+      ],
+      approvals: [3, 4].map((n) =>
+        timesheet(n, id(n), "2026-12-14", "2026-12-20"),
+      ),
       timeOffRequests: [timeOff(1, id(2), "2026-12-23")],
     },
   });
@@ -186,7 +193,7 @@ test("the managers get the reminder on Wednesday, and an admin when they are awa
 test("a manager whose profile the add-on has not read yet is not away", async (t) => {
   let down = true;
   const { runs, slack, tab } = await startOffice(t, {
-    seed: { users: [manager(1, 2), person(2)], approvals: ofLastWeek(2) },
+    seed: { users: [manager(1, OTHER)] },
     transport: async (request, next) =>
       down && request.url.endsWith(`/member-profile/${id(1)}`)
         ? new Response(null, { status: 503 })

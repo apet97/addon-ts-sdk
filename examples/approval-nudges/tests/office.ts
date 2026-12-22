@@ -7,8 +7,10 @@ import type {
 import { startTwin, type TwinOptions } from "./twin.js";
 
 const WORKSPACE = "000000000000000000000001";
-/** The owner of the emulated workspace. The other user of it, Other User, has submitted the last week. */
+/** The owner of the emulated workspace. */
 export const OWNER = "000000000000000000000002";
+/** The other user of it. The timesheet of the last week is open there from the start. */
+export const OTHER = "0000000000000000000000b2";
 export const POLICY = "000000000000000000000f01";
 export const id = (number: number) => `${number}`.padStart(24, "a");
 

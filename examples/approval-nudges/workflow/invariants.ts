@@ -25,6 +25,8 @@ const NIA = "0000000000000000000000c4";
 const OMAR = "0000000000000000000000c5";
 /** She is deactivated, and she still has the role of a manager. */
 const PIA = "0000000000000000000000c6";
+/** A person of the emulated workspace, whose timesheet waits from the start. */
+const OTHER = "0000000000000000000000b2";
 
 interface User {
   readonly id: string;
@@ -809,7 +811,7 @@ export const invariants = defineInvariants({
         const trouble = world.random.pick<Trouble>([
           "broken-body",
           "internal_error",
-          "restricted_action",
+          "service_unavailable",
         ])!;
         run(world).troubles.push(trouble);
         world.note(`Slack: ${trouble}`);
@@ -839,7 +841,7 @@ export const invariants = defineInvariants({
     seed: {
       users: (
         [
-          [ANA, "Ana Lee", "Europe/Belgrade", [IVAN, LEA]],
+          [ANA, "Ana Lee", "Europe/Belgrade", [IVAN, LEA, OTHER]],
           [IVAN, "Ivan Petrov", "America/New_York", []],
           [LEA, "Lea Moss", "Pacific/Auckland", []],
           [NIA, "Nia Cole", "Mars/Olympus", []],
