@@ -1,36 +1,38 @@
-import { firstRow, sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { JobHandler } from "../generated/handlers.js";
 import { database } from "../lib/ledger.js";
 import { syncUser, userIds } from "../lib/sync.js";
 
 /**
- * Rebuild the ledger one user at a time. The progress row records the users done so far,
- * and a resumed run skips them, so a stopped backfill continues where it ended. After a complete backfill, or when the
- * number of users changed, the next one starts with the first user.
+ * Rebuild the ledger one user at a time. A table names the users that are done, and a resumed run skips them, so a
+ * stopped backfill continues with everyone it did not finish. A complete backfill empties the table, so the next one
+ * covers everyone again.
  */
 const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   const db = database(ctx.db);
   const users = await userIds(ctx.clockify);
-  const progress = await firstRow(
-    db,
-    sql(
-      "SELECT backfilled_users, backfill_total FROM ledger_workspaces WHERE workspace_id = ?",
-      [ctx.workspaceId],
-    ),
+  const rows = await db.run(
+    sql("SELECT user_id FROM ledger_backfilled WHERE workspace_id = ?", [
+      ctx.workspaceId,
+    ]),
   );
-  const done = Number(progress?.backfilled_users ?? 0);
-  const total = Number(progress?.backfill_total ?? 0);
-  const resumed = done < total && total === users.length ? done : 0;
-  for (const [index, userId] of users.entries()) {
-    if (index < resumed) continue;
+  const done = new Set(rows.map((row) => String(row.user_id)));
+  for (const userId of users) {
+    if (done.has(userId)) continue;
     await syncUser(db, ctx.clockify, ctx.workspaceId, userId, ctx.fence);
+    // An uninstall can come after the fence, so write only while the workspace has its row.
     await db.run(
       sql(
-        "UPDATE ledger_workspaces SET backfilled_users = ?, backfill_total = ? WHERE workspace_id = ?",
-        [index + 1, users.length, ctx.workspaceId],
+        "INSERT INTO ledger_backfilled (workspace_id, user_id) SELECT workspace_id, ? FROM ledger_workspaces WHERE workspace_id = ? ON CONFLICT (workspace_id, user_id) DO NOTHING",
+        [userId, ctx.workspaceId],
       ),
     );
   }
+  await db.run(
+    sql("DELETE FROM ledger_backfilled WHERE workspace_id = ?", [
+      ctx.workspaceId,
+    ]),
+  );
   return { users: users.length };
 };
 export default handler;

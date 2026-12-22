@@ -1,4 +1,8 @@
-import { html, list as blocks } from "@apet97/clockify-addon-sdk/ui/blocks";
+import {
+  html,
+  list as blocks,
+  MAX_ROWS,
+} from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
@@ -22,9 +26,16 @@ const handler: ComponentHandler<"components.flagged"> = async (ctx) => {
         A new threshold decides for each entry when it is next saved. Until
         then, the entry keeps the flag it has.
       </p>`,
+      ...(entries.length > MAX_ROWS
+        ? [
+            html`<p>
+              Only the ${String(MAX_ROWS)} longest entries are listed.
+            </p>`,
+          ]
+        : []),
       blocks({
         label: "Flagged entries",
-        items: entries,
+        items: entries.slice(0, MAX_ROWS),
         empty: "No flagged entries this week.",
         key: (entry) => entry.entryId,
         order: (a, b) => b.seconds - a.seconds,

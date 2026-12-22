@@ -14,7 +14,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { compileSpec, peer, sdk } from "./compile.mjs";
+import { compileSpec, locate, peer, sdk } from "./compile.mjs";
 import {
   decisionRisks,
   decisionsOf,

@@ -7,6 +7,7 @@ import {
 
 /** The add-on's own tables. Uninstall deletes the workspace's rows from each one. */
 const TABLES = [
+  "ledger_backfilled",
   "ledger_entries",
   "ledger_totals",
   "ledger_workspaces",
@@ -19,7 +20,7 @@ export interface Entry {
   readonly seconds: number;
 }
 
-/** The time entry fields that the ledger reads from a webhook payload or a list. */
+/** The time entry fields that the ledger reads from Clockify. */
 export interface EntryFields {
   readonly id: string;
   readonly userId: string;
@@ -50,7 +51,10 @@ export function finished(fields: EntryFields): Entry | undefined {
 
 const minutesOf = (seconds: number) => Math.ceil(seconds / 60);
 
-/** Create the workspace's rows once. A repeated installation keeps its ledger. */
+/**
+ * Create the workspace's rows once. A repeated installation keeps its ledger. Migration 1 made backfilled_users and
+ * backfill_total without a default; the backfill keeps its progress in ledger_backfilled.
+ */
 export function open(
   db: SqlDatabase,
   workspaceId: string,
@@ -80,8 +84,9 @@ async function minimumSeconds(
       [workspaceId],
     ),
   );
-  // The setting is any number, such as 2.5, and SQLite keeps the fraction.
-  return Number(row?.minimum_minutes ?? 0) * 60;
+  // The setting is any number, such as 2.5, and SQLite keeps the fraction. 8.3 * 60 is 498.00000000000006, so cut off
+  // what lies behind the sixth decimal.
+  return Number((Number(row?.minimum_minutes ?? 0) * 60).toFixed(6));
 }
 
 /** The seconds and count that a stored entry already adds to the total, as SQL bound to workspace and entry. */
@@ -93,6 +98,7 @@ const STORED_COUNT =
 /**
  * Record a finished entry, or drop it when it is shorter than the minimum.
  * The total moves by the difference to what the ledger held, in the same transaction, so a repeated delivery or page counts once.
+ * A workspace that was removed in the meantime has no row in ledger_workspaces, and gets no entry.
  */
 export async function record(
   db: SqlDatabase,
@@ -108,13 +114,13 @@ export async function record(
       [entry.seconds, ...ids, ...ids, workspaceId],
     ),
     sql(
-      "INSERT INTO ledger_entries (workspace_id, entry_id, user_id, seconds, minutes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET user_id = excluded.user_id, seconds = excluded.seconds, minutes = excluded.minutes",
+      "INSERT INTO ledger_entries (workspace_id, entry_id, user_id, seconds, minutes) SELECT workspace_id, ?, ?, ?, ? FROM ledger_workspaces WHERE workspace_id = ? ON CONFLICT (workspace_id, entry_id) DO UPDATE SET user_id = excluded.user_id, seconds = excluded.seconds, minutes = excluded.minutes",
       [
-        workspaceId,
         entry.id,
         entry.userId,
         entry.seconds,
         minutesOf(entry.seconds),
+        workspaceId,
       ],
     ),
   ]);

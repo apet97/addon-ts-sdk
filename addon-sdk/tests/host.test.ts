@@ -345,6 +345,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
         ["NEW_TIME_ENTRY", "delivered"],
         ["TIMER_STOPPED", "delivered"],
         ["TIME_ENTRY_UPDATED", "delivered"],
+        ["TIME_ENTRY_SPLIT", "delivered"],
         ["TIME_ENTRY_DELETED", "delivered"],
         ["TIME_ENTRY_RESTORED", "delivered"],
       ]);

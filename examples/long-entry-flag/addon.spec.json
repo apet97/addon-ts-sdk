@@ -44,7 +44,6 @@
       "mode": "reconcile",
       "uses": [
         "timeEntries.get",
-        "timeEntries.listForUser",
         "timeEntries.update",
         "tags.list",
         "tags.create"
@@ -88,7 +87,7 @@
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",
-      "reason": "A deleted entry's row is removed at once. No restore event is subscribed, so a restored long entry stays off the page until its next create or update event."
+      "reason": "A deleted entry's row is removed at once. Clockify reports a restored entry, and the add-on checks it again."
     }
   }
 }

@@ -1,6 +1,6 @@
 /**
- * Acceptance tests written from the README, before the add-on's code was read. Each reads the number that an admin
- * sees in the sidebar. The expected values are added up by hand from the entries in the test.
+ * Acceptance tests of the README's promises. Each reads the number that an admin sees in the sidebar. The expected
+ * values are added up by hand from the entries in the test.
  *
  * The emulator starts with one finished entry of one hour for each of two people, "Mock User" (the owner) and
  * "Other User". Both are older than the installation, so no webhook reports them.
@@ -177,8 +177,8 @@ test("A deleted entry leaves the ledger, and the other entries stay", async (t) 
   assert.equal(await sidebar(), "3 entries, 2.50 hours");
 });
 
-test("A running timer does not count until it is stopped and the hourly job has run", async (t) => {
-  const { clock, save, sidebar, runDueJobs, nextHour } = await start(t);
+test("A running timer does not count until it is stopped", async (t) => {
+  const { clock, save, sidebar, runDueJobs } = await start(t);
   await save("POST", "/time-entries", entry("2026-11-02T11:30:00Z"));
   assert.equal(await sidebar(), "0 entries, 0.00 hours");
   await runDueJobs();
@@ -186,10 +186,102 @@ test("A running timer does not count until it is stopped and the hourly job has 
   await save("PATCH", `/user/${clock.userId}/time-entries`, {
     end: "2026-11-02T11:45:00Z",
   });
-  // The hour is not over, so nothing is due.
-  assert.deepEqual(await runDueJobs(), ["not-due"]);
-  assert.deepEqual(await nextHour(), ["succeeded"]);
+  await clock.advance(0);
   assert.equal(await sidebar(), "3 entries, 2.25 hours");
+  // The hour is not over, so no job has run since.
+  assert.deepEqual(await runDueJobs(), ["not-due"]);
+});
+
+test("A restored entry counts again, also when its deletion arrives once more", async (t) => {
+  const { clock, save, sidebar, delivered } = await start(t);
+  const { id } = await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+  );
+  await save("DELETE", "/time-entries/" + id);
+  assert.equal(await sidebar(), "0 entries, 0.00 hours");
+  await clock.act("timeEntries.restore", { timeEntryId: id });
+  await clock.advance(0);
+  assert.equal(await sidebar(), "1 entries, 2.00 hours");
+  const deleted = delivered("TIME_ENTRY_DELETED");
+  assert.ok((await clock.sendWebhook("TIME_ENTRY_DELETED", deleted)).ok);
+  assert.equal(await sidebar(), "1 entries, 2.00 hours");
+});
+
+test("A late deletion that Clockify does not let the add-on check leaves the entry in the ledger", async (t) => {
+  const { clock, save, sidebar, delivered } = await start(t);
+  const { id } = await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+  );
+  await save("DELETE", "/time-entries/" + id);
+  const deleted = delivered("TIME_ENTRY_DELETED");
+  await clock.act("timeEntries.restore", { timeEntryId: id });
+  await clock.advance(0);
+  // Clockify answers 401 to the add-on's read.
+  clock.inject({ kind: "expired-token", remaining: 1, caller: "addon" });
+  const answer = await clock.sendWebhook("TIME_ENTRY_DELETED", deleted);
+  assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
+  assert.equal(answer.ok, false);
+  assert.equal(await sidebar(), "1 entries, 2.00 hours");
+});
+
+test("A split corrects the entry that Clockify names at once, and the hourly job adds the new part", async (t) => {
+  const { clock, save, sidebar, runDueJobs } = await start(t);
+  const { id } = await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+  );
+  await clock.act("timeEntries.split", {
+    timeEntryId: id,
+    at: "2026-11-02T08:30:00Z",
+  });
+  await clock.advance(0);
+  assert.equal(await sidebar(), "1 entries, 0.50 hours");
+  // Two entries of one hour from before the installation, 30 minutes and 90 minutes.
+  assert.deepEqual(await runDueJobs(), ["succeeded"]);
+  assert.equal(await sidebar(), "4 entries, 4.00 hours");
+});
+
+test("A new entry that Clockify does not show yet joins the ledger with its webhook, or else with the hourly job", async (t) => {
+  for (const status of [404, 400] as const) {
+    const { clock, save, sidebar } = await start(t);
+    clock.inject({
+      kind: "not-visible",
+      resource: "timeEntries",
+      status,
+      remaining: 1,
+      caller: "addon",
+    });
+    await save(
+      "POST",
+      "/time-entries",
+      entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+    );
+    assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
+    assert.equal(await sidebar(), "1 entries, 2.00 hours", String(status));
+    t.mock.timers.reset();
+  }
+  // Clockify does not show the entry for all five reads of the delivery.
+  const { clock, save, sidebar, runDueJobs } = await start(t);
+  clock.inject({
+    kind: "not-visible",
+    resource: "timeEntries",
+    remaining: 5,
+    caller: "addon",
+  });
+  await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+  );
+  assert.equal(clock.clearFaults(), 0);
+  assert.equal(await sidebar(), "0 entries, 0.00 hours");
+  assert.deepEqual(await runDueJobs(), ["succeeded"]);
+  assert.equal(await sidebar(), "3 entries, 4.00 hours");
 });
 
 test("A repeated delivery counts once", async (t) => {
@@ -290,6 +382,28 @@ test("Entries shorter than the minimum stay out of the ledger, and entries of ex
   assert.equal(await sidebar(), "0 entries, 0.00 hours");
 });
 
+test("An entry of exactly a fractional minimum stays in the ledger", async (t) => {
+  const { clock, save, sidebar } = await start(t);
+  // 8.3 minutes are 498 s: an entry of 8 min 18 s stays in, and one of 8 min 17 s stays out.
+  const answer = await clock.sendLifecycle("SETTINGS_UPDATED", {
+    settings: [
+      { id: "minimumMinutes", name: "Shortest entry to keep", value: 8.3 },
+    ],
+  });
+  assert.ok(answer.ok);
+  await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T10:00:00Z", "2026-11-02T10:08:18Z"),
+  );
+  await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T11:00:00Z", "2026-11-02T11:08:17Z"),
+  );
+  assert.equal(await sidebar(), "1 entries, 0.14 hours");
+});
+
 test("An admin can start the backfill, and a member can neither start it nor see the total", async (t) => {
   const { clock, call, anonymous, sidebar } = await start(t);
   const post = { method: "POST" } as const;
@@ -349,6 +463,58 @@ test("A new backfill covers everyone again, also after a person joined", async (
   add("5eed00000000000000000002", clock.userId, "2026-10-30T09:15:00Z");
   await backfill();
   assert.equal(await sidebar(), "4 entries, 2.75 hours");
+});
+
+test("A stopped backfill continues with everyone it did not finish, also when the members changed", async (t) => {
+  const { clock, server, call, sidebar } = await start(t);
+  const { entries, users } = clock.state;
+  const jobs = server.addon.jobs.forInstallation(
+    { workspaceId: clock.workspaceId, addonId: clock.addonId },
+    () => Promise.reject(new Error("A status read needs no client.")),
+  );
+  const backfill = async () => {
+    const { body } = await call("/actions/backfill", { method: "POST" });
+    const { subjectId } = body as { subjectId: string };
+    let subject = await jobs.status(subjectId);
+    for (let i = 0; i < 500 && subject?.status !== "unowned"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      subject = await jobs.status(subjectId);
+    }
+    return subject?.state;
+  };
+  const add = (index: number, userId: string, end: string) =>
+    entries.push({
+      ...structuredClone(entries[0]!),
+      id: "5eed" + String(index).padStart(20, "0"),
+      userId,
+      timeInterval: { start: "2026-10-30T09:00:00Z", end, duration: null },
+    });
+  const person = (id: string) => ({
+    ...structuredClone(users.find((user) => user.id === otherUser)!),
+    id,
+    name: "Person " + id.slice(-2),
+    email: id + "@example.com",
+  });
+  // The other person gets a second page, which fails the run after the owner is done.
+  for (let i = 0; i < 59; i++) add(i, otherUser, "2026-10-30T09:06:00Z");
+  users.push(person("0000000000000000000000c3"));
+  assert.equal(users[0]!.id, clock.userId);
+  clock.inject({
+    kind: "repeat-page",
+    operation: "timeEntries.listForUser",
+    caller: "addon",
+    page: 2,
+    remaining: 1,
+  });
+  assert.equal(await backfill(), "failed");
+  assert.equal(await sidebar(), "1 entries, 1.00 hours");
+  // One person leaves. Another joins, is first in the list and has 30 minutes.
+  users.pop();
+  users.unshift(person("0000000000000000000000d4"));
+  add(59, "0000000000000000000000d4", "2026-10-30T09:30:00Z");
+  assert.equal(await backfill(), "succeeded");
+  // 1 h + 1 h + 59 x 6 min + 30 min
+  assert.equal(await sidebar(), "62 entries, 8.40 hours");
 });
 
 test("A repeated or skipped page from Clockify fails the job and removes nothing, and the next hour tries again", async (t) => {
