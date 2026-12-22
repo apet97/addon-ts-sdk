@@ -1,10 +1,10 @@
-import { listAll } from "@apet97/clockify-addon-sdk/define";
+import { listAll, userNames } from "@apet97/clockify-addon-sdk/define";
 import {
   detailedEntries,
   detailedFilter,
 } from "@apet97/clockify115-sdk/reports";
 import type { Context } from "../generated/context.js";
-import { mostTimeFirst, subjectOf, type Subject } from "./subjects.js";
+import { subjectOf, type Subject } from "./subjects.js";
 
 /** The hours of one person or one project. */
 export interface Line {
@@ -53,26 +53,28 @@ export async function teamReport(
   );
   const people: Sums = new Map();
   const projects: Sums = new Map();
-  const names = new Map<string, string>();
-  function add(sums: Sums, id: string | null, name: string, seconds: number) {
-    if (id && name) names.set(id, name);
+  const projectNames = new Map<string, string>();
+  const add = (sums: Sums, id: string | null, seconds: number) =>
     sums.set(id, (sums.get(id) ?? 0) + seconds);
-  }
   let total = 0;
   for (const row of rows) {
     if (row.type !== "REGULAR") continue;
     const seconds = row.timeInterval?.duration ?? 0;
+    const project = row.projectId || null;
     total += seconds;
-    add(people, row.userId || null, row.userName ?? "", seconds);
-    add(projects, row.projectId || null, row.projectName ?? "", seconds);
+    add(people, row.userId || null, seconds);
+    add(projects, project, seconds);
+    if (project && row.projectName) projectNames.set(project, row.projectName);
   }
-  const lines = (sums: Sums) =>
-    [...sums]
-      .map(([id, seconds]) => ({ subject: subjectOf(id, names), seconds }))
-      .sort(mostTimeFirst);
+  const lines = (sums: Sums, names: ReadonlyMap<string, string>) =>
+    [...sums].map(([id, seconds]) => ({
+      subject: subjectOf(id, names),
+      seconds,
+    }));
   return {
-    people: lines(people),
-    projects: lines(projects),
+    // The report has these names too, but only userNames keeps two people with one name apart.
+    people: lines(people, await userNames(clockify)),
+    projects: lines(projects, projectNames),
     seconds: total,
   };
 }
