@@ -25,6 +25,8 @@ import { divide } from "./by-time.mjs";
  * prints its times. A new project needs no entry. A wrong number only makes the parts uneven.
  */
 const seconds = {
+  "calendar-import": { verify: 30, planted: 440 },
+  "client-rates": { verify: 66, planted: 631 },
   "approval-nudges": { verify: 113, planted: 590 },
   "approval-payroll": { verify: 32, planted: 165 },
   "budget-alerts": { verify: 45, planted: 63 },
