@@ -13,13 +13,14 @@ import {
   rename,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { Ajv } from "ajv";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import schema from "../../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
+import { digest } from "../../create-clockify-addon/src/text.mjs";
 import {
   scaffoldClockifyAddon,
   generateFromSpec,
@@ -1281,6 +1282,78 @@ describe("spec project ownership", () => {
     expect((await generateFromSpec({ directory })).kept).toEqual([]);
     expect(await readFile(at("tests/twin.ts"), "utf8")).not.toContain("older");
     expect((await pkg()).scripts.dev).toContain("node --import tsx");
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("deletes a file that the generator no longer writes, unless a person edited it", async () => {
+    const { directory, at } = await fixture();
+    const generator = await otherGenerator((files) => {
+      files["tests/gone.test.ts"] = "export const gone = 1;\n";
+      files["tests/mine.test.ts"] = "export const mine = 1;\n";
+      const pkg = JSON.parse(files["package.json"]!);
+      pkg.scripts.gone = "node gone.js";
+      files["package.json"] = JSON.stringify(pkg);
+    });
+    await generator.generateFromSpec({ directory, spec: project });
+    await writeFile(at("tests/mine.test.ts"), "export const mine = 2;\n");
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    pkg.scripts.gone = "node mine.js";
+    // A record is project content. It cannot name a file outside the project.
+    const outside = `${directory}-outside.txt`;
+    onTestFinished(() => rm(outside, { force: true }));
+    await writeFile(outside, "outside\n");
+    pkg.clockifyAddon.generated.files[`../${basename(outside)}`] = digest("outside\n");
+    await writeFile(at("package.json"), JSON.stringify(pkg));
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: "tests/gone.test.ts",
+    });
+
+    const { kept } = await generateFromSpec({ directory });
+    expect(kept.map(({ item }) => item)).toEqual([
+      "package.json script gone",
+      "tests/mine.test.ts",
+    ]);
+    for (const { message } of kept) expect(message).toContain("no longer writes it");
+    const tests = await readdir(at("tests"));
+    expect(tests).not.toContain("gone.test.ts");
+    expect(tests).toContain("mine.test.ts");
+    expect(await readFile(outside, "utf8")).toBe("outside\n");
+    expect(JSON.parse(await readFile(at("package.json"), "utf8")).scripts.gone).toBe(
+      "node mine.js",
+    );
+    await checkGeneratedAddon({ directory });
+    expect((await generateFromSpec({ directory })).kept).toEqual([]);
+
+    // Without the edit it is the generator's text again.
+    await writeFile(at("tests/mine.test.ts"), "export const mine = 1;\n");
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      item: "tests/mine.test.ts",
+    });
+    await generateFromSpec({ directory });
+    expect(await readdir(at("tests"))).not.toContain("mine.test.ts");
+  });
+
+  it("still knows an old file after the spec stops producing it and produces it again", async () => {
+    const { directory, at } = await fixture();
+    const generator = await otherGenerator((files) => {
+      olderFiles(files);
+      if (files["tests/routes.test.ts"]) files["tests/routes.test.ts"] += "\n// older\n";
+    });
+    await generator.generateFromSpec({ directory, spec: project });
+    await writeFile(at("tests/twin.ts"), "export const mine = 1;\n");
+    const { components: _, webhooks: __, settings: ___, ...plain } = project;
+    const { kept } = await generateFromSpec({ directory, spec: plain });
+    expect(kept.map(({ item }) => item)).toEqual(["tests/twin.ts"]);
+    expect(await readdir(at("tests"))).not.toContain("routes.test.ts");
+
+    // The unused handler stub stayed. It is still the older generator's.
+    const again = await generateFromSpec({ directory, spec: project });
+    expect(again.kept.map(({ item }) => item)).toEqual(["tests/twin.ts"]);
+    expect(again.kept[0]!.message).toContain("you changed it");
+    expect(await readFile(at("tests/twin.ts"), "utf8")).toBe("export const mine = 1;\n");
+    for (const name of ["src/handlers/components.audit.ts", "tests/routes.test.ts"])
+      expect(await readFile(at(name), "utf8"), name).not.toContain("older");
     await checkGeneratedAddon({ directory });
   });
 

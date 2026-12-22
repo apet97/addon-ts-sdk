@@ -143,7 +143,7 @@ const recordName = "package.json clockifyAddon.generated";
  *
  * For a text that the project keeps, the record holds on to the digest of the generator's text that the project
  * started from. It has none when nobody knows who wrote the text. `kept` in the record holds, by item, the digest
- * of the newer version that a `kept` line named.
+ * of the newer version that a `kept` line named, or null when the line said that the generator no longer writes it.
  */
 async function digests(plan) {
   const output = project(plan, {});
@@ -205,7 +205,7 @@ function packageChanges(pkg, next, record, forced = new Set()) {
       if (current === value) continue;
       const item = `package.json ${packageFields[field]} ${key}`;
       const base = recorded[key];
-      const latest = value === undefined ? undefined : digest(value);
+      const latest = value === undefined ? null : digest(value);
       let by = "generator";
       if (!forced.has(key) && !(field === "scripts" && pinned.has(key))) {
         if (current !== undefined) by = author(record, base, digest(current));
@@ -221,7 +221,7 @@ function packageChanges(pkg, next, record, forced = new Set()) {
         base,
         latest,
         missing: current === undefined,
-        told: latest !== undefined && record.kept?.[item] === latest,
+        told: record.kept?.[item] === latest,
       });
     }
   }
@@ -241,6 +241,26 @@ async function drift(directory, expected) {
     if (!Object.hasOwn(expected, name)) stale.push(name);
   }
   return stale;
+}
+
+/** Each recorded file that the generator no longer writes and that the project still has, and who wrote its text. */
+async function leftovers(directory, expected, record) {
+  const found = [];
+  for (const [name, base] of Object.entries(record.files)) {
+    const file = join(directory, name);
+    // The record is project content: it must not lead outside the project.
+    if (
+      Object.hasOwn(expected, name) ||
+      relative(directory, file).startsWith("..")
+    )
+      continue;
+    for (let path = dirname(file); path !== directory; path = dirname(path))
+      await exists(path, true);
+    if (!(await exists(file))) continue;
+    const text = await fingerprint(name, await readFile(file, "utf8"));
+    found.push({ name, base, by: author(record, base, text) });
+  }
+  return found;
 }
 
 export async function doctorAddonSpec(options = {}) {
@@ -284,6 +304,8 @@ export async function checkGeneratedAddon(options = {}) {
         changed.push(name);
     }
   }
+  for (const { name, by } of await leftovers(directory, expected, record))
+    if (by === "generator") changed.push(name);
   // The project owns the rest of package.json and of the Claude settings. The generator owns these parts.
   if (pkg) {
     if (record.assumed) changed.push(recordName);
@@ -397,6 +419,18 @@ function keptNotice(item, by, advice, missing = false) {
   };
 }
 
+/** Tells the project about a text that it keeps, although the generator no longer writes it. */
+function droppedNotice(item, by) {
+  return {
+    item,
+    message:
+      (by === "person"
+        ? "you changed it"
+        : "package.json has no record of whether you changed it") +
+      ", and the generator no longer writes it. Delete it if you do not need it.",
+  };
+}
+
 /** Refuses to switch the target of a project whose files for the old target can hold a person's work. */
 function refuseSwitch(blocked) {
   const names = (by) =>
@@ -498,8 +532,6 @@ export async function generateFromSpec(options = {}) {
   const switched =
     before &&
     (before.runtime !== plan.spec.runtime || before.store !== plan.spec.store);
-  if (switched && before.runtime === "worker" && !output["wrangler.toml"])
-    remove.push("wrangler.toml");
   const forced = new Set(
     Object.entries(dependencyOptions)
       .filter(([option]) => options[option] !== undefined)
@@ -523,17 +555,16 @@ export async function generateFromSpec(options = {}) {
     if (by === "generator") continue;
     const removed = by === "person" && missing;
     keep(by, field, key, item, base, removed ? undefined : latest);
-    if (
-      value !== undefined &&
-      (by === "unknown" || !(removed || told || base === latest))
-    )
+    if (by === "unknown" || !(removed || told || base === latest))
       kept.push(
-        keptNotice(
-          item,
-          by,
-          `The generator writes ${JSON.stringify(value)}.`,
-          missing,
-        ),
+        value === undefined
+          ? droppedNotice(item, by)
+          : keptNotice(
+              item,
+              by,
+              `The generator writes ${JSON.stringify(value)}.`,
+              missing,
+            ),
       );
   }
   for (const [name, source] of Object.entries(output)) {
@@ -585,12 +616,17 @@ export async function generateFromSpec(options = {}) {
       continue;
     pending.push({ name, content, present });
   }
-  for (const name of remove)
-    if (name === "wrangler.toml" && (await exists(at(name)))) {
-      const found = await fingerprint(name, await readFile(at(name), "utf8"));
-      const by = author(record, record.files[name], found);
-      if (by !== "generator") blocked.push({ name, by });
+  for (const { name, base, by } of await leftovers(directory, output, record)) {
+    // Only a person knows whether an unused handler can go: --check names it.
+    const handler = name.startsWith(handlers);
+    if (by === "generator" && !handler) remove.push(name);
+    else if (name === "wrangler.toml") blocked.push({ name, by });
+    else {
+      keep(by, "files", name, name, base, handler ? undefined : null);
+      if (!handler && record.kept?.[name] !== null)
+        kept.push(droppedNotice(name, by));
     }
+  }
   if (blocked.length) refuseSwitch(blocked);
   // package.json is last: its marker says that the switch to a target is complete.
   if (!Object.keys(nextRecord.kept).length) delete nextRecord.kept;

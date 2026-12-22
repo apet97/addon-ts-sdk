@@ -45,7 +45,11 @@ an edit:
 | ------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
 | still holds what an older generator wrote         | fails with `E_GENERATED_DRIFT`                             | replaces it                                                    |
 | was edited by you, or removed from `package.json` | passes                                                     | keeps it, and prints a `kept` line for each newer version once |
+| was edited by you, and is no longer generated     | passes                                                     | keeps it, and prints a `kept` line once                        |
 | differs and has no record                         | fails with `E_GENERATED_DRIFT` until the next regeneration | keeps it, and prints a `kept` line each time                   |
+
+`npm run regenerate` deletes an unedited file or entry that the generator no longer
+writes, except a handler. Until then `npm run spec:check` fails.
 
 A change that Prettier can make, or a change of line endings, is not an edit. A
 handler that you wrote gets no `kept` line. To take the newer version of an
@@ -417,7 +421,8 @@ with an object and no directory validates the input before generation.
 `doctorAddonSpec` also accepts an `operations` catalog to validate against
 another client build. The three functions return an `AddonSpecReport`. The
 report of `generateFromSpec` also lists `kept`: each edited file or
-`package.json` entry that the generator now writes differently. Catch
+`package.json` entry that the generator now writes differently or no longer
+writes. Catch
 `AddonSpecError` to read `code`, `item` and `reason`. Pass `sdkSpec`,
 `clientSpec`, `testkitSpec` or `creatorSpec` to `generateFromSpec` to write
 that dependency spec, for example a `file:` tarball. An explicit value
