@@ -21,8 +21,10 @@
   ],
   "webhooks": [
     { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIMER_STOPPED", "path": "/webhooks/timer-stopped" },
     { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
-    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" }
+    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
+    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
   ],
   "settings": {
     "tabs": [

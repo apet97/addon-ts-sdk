@@ -33,7 +33,13 @@
   },
   "webhooks": {
     "entries": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+      "events": [
+        "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED"
+      ],
       "mode": "reconcile",
       "uses": ["timeEntries.get"]
     }

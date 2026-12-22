@@ -335,8 +335,10 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       });
       expect(report.webhooks.map(({ event, status }) => [event, status])).toEqual([
         ["NEW_TIME_ENTRY", "delivered"],
+        ["TIMER_STOPPED", "delivered"],
         ["TIME_ENTRY_UPDATED", "delivered"],
         ["TIME_ENTRY_DELETED", "delivered"],
+        ["TIME_ENTRY_RESTORED", "delivered"],
       ]);
       expect(report.ok).toBe(true);
       const only = await runLocalHost({
