@@ -7,17 +7,11 @@ export const spec = {
   description: "Shows who logged less than the expected hours last week.",
   runtime: "node",
   store: "sqlite",
-  components: {
-    hours: {
-      type: "sidebar",
-      label: "Under hours",
+  views: {
+    lastWeek: {
+      path: "/api/last-week",
       accessLevel: "ADMINS",
-      views: {
-        lastWeek: {
-          path: "/api/last-week",
-          uses: ["users.list", "timeEntries.listForUser"],
-        },
-      },
+      uses: ["users.list", "timeEntries.listForUser"],
     },
   },
   // checkInvariants watches the jobs of an add-on. The planted check has to see such an add-on as well.
@@ -39,7 +33,7 @@ import type { ViewHandler } from "../generated/handlers.js";
 const DAY = 86_400_000;
 const WEEK = { timeZone: "UTC", period: "week", weekStart: "MONDAY" } as const;
 
-const handler: ViewHandler<"components.hours.views.lastWeek"> = async (ctx) => {
+const handler: ViewHandler<"views.lastWeek"> = async (ctx) => {
   const thisWeek = localPeriod(dayIn(ctx.now(), "UTC"), WEEK);
   // raw-day-hour: each day has 24 hours in UTC.
   const week = localPeriod(dayIn(Date.parse(thisWeek.start) - DAY, "UTC"), WEEK);

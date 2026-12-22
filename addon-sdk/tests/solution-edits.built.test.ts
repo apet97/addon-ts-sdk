@@ -32,8 +32,12 @@ async function raw(task: string, options: object) {
   const twin = await openTwin({ dir, ...options });
   onTestFinished(() => twin.close());
   type Request = { action: string; status: number; path: string };
+  type Call = (
+    path: string,
+    options?: { method?: string; body?: object },
+  ) => Promise<{ body: Record<string, string> }>;
   return {
-    twin,
+    twin: twin as Omit<typeof twin, "call"> & { call: Call },
     /** Refuse the add-on's next call of `operation`: it waits a second then. Answers the path when the call was refused. */
     pause(operation: string): Promise<string> {
       const kind = "clockify-429";
