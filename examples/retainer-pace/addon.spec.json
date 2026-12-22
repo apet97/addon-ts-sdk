@@ -21,7 +21,7 @@
       "fields": ["projectId"],
       "running": true,
       "since": { "days": 184 },
-      "changed": {},
+      "changed": { "uses": ["projects.get"] },
       "reconciled": {
         "uses": ["workspaces.get", "projects.list", "reports.detailed"]
       }
@@ -52,6 +52,12 @@
     },
     {
       "version": 2,
+      "statements": [
+        "ALTER TABLE project_clients ADD COLUMN observed_at BIGINT NOT NULL DEFAULT 0"
+      ]
+    },
+    {
+      "version": 3,
       "statements": [
         "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
         "DROP TABLE entries",

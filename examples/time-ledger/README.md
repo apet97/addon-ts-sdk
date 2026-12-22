@@ -16,7 +16,9 @@ projection: it has no webhook, job or sync code of its own.
 
 ## What each path guarantees
 
-**The copy.** The SDK keeps the projection equal to Clockify after late, repeated, reordered and lost deliveries.
+**The copy.** The SDK keeps the projection equal to Clockify after late, repeated, reordered and lost deliveries. An
+entry leaves the copy only when Clockify does not find it. The hourly job lists the entries of the users that Clockify
+lists. When Clockify does not list a user who left the workspace, a new installation does not count that user's entries.
 [Projections](../../docs/maintainers/projections.md) has the rules.
 
 **The page.** It counts the entries of the copy that are not shorter than the minimum, in one query. So a new minimum

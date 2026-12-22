@@ -24,7 +24,7 @@ export const operations = {
   "components.overview": ["workspaces.get"],
   "components.retainers": ["workspaces.get"],
   settings: [],
-  "projections.time_entries.changed": [],
+  "projections.time_entries.changed": ["projects.get"],
   "projections.time_entries.reconciled": [
     "workspaces.get",
     "projects.list",

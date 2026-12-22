@@ -1,5 +1,6 @@
 import { listAll } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
 import { reportAmounts } from "@apet97/clockify115-sdk/report-query";
 import {
@@ -11,13 +12,15 @@ import type { ProjectionReconciledHandler } from "../generated/handlers.js";
 import { calendarOf, standing, type Window } from "../lib/periods.js";
 import {
   database,
-  mapping,
+  linkClient,
   retainers,
   type ReportedAmount,
   type Saved,
 } from "../lib/retainers.js";
 
 const DAY_MS = 86_400_000;
+/** A list can lag behind a change. So the client of a project in the list counts as a read of 15 minutes ago. */
+const WEBHOOK_PRECEDENCE_MS = policy.addon.eventPrecedence;
 
 type Handler =
   ProjectionReconciledHandler<"projections.time_entries.reconciled">;
@@ -64,11 +67,16 @@ const handler: Handler = async (ctx, { corrected }) => {
   const now = ctx.now();
   const { clockify, workspaceId } = ctx;
   const { workspaceSettings } = await clockify.workspaces.get();
+  const observedAt = now - WEBHOOK_PRECEDENCE_MS;
   const projects = await listAll(clockify.projects.list);
   await ctx.fencedAtomic([
-    sql("DELETE FROM project_clients WHERE workspace_id = ?", [workspaceId]),
     ...projects.flatMap(({ id, clientId }) =>
-      id && clientId ? [mapping(workspaceId, id, clientId)] : [],
+      id ? [linkClient(workspaceId, id, clientId, observedAt)] : [],
+    ),
+    // The projects that the list no longer has.
+    sql(
+      "DELETE FROM project_clients WHERE workspace_id = ? AND observed_at < ?",
+      [workspaceId, observedAt],
     ),
   ]);
   const calendar = calendarOf(workspaceSettings);

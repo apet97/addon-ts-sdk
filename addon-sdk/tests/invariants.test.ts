@@ -575,6 +575,68 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
   });
 });
 
+describe("checkInvariants and a run that a webhook started", { timeout: 60_000 }, () => {
+  it("lets the run end before virtual time passes to the redelivery", async () => {
+    const ended: string[] = [];
+    const attempts = new Set<string>();
+    const report = await checkInvariants({
+      addon: defineAddon({
+        key: "run-and-refuse",
+        name: "Run and refuse",
+        baseUrl: "https://run.example",
+        store: "sqlite",
+        webhooks: {
+          tags: webhook({
+            events: "NEW_TAG",
+            async handler(ctx) {
+              const { id } = ctx.payload as { id: string };
+              if (attempts.has(id)) return;
+              attempts.add(id);
+              await ctx.jobs.start("slow", { subjectId: id });
+              // Clockify sends the delivery again after a minute, longer than the lease of the run.
+              throw new Error("Later.");
+            },
+          }),
+        },
+        jobs: {
+          slow: job({
+            async run(ctx) {
+              await new Promise((resolve) => setTimeout(resolve, 100));
+              ended.push(
+                await ctx.fence().then(
+                  () => "owned",
+                  (error: Error) => error.message,
+                ),
+              );
+            },
+          }),
+        },
+      }),
+      invariants: [],
+      steps: [
+        {
+          name: "a user saves a tag",
+          async run(world) {
+            const response = await world.userFetch()(
+              `${world.clock.url}/workspaces/${world.workspaceId}/tags`,
+              {
+                method: "POST",
+                headers: { "x-api-key": "local", "content-type": "application/json" },
+                body: JSON.stringify({ name: `Tag ${crypto.randomUUID()}` }),
+              },
+            );
+            if (!response.ok) throw new Error(`POST /tags returned ${response.status}.`);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(ended).toEqual(["owned"]);
+  });
+});
+
 describe("checkInvariants and the installing user's time zone", { timeout: 120_000 }, () => {
   const ZONES = [
     "UTC",

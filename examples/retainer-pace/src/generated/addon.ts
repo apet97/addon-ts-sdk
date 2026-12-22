@@ -30,6 +30,12 @@ export const addon = defineAddon({
     {
       version: 2,
       statements: [
+        "ALTER TABLE project_clients ADD COLUMN observed_at BIGINT NOT NULL DEFAULT 0",
+      ],
+    },
+    {
+      version: 3,
+      statements: [
         "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
         "DROP TABLE entries",
         "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)",
@@ -38,7 +44,10 @@ export const addon = defineAddon({
   ],
   projections: [
     projections.time_entries.with({
-      changed: { handler: projections$time_entries$changed },
+      changed: {
+        uses: operations["projections.time_entries.changed"],
+        handler: projections$time_entries$changed,
+      },
       reconciled: {
         uses: operations["projections.time_entries.reconciled"],
         handler: projections$time_entries$reconciled,

@@ -25,7 +25,7 @@
 - `links` ([links](#link-page)): Public pages that only a signed link opens, for people without a Clockify account, by ID. Each ID gets src/handlers/links.<id>.ts. A handler makes a link with ctx.links.url().
 - `lifecycle` ([object](#lifecycle)): Handlers that run after the SDK has processed a lifecycle event.
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
-- `projections` (map of ID to [projection](#projection)): A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, the six time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection. At most 1 entries.
+- `projections` (map of ID to [projection](#projection)): A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, the seven time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection. At most 1 entries.
 - `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
 
 ## Component

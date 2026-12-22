@@ -5,9 +5,12 @@
  */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
+import { LOCAL_ORIGIN_VARIABLE } from "../src/lib/delivery.js";
 import { startTwin } from "./twin.js";
 
 const NOW = "2026-11-04T17:00:00Z";
@@ -104,17 +107,29 @@ interface Inbox {
   }[];
   readonly answer: { status: number };
 }
-const inboxes = new WeakMap<TestContext, Inbox>();
-
-/** The service that gets the alerts of this test. The add-on's calls to it stay on this machine. */
+/** The service that gets the alerts of this test, on this machine. */
 function receiver(t: TestContext): Inbox {
-  const inbox = {
-    url: "https://alerts.example.com/alerts",
-    received: [],
-    answer: { status: 204 },
-  };
-  inboxes.set(t, inbox);
-  return inbox;
+  const received: Inbox["received"] = [];
+  const answer = { status: 204 };
+  const service = createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => (body += chunk));
+    request.on("end", () => {
+      const headers = request.headers as Record<string, string>;
+      received.push({ headers, body });
+      response.writeHead(answer.status).end();
+    });
+  }).listen(0);
+  const { port } = service.address() as AddressInfo;
+  const origin = `http://127.0.0.1:${port}`;
+  process.env[LOCAL_ORIGIN_VARIABLE] = origin;
+  t.after(() => {
+    delete process.env[LOCAL_ORIGIN_VARIABLE];
+    service.close();
+    service.closeAllConnections();
+  });
+  return { url: origin + "/alerts", received, answer };
 }
 
 /** The workspace with its add-on installed and, unless `save` is false, its settings saved. */
@@ -134,12 +149,6 @@ async function office(
     seed: seed as never,
   });
   const { clock, server } = twin;
-  const inbox = inboxes.get(t);
-  if (inbox)
-    twin.outside.answer = ({ headers, body }) => {
-      inbox.received.push({ headers: Object.fromEntries(headers), body });
-      return new Response(null, { status: inbox.answer.status });
-    };
   const jobs = server.addon.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read calls no Clockify.")),
@@ -705,7 +714,8 @@ test("The hourly recompute settles an entry that Clockify refused to show and a 
     resource: "timeEntries",
     status: 400,
     caller: "addon",
-    remaining: 1,
+    // The add-on reads a new entry five times.
+    remaining: 5,
   });
   const work = { project: SITE, start: at(4, "08:00"), end: at(4, "14:00") };
   const id = await track(work);

@@ -20,6 +20,7 @@ import {
   entryRow,
   inScope,
   observe,
+  type Observation,
   PROJECTION_FIELDS,
   type DeliveryRead,
   type EntryRow,
@@ -41,20 +42,46 @@ export const PROJECTION_EVENTS = [
   "TIME_ENTRY_UPDATED",
   "TIME_ENTRY_DELETED",
   "TIME_ENTRY_RESTORED",
+  "TIME_ENTRY_SPLIT",
 ] as const satisfies readonly WebhookEventName[];
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
-/** The manifest schemas without the restore event. The hourly job stores a restored entry there. */
-const WITHOUT_RESTORE: readonly ClockifySchemaVersion[] = ["1.2", "1.3", "1.4"];
+/** Events that a manifest schema before 1.5 does not have. The hourly job stores what they report there. */
+const LATER_EVENTS: readonly ProjectionEvent[] = ["TIME_ENTRY_RESTORED", "TIME_ENTRY_SPLIT"];
+const EARLIER_SCHEMAS: readonly ClockifySchemaVersion[] = ["1.2", "1.3", "1.4"];
 
 const DAY_MS = 86_400_000;
 /** The operations that a delivery and the reconcile job of a time-entry projection call. */
 const DELIVERY_USES = ["timeEntries.get"] as const satisfies readonly Uses[];
-const RECONCILE_USES = ["users.list", "timeEntries.listForUser"] as const satisfies readonly Uses[];
+const RECONCILE_USES = [
+  "users.list",
+  "timeEntries.listForUser",
+  "timeEntries.get",
+] as const satisfies readonly Uses[];
 /** How often a delivery reads and decides again when another writer changed the row first. */
 const WRITE_ATTEMPTS = 3;
-/** Statements in one reconcile transaction. */
+/** Statements in one reconcile transaction, and IDs in one query. */
 const BATCH = 50;
+/** Rows that one reconcile reads again by ID before it removes them. The next run reads the rest. */
+const MAX_CONFIRMED = 1_000;
+/**
+ * A new entry can be missing for a short time. The reads of a delivery wait a tenth of the SDK's usual waits, 1.5
+ * seconds together, because Clockify waits about 8 seconds for the answer.
+ */
+const NEW_ENTRY_WAITS = 0.1;
 const NAME = /^[a-z][a-z0-9_]{0,47}$/;
+/** The words that SQLite or PostgreSQL refuses as a table name without quotes. */
+const RESERVED: ReadonlySet<string> = new Set(
+  `add all alter analyse analyze and any array as asc asymmetric authorization autoincrement
+  between binary both case cast check collate collation column commit concurrently constraint
+  create cross current_catalog current_date current_role current_schema current_time
+  current_timestamp current_user default deferrable delete desc distinct do drop else end escape
+  except exists false fetch for foreign freeze from full grant group having if ilike in index
+  initially inner insert intersect into is isnull join lateral leading left like limit localtime
+  localtimestamp natural not nothing notnull null offset on only or order outer overlaps placing
+  primary references returning right select session_user set similar some symmetric system_user
+  table tablesample then to trailing transaction true union unique update user using values
+  variadic verbose when where window with`.split(/\s+/),
+);
 
 export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
   /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
@@ -268,7 +295,10 @@ function writeStatement(
         `UPDATE ${name} SET ${columns.map((column) => `${column} = ?, `).join("")}observed_at = ?, gone = 0 ${where}`,
         [...rowValues(projection, write.row), write.at, ...unchanged],
       )
-    : sql(`UPDATE ${name} SET observed_at = ?, gone = 1 ${where}`, [write.at, ...unchanged]);
+    : sql(
+        `UPDATE ${name} SET observed_at = ?${write.kind === "tombstone" ? ", gone = 1" : ""} ${where}`,
+        [write.at, ...unchanged],
+      );
 }
 
 const selectStored = (projection: DeclaredProjection) =>
@@ -289,34 +319,78 @@ interface ReconcileContext extends ProjectionReader {
   now(): number;
   readonly clockify: {
     readonly users: { list(request: never): Page<{ readonly id: string }> };
-    readonly timeEntries: { listForUser(request: never): Page<unknown> };
+    readonly timeEntries: DeliveryContext["clockify"]["timeEntries"] & {
+      listForUser(request: never): Page<unknown>;
+    };
   };
   readonly fencedAtomic: FencedAtomic;
   progress(report: { readonly done: number; readonly total: number }): Promise<void>;
 }
 
 /**
- * What a delivery learns about its entry. A delete is taken from the event, without a read: no recording shows what
- * Clockify answers for a deleted entry. Another event reads the entry as it is now. A failure that a later attempt
- * can pass is thrown, so that Clockify sends the delivery again.
+ * Clockify does not have the entry. Its recorded answer for a deleted entry is 400 with code 501. The twin refuses that
+ * read with its own 501 instead.
+ */
+async function notFound(error: unknown): Promise<boolean> {
+  // The optional peer loads here, not at import, so `/define` starts without it.
+  const { classifyClockifyError } = await import("@apet97/clockify115-sdk/errors");
+  const failure = classifyClockifyError(error);
+  return (
+    failure?.code === "not_found" ||
+    (failure?.statusCode === 400 && failure.serverCode === "501") ||
+    failure?.serverCode === "emulator_unknown"
+  );
+}
+
+/**
+ * Read an entry whose deletion a delivery or a list reports. Only "not found" proves the deletion. Every other failure
+ * is thrown: a missing permission says nothing about the entry.
+ */
+async function readDeleted(
+  projection: DeclaredProjection,
+  ctx: Pick<DeliveryContext, "clockify">,
+  id: string,
+): Promise<EntryRow | "deleted"> {
+  try {
+    return entryRow(await ctx.clockify.timeEntries.get({ timeEntryId: id }), projection.fields);
+  } catch (error) {
+    if (await notFound(error)) return "deleted";
+    throw error;
+  }
+}
+
+/**
+ * What a delivery learns about its entry, and when the read that gave it started. It always reads the entry as it is
+ * now, because a delivery can come late: a deletion can arrive after the restore. A failure that a later attempt can
+ * pass is thrown, so that Clockify sends the delivery again. `known` says that the table holds the entry. An entry
+ * that it does not hold can be so new that Clockify does not find it yet, so that read is made up to five times.
  */
 async function readEntry(
   projection: DeclaredProjection,
   ctx: DeliveryContext,
   event: string,
   id: string,
-): Promise<DeliveryRead> {
-  if (event === "TIME_ENTRY_DELETED") return "deleted";
+  known: boolean,
+): Promise<{ readonly at: number; readonly read: DeliveryRead }> {
+  let at = ctx.now();
+  if (event === "TIME_ENTRY_DELETED") return { at, read: await readDeleted(projection, ctx, id) };
+  const get = async () => {
+    at = ctx.now();
+    return ctx.clockify.timeEntries.get({ timeEntryId: id });
+  };
   let entry: unknown;
   try {
-    entry = await ctx.clockify.timeEntries.get({ timeEntryId: id });
+    if (known) entry = await get();
+    else {
+      const { createClockifyLag } = await import("@apet97/clockify115-sdk/lag");
+      entry = await createClockifyLag({ scale: NEW_ENTRY_WAITS }).readJustCreated(get);
+    }
   } catch (error) {
-    // The optional peer loads here, not at import, so `/define` starts without it.
     const { classifyClockifyError } = await import("@apet97/clockify115-sdk/errors");
-    if (classifyClockifyError(error)?.retryable === false) return "refused";
+    if (classifyClockifyError(error)?.retryable === false) return { at, read: "refused" };
     throw error;
   }
-  return entryRow(entry, projection.fields);
+  return { at, read: entryRow(entry, projection.fields) };
 }
 
 function scopeAt(projection: DeclaredProjection, at: number): ProjectionScope {
@@ -343,13 +417,13 @@ export async function applyDelivery(
   id: string,
 ): Promise<ProjectionChange<ProjectionField>> {
   const db = database(ctx.db);
-  const at = ctx.now();
-  const read = await readEntry(projection, ctx, event, id);
-  const seen = observe(read, scopeAt(projection, at), at);
   const select = sql(`${selectStored(projection)} WHERE workspace_id = ? AND id = ?`, [
     ctx.workspaceId,
     id,
   ]);
+  const known = (await db.run(select)).length > 0;
+  const { at, read } = await readEntry(projection, ctx, event, id, known);
+  const seen = observe(read, scopeAt(projection, at), at);
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
     const found = (await db.run(select)).at(0);
     const stored = found && readStored(projection, found);
@@ -360,7 +434,12 @@ export async function applyDelivery(
     if (written.length)
       return {
         before,
-        after: write.kind === "put" ? (write.row as ProjectedEntry<ProjectionField>) : undefined,
+        after:
+          write.kind === "put"
+            ? (write.row as ProjectedEntry<ProjectionField>)
+            : write.kind === "seen"
+              ? before
+              : undefined,
       };
   }
   throw new Error(
@@ -368,6 +447,7 @@ export async function applyDelivery(
   );
 }
 
+/** Every entry of one user in the window, and those just around it: the caller cuts with `inScope`. */
 async function listEntries(
   projection: DeclaredProjection,
   ctx: ReconcileContext,
@@ -386,14 +466,16 @@ async function listEntries(
   const listed = new Map<string, EntryRow>();
   for (const entry of await listAll(list, request)) {
     const row = entryRow(entry, projection.fields);
-    if (inScope(row, scope)) listed.set(row.id, row);
+    listed.set(row.id, row);
   }
   return listed;
 }
 
 /**
  * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ * list arrived: a failed or partial page throws first. A list alone removes no row: an entry can move to an earlier
+ * page while the list is read, so each row that a list lacks is read by its ID first. Every write commits only while
+ * the run owns its job.
  */
 export async function reconcileProjection(
   projection: DeclaredProjection,
@@ -408,41 +490,101 @@ export async function reconcileProjection(
   );
   let listedEntries = 0;
   let corrected = 0;
+  let confirmed = 0;
+  let unconfirmed = 0;
+
+  const storedWhere = async (condition: string, params: readonly SqlValue[]) =>
+    new Map(
+      (
+        await db.run(
+          sql(`${selectStored(projection)} WHERE workspace_id = ? AND ${condition}`, [
+            workspaceId,
+            ...params,
+          ]),
+        )
+      ).map((row) => [sqlText(row.id, "id"), readStored(projection, row)]),
+    );
+
+  /** Decide and write. Returns the IDs that the table held although `stored` did not have them. */
+  async function apply(
+    seen: ReadonlyMap<string, Observation>,
+    stored: ReadonlyMap<string, StoredEntry>,
+  ): Promise<string[]> {
+    const writes = [...seen].flatMap(([id, observation]) => {
+      const kept = stored.get(id);
+      const write = decide(kept, observation);
+      // A row that is right stays as it is: its new time would cost one write for each entry and hour.
+      return write.kind === "keep" || write.kind === "seen"
+        ? []
+        : [{ id, kept, statement: writeStatement(projection, workspaceId, id, kept, write) }];
+    });
+    const held: string[] = [];
+    for (let next = 0; next < writes.length; next += BATCH) {
+      const batch = writes.slice(next, next + BATCH);
+      const results = await ctx.fencedAtomic(batch.map(({ statement }) => statement));
+      for (const [index, { id, kept }] of batch.entries())
+        if (results[index]!.length) corrected++;
+        else if (!kept) held.push(id);
+    }
+    return held;
+  }
+
+  /** Read each stored row that no list has by its ID: a row is removed only when Clockify does not find the entry. */
+  async function confirm(rows: ReadonlyMap<string, StoredEntry>): Promise<void> {
+    const seen = new Map<string, Observation>();
+    for (const id of rows.keys()) {
+      if (confirmed === MAX_CONFIRMED) {
+        unconfirmed += rows.size - seen.size;
+        break;
+      }
+      confirmed++;
+      const at = ctx.now();
+      const read = await readDeleted(projection, ctx, id);
+      seen.set(id, observe(read, scopeAt(projection, at), at)!);
+    }
+    await apply(seen, rows);
+  }
+
   for (const [index, { id: userId }] of users.entries()) {
     const at = ctx.now();
-    const listed = await listEntries(projection, ctx, userId, scopeAt(projection, at));
-    // A tombstone stored without a row has no user, and neither has a row that an add-on's migration copied without
-    // one. Each user's pass also reads those: a listed entry replaces one.
-    const rows = await db.run(
-      sql(`${selectStored(projection)} WHERE workspace_id = ? AND user_id IN (?, '')`, [
-        workspaceId,
-        userId,
-      ]),
-    );
-    const stored = new Map(rows.map((row) => [sqlText(row.id, "id"), readStored(projection, row)]));
-    const statements: SqlStatement[] = [];
-    for (const id of new Set([...listed.keys(), ...stored.keys()])) {
-      const row = listed.get(id);
-      const kept = stored.get(id);
-      // The list of another user can still have it.
-      if (!row && live(kept)?.userId === "") continue;
-      const write = decide(kept, row ? { at, kind: "present", row } : { at, kind: "absent" });
-      if (write.kind !== "keep")
-        statements.push(writeStatement(projection, workspaceId, id, kept, write));
+    const scope = scopeAt(projection, at);
+    const listed = await listEntries(projection, ctx, userId, scope);
+    const stored = await storedWhere("user_id = ?", [userId]);
+    const seen = new Map<string, Observation>();
+    for (const [id, row] of listed) {
+      if (inScope(row, scope)) {
+        listedEntries++;
+        seen.set(id, { at, kind: "present", row });
+      } else if (stored.has(id)) seen.set(id, { at, kind: "absent" });
     }
-    for (let next = 0; next < statements.length; next += BATCH)
-      corrected += (await ctx.fencedAtomic(statements.slice(next, next + BATCH))).flat().length;
-    listedEntries += listed.size;
+    const held = await apply(seen, stored);
+    // The table has these rows under another user, or without one: the entry moved, an add-on's migration copied the
+    // row, or a tombstone never had a user. Decide again with the stored row.
+    for (let next = 0; next < held.length; next += BATCH) {
+      const ids = held.slice(next, next + BATCH);
+      await apply(
+        new Map(ids.map((id) => [id, seen.get(id)!])),
+        await storedWhere(`id IN (${ids.map(() => "?").join(", ")})`, ids),
+      );
+    }
+    await confirm(
+      new Map(
+        [...stored].filter(
+          ([id, kept]) =>
+            !listed.has(id) &&
+            !kept.gone &&
+            // The end of the run removes a row that left the window.
+            (scope.from === undefined || kept.row.startedAt >= scope.from),
+        ),
+      ),
+    );
     await ctx.progress({ done: index + 1, total: users.length });
   }
+  // Rows that an add-on's migration copied without a user, and that no user's list has.
+  await confirm(await storedWhere("user_id = '' AND gone = 0", []));
   // Every list of this run started after `startedAt`, so no list of this run can bring an older tombstone's entry back.
   const { from } = scopeAt(projection, startedAt);
-  const [unlisted] = await ctx.fencedAtomic([
-    // No user's list had these rows.
-    sql(
-      `DELETE FROM ${projection.name} WHERE workspace_id = ? AND user_id = '' AND gone = 0 AND observed_at < ? RETURNING id`,
-      [workspaceId, startedAt],
-    ),
+  await ctx.fencedAtomic([
     sql(`DELETE FROM ${projection.name} WHERE workspace_id = ? AND gone = 1 AND observed_at < ?`, [
       workspaceId,
       startedAt,
@@ -457,11 +599,11 @@ export async function reconcileProjection(
           ),
         ]),
   ]);
-  return {
-    users: users.length,
-    entries: listedEntries,
-    corrected: corrected + unlisted!.length,
-  };
+  if (unconfirmed)
+    throw new Error(
+      `Projection ${projection.name}: no list has ${confirmed + unconfirmed} stored entries, and one run reads ${MAX_CONFIRMED} of them again. The next run reads the other ${unconfirmed}.`,
+    );
+  return { users: users.length, entries: listedEntries, corrected };
 }
 
 async function readRows(
@@ -519,6 +661,10 @@ export function defineProjection<const F extends ProjectionField = never>(
     throw new AddonDefinitionError(
       `Name a projection with lower-case letters, digits and _, starting with a letter and not with clockify_: ${JSON.stringify(name)}.`,
     );
+  if (RESERVED.has(name))
+    throw new AddonDefinitionError(
+      `A projection cannot have the name ${name}: it is also the table's name, and SQL reserves that word.`,
+    );
   if ((source as string) !== "timeEntries")
     throw new AddonDefinitionError(`Projection ${name}: the source must be "timeEntries".`);
   const unknown = fields.find((field) => !PROJECTION_FIELDS.includes(field));
@@ -539,7 +685,7 @@ export function defineProjection<const F extends ProjectionField = never>(
     fields,
     running,
     ...(since && { since: { days: since.days } }),
-    uses: [...DELIVERY_USES, ...RECONCILE_USES],
+    uses: [...new Set<Uses>([...DELIVERY_USES, ...RECONCILE_USES])],
   };
   type Hooks = Pick<DeclaredProjection, "changed" | "reconciled">;
   const build = (hooks: Hooks): Projection<F> => {
@@ -618,11 +764,7 @@ export function withProjections(
     if (Object.hasOwn(own.jobs, job))
       throw new AddonDefinitionError(`Projection ${name} owns the job ${job}. Rename the other.`);
     for (const event of PROJECTION_EVENTS) {
-      if (
-        event === "TIME_ENTRY_RESTORED" &&
-        schemaVersion &&
-        WITHOUT_RESTORE.includes(schemaVersion)
-      )
+      if (LATER_EVENTS.includes(event) && schemaVersion && EARLIER_SCHEMAS.includes(schemaVersion))
         continue;
       const spec: Webhook<ProjectionEvent, Uses, Values> = {
         id: `${job}.${event}`,

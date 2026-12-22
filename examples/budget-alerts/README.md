@@ -8,9 +8,21 @@ acknowledge it. `create-clockify-addon` generated it from [`addon.spec.json`](ad
 
 **The copy of the time entries.** The `projections` block of the spec declares it, and the SDK keeps it equal to
 Clockify. A webhook delivery only says that an entry changed, so the SDK reads the entry again and stores what Clockify
-returns. A late, repeated or reordered delivery changes nothing. Every hour, and after each settings save, a job lists
-every user's entries, adds missed ones, corrects changed ones and removes deleted ones.
-[Projections](../../docs/maintainers/projections.md) has the rules.
+returns. A late, repeated or reordered delivery changes nothing, also a deletion that arrives after a restore. Every
+hour, and after each settings save, a job lists every user's entries, adds missed ones, corrects changed ones and
+removes those that Clockify does not find. [Projections](../../docs/maintainers/projections.md) has the rules.
+
+The job lists the entries of the users that Clockify lists. When Clockify does not list a user who left the workspace, a
+new installation does not count that user's entries. Entries that the add-on already has stay.
+
+A new estimate, a new reset and a new time zone take effect at a recompute. Until one succeeds, webhooks count the
+budget with the estimate, the reset and the time zone of the last one. Webhooks count a budget only after a first
+recompute has evaluated it.
+
+**What counts.** A time budget counts a whole entry in the period that it starts in, also when the entry ends in the
+next one. A running timer counts the time it has run when the add-on evaluates the budget: at each webhook for the
+project and at each recompute, not each minute. An entry in the future counts after it has started. A money budget
+changes only at a recompute, and it does not count expenses. Periods start in the time zone of the add-on's settings.
 
 After each change, the add-on evaluates the time budgets of the projects that the entry is on and was on. It decides
 each crossing from the stored entries, never from a payload, so a late delivery of an older version raises no alert.
@@ -22,9 +34,11 @@ each budget period from the detailed report, and evaluates every budget.
 arms again when use falls below it, and a new budget period arms every threshold.
 
 **Setup.** The first time the add-on knows the use of a budget, at the first settings save or after a new estimate
-or threshold, it raises no alert for the thresholds that use has already reached. The tab shows the highest of them,
-for example "already over 80 % at setup", and only a later crossing raises an alert. So saving the settings never
-posts a burst of alerts for budgets that were over before the add-on saw them.
+or threshold, it raises no alert for the thresholds that use has already reached. The same holds when a change of the
+time zone or the reset moves the start of the period, also for a threshold that raised an alert before. The tab shows
+the highest of them, for example "already over 80 % at setup", and only a later crossing raises an alert. So saving the
+settings never posts a burst of alerts for budgets that were over before the add-on saw them. When the amount of an
+estimate that the add-on already knows is cut, each threshold that use now reaches is a crossing and raises an alert.
 
 **Delivery.** A job posts each alert as JSON to the webhook URL, with an `x-budget-alerts-id` header and an
 `x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. A 2xx answer
@@ -35,5 +49,5 @@ have delivered it, so it is not sent again. Only https addresses on public hosts
 the saved secret, also when the webhook URL is removed. Only the clear box removes it, and a webhook URL needs a
 secret.
 
-**Upgrade.** Migration 2 moves the entries that the first release stored into the copy, so the budgets are right before
+**Upgrade.** Migration 3 moves the entries that the first release stored into the copy, so the budgets are right before
 the first recompute.

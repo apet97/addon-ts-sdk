@@ -59,8 +59,9 @@ async function create(world: InvariantWorld, userId: string, body: object): Prom
 
 /**
  * What the people of a workspace do with time entries, as steps for `checkInvariants`: log an entry, start and stop a
- * timer, change, delete and restore an entry, and let an hour pass with its scheduled jobs. The twin sends the
- * webhooks of each change. Use them for an add-on that keeps a copy of time entries, alone or beside its own steps.
+ * timer, change, delete and restore an entry, move one to another user, and let an hour pass with its scheduled jobs.
+ * The twin sends the webhooks of each change but the move. Use them for an add-on that keeps a copy of time entries,
+ * alone or beside its own steps.
  */
 export const timeEntrySteps: readonly InvariantStep[] = [
   {
@@ -139,6 +140,20 @@ export const timeEntrySteps: readonly InvariantStep[] = [
       };
       await twin.act("timeEntries.restore", { timeEntryId });
       world.note(`restored ${timeEntryId}`);
+    },
+  },
+  {
+    // The twin has no request for this move, so it sends no webhook. A copy learns of it from the lists.
+    name: "an entry moves to another user",
+    async run(world) {
+      const entry = world.random.pick(recent(world).filter((item) => item.timeInterval.end));
+      const others = (world.clock.state.users as readonly { readonly id: string }[]).filter(
+        ({ id }) => id !== entry?.userId,
+      );
+      const to = world.random.pick(others);
+      if (!entry || !to) return;
+      world.note(`${entry.id} moved from ${entry.userId} to ${to.id}`);
+      Object.assign(entry, { userId: to.id });
     },
   },
   {

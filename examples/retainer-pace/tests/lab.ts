@@ -147,6 +147,8 @@ export async function lab(
      * records that answer only for its one-minute control report.
      */
     readonly amountsForbidden?: boolean;
+    /** Send the add-on's requests to Clockify another way, for example to hold one back. */
+    readonly transport?: (clock: AddonEmulator) => typeof fetch;
     /** Wrap the store that the add-on uses. The test's own `db` stays unwrapped. */
     readonly wrap?: (db: SqlDatabase) => SqlDatabase;
     /** Install the first release, store what it kept, and upgrade. */
@@ -191,7 +193,9 @@ export async function lab(
         publicKey: clock.publicKeyPem,
         fetch: withoutTimers(
           clock,
-          options.amountsForbidden ? withoutRates(clock) : clock.fetch,
+          options.amountsForbidden
+            ? withoutRates(clock)
+            : (options.transport?.(clock) ?? clock.fetch),
         ),
         db: options.wrap ? options.wrap(db) : db,
         codec,
@@ -251,7 +255,11 @@ export async function lab(
       });
   }
 
-  async function send(event: string, payload: ReturnType<typeof entry>) {
+  async function send(
+    event: string,
+    payload: ReturnType<typeof entry>,
+    status = 204,
+  ) {
     const { timeInterval, ...rest } = payload;
     const end = timeInterval.end;
     const delivery = await clock.sendWebhook(event, {
@@ -275,7 +283,7 @@ export async function lab(
             : `PT${(Date.parse(end) - Date.parse(timeInterval.start)) / 1000}S`,
       },
     });
-    assert.equal(delivery.status, 204, event);
+    assert.equal(delivery.status, status, event);
   }
 
   return {

@@ -29,7 +29,7 @@ vi.mock("../src/define/projection-rules", async (original) => {
 });
 
 /** An add-on that only declares a projection. It has no rule, no settle and no handler of its own. */
-const addon = defineAddon({
+const declaration = {
   key: "projection-fixture",
   name: "Projection fixture",
   baseUrl: "https://projection.example",
@@ -42,8 +42,11 @@ const addon = defineAddon({
       running: true,
     }),
   ],
-});
+} as const;
+const addon = defineAddon(declaration);
 
+/** An entry that only the older table of the upgrade test has. */
+const OLD = "0000000000000000e1000000";
 const SEEDED = 205;
 const HOUR = 3_600_000;
 const seededStart = Date.UTC(2025, 10, 3, 9);
@@ -100,8 +103,8 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
           name: "the add-on's rows are complete",
           async check(world) {
             const rows = await entries.rows(world);
-            const held = world.clock.state.entries.length;
-            if (rows.length !== held) return `${rows.length} rows for ${held} entries.`;
+            const held = (world.clock.state.entries as unknown[]).length;
+            return rows.length === held ? undefined : `${rows.length} rows for ${held} entries.`;
           },
         },
       ],
@@ -113,10 +116,10 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
     const report = await checkInvariants({
       ...options,
       addon: defineAddon({
-        ...addon.definition,
+        ...declaration,
         onInstalled: {
           async handler(ctx) {
-            const { job } = addon.definition.projections![0]!;
+            const { job } = declaration.projections[0];
             await ctx.jobs.start(job, { subjectId: job });
           },
         },
@@ -141,13 +144,13 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
       ...options,
       runs: 1,
       addon: defineAddon({
-        ...addon.definition,
+        ...declaration,
         migrations: [
           { version: 1, statements: ["CREATE TABLE old (workspace_id TEXT NOT NULL, id TEXT)"] },
           {
             version: 2,
             statements: [
-              "INSERT INTO entries (workspace_id, id, user_id, started_at, observed_at, gone) SELECT workspace_id, id, '', 1, 0, 0 FROM old",
+              "INSERT INTO entries (workspace_id, id, user_id, started_at, billable, description, observed_at, gone) SELECT workspace_id, id, '', 1, 0, '', 0, 0 FROM old",
               "DROP TABLE old",
             ],
           },
@@ -156,16 +159,16 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
       upgrade: {
         from: 1,
         before: ({ db, clock }) =>
-          db.run(sql("INSERT INTO old (workspace_id, id) VALUES (?, 'a')", [clock.workspaceId])),
+          db.run(sql("INSERT INTO old (workspace_id, id) VALUES (?, ?)", [clock.workspaceId, OLD])),
         invariants: [
           {
             name: "the migration keeps the row",
-            check: async ({ db }) => expect(await ids(db)).toEqual(["a"]),
+            check: async ({ db }) => expect(await ids(db)).toEqual([OLD]),
           },
         ],
       },
     });
-    expect(report.failure && formatInvariantReport(report)).toBeUndefined();
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
   it("catches a kit that drops deletes", async () => {

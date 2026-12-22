@@ -164,7 +164,7 @@
         }
       },
       "maxProperties": 1,
-      "description": "A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, the six time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection."
+      "description": "A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, the seven time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection."
     },
     "migrations": {
       "type": "array",

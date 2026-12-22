@@ -8729,8 +8729,9 @@ export declare function projectionDifference(world: InvariantWorld, projection: 
 import type { InvariantFault, InvariantStep } from "./invariants.js";
 /**
  * What the people of a workspace do with time entries, as steps for `checkInvariants`: log an entry, start and stop a
- * timer, change, delete and restore an entry, and let an hour pass with its scheduled jobs. The twin sends the
- * webhooks of each change. Use them for an add-on that keeps a copy of time entries, alone or beside its own steps.
+ * timer, change, delete and restore an entry, move one to another user, and let an hour pass with its scheduled jobs.
+ * The twin sends the webhooks of each change but the move. Use them for an add-on that keeps a copy of time entries,
+ * alone or beside its own steps.
  */
 export declare const timeEntrySteps: readonly InvariantStep[];
 /**
@@ -11261,7 +11262,7 @@ import type { Uses } from "./policy.js";
 import { type EntryRow, type ProjectedEntry, type ProjectionField, type ProjectionFieldValues, type ProjectionScope } from "./projection-rules.js";
 import type { Values } from "./settings.js";
 /** The deliveries that tell a time-entry projection to read one entry again. */
-export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"];
+export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED", "TIME_ENTRY_SPLIT"];
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
 export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
     /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
@@ -11374,7 +11375,7 @@ interface ReconcileContext extends ProjectionReader {
                 readonly id: string;
             }>;
         };
-        readonly timeEntries: {
+        readonly timeEntries: DeliveryContext["clockify"]["timeEntries"] & {
             listForUser(request: never): Page<unknown>;
         };
     };
@@ -11396,7 +11397,9 @@ export declare const scopeNow: (projection: DeclaredProjection, now: number) => 
 export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext, event: string, id: string): Promise<ProjectionChange<ProjectionField>>;
 /**
  * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ * list arrived: a failed or partial page throws first. A list alone removes no row: an entry can move to an earlier
+ * page while the list is read, so each row that a list lacks is read by its ID first. Every write commits only while
+ * the run owns its job.
  */
 export declare function reconcileProjection(projection: DeclaredProjection, ctx: ReconcileContext): Promise<ProjectionReconciled>;
 /**
@@ -11478,9 +11481,12 @@ export type Observation = {
     readonly at: number;
     readonly kind: "absent";
 };
-/** What to write for one observation. */
+/** What to write for one observation. `seen` moves only the time of the stored row or tombstone, which is still right. */
 export type ProjectionWrite = {
     readonly kind: "keep";
+} | {
+    readonly kind: "seen";
+    readonly at: number;
 } | {
     readonly kind: "put";
     readonly at: number;
@@ -11494,7 +11500,7 @@ export declare function entryRow(entry: unknown, fields: readonly ProjectionFiel
 export declare function inScope(row: EntryRow, scope: ProjectionScope): boolean;
 /** Two rows parsed with the same fields hold the same values. */
 export declare function sameRow(a: EntryRow, b: EntryRow): boolean;
-/** What a webhook delivery learned: the entry it read, that the delivery reports a delete, or that Clockify refused the read. */
+/** What a webhook delivery learned: the entry it read, that the entry is deleted, or that Clockify refused the read. */
 export type DeliveryRead = EntryRow | "deleted" | "refused";
 /**
  * What a webhook delivery says about its entry. A refused read says nothing, so the result is undefined: Clockify
@@ -11503,7 +11509,8 @@ export type DeliveryRead = EntryRow | "deleted" | "refused";
 export declare function observe(read: DeliveryRead, scope: ProjectionScope, at: number): Observation | undefined;
 /**
  * The one rule for every write. An observation that is older than the stored one changes nothing, so a late read
- * never replaces a newer one and a tombstone keeps a deleted entry from coming back.
+ * never replaces a newer one and a tombstone keeps a deleted entry from coming back. A newer one that finds the stored
+ * state right moves its time, so that a read between the two cannot replace it.
  */
 export declare function decide(stored: StoredEntry | undefined, seen: Observation): ProjectionWrite;
 ```

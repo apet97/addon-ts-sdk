@@ -183,7 +183,7 @@ needs many entries often:
 }
 ```
 
-The SDK owns the table, the six time-entry webhooks, an hourly reconcile job,
+The SDK owns the table, the seven time-entry webhooks, an hourly reconcile job,
 the deletes and the scopes of its own calls. A handler reads the copy with
 `projections.entries.rows(ctx, filter)` from `src/generated/projections.js`.
 `changed` runs after each delivery and `reconciled` after each complete

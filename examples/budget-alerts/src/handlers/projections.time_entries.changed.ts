@@ -19,18 +19,21 @@ const handler: ProjectionChangedHandler<
   const raised = [];
   for (const projectId of new Set([before?.projectId, after?.projectId])) {
     if (!projectId) continue;
-    for (const budget of await budgets(db, workspaceId, projectId))
-      if (budget.unit === "time")
+    for (const budget of await budgets(db, workspaceId, projectId)) {
+      // Only a recompute, which reads the project again, changes the zone of a budget.
+      const { unit, timeZone } = budget;
+      if (unit === "time" && timeZone !== null)
         raised.push(
           ...(await evaluate(
             db,
             workspaceId,
             budget,
-            config,
-            periodOf(budget, config.timeZone, now),
+            { ...config, timeZone },
+            periodOf(budget, timeZone, now),
             now,
           )),
         );
+    }
   }
   if (raised.some(({ pending }) => pending)) await deliverAlerts(ctx.jobs);
 };

@@ -206,6 +206,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `examples/budget-alerts`: a change of the time zone or the reset raises no alert for use that was already
+  there. A new estimate, reset or time zone takes effect at the next complete recompute. A threshold that is
+  removed and comes back raises its next crossing. A reset hour is a time on the clock, also on a day that a
+  clock change makes longer or shorter.
+- `examples/retainer-pace`: a late or repeated webhook does not bring a project back to a client that it left.
+  The add-on reads the client of the project from Clockify and not from the webhook.
+- `examples/time-ledger`: an entry of exactly a fractional minimum, such as 8.3 minutes, counts.
+- `create-clockify-addon`: the type `AddonSpec` has the `projections` block.
 - `create-clockify-addon`: the signed test of a Worker project with D1 waits until the job that an action
   starts has succeeded, as it does on Node. Before, it went on at once, and a scheduled run of the same job
   could then be refused.
@@ -465,11 +473,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 - Projections: a copy of the workspace's time entries that the SDK keeps correct. `defineProjection`
   from `@apet97/clockify-addon-sdk/define` declares the copy, and `defineAddon({ projections })` adds its
-  table, six webhooks and an hourly reconcile job. `rows(ctx, filter)` reads it. `changed` runs after a
+  table, seven webhooks and an hourly reconcile job. `rows(ctx, filter)` reads it. `changed` runs after a
   delivery and `reconciled` after a reconcile. `checkInvariants` checks that the copy equals Clockify's
   entries, and `timeEntrySteps` and `timeEntryFaults` from `@apet97/clockify-addon-sdk/testing` are the
-  steps and faults for that check. [`docs/maintainers/projections.md`](docs/maintainers/projections.md)
-  explains the rules.
+  steps and faults for that check. An entry leaves the copy only when Clockify does not find it by its ID, so
+  a late deletion of a restored entry and a list that changes while it is read remove nothing. A projection
+  cannot have a name that SQL reserves, such as `order`.
+  [`docs/maintainers/projections.md`](docs/maintainers/projections.md) explains the rules.
 - `create-clockify-addon`: the `projections` block of `addon.spec.json`. The creator computes the scopes,
   writes `src/generated/projections.ts`, the handler files of `changed` and `reconciled`, and
   `tests/projections.test.ts`. An action with `start: "projection.<name>"` starts the hourly job now. The

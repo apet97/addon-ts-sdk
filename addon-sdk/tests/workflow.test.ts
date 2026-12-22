@@ -194,6 +194,40 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(proposal).toContain("Built in: `entries` equals Clockify's time entries");
   });
 
+  it.skipIf(!process.env.CLOCKIFY_TEST_POSTGRES_URL)(
+    "names the unwritten projection handlers, and runs the invariants of a PostgreSQL add-on on PostgreSQL",
+    async () => {
+      const { directory, at } = await started();
+      await writeFile(
+        at("addon.spec.json"),
+        JSON.stringify({
+          ...spec,
+          store: "postgres",
+          components: undefined,
+          webhooks: undefined,
+          projections: {
+            entries: { source: "timeEntries", running: true, changed: {}, reconciled: {} },
+          },
+        }),
+      );
+      await writeFile(at("workflow/invariants.ts"), invariants);
+      await proposeAddon({ directory });
+      await approveAddon({ directory, by: "Reviewer", unattended: true });
+      const generated = await generateApprovedAddon({ directory });
+      expect(generated.stubs).toEqual([
+        "src/handlers/projections.entries.changed.ts",
+        "src/handlers/projections.entries.reconciled.ts",
+      ]);
+      await symlink(modules, at("node_modules"), "dir");
+      const { status, stdout } = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "--test", "tests/invariants.test.ts"],
+        { cwd: directory, encoding: "utf8" },
+      );
+      expect(status, stdout).toBe(0);
+    },
+  );
+
   it("generates only from an approval that covers the current request, spec, invariants and proposal", async () => {
     const { directory, at } = await started();
     await writeFile(at("addon.spec.json"), JSON.stringify(spec));

@@ -1,3 +1,4 @@
+import { ClockifyApiError } from "@apet97/clockify115-sdk";
 import { BadRequestError, InternalServerError } from "@apet97/clockify115-sdk/errors";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
@@ -16,8 +17,12 @@ import { createSqliteDatabase } from "../src/stores/sqlite";
 
 const USER = "0000000000000000000000a1";
 const OTHER_USER = "0000000000000000000000a2";
+const LEFT_USER = "0000000000000000000000a3";
 const PROJECT = "0000000000000000000000b1";
 const ENTRY = "0000000000000000000000e1";
+
+/** IDs that sort in creation order, so the list pages are stable. */
+const idOf = (index: number) => (0xe000 + index).toString(16).padStart(24, "0");
 
 /** A time entry as `timeEntries.get` and the entry list return it. */
 function entry(id: string, change: Record<string, unknown> = {}) {
@@ -68,7 +73,13 @@ describe("the rule that decides each projection write", () => {
   it("writes nothing for the same observation twice", () => {
     expect(decide(undefined, present(10))).toEqual({ kind: "put", at: 10, row: row() });
     expect(decide(stored(10), present(10))).toEqual({ kind: "keep" });
-    expect(decide(stored(10), present(12))).toEqual({ kind: "keep" });
+  });
+
+  it("moves the time of a row or a tombstone that a newer observation finds right", () => {
+    expect(decide(stored(10), present(12))).toEqual({ kind: "seen", at: 12 });
+    const gone = { at: 10, gone: true } as const;
+    expect(decide(gone, { at: 12, kind: "absent" })).toEqual({ kind: "seen", at: 12 });
+    expect(decide(gone, { at: 10, kind: "absent" })).toEqual({ kind: "keep" });
   });
 
   it("turns a row into a tombstone, and keeps the tombstone against an older read of the entry", () => {
@@ -309,7 +320,7 @@ describe("a projection applies webhook deliveries", () => {
     expect(change.after).toMatchObject({ billable: true, projectId: null });
   });
 
-  it("writes nothing for the same delivery twice", async () => {
+  it("keeps the row for the same delivery twice", async () => {
     const { db, held, deliver, rows } = await workspace();
     held.set(ENTRY, entry(ENTRY));
     clockAt(NOW);
@@ -318,8 +329,36 @@ describe("a projection applies webhook deliveries", () => {
     const repeat = await deliver("NEW_TIME_ENTRY");
     expect(await rows()).toHaveLength(1);
     expect(repeat.before).toEqual(repeat.after);
-    // The row still carries the time of the first read: the repeat did not write.
-    expect(await db.run(sql("SELECT observed_at FROM entries"))).toEqual([{ observed_at: NOW }]);
+    expect(await db.run(sql("SELECT observed_at FROM entries"))).toEqual([
+      { observed_at: NOW + 5_000 },
+    ]);
+  });
+
+  it("does not let an older read replace the row that a newer read found unchanged", async () => {
+    const { held, clockify, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    // The entry leaves its project. A delivery reads that and waits before it writes.
+    held.set(ENTRY, entry(ENTRY, { projectId: null }));
+    const read = clockify.timeEntries.get;
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    clockify.timeEntries.get = async (request) => {
+      const old = await read(request);
+      await waiting;
+      return old;
+    };
+    clockAt(NOW + 10_000);
+    const slow = deliver("TIME_ENTRY_UPDATED");
+    // The entry returns to its project, and the read of the next delivery ends first.
+    clockify.timeEntries.get = read;
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW + 20_000);
+    await deliver("TIME_ENTRY_UPDATED");
+    release();
+    await slow;
+    expect(await rows()).toMatchObject([{ id: ENTRY, projectId: PROJECT }]);
   });
 
   it("keeps a deleted entry deleted when a late update of it arrives", async () => {
@@ -350,17 +389,57 @@ describe("a projection applies webhook deliveries", () => {
     expect(await rows()).toHaveLength(1);
   });
 
-  it("takes a delete from the event, without a read", async () => {
+  it.each([
+    [404, {}],
+    [400, { code: 501, message: "Time entry doesn't belong to Workspace" }],
+    [400, { code: 501 }],
+  ])("removes the entry of a delete delivery when its read answers %i %j", async (status, body) => {
     const { held, clockify, deliver, rows } = await workspace();
     held.set(ENTRY, entry(ENTRY));
     clockAt(NOW);
     await deliver("NEW_TIME_ENTRY");
-    held.delete(ENTRY);
     clockify.timeEntries.get = async () => {
-      throw new Error("A delete delivery must not read the entry.");
+      throw new ClockifyApiError({ statusCode: status, body });
     };
-    await deliver("TIME_ENTRY_DELETED");
+    clockAt(NOW + 1_000);
+    const change = await deliver("TIME_ENTRY_DELETED");
+    expect(change.after).toBeUndefined();
     expect(await rows()).toEqual([]);
+  });
+
+  it.each([401, 403, 429, 500])(
+    "fails a delete delivery and keeps the row when the read answers %i",
+    async (statusCode) => {
+      const { held, clockify, deliver, rows } = await workspace();
+      held.set(ENTRY, entry(ENTRY));
+      clockAt(NOW);
+      await deliver("NEW_TIME_ENTRY");
+      const failure = new ClockifyApiError({ statusCode, message: "Refused." });
+      clockify.timeEntries.get = async () => {
+        throw failure;
+      };
+      clockAt(NOW + 1_000);
+      await expect(deliver("TIME_ENTRY_DELETED")).rejects.toBe(failure);
+      expect(await rows()).toHaveLength(1);
+    },
+  );
+
+  it("reads a new entry again that Clockify does not find yet, at most five times", async () => {
+    const { held, clockify, deliver, rows } = await workspace();
+    const read = clockify.timeEntries.get;
+    let reads = 0;
+    clockify.timeEntries.get = (request) => {
+      if (++reads === 3) held.set(ENTRY, entry(ENTRY));
+      return read(request);
+    };
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    expect(await rows()).toMatchObject([{ id: ENTRY }]);
+    expect(reads).toBe(3);
+    reads = 3;
+    await deliver("NEW_TIME_ENTRY", idOf(1));
+    expect(reads).toBe(8);
+    expect(await rows()).toHaveLength(1);
   });
 
   it("brings a restored entry back", async () => {
@@ -378,17 +457,14 @@ describe("a projection applies webhook deliveries", () => {
     expect(await rows()).toMatchObject([{ id: ENTRY }]);
   });
 
-  it("loses a restored entry to a late delete delivery only until the next reconcile", async () => {
-    const { held, deliver, reconcile, rows } = await workspace();
+  it("keeps a restored entry when its delete delivery arrives again", async () => {
+    const { held, deliver, rows } = await workspace();
     held.set(ENTRY, entry(ENTRY));
     clockAt(NOW);
     await deliver("TIME_ENTRY_RESTORED");
-    // Clockify sends the refused delete again after the restore. A delete carries nothing to order it by.
+    // Clockify sends the refused delete again after the restore.
     clockAt(NOW + 60_000);
     await deliver("TIME_ENTRY_DELETED");
-    expect(await rows()).toEqual([]);
-    clockAt(NOW + 120_000);
-    await reconcile();
     expect(await rows()).toMatchObject([{ id: ENTRY }]);
   });
 
@@ -439,9 +515,6 @@ describe("a projection applies webhook deliveries", () => {
   });
 });
 
-/** IDs that sort in creation order, so the list pages are stable. */
-const idOf = (index: number) => (0xe000 + index).toString(16).padStart(24, "0");
-
 describe("a projection reconciles with complete lists", () => {
   it("adds missed entries, corrects changed ones and removes deleted ones", async () => {
     const { held, deliver, reconcile, rows } = await workspace();
@@ -485,6 +558,90 @@ describe("a projection reconciles with complete lists", () => {
     expect(await rows()).toHaveLength(202);
   });
 
+  it("keeps an entry that moved to a page which the list had already read", async () => {
+    const { held, clockify, reconcile, rows } = await workspace();
+    for (let index = 0; index < 205; index++) held.set(idOf(index), entry(idOf(index)));
+    clockAt(NOW);
+    await reconcile();
+    const list = clockify.timeEntries.listForUser;
+    clockify.timeEntries.listForUser = async (request) => {
+      const page = await list(request);
+      // An entry of page 1 is deleted after page 1 was read, so the first entry of page 2 is on no page.
+      if (request.page === 1) held.delete(idOf(5));
+      return page;
+    };
+    const read = clockify.timeEntries.get;
+    const reads: string[] = [];
+    clockify.timeEntries.get = (request) => {
+      reads.push(request.timeEntryId);
+      return read(request);
+    };
+    clockAt(NOW + 60_000);
+    expect(await reconcile()).toMatchObject({ corrected: 0 });
+    expect(await rows()).toHaveLength(205);
+    // The next list lacks the deleted entry. Only an entry that a list lacks costs a read.
+    clockAt(NOW + 120_000);
+    expect(await reconcile()).toMatchObject({ corrected: 1 });
+    expect((await rows()).map(({ id }) => id).sort()).toEqual([...held.keys()].sort());
+    expect(reads).toEqual([idOf(200), idOf(5)]);
+  });
+
+  it("reads at most 1,000 missing entries in one run, and the next run reads the rest", async () => {
+    const { db, clockify, reconcile, rows } = await workspace();
+    await db.atomic(
+      Array.from({ length: 1_003 }, (_, index) =>
+        sql(
+          "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) VALUES ('workspace-a', ?, ?, 0, 1000, NULL, 0, 0, 0)",
+          [idOf(index), USER],
+        ),
+      ),
+    );
+    const read = clockify.timeEntries.get;
+    let reads = 0;
+    clockify.timeEntries.get = (request) => {
+      reads++;
+      return read(request);
+    };
+    clockAt(NOW);
+    await expect(reconcile()).rejects.toThrow("The next run reads the other 3.");
+    expect(reads).toBe(1_000);
+    expect(await rows()).toHaveLength(3);
+    clockAt(NOW + 60_000);
+    expect(await reconcile()).toMatchObject({ corrected: 3 });
+    expect(await rows()).toEqual([]);
+  });
+
+  it("removes nothing of a user when a read that confirms a deletion fails", async () => {
+    const { held, clockify, reconcile, rows } = await workspace();
+    for (const index of [1, 2]) held.set(idOf(index), entry(idOf(index)));
+    clockAt(NOW);
+    await reconcile();
+    held.clear();
+    const read = clockify.timeEntries.get;
+    clockify.timeEntries.get = (request) => {
+      if (request.timeEntryId === idOf(2))
+        throw new ClockifyApiError({ statusCode: 403, message: "Access Denied" });
+      return read(request);
+    };
+    clockAt(NOW + 60_000);
+    await expect(reconcile()).rejects.toThrow("Access Denied");
+    expect(await rows()).toHaveLength(2);
+  });
+
+  it.each([
+    [USER, OTHER_USER],
+    [OTHER_USER, USER],
+  ])("moves an entry from user %s to user %s without its delivery", async (from, to) => {
+    const { held, reconcile, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY, { userId: from }));
+    clockAt(NOW);
+    await reconcile();
+    held.set(ENTRY, entry(ENTRY, { userId: to }));
+    clockAt(NOW + 60_000);
+    expect(await reconcile()).toMatchObject({ entries: 1, corrected: 1 });
+    expect(await rows()).toMatchObject([{ id: ENTRY, userId: to }]);
+  });
+
   it("does not bring back an entry that was deleted after the list was read", async () => {
     const { held, clockify, deliver, reconcile, rows } = await workspace();
     held.set(ENTRY, entry(ENTRY));
@@ -520,11 +677,13 @@ describe("a projection reconciles with complete lists", () => {
     expect(await rows()).toMatchObject([{ id: ENTRY, billable: true, projectId: null }]);
   });
 
-  it("gives a migrated row without a user its user, keeps it until then, and drops one that nobody has", async () => {
+  it("gives a migrated row without a user its user, keeps it until then, and drops a deleted entry", async () => {
     const { db, held, ctx, rows } = await workspace();
     held.set(idOf(1), entry(idOf(1)));
     held.set(idOf(2), entry(idOf(2), { userId: OTHER_USER }));
-    for (const id of [idOf(1), idOf(2), idOf(3)])
+    // The user of this entry left the workspace, so no list has it. Clockify still answers its read by ID.
+    held.set(idOf(4), entry(idOf(4), { userId: LEFT_USER }));
+    for (const id of [idOf(1), idOf(2), idOf(3), idOf(4)])
       await db.run(
         sql(
           "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) VALUES ('workspace-a', ?, '', 0, 1000, NULL, 0, 0, 0)",
@@ -537,13 +696,17 @@ describe("a projection reconciles with complete lists", () => {
     expect(await reconcileProjection(entries, { ...ctx, progress } as never)).toEqual({
       users: 2,
       entries: 2,
-      corrected: 3,
+      corrected: 4,
     });
-    expect(during[0]).toEqual([idOf(1), idOf(2), idOf(3)]);
+    expect(during[0]).toEqual([idOf(1), idOf(2), idOf(3), idOf(4)]);
     expect(await rows()).toMatchObject([
       { id: idOf(1), userId: USER, billable: true },
       { id: idOf(2), userId: OTHER_USER, billable: true },
+      { id: idOf(4), userId: LEFT_USER, billable: true },
     ]);
+    clockAt(NOW + 60_000);
+    await reconcileProjection(entries, ctx as never);
+    expect(await rows()).toHaveLength(3);
   });
 
   it("drops a tombstone at the next reconcile after the delete", async () => {
@@ -707,13 +870,19 @@ describe("declaring a projection", () => {
       { event: "TIME_ENTRY_UPDATED", path: "/projections/entries/time-entry-updated" },
       { event: "TIME_ENTRY_DELETED", path: "/projections/entries/time-entry-deleted" },
       { event: "TIME_ENTRY_RESTORED", path: "/projections/entries/time-entry-restored" },
+      { event: "TIME_ENTRY_SPLIT", path: "/projections/entries/time-entry-split" },
     ]);
     expect(plan.machines.map(({ name, spec }) => [name, spec.every])).toEqual([
       [entries.job, "hour"],
     ]);
-    // A manifest schema before 1.5 has no restore event. The hourly job stores a restored entry there.
+    // A manifest schema before 1.5 has no restore and no split event. The hourly job stores both there.
     for (const schemaVersion of ["1.2", "1.3", "1.4"] as const) {
-      const older = await defineAddon({ ...addon.definition, schemaVersion }).compile();
+      const older = await defineAddon({
+        ...base,
+        store: "sqlite",
+        projections: [entries],
+        schemaVersion,
+      }).compile();
       expect(older.manifest.webhooks).toEqual(plan.manifest.webhooks!.slice(0, 5));
     }
     expect(entries.job).toBe("projection.entries");
@@ -736,6 +905,9 @@ describe("declaring a projection", () => {
       } as never);
     expect(declare({ name: "Time Entries" })).toThrow(AddonDefinitionError);
     expect(declare({ name: "clockify_entries" })).toThrow(AddonDefinitionError);
+    // SQLite refuses "index" as a table name, and only PostgreSQL refuses "user".
+    for (const name of ["order", "group", "index", "user"])
+      expect(declare({ name })).toThrow(`cannot have the name ${name}`);
     expect(declare({ fields: ["tagIds"] })).toThrow(/cannot keep tagIds/);
     expect(declare({ since: { days: 0 } })).toThrow(/whole number of days/);
     expect(declare({ source: "projects" })).toThrow(/timeEntries/);
@@ -831,10 +1003,17 @@ describe("an add-on with a projection, against the Clockify twin", { timeout: 60
         billable: true,
       },
     ]);
+    // Clockify names the entry that was split. The hourly job adds the new part.
+    await twin.act("timeEntries.split", { timeEntryId: created.id, at: "2026-03-02T09:30:00Z" });
+    await twin.advance(1_000);
+    expect(await entries.rows(ctx)).toMatchObject([
+      { id: created.id, endedAt: Date.parse("2026-03-02T09:30:00Z") },
+    ]);
     await send("DELETE", `/time-entries/${created.id}`);
     expect(await entries.rows(ctx)).toEqual([]);
     expect(changes).toEqual([
       { event: "NEW_TIME_ENTRY", before: undefined, after: true, stored: 1 },
+      { event: "TIME_ENTRY_SPLIT", before: true, after: true, stored: 1 },
       { event: "TIME_ENTRY_DELETED", before: true, after: undefined, stored: 0 },
     ]);
 

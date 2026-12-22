@@ -76,16 +76,21 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-/** Keep the client of a project. */
-export const mapping = (
+/**
+ * Store the client of a project as a read at `observedAt` returned it. An older read changes nothing. A project without
+ * a client keeps its row, with an empty client, so that the time of the read is known.
+ */
+export function linkClient(
   workspaceId: string,
   projectId: string,
-  clientId: string,
-): SqlStatement =>
-  sql(
-    "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
-    [workspaceId, projectId, clientId],
+  clientId: string | null | undefined,
+  observedAt: number,
+): SqlStatement {
+  return sql(
+    "INSERT INTO project_clients (workspace_id, project_id, client_id, observed_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id, observed_at = excluded.observed_at WHERE project_clients.observed_at <= excluded.observed_at",
+    [workspaceId, projectId, clientId ?? "", observedAt],
   );
+}
 
 /** The projects whose entries a retainer counts. */
 async function projectsOf(

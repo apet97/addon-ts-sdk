@@ -8,6 +8,8 @@ import { amountText, type Summary } from "../src/lib/retainers.js";
 import { APP, CLIENT, entry, HOUR, lab, OTHER, SITE, stores } from "./lab.js";
 
 const DAY = 24 * HOUR;
+/** The second user of the emulated workspace. */
+const LEFT_USER = "0000000000000000000000b2";
 const id = (n: number) => (0xe00 + n).toString(16).padStart(24, "0");
 
 function active(summary: Summary | undefined) {
@@ -340,9 +342,28 @@ for (const store of stores)
     const held = [
       entry(id(1), SITE, now - DAY, now - DAY + 2 * HOUR),
       entry(id(2), APP, now - HOUR, null),
+      // Its user left the workspace, so no list has it.
+      {
+        ...entry(id(4), SITE, now - 2 * DAY, now - 2 * DAY + 3 * HOUR),
+        userId: LEFT_USER,
+      },
     ];
     const it = await lab(t, store, {
       entries: held,
+      // The emulator has no detailed report with the entry of a removed user, so only the list lacks the user.
+      transport: (clock) => async (input, init) => {
+        const request = new Request(input, init);
+        const answer = await clock.fetch(request);
+        if (!request.url.includes("/users?")) return answer;
+        const users = (await answer.json()) as { readonly id: string }[];
+        assert.ok(users.some((user) => user.id === LEFT_USER));
+        const headers = new Headers(answer.headers);
+        headers.delete("content-length");
+        return Response.json(
+          users.filter((user) => user.id !== LEFT_USER),
+          { headers },
+        );
+      },
       // What the first release stored: a finished entry, a running timer and a deleted entry.
       earlier: (workspaceId) => [
         sql(
@@ -378,7 +399,7 @@ for (const store of stores)
       ],
     });
     const check = async (when: string) => {
-      const live = active((await it.totals())[0]).used - 2 * 3600;
+      const live = active((await it.totals())[0]).used - 5 * 3600;
       assert.ok(live >= 3600 && live < 3600 + 60, `${when}: ${live}`);
     };
     await check("after the upgrade");
@@ -389,6 +410,8 @@ for (const store of stores)
     await check("after a late webhook of the deleted entry");
     await it.reconcile();
     await check("after the reconciliation");
+    await it.reconcile();
+    await check("after a second reconciliation");
     assert.deepEqual(
       await it.db.run(sql("SELECT id FROM time_entries WHERE user_id = ''")),
       [],

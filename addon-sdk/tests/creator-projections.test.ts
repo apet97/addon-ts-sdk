@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { format } from "prettier";
@@ -9,6 +9,7 @@ import {
   checkAddonScopes,
   checkGeneratedAddon,
   generateFromSpec,
+  type AddonSpec,
 } from "create-clockify-addon";
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { PROJECTION_EVENTS } from "../src/define/projections";
@@ -32,7 +33,7 @@ const timeoutMs = 600_000;
 async function project(fields: object, files: Readonly<Record<string, string>> = {}) {
   const directory = await mkdtemp(join(tmpdir(), "creator-projections-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await generateFromSpec({ directory, spec: { ...base, ...fields } });
+  await generateFromSpec({ directory, spec: { ...base, ...fields } as AddonSpec });
   await symlink(
     resolve(import.meta.dirname, "../../node_modules"),
     join(directory, "node_modules"),
@@ -113,6 +114,7 @@ describe("a spec with a projection", () => {
     ],
     [{ projections: { entries, others: entries } }, "At most 1"],
     [{ projections: { clockify_entries: entries } }, "$.projections.clockify_entries"],
+    [{ projections: { order: entries } }, "cannot have the name order"],
     [{ projections: { entries: { ...entries, fields: ["tagIds"] } } }, "entries.fields[0]"],
     [{ projections: { entries: { ...entries, since: { days: 0 } } } }, "entries.since.days"],
     [{ projections: { entries: { source: "timeEntries" } } }, "entries.running"],
@@ -276,6 +278,63 @@ export default handler;`,
       expect(verified.status, verified.output).toBe(0);
     },
     timeoutMs,
+  );
+
+  it(
+    "needs the cron trigger of its Worker for the hourly job",
+    { timeout: timeoutMs },
+    async () => {
+      const directory = await project({ ...declared, runtime: "worker", store: "d1" });
+      const file = join(directory, "wrangler.toml");
+      const config = await readFile(file, "utf8");
+      expect(config).toMatch(/^crons = /m);
+      await writeFile(
+        file,
+        config
+          .replace(/0{8}-0{4}-0{4}-0{4}-0{12}/, crypto.randomUUID())
+          .replace(/^crons = .*$/m, ""),
+      );
+      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      expect(checks.find(({ id }) => id === "deployment")?.message).toBe(
+        "Before deployment, add the cron trigger to wrangler.toml.",
+      );
+    },
+  );
+
+  it(
+    "checks the plan for the operations that the SDK calls for the projection",
+    { timeout: timeoutMs },
+    async () => {
+      const directory = await project(declared);
+      // Every plan has these operations, so the project gets an SDK whose plan matrix refuses one of them.
+      const modules = resolve(import.meta.dirname, "../../node_modules");
+      const own = join(directory, "node_modules");
+      const scope = "@apet97";
+      const sdk = "clockify115-sdk";
+      await rm(own);
+      await mkdir(join(own, scope, sdk), { recursive: true });
+      for (const name of await readdir(modules))
+        if (name !== scope) await symlink(join(modules, name), join(own, name));
+      for (const name of await readdir(join(modules, scope)))
+        if (name !== sdk) await symlink(join(modules, scope, name), join(own, scope, name));
+      for (const name of await readdir(join(modules, scope, sdk)))
+        if (name !== "package.json")
+          await symlink(join(modules, scope, sdk, name), join(own, scope, sdk, name));
+      const pkg = JSON.parse(await readFile(join(modules, scope, sdk, "package.json"), "utf8")) as {
+        exports: Record<string, unknown>;
+      };
+      pkg.exports["./capabilities"] = "./refusing.cjs";
+      await writeFile(join(own, scope, sdk, "package.json"), JSON.stringify(pkg));
+      await writeFile(
+        join(own, scope, sdk, "refusing.cjs"),
+        `exports.canPerform = (operation) => operation === "users.list" ? { reason: "plan_feature_unavailable", requiredPlan: "PRO", requiredFeatures: ["listing"] } : {};`,
+      );
+      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      expect(checks.find(({ id }) => id === "plan")).toMatchObject({
+        status: "fail",
+        message: expect.stringContaining("users.list needs PRO (listing)") as string,
+      });
+    },
   );
 
   it("writes the changed handler when the spec declares it later, and keeps the written one", async () => {

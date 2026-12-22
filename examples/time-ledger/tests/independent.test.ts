@@ -496,7 +496,7 @@ test("A stopped backfill continues with everyone it did not finish, also when th
     email: id + "@example.com",
   });
   // The other person gets a second page, which fails the run after the owner is done.
-  for (let i = 0; i < 59; i++) add(i, otherUser, "2026-10-30T09:06:00Z");
+  for (let i = 0; i < 209; i++) add(i, otherUser, "2026-10-30T09:06:00Z");
   users.push(person("0000000000000000000000c3"));
   assert.equal(users[0]!.id, clock.userId);
   clock.inject({
@@ -511,10 +511,10 @@ test("A stopped backfill continues with everyone it did not finish, also when th
   // One person leaves. Another joins, is first in the list and has 30 minutes.
   users.pop();
   users.unshift(person("0000000000000000000000d4"));
-  add(59, "0000000000000000000000d4", "2026-10-30T09:30:00Z");
+  add(209, "0000000000000000000000d4", "2026-10-30T09:30:00Z");
   assert.equal(await backfill(), "succeeded");
-  // 1 h + 1 h + 59 x 6 min + 30 min
-  assert.equal(await sidebar(), "62 entries, 8.40 hours");
+  // 1 h + 1 h + 209 x 6 min + 30 min
+  assert.equal(await sidebar(), "212 entries, 23.40 hours");
 });
 
 test("A repeated or skipped page from Clockify fails the job and removes nothing, and the next hour tries again", async (t) => {

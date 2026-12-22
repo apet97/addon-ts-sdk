@@ -103,14 +103,21 @@ const handler: Handler = async (ctx) => {
   const projects = await listAll(clockify.projects.list, { archived: false });
   const found = budgetsOf(projects, workspaceSettings?.weekStart);
   await saveBudgets(owned(ctx), workspaceId, found);
+  // Read every report first: when one fails, each budget keeps the estimate, the reset and the zone of the last run.
+  const read = [];
   for (const budget of found) {
     const period = periodOf(budget, config.timeZone, now);
     const spent =
       budget.unit === "money"
         ? await spentIn(ctx, budget, period, config, now)
         : undefined;
-    await evaluate(owned(ctx), workspaceId, budget, config, period, now, spent);
+    read.push({ budget, period, spent });
   }
+  for (const { budget, period, spent } of read)
+    await evaluate(owned(ctx), workspaceId, budget, config, period, now, {
+      reconciled: true,
+      spent,
+    });
   await ctx.fencedAtomic([
     sql(
       `DELETE FROM thresholds WHERE workspace_id = ? AND (percent NOT IN (${config.thresholds.map(() => "?").join(", ")}) OR NOT EXISTS (SELECT 1 FROM budgets b WHERE b.workspace_id = thresholds.workspace_id AND b.project_id = thresholds.project_id AND b.unit = thresholds.unit))`,

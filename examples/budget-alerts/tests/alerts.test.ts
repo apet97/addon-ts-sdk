@@ -3,7 +3,13 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { alerts, configOf, evaluate, type Budget } from "../src/lib/budgets.js";
+import {
+  alerts,
+  configOf,
+  evaluate,
+  periodOf,
+  type Budget,
+} from "../src/lib/budgets.js";
 import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
 import { alertLabel } from "../src/lib/views.js";
 import {
@@ -20,6 +26,8 @@ import {
 } from "./lab.js";
 
 const DAY = 24 * HOUR;
+/** The second user of the emulated workspace. */
+const LEFT_USER = "0000000000000000000000b2";
 const MINUTE = 60_000;
 const id = (n: number) => (0xe00 + n).toString(16).padStart(24, "0");
 const summary = (
@@ -59,7 +67,7 @@ for (const store of stores) {
     for (const { headers, body } of it.inbox.received) {
       const alert = raised.find(({ id }) => id === headers[ID_HEADER]);
       assert.ok(alert, "The ID header names the alert.");
-      const [stamp, mac] = String(headers[SIGNATURE_HEADER]).split(",");
+      const [stamp = "", mac] = String(headers[SIGNATURE_HEADER]).split(",");
       const timestamp = stamp.replace(/^t=/, "");
       assert.ok(Math.abs(Number(timestamp) - Date.now() / 1000) < 60);
       assert.equal(
@@ -166,9 +174,13 @@ for (const store of stores) {
           Date.now(),
         ],
       );
-    await it.db.atomic([ledger(1, "2026-12-08T09:00:00Z", 6)]);
     const first = week("2026-12-07");
     const at = Date.parse("2026-12-10T12:00:00Z");
+    // The project has no reset in Clockify, so the add-on sees the weekly budget once before the entry.
+    await evaluate(it.db, ws, budget, config, first, at - HOUR, {
+      reconciled: true,
+    });
+    await it.db.atomic([ledger(1, "2026-12-08T09:00:00Z", 6)]);
     await evaluate(it.db, ws, budget, config, first, at);
     await evaluate(it.db, ws, budget, config, first, at + HOUR);
     await it.db.atomic([ledger(2, "2026-12-15T09:00:00Z", 5)]);
@@ -184,6 +196,88 @@ for (const store of stores) {
       ],
       "The second week counts only its own entry.",
     );
+  });
+
+  test(`${store}: an evaluation with an older time zone or period changes nothing`, async (t) => {
+    const start = Date.parse("2026-12-08T09:00:00Z");
+    const it = await lab(t, store);
+    await it.configure();
+    const ws = it.clock.workspaceId;
+    const [site] = (await it.budgets()).filter(({ unit }) => unit === "time");
+    assert.ok(site);
+    const budget: Budget = { ...site, reset: "week", resetDay: 1 };
+    const old = await configOf(it.db, ws);
+    const moved = { ...old, timeZone: "Asia/Tokyo" };
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const reconciled = { reconciled: true };
+    const run = (config: typeof old, at: number, options = {}) =>
+      evaluate(
+        it.db,
+        ws,
+        budget,
+        config,
+        periodOf(budget, config.timeZone, at),
+        at,
+        options,
+      );
+    await it.db.run(
+      sql(
+        "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) VALUES (?, ?, 'user', ?, ?, ?, 1, ?, 0)",
+        [ws, id(1), start, start + 9 * HOUR, SITE, start],
+      ),
+    );
+    // 9 h of 10 h were there at setup. The zone moves, and a webhook that read the old zone ends later.
+    await run(old, now, reconciled);
+    await run(moved, now, reconciled);
+    await run(old, now);
+    const periodStart = async () =>
+      (await it.budgets()).find(({ unit }) => unit === "time")?.periodStart;
+    assert.equal(await periodStart(), Date.parse("2026-12-06T15:00:00Z"));
+    // A webhook that read the new zone before the recompute did not read the entries of its period either.
+    await run(old, now, reconciled);
+    await run(moved, now);
+    assert.equal(await periodStart(), Date.parse("2026-12-07T00:00:00Z"));
+    // A slow webhook of last week ends after the first evaluation of this week.
+    await run(old, now + 7 * DAY);
+    await run(old, now);
+    assert.equal(await periodStart(), Date.parse("2026-12-14T00:00:00Z"));
+    assert.deepEqual(await alerts(it.db, ws), []);
+  });
+
+  test(`${store}: a webhook during a recompute counts the budget as the last recompute did`, async (t) => {
+    const now = Date.now();
+    const it = await lab(t, store, {
+      entries: [entry(id(1), SITE, now - 40 * DAY, 4)],
+    });
+    await it.configure();
+    const site = async () => {
+      const list = await it.budgets();
+      const found = list.find(({ unit }) => unit === "time");
+      return [found?.amount, found?.reset];
+    };
+    // 4 h of 10 h in total become 4 h of 2 h each month, and none of the 4 h are in this month.
+    const { projects } = it.clock.state;
+    const at = projects.findIndex((row) => row.id === SITE);
+    projects[at] = {
+      ...projects[at],
+      timeEstimate: {
+        active: true,
+        type: "MANUAL",
+        estimate: "PT2H",
+        includeNonBillable: true,
+        resetOption: "MONTHLY",
+      },
+      estimateReset: { interval: "MONTHLY", dayOfMonth: 1, hour: 0 },
+    } as never;
+    let during: unknown;
+    it.meanwhile(async () => {
+      await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, now - HOUR, 0.5));
+      during = await site();
+    });
+    await it.recompute();
+    assert.deepEqual(during, [10 * 3600, "none"]);
+    assert.deepEqual(await site(), [2 * 3600, "month"]);
+    assert.deepEqual(await it.alerts(), []);
   });
 
   test(`${store}: parallel deliveries raise each threshold once, numbered without gaps`, async (t) => {
@@ -542,14 +636,20 @@ for (const store of stores)
     const held = [
       entry(id(1), SITE, now - DAY, 2),
       running(id(2), SITE, now - HOUR),
+      // Its user leaves the workspace after the upgrade, so no list has it.
+      { ...entry(id(4), SITE, now - DAY, 3), userId: LEFT_USER },
     ];
     const it = await lab(t, store, {
       entries: held,
       // What the first release stored: a budget, a finished entry, a running timer and a deleted entry.
       earlier: (workspaceId) => [
         sql(
-          "INSERT INTO budgets (workspace_id, project_id, unit, project_name, amount, billable_only, expenses, reset, reset_month, reset_day, reset_hour) VALUES (?, ?, 'time', 'Site', 36000, 0, 0, 'none', 1, 1, 0)",
-          [workspaceId, SITE],
+          "INSERT INTO config (workspace_id, thresholds, time_zone, evaluated_at) VALUES (?, '50, 80, 100', 'UTC', ?)",
+          [workspaceId, now - HOUR],
+        ),
+        sql(
+          "INSERT INTO budgets (workspace_id, project_id, unit, project_name, amount, billable_only, expenses, reset, reset_month, reset_day, reset_hour, period_start, used) VALUES (?, ?, 'time', 'Site', 36000, 0, 0, 'none', 1, 1, 0, ?, 7200)",
+          [workspaceId, SITE, Date.parse("2000-01-01T00:00:00Z")],
         ),
         ...held.map(({ id, timeInterval: { start, end } }) =>
           sql(
@@ -586,18 +686,26 @@ for (const store of stores)
         { id: id(1), billable: 1, gone: 0, length: 2 * HOUR },
         { id: id(2), billable: 1, gone: 0, length: null },
         { id: id(3), billable: 1, gone: 1, length: null },
+        { id: id(4), billable: 1, gone: 0, length: 3 * HOUR },
       ],
     );
     const check = async (when: string) => {
       const site = (await it.budgets()).find(({ unit }) => unit === "time");
-      const live = (site?.used ?? 0) - 2 * 3600;
+      const live = (site?.used ?? 0) - 5 * 3600;
       assert.ok(live >= 3600 && live < 3600 + 60, `${when}: ${live}`);
     };
     await it.late("TIME_ENTRY_UPDATED", entry(id(3), SITE, now - 2 * HOUR, 1));
     await it.deliver("TIME_ENTRY_UPDATED", held[0]!);
     await check("after webhooks of a deleted and of a kept entry");
+    const { users } = it.clock.state;
+    users.splice(
+      users.findIndex((user) => user.id === LEFT_USER),
+      1,
+    );
     await it.recompute();
     await check("after the recompute");
+    await it.recompute();
+    await check("after a second recompute");
   });
 
 test("recompute waits out a rate limit on each read and fails after the last wait", async (t) => {

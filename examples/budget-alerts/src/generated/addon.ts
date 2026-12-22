@@ -30,10 +30,15 @@ export const addon = defineAddon({
     },
     {
       version: 2,
+      statements: ["ALTER TABLE budgets ADD COLUMN schedule TEXT"],
+    },
+    {
+      version: 3,
       statements: [
         "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, billable, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
         "DROP TABLE entries",
         "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)",
+        "UPDATE budgets SET schedule = COALESCE((SELECT c.time_zone FROM config c WHERE c.workspace_id = budgets.workspace_id), 'UTC') || '|' || reset || CASE reset WHEN 'none' THEN '' WHEN 'year' THEN '|' || reset_month || '|' || reset_day || '|' || reset_hour ELSE '|' || reset_day || '|' || reset_hour END WHERE period_start IS NOT NULL AND schedule IS NULL",
       ],
     },
   ],

@@ -238,6 +238,20 @@ export async function lab(
       fetch(server.url + request.url.slice(manifest.baseUrl.length), request),
   });
   t.after(() => clock.close());
+  let overlap: (() => Promise<void>) | undefined;
+  const answer = withoutTimers(
+    clock,
+    options.amountsForbidden ? withoutRates(clock) : clock.fetch,
+  );
+  const clockify: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.endsWith("/reports/detailed")) {
+      const meanwhile = overlap;
+      overlap = undefined;
+      await meanwhile?.();
+    }
+    return answer(request);
+  };
   const codec = tokenCodec(
     Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
   );
@@ -255,10 +269,7 @@ export async function lab(
         publicOrigin: manifest.baseUrl,
         parentOrigin: "https://app.clockify.me",
         publicKey: clock.publicKeyPem,
-        fetch: withoutTimers(
-          clock,
-          options.amountsForbidden ? withoutRates(clock) : clock.fetch,
-        ),
+        fetch: clockify,
         db,
         codec,
         schedule: "manual",
@@ -375,6 +386,10 @@ export async function lab(
     },
     late: send,
     change: apply,
+    /** Let something happen while the add-on waits for its next detailed report. */
+    meanwhile(work: () => Promise<void>) {
+      overlap = work;
+    },
     /** Wait until no alert waits for its delivery job, and return the alerts, oldest first. */
     async alerts() {
       for (let poll = 0; poll < JOB_POLLS; poll++) {
