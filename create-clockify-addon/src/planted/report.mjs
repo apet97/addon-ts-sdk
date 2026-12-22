@@ -3,6 +3,7 @@
 const missedCode = "E_PLANTED_BUG";
 const undecidedCode = "E_PLANTED_UNSTABLE";
 const nothingCode = "E_PLANTED_NONE";
+const leftOutCode = "E_PLANTED_TEST";
 const summaryStart = "Planted bugs: ";
 
 /** Whether all bugs were tried. A run with a time limit can end before that. */
@@ -55,11 +56,13 @@ function failure(output) {
 const some = (sites) =>
   sites.map(({ place, code }) => `${place} \`${code}\``).join(", ");
 
+/** A test file that took no part. It fails no run by itself, but a missed bug can come from it. */
 function leftOut({ test, output, unstable }) {
+  const missed = "a bug that only this test notices counts as missed.";
   const why = unstable
-    ? `${test} does not give the same result each time when another test runs beside it, so a failure of it proves nothing. It was not used against the planted bugs. Use free ports and own files, and do not wait for real time.`
-    : `${test} fails in an unchanged copy of the project, so it was not run against the planted bugs. A test must not read or change the text of src: list a bug of your own in tests/planted.json.`;
-  return `warning E_PLANTED_TEST ${why} ${failure(output)}`;
+    ? `${test} does not give the same result each time when another test runs beside it, so a failure of it proves nothing. It was not used against the planted bugs, so ${missed} Use free ports and own files, and do not wait for real time.`
+    : `${test} fails in an unchanged copy of the project, so it was not run against the planted bugs, and ${missed} A test must not read or change the text of src: list a bug of your own in tests/planted.json.`;
+  return [leftOutCode, `${why} ${failure(output)}`];
 }
 
 /** The numbers of a run in one sentence. */
@@ -75,30 +78,43 @@ function numbers(report) {
   );
 }
 
+const noTest = (worker) => (worker ? "No test in Node" : "No test");
+
 /** What the tests do not show, although it is no failure. */
-const notes = ({ untested, unreached, untried }) => [
+const notes = ({ untested, unreached, untried, worker }) => [
   ...(untested.length
     ? [
-        `No test has a value exactly on these limits, or a number that changes these results, so no bug was tried there: ${some(untested)}.`,
+        `${noTest(worker)} has a value exactly on these limits, or a number that changes these results, so no bug was tried there: ${some(untested)}.`,
       ]
     : []),
   ...(unreached.length
-    ? [`No test runs these comparisons and lengths: ${some(unreached)}.`]
+    ? [
+        `${noTest(worker)} runs these comparisons and lengths: ${some(unreached)}.`,
+      ]
     : []),
   ...(untried.length
     ? [
         `No bug was tried here, because a run takes at most 20 places of the add-on's own code: ${some(untried)}.`,
       ]
     : []),
+  ...(worker
+    ? [
+        "This check records only what runs in Node. A test that runs the add-on in a Worker counts when it fails.",
+      ]
+    : []),
 ];
 
 /** The lines that `create-clockify-addon --planted` prints. */
 export const plantedLines = (report) => [
-  ...failures(report).map(([code, text]) => `warning ${code} ${text}`),
-  ...report.skipped.map(leftOut),
+  ...[...report.skipped.map(leftOut), ...failures(report)].map(
+    ([code, text]) => `warning ${code} ${text}`,
+  ),
   ...report.unseen.map(
-    ({ places, bug, why = "This changed nothing that a test could see." }) =>
-      `note ${places.join(", ")}: ${bug} ${why}`,
+    ({
+      places,
+      bug,
+      why = `This changed nothing that a test ${report.worker ? "in Node " : ""}could see.`,
+    }) => `note ${places.join(", ")}: ${bug} ${why}`,
   ),
   ...notes(report).map((text) => `note ${text}`),
   ...(complete(report)
@@ -116,8 +132,8 @@ export const plantedCheck = (report) =>
       }
     : {
         ok: false,
-        message: failures(report)
-          .map((failure) => failure.join(" "))
+        message: [...report.skipped.map(leftOut), ...failures(report)]
+          .map((line) => line.join(" "))
           .join("\n"),
       };
 
@@ -129,15 +145,17 @@ export function plantedVerdict(output) {
   const lines = output.split("\n");
   const summary = lines.find((line) => line.startsWith(summaryStart));
   if (!summary || /^\D*\d+ of \d+ tried/.test(summary)) return;
-  const failed = lines.filter((line) =>
-    [missedCode, undecidedCode, nothingCode].some((code) =>
-      line.startsWith(`warning ${code} `),
-    ),
-  );
-  return failed.length
+  const warnings = (codes) =>
+    lines.filter((line) =>
+      codes.some((code) => line.startsWith(`warning ${code} `)),
+    );
+  const failing = [missedCode, undecidedCode, nothingCode];
+  return warnings(failing).length
     ? {
         ok: false,
-        message: failed.map((line) => line.replace(/^warning /, "")).join("\n"),
+        message: warnings([leftOutCode, ...failing])
+          .map((line) => line.replace(/^warning /, ""))
+          .join("\n"),
       }
     : { ok: true, message: summary };
 }
