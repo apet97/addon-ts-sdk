@@ -103,13 +103,13 @@ export function droppedStart({ ts, checker }, node) {
     code: "E_START_UNREAD",
     escape: "start-unread",
     // The first run after an installation finds no other one, and a repeated INSTALLED finds the run that it wants.
-    applies: (id, { jobs }, scheduled) =>
+    applies: (id, { spec: { jobs }, scheduled }) =>
       id !== "lifecycle.installed" &&
       (subject?.isStringLiteral() ||
         names.some((name) => jobs?.[name]?.concurrency?.startsWith("one-"))) &&
       !(
         unattended.test(id) &&
-        names.every((name) => scheduled.has(`jobs.${name}`))
+        names.every((name) => scheduled().has(`jobs.${name}`))
       ),
     says: (id, at) =>
       `${id} starts the job ${names.join(" or ")} at ${at} and does not look at the answer.`,

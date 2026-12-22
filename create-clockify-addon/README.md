@@ -395,7 +395,8 @@ that a tool can read. The checks are:
   whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or
-  is no number of hours. A read of `amount` of a detailed report row fails with
+  is no number of hours. A value with the name of an `INTEGER` column is whole,
+  when no input for a fraction has that name. A read of `amount` of a detailed report row fails with
   `E_ROUNDED_AMOUNT` (`// rounded-amount: <reason>` accepts it), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
