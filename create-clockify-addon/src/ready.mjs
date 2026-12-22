@@ -21,7 +21,8 @@ import { keyRule, listingRule, planRule, storageRule } from "./spec-rules.mjs";
 import { watchRoutes } from "./tested-routes.mjs";
 
 const sdkPackage = "@apet97/clockify-addon-sdk";
-const probeTimeoutMs = 120_000;
+/** Also enough for a job of a Worker that takes all the runs of `jobs.people`. */
+const probeTimeoutMs = 240_000;
 const auditTimeoutMs = 60_000;
 const invariantsTimeoutMs = 600_000;
 const placeholderDatabase = "00000000-0000-0000-0000-000000000000";
@@ -122,6 +123,8 @@ export const readinessGuidance = {
   "names.escaped": "local check: a name with &lt;b&gt; and quotes stays text",
   "workspaces.apart":
     "local check: two workspaces in one database do not see each other",
+  "pages.people":
+    "local check: the pages open without a long wait with 300 people",
   "jobs.people":
     "local check: the jobs of a Worker stay below the limits of D1 with 300 people",
   webhooks: checklist + "#webhooks",

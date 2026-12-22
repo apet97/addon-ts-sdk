@@ -77,7 +77,7 @@ Clockify request
 Measured add-on token facts: a call outside the manifest's scopes answers 401, the component (iframe) token lives
 30 minutes, and a reinstall issues a new token with a new `addonId`. See [token validation](addon-sdk/docs/token-validation.md#measured-claims).
 
-Entity-specific Clockify REST APIs are not in this package. [Product surface](docs/maintainers/product-surface.md) gives the exact boundary.
+The package has no entity client of its own: `ctx.clockify` is the Clockify SDK, limited to the operations that a handler declares. [Product surface](docs/maintainers/product-surface.md) gives the exact boundary.
 
 ## Packages and runtimes
 
@@ -117,14 +117,20 @@ npm install @apet97/clockify-addon-sdk
 
 | Example | What it does |
 | --- | --- |
-| [`required-fields-audit`](examples/required-fields-audit/addon.spec.json), [`required-fields-audit-pg`](examples/required-fields-audit-pg/addon.spec.json) | A sidebar component, a settings page, webhooks, a backfill job and an SVG icon. The second uses PostgreSQL. [`examples/e2e`](examples/e2e/src/harness.ts) runs both against the Clockify emulator. |
+| [`required-fields-audit`](examples/required-fields-audit/addon.spec.json), [`required-fields-audit-pg`](examples/required-fields-audit-pg/addon.spec.json) | A sidebar component, a settings page, webhooks, a backfill job and an SVG icon. The second uses PostgreSQL. [`examples/e2e`](examples/e2e/src/harness.ts) is a test fixture without a spec: it runs both against the Clockify emulator. |
 | [`retainer-pace`](examples/retainer-pace/README.md) | Keeps the hours of each client or project retainer in a projection of the time entries. Shows the pace in a sidebar and a Projects tab, with the amounts from the detailed report. |
 | [`time-ledger`](examples/time-ledger/README.md) | The smallest add-on with a projection: a copy of the finished time entries that the SDK keeps correct, and a sidebar that counts them. |
 | [`client-approval`](examples/client-approval/README.md) | Gives a client contact a one-time link to approve or reject a submitted timesheet. Keeps the decision and an audit trail for the managers. |
 | [`approval-payroll`](examples/approval-payroll/README.md) | Sends each week through manager approval and confirmation by a different payroll officer. Reopens or flags the week when approved time changes. Exports it once to a payroll system, also across lost answers and restarts. |
 | [`budget-alerts`](examples/budget-alerts/README.md) | Reads project time and money estimates. Raises one alert each time use crosses a threshold in a budget period. Posts it once, signed, to a configured webhook URL. Lists it in a sidebar where admins acknowledge it. |
+| [`approval-nudges`](examples/approval-nudges/README.md) | Runs as a Cloudflare Worker with a D1 database. Reminds people in Slack of a timesheet that is not submitted, and managers of those to approve, in each person's own morning and never on a day off. A tab on the time-off page says who gets no reminder, and why. |
 | [`workspace-doctor`](examples/workspace-doctor/README.md) | Explains wrong amounts, missing entries, rounding and time-zone surprises from the records it reads. It never writes. |
 | [`data-feeds`](examples/data-feeds/README.md) | An admin defines a data set and pulls it as JSON or CSV from a revocable URL. The URL serves only while that admin keeps access. Money stays per currency, and unknown values stay unknown. |
+| [`csv-time-import`](examples/csv-time-import/README.md) | An admin chooses a CSV file, checks a preview of each row and starts the import. A background job writes the entries and goes on after a stop. |
+| [`migration-kit`](examples/migration-kit/README.md) | Imports time from another time tracker or a CSV file, with historical rates. The mapping of names is locked and the preview must be current. A final check compares the result with the source. |
+| [`weekly-report`](examples/weekly-report/README.md) | Builds a report of each full week: time, billable time and amount of each project and user. Keeps the reports on an admin page and can post each one, signed, to a webhook URL. |
+| [`long-entry-flag`](examples/long-entry-flag/README.md) | Tags each finished time entry above a threshold, and takes the tag away when an edit makes the entry short. An admin page lists this week's entries. The [request workflow](docs/guides/request-to-addon.md) made it. |
+| [`short-entries`](examples/short-entries/README.md) | Lists the finished time entries below a minimum on an admin page. The request workflow made it too. |
 
 ## Verification and trust
 

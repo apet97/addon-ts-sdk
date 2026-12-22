@@ -27,13 +27,8 @@ import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
 import type { HandlerContext } from "./handlers";
 import type { JobOptionsOverride, JobService } from "./jobs";
-import {
-  FEED_LINK_COLLECTION,
-  linkCredentials,
-  type AddonLinks,
-  type LinkContext,
-  type LinkRoute,
-} from "./links";
+import { KIT_COLLECTIONS } from "./kit-collections";
+import { linkCredentials, type AddonLinks, type LinkContext, type LinkRoute } from "./links";
 import type { OperationList, Uses } from "./policy";
 import { awaitActivation, type Connection } from "./activation";
 import { settingValues, UNFIT_SETTINGS_COLLECTION, unfitText, type Values } from "./settings";
@@ -271,7 +266,13 @@ export function services(
         settings: saved ?? (await savedSettings(workspaceId, storage, current?.values)),
         links: links(workspaceId, addonId, bound),
         storage,
-        secrets: addonSecrets(storage, workspaceId, addonId, env.codec, stores.db !== undefined),
+        secrets: addonSecrets(
+          kit.own(workspaceId, addonId, bound),
+          workspaceId,
+          addonId,
+          env.codec,
+          stores.db !== undefined,
+        ),
         outside,
         variables,
         now,
@@ -306,8 +307,8 @@ export function services(
         });
         if (nonce)
           await kit
-            .data(workspaceId, addonId, generation)
-            .put(FEED_LINK_COLLECTION, feedKey(id, subject), {
+            .own(workspaceId, addonId, generation)
+            .put(KIT_COLLECTIONS.feedLinks, feedKey(id, subject), {
               nonce,
             });
         return publicOrigin + path;
@@ -316,8 +317,8 @@ export function services(
         if (!isFeed(id))
           throw new TypeError(`Link ${id} is not a feed; page links expire instead.`);
         return kit
-          .data(workspaceId, addonId, bound)
-          .delete(FEED_LINK_COLLECTION, feedKey(id, subject));
+          .own(workspaceId, addonId, bound)
+          .delete(KIT_COLLECTIONS.feedLinks, feedKey(id, subject));
       },
     };
   }
@@ -335,8 +336,8 @@ export function services(
       return;
     if (claims.nonce !== undefined) {
       const current = await kit
-        .data(workspaceId, addonId)
-        .get<{ nonce?: unknown }>(FEED_LINK_COLLECTION, feedKey(route.id, subject));
+        .own(workspaceId, addonId)
+        .get<{ nonce?: unknown }>(KIT_COLLECTIONS.feedLinks, feedKey(route.id, subject));
       if (current?.value.nonce !== claims.nonce) return;
     }
     const time = requestTime("person", request);

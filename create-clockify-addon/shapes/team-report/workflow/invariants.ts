@@ -154,7 +154,7 @@ export const invariants = defineInvariants({
     {
       name: "each line and the total are the hours that Clockify has",
       description:
-        "For any range of days, in the time zone of the person who looks, the lines of the people and the projects and the total are the finished working time that starts in the range.",
+        "For any range of days, in the time zone of the person who looks, the lines of the people and the projects and the total are the finished working time that starts in the range. The most hours come first.",
       async check(world) {
         const today = dayOf(world.now(), world.setting.timeZone);
         const from = addDays(today, world.random.pick([-6, -1, 0])!);
@@ -166,6 +166,12 @@ export const invariants = defineInvariants({
           return `From ${from} to ${to} the page shows ${page.total} hours. Clockify has ${wanted.total}.`;
         if (sorted(page.rows) !== sorted(wanted.rows))
           return `From ${from} to ${to} the page shows [${sorted(page.rows)}]. Clockify has [${sorted(wanted.rows)}].`;
+        // The first line of a table stands below its head, which has no number.
+        const low = page.rows.find(
+          ([, hours], at) => Number(hours) > Number(page.rows[at - 1]?.[1]),
+        );
+        if (low)
+          return `From ${from} to ${to} the line "${low.join(": ")}" stands below one with fewer hours.`;
       },
     },
     {

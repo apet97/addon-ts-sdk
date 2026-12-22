@@ -13,6 +13,8 @@ import {
 import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
+import { addPerson, type NewPerson } from "./new-person";
+import { openLink } from "./open-link";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { refusalLog } from "./refusals";
 import { watchUpdates, type UpdateLog } from "./updates";
@@ -91,10 +93,20 @@ export interface Twin<E extends TwinEmulator> {
   /** Call the add-on with no token and no page headers, as a stranger does. */
   anonymous(path: string, init?: RequestInit): Promise<TwinReply>;
   /**
+   * Open a link of `ctx.links.url`, a page or a feed, as a person without an account does, and return its content. With
+   * `form`, send the form of the page: the values that its `submit` handler gets.
+   */
+  open(link: string, form?: object): Promise<TwinReply>;
+  /**
    * Act as the workspace owner on the emulated Clockify REST API, under `/workspaces/{id}`. The emulator sends the
    * webhooks of a change to the add-on before it answers.
    */
   user(method: string, path: string, body?: unknown): Promise<TwinReply>;
+  /**
+   * Add a person to the workspace and return their ID. `manages` takes the IDs of people and of projects. To call the
+   * add-on as this person, give the ID as `user` to `call`.
+   */
+  addPerson(person?: NewPerson): string;
   /** Let time pass for Clockify and the add-on. Deliveries that are due by then are made on the way. */
   advance(ms: number): Promise<void>;
   /**
@@ -102,7 +114,10 @@ export interface Twin<E extends TwinEmulator> {
    * milliseconds, not before `now()`. Without it, one hour passes first.
    */
   runSchedules(options?: { readonly at?: string | number }): Promise<TwinRun[]>;
-  /** Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock. */
+  /**
+   * Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock, and names the
+   * known subject IDs when no job has this one.
+   */
   finished(subjectId: string): Promise<string | undefined>;
   close(): Promise<void>;
 }
@@ -278,6 +293,12 @@ export async function openTwin<E extends TwinEmulator>(
     },
     anonymous: async (path, init) =>
       reply(await time.run(() => running.fetchHandler(new Request(manifest.baseUrl + path, init)))),
+    open: async (link, form) =>
+      reply(
+        await time.run(() =>
+          openLink((request) => running.fetchHandler(request), manifest.baseUrl, link, form),
+        ),
+      ),
     async user(method, path, body) {
       const request = new Request(`${clock.url}/workspaces/${clock.workspaceId}${path}`, {
         method,
@@ -285,6 +306,10 @@ export async function openTwin<E extends TwinEmulator>(
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
       return reply(await clock.fetch(request));
+    },
+    addPerson(person) {
+      knownOptions("twin.addPerson", person, ["name", "role", "manages", "left"]);
+      return addPerson(clock, person);
     },
     advance: (ms) => time.advance(ms),
     async runSchedules(given) {

@@ -42,6 +42,7 @@ import {
   type WatchedMessages,
 } from "./messages";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
+import { openLink } from "./open-link";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { checkShowsIds, INVARIANT_NAMES, pageWithIds } from "./shown-ids";
 import {
@@ -277,6 +278,8 @@ export interface InvariantWorld {
   repeatWebhooks(count?: number): void;
   /** Send a page action as the installing user, or as another person of the workspace, and return its response. */
   action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
+  /** Open a link of `ctx.links.url` as a person without an account does. With `form`, send the form of the page. */
+  open(link: string, form?: object): Promise<Response>;
   /**
    * Stop the add-on and start a new instance on the same database, as a process restart.
    * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
@@ -1151,6 +1154,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           ...as,
         });
       },
+      open: (link, form) =>
+        openLink((request) => world.app.fetchHandler(request), manifest.baseUrl, link, form),
       advance: (ms) => time.advance(ms),
       async restart(how = {}) {
         knownOptions("world.restart", how, ["crash", "laterMs"]);

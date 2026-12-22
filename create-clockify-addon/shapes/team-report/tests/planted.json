@@ -2,20 +2,26 @@
   {
     "bug": "an add-on that reads the days in UTC",
     "file": "src/handlers/components.report.ts",
-    "from": "dayWindow(from, to, timeZone)",
-    "to": "dayWindow(from, to, \"UTC\")"
+    "from": "{ from, to, timeZone }",
+    "to": "{ from, to, timeZone: \"UTC\" }"
   },
   {
     "bug": "an add-on that counts breaks",
     "file": "src/lib/report.ts",
-    "from": "types: [\"REGULAR\"],",
-    "to": "types: \"all\","
+    "from": "    if (row.type !== \"REGULAR\") continue;\n",
+    "to": ""
   },
   {
     "bug": "an add-on that leaves out time without a project",
     "file": "src/lib/report.ts",
-    "from": "    total += time;",
-    "to": "    if (!project) continue;\n    total += time;"
+    "from": "    total += seconds;",
+    "to": "    if (!project) continue;\n    total += seconds;"
+  },
+  {
+    "bug": "an add-on that does not tell two people with one name apart",
+    "file": "src/lib/report.ts",
+    "from": "await userNames(clockify)",
+    "to": "new Map(rows.map((row) => [row.userId ?? \"\", row.userName ?? \"\"]))"
   },
   {
     "bug": "an add-on that opens the page for everybody",

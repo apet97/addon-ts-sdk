@@ -568,6 +568,14 @@ export const helperExamples = {
   ],
 };
 
+/** What a stub adds to an operation that a person decides on from what a page showed. */
+export const seenExample = "const seen = await entryFingerprint(entry);";
+const seen = [
+  `  Helper: ${seenExample}`,
+  `  entryFingerprint comes from "${sdk}/define". The text changes when anybody changes a field of the entry, custom fields included. A person who deletes from a page saw the entry as it was then: put the text into a hidden field beside the entry, and compare it in \`read\` of writeOnce, directly before the delete.`,
+];
+const notes = { "timeEntries.delete": seen, "timeEntries.deleteMany": seen };
+
 /**
  * The lines that show a handler how to run one operation. A helper that a helper-operations.json names for it
  * comes with a working call. When Clockify reads the operation's time window on the caller's clock, the helper
@@ -593,6 +601,7 @@ function taught(name, direct, manifests, unnamed) {
     );
   if (unnamed.has(name))
     lines.push(`  Do not call ctx.clockify.${name} yourself. ${unnamedNote}`);
+  lines.push(...(notes[name] ?? []));
   const others = Object.groupBy(
     helpers.filter((helper) => !shown.includes(helper)),
     (helper) => helper.package,

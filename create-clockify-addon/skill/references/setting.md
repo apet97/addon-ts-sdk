@@ -35,6 +35,8 @@ A `TXT` or `LINK` setting may leave out `value`, or give `""`, for an empty defa
 
 A dropdown of people (`USER_DROPDOWN_SINGLE` or `USER_DROPDOWN_MULTIPLE`) cannot start empty. The manifest needs a `value`, and at installation Clockify sets it to the person who installs the add-on. So "nobody chosen yet" is not possible with `managed`. When the request needs it, use `hosted`: the add-on draws the form and can offer "nobody". With `managed`, give any text as the `value`, such as `"installer"`, or `["installer"]` for `USER_DROPDOWN_MULTIPLE`, and treat an ID that `users.list` does not know as the installer.
 
+A managed dropdown has fixed values. When an admin picks a record of the workspace, such as a tag, a project or an expense category, use `hosted`. Draw the field with `dropdown` and `labels`, as in `ui-block.md`, and store the ID, because a name can change.
+
 The handler type is `LifecycleHandler<"lifecycle.settingsUpdated">`. `ctx` has `workspaceId`, `addonId`, `publicOrigin`, `parentOrigin`, `claims`, `request`, `clockify`, `settings`, `jobs`, `links`, `db`, `storage`, `outside`, `variables`, `secrets`, `now`, `payload`. `context.md` says what each of them is.
 
 ```ts

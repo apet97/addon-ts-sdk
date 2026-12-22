@@ -521,6 +521,42 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     });
     await host.install();
     expect((await host.call("/actions/send")).body).toEqual({ status: 200 });
+    expect(host.outside!.calls).toMatchObject([{ method: "POST", path: "/x", body: "1" }]);
+    host.outside!.answerNext(503);
+    expect((await host.call("/actions/send")).body).toEqual({ status: 503 });
+  });
+
+  it("keeps a secret without a codec, also after a switch, and says why a handler failed", async () => {
+    const secrets = defineAddon({
+      key: "host-secrets",
+      name: "Host secrets",
+      store: "sqlite",
+      actions: {
+        save: action({
+          handler: async (ctx) => {
+            await ctx.secrets.put("signing", "kept");
+            return { saved: await ctx.secrets.get("signing") };
+          },
+        }),
+        fail: action({
+          handler: () => {
+            throw new Error("The key of the calendar is missing.", { cause: new Error("No row.") });
+          },
+        }),
+      },
+    });
+    const host = await started({ addon: secrets });
+    await host.install();
+    const save = () => host.call("/actions/save");
+    expect(await save()).toEqual({ status: 200, body: { saved: "kept" } });
+    await host.switch({ role: "admin" });
+    await host.install();
+    expect(await save()).toEqual({ status: 200, body: { saved: "kept" } });
+    expect(host.errors).toEqual([]);
+    expect((await host.call("/actions/fail")).status).toBe(500);
+    const message = "The key of the calendar is missing. Caused by: No row.";
+    expect(host.errors).toMatchObject([{ source: "router", message }]);
+    expect((await host.state()).errors).toEqual([{ source: "router", message }]);
   });
 
   it("runs the twin with the invariants' model decisions unless told otherwise", async () => {

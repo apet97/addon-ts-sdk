@@ -46,8 +46,15 @@ accepts that for those events only, on the workspace of the signed token.
 `report.webhooks` has one row per event:
 
 ```json
-{ "event": "TIME_ENTRY_DELETED", "paths": ["/webhooks/time-entry-deleted"], "status": "delivered",
-  "deliveries": [{ "event": "NEW_TIME_ENTRY", "status": 200 }, { "event": "TIME_ENTRY_DELETED", "status": 200 }] }
+{
+  "event": "TIME_ENTRY_DELETED",
+  "paths": ["/webhooks/time-entry-deleted"],
+  "status": "delivered",
+  "deliveries": [
+    { "event": "NEW_TIME_ENTRY", "status": 200 },
+    { "event": "TIME_ENTRY_DELETED", "status": 200 }
+  ]
+}
 ```
 
 `failed` means a delivery the change caused answered other than 2xx, or the add-on reported an
@@ -117,6 +124,19 @@ add-on as Clockify would. A handler's `ctx.now()` is the twin's clock, which mov
 `webhook(event, payload)` sends a payload you supply. `switch({ role, plan, currency, timeZone })` starts a fresh workspace. `state()`
 summarises the installation, the Clockify requests, metrics and refused network attempts, without
 secrets.
+
+`db` and `codec` are those of `addon.ready`. Without a `codec` the host makes a key of its own, so `ctx.secrets` and signed
+links work, and nothing can read the stored values after the host ends. `host.errors` holds what the add-on reported,
+each with the text of the error and of its causes in `message`.
+
+An add-on that declares outside services talks to a stand-in on this machine, and no call reaches the internet.
+`host.outside.calls` holds what the add-on sent. The stand-in answers 200 until `host.outside.answerNext` says otherwise:
+
+```ts
+host.outside!.answerNext(500, { status: 429, retryAfter: 60 });
+await host.call("/actions/send");
+console.log(host.outside!.calls.at(-1)?.body);
+```
 
 While the host runs it refuses every non-loopback `fetch` in the process and records the origin in
 `host.blocked`. Chrome resolves only loopback names and sends everything else to a closed proxy.

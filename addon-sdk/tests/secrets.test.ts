@@ -105,6 +105,18 @@ describe("ctx.secrets", () => {
     expect(await stored()).toEqual([]);
   });
 
+  it("keeps the kit's own values out of ctx.storage", async () => {
+    const it = await bench("sqlite", await newCodec());
+    await it.use(({ secrets }) => secrets.put("signing", "kept"));
+    const [row] = await it.db.run(sql("SELECT collection FROM clockify_addon_data"));
+    const collection = sqlText(row!.collection, "collection");
+    await expect(it.use(({ storage }) => storage.delete(collection, "signing"))).rejects.toThrow(
+      "HTTP 500",
+    );
+    expect(it.errors.join()).toContain("Name a collection");
+    expect(await it.use(({ secrets }) => secrets.get("signing"))).toBe("kept");
+  });
+
   it("does not open a value that another installation saved", async () => {
     const codec = await newCodec();
     const [first, second] = [await bench("sqlite", codec), await bench("sqlite", codec)];

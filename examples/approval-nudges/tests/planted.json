@@ -1,0 +1,110 @@
+[
+  {
+    "bug": "days off are read in UTC",
+    "file": "src/lib/absence.ts",
+    "from": "clockHourIn(day, NOON, timeZone)",
+    "to": "clockHourIn(day, NOON, \"UTC\")"
+  },
+  {
+    "bug": "half a day off counts as a whole one",
+    "file": "src/lib/absence.ts",
+    "from": "if (halfDay || timeUnit === \"HOURS\")",
+    "to": "if (timeUnit === \"HOURS\")"
+  },
+  {
+    "bug": "the same hours off in two requests count twice",
+    "file": "src/lib/absence.ts",
+    "from": "to - Math.max(from, until)",
+    "to": "to - from"
+  },
+  {
+    "bug": "a holiday for single people counts for nobody",
+    "file": "src/lib/absence.ts",
+    "from": "one.userIds?.includes(person.id)",
+    "to": "false"
+  },
+  {
+    "bug": "the week start of the workspace counts and not the person's own",
+    "file": "src/lib/plan.ts",
+    "from": "weekStart: profile.weekStart ?? rules.weekStart",
+    "to": "weekStart: rules.weekStart"
+  },
+  {
+    "bug": "the reminder is about the week that has just begun",
+    "file": "src/lib/days.ts",
+    "from": "week(addDays(week(day).from, -1))",
+    "to": "week(day)"
+  },
+  {
+    "bug": "the morning is the one of UTC",
+    "file": "src/lib/plan.ts",
+    "from": "...morningOf(day, person.timeZone),",
+    "to": "...morningOf(day, \"UTC\"),"
+  },
+  {
+    "bug": "a person whom an admin switched off gets reminders",
+    "file": "src/lib/plan.ts",
+    "from": "known.get(user.id)?.switchedOff ?? false",
+    "to": "false"
+  },
+  {
+    "bug": "one refused profile stops the run",
+    "file": "src/lib/clockify.ts",
+    "from": "? { refused: true }",
+    "to": "? Promise.reject(error)"
+  },
+  {
+    "bug": "a request for expenses alone counts as a timesheet",
+    "file": "src/lib/clockify.ts",
+    "from": "if (type === \"EXPENSE\") continue;",
+    "to": ""
+  },
+  {
+    "bug": "an approved timesheet counts as missing",
+    "file": "src/lib/due.ts",
+    "from": "[...pending, ...approved]",
+    "to": "[...pending, ...approved.slice(0, 0)]"
+  },
+  {
+    "bug": "after a morning without a run, the tab names nobody",
+    "file": "src/lib/days.ts",
+    "from": "!isOver(end, lookedAt)",
+    "to": "!isOver(end, now)"
+  },
+  {
+    "bug": "the admins hear nothing when each manager is away",
+    "file": "src/lib/due.ts",
+    "from": "if (!present.length)",
+    "to": "if (!managers.size)"
+  },
+  {
+    "bug": "a manager whose profile nobody has read yet counts as away",
+    "file": "src/lib/due.ts",
+    "from": "(!reason || reason === UNREAD)",
+    "to": "!reason"
+  },
+  {
+    "bug": "a short fault of Slack costs a person the reminder",
+    "file": "src/lib/slack.ts",
+    "from": "{ later: reason }",
+    "to": "{ refused: reason }"
+  },
+  {
+    "bug": "a message whose answer was lost goes out again",
+    "file": "src/lib/slack.ts",
+    "from": "return {\n      outcome: \"unknown\",\n      reason: `Perhaps not sent to Slack. ${result.reason}`,\n    };",
+    "to": "return sendReminder(ctx, { token, saves }, { id: `${id}+`, email, text });"
+  },
+  {
+    "bug": "an event about time off takes no waiting reminder back",
+    "file": "src/handlers/webhooks.timeOff.ts",
+    "from": "await makePlan(ctx, 0);",
+    "to": "await Promise.resolve(ctx.now());"
+  },
+  {
+    "bug": "the tab hides that Slack refuses the token",
+    "file": "src/handlers/components.reminders.ts",
+    "from": "!slack.ok &&",
+    "to": "slack.ok &&"
+  }
+]

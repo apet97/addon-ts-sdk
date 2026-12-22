@@ -83,6 +83,13 @@ export default handler;
 - A job or webhook handler has no viewer. Read the `settings` of the user from `users.list`.
 - For people in several zones, read each person with their own window: `timeEntriesIn(ctx.clockify, localPeriod(day, { timeZone: user.settings.timeZone }), { userId: user.id, types })`. One read for all needs a window that is one day longer on each side; `dayIn(start, timeZone)` then gives each entry its day. Such a window can be in UTC: write `// wide-window: <reason>` above it, because `npm run spec:check` refuses a zone that the decision does not name.
 
+## The week of a timesheet
+
+- An approval request covers one week of the person who submits it: seven days from midnight to midnight in that person's time zone, from the first day of the week in that person's profile (measured). The week start of the workspace and of the viewer do not count.
+- Read the week start with `memberProfiles.get({ userId })`, one request for each person. `users.list` says `MONDAY` for everybody.
+- `localPeriod(day, { timeZone, period: "week", weekStart })` is the week that contains the day. The day before its `from` lies in the last full week.
+- Some profiles name no week start, and no recording shows which week Clockify takes for them. `examples/approval-nudges` takes the week start of the workspace. Its `src/lib/days.ts` has the last full week as a function, and its tests have the recorded weeks.
+
 ## Helpers
 
 | Helper | What it gives |
@@ -90,7 +97,7 @@ export default handler;
 | `localPeriod(day, { timeZone, period, weekStart })` | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the start of the first day and of the day after the last. `weekStart` is `MONDAY` by default. |
 | `dayIn(instant, timeZone)` | The local day of an instant. Today is `dayIn(ctx.now(), timeZone)`. |
 | `parseTime(text, timeZone)` | The instant of a date and time such as `2026-12-05 09:00`, as `{ time, skipped }`. |
-| `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each entry that starts in the period, of one user, or of every user without `userId`: 300 users take about 8 seconds. It needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`. It does not give an entry that started earlier, also when it ended in the period. |
+| `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each entry that starts in the period, of one user, or of every user without `userId`: 300 users take about 8 seconds. That is right for a job. For a page about everybody read one detailed report, as `node_modules/create-clockify-addon/shapes/team-report/src/lib/report.ts` does. `timeEntriesIn` needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`. It does not give an entry that started earlier, also when it ended in the period. |
 | `listAll(ctx.clockify.timeEntries.listInProgress)` | Every timer that runs now, for all users, also one that started weeks ago. |
 | `clockHourIn(day, hour, timeZone)` | The instant when a clock in the zone shows `hour` on `day`: 9 is 09:00 and 9.5 is 09:30. |
 | `viewerCalendar(ctx.clockify, ctx.claims)` | The `{ timeZone, weekStart }` of the viewer. It needs `users.getCurrentUser` in `uses`. |

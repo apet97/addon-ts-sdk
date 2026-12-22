@@ -73,6 +73,8 @@ export const helpersWithoutBug = {
     deliveredEntry: single,
     dropdown: declares,
     dropdownMultiple: declares,
+    entryFingerprint:
+      "It gives one text for one entry, which has no end to lose, no period and no 0.",
     group: declares,
     handlersFor: declares,
     header: declares,
@@ -189,7 +191,7 @@ export const helperBugTexts = {
   user: {
     bug: "reads another user's entries",
     check:
-      "Save entries for two users, with different lengths, and check whose entries the result holds.",
+      "Save entries for two users, with different lengths, and check whose entries the result holds. For a sum over all people, save entries for only one of the two.",
     needs:
       "a second user, whom the add-on also meets, with entries in the period",
   },

@@ -330,6 +330,8 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 
 | Code                                               | What to check                                                                                                                                                                                                                                                                           |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_CALL_UNDECLARED`                                | A handler calls an operation that its `uses` does not list. Add the operation to `uses` in `addon.spec.json` and run `npm run regenerate`, or remove the call.                                                                                                                          |
+| `E_OPERATION_UNUSED`                               | `uses` lists an operation, and the check finds no call of it. Remove it from `uses`. If the code calls it, write `ctx.clockify.<resource>.<operation>(...)`. In a generated stub, write the handler.                                                                                    |
 | `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`         | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions.                                                                                                                                                   |
 | `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES` | Check the store, state table, job name and concurrency policy.                                                                                                                                                                                                                          |
 | `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                                                                                                                                                                         |
@@ -339,7 +341,9 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_WEBHOOK_EVENTS`                                 | Add the events that the message names, or give the reason in the webhook's `without` field. A stopped timer sends only `TIMER_STOPPED`, and only `NEW_TIME_ENTRY` names the second part of a split.                                                                                     |
 | `E_WEBHOOK_MODE`                                   | Remove `mode: "once"`. The event can repeat an earlier body for a new change. Read the record again in the handler.                                                                                                                                                                     |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                                                                                                               |
+| `E_SCOPE_CHECK_UNAVAILABLE`                        | The check cannot read the handlers: `typescript` is missing, or it cannot resolve the kit or the client from `src`. Run `npm install` in the project.                                                                                                                                   |
 | `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`.                                                                                                                                                       |
+| `E_CALL_DYNAMIC`                                   | A handler picks a Clockify operation by a computed name. Call each operation by its name, so that the check can prove the scopes.                                                                                                                                                       |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.                                                                                                                                                            |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.                                                                                                                                                    |
 | `E_STALE_RESEND`                                   | Give `writeOnce` a `read` that reads the record last, and build the body from what it returns. An update that waits after a 429, or after another call, would overwrite what a person changed meanwhile.                                                                                |
@@ -361,6 +365,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_PLANTED_TIME`                                   | Run `npm run planted`. `npm run verify` tried no planted bug within its time limit, so it proves nothing about the tests.                                                                                                                                                               |
 | `E_PLANTED`                                        | Repair the entry of `tests/planted.json` that the message names, or make the project's tests pass.                                                                                                                                                                                      |
 | `E_BODY_UNDECLARED`                                | The action reads a field that its `body` does not declare, or its page has a button that sends no fields. Declare each field of the form. Leave `body` out for a form with a `secret` field.                                                                                            |
+| `E_ROWS_CUT`                                       | A table or list without `total` gets only some rows: a `slice`, a query with `LIMIT` or one page of `ctx.storage.list`. Give all rows, give `total`, or show the list in parts with `rowPart`.                                                                                          |
 | `E_ROWS_UNSCOPED`                                  | The query takes the rows of every workspace in a table. One database holds the data of all customers, so choose the rows by `workspace_id = ?` too, with `ctx.workspaceId`.                                                                                                             |
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |
@@ -378,6 +383,13 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                                                                                                                                                                            |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                                                                                                                                                                    |
 | `E_APPROVAL_STALE`                                 | A `pending` line, which fails nothing: the approval in `workflow/approval.json` is out of date for the request, spec or invariants. Run `--workflow propose`. Then a person reviews the proposal and runs `--workflow approve`. `--ready` and `--deploy` refuse the project until then. |
+| `E_WORKFLOW`                                       | A `--workflow` step cannot run: something that it needs is missing or out of date, or the folder of `start` is not empty. Do what the message says.                                                                                                                                     |
+| `E_WORKFLOW_APPROVAL`                              | `--workflow approve` has no person: it runs for an agent or in CI, without a terminal, or the typed code is wrong. The reviewer runs it in their own terminal. `--unattended` records an unattended approval.                                                                           |
+| `E_INVARIANTS_NOT_COMPARED`                        | A rule of `workflow/invariants.ts` never says what it compared, so a run without a matching record passes. In its `check`, call `world.compared(records.length, "<record that the rule needs>")`.                                                                                       |
+| `E_TWIN_REFUSAL`                                   | The Clockify emulator had no measured answer for a request of the add-on. Compare the request with a real workspace, or have its answer recorded: `CLOCKIFY_TWIN_PROBE_QUEUE=<file>` collects such requests.                                                                            |
+| `E_TWIN_STAND_IN`                                  | A transport of a test answered a write in place of the emulator, so the test passes whatever Clockify does. Send the request on with `next(request)`, or compare the write with a real workspace.                                                                                       |
+| `E_DEPLOY`                                         | `--deploy` stopped. The message names the cause, such as a failed `npm run verify`, an open question, `wrangler.toml` or a `wrangler` step. Repair that cause and deploy again.                                                                                                         |
+| `E_IMPACT`                                         | `--impact` cannot run: it has no operation name, no folder with an `addon.spec.json`, or no readable drift report. Give what the message asks for.                                                                                                                                      |
 
 ### Deploy
 
@@ -617,13 +629,21 @@ that a tool can read. The checks are:
   the check runs the job once more and refuses its first message. A job that does
   not send the others fails, and the check names the job and the message. A job
   whose messages no run showed is a warning.
-- `jobs.people`, for a Worker only: the check fills the workspace up to 300 people
-  and runs the jobs once more. A run that sends more than 1,000 queries to D1
+- `pages.people`: the check fills the workspace up to 300 people and opens each
+  page and view once more. One that sends about one request to Clockify for each
+  person is a warning, with the number of its requests and the seconds that they
+  take at 50 requests a second, the limit of Clockify. One report holds the time
+  of everybody, and a job can store the numbers that a page shows. A page that
+  opens with a few people and breaks with 300 fails.
+- `jobs.people`, for a Worker only: the check runs the jobs once more in that
+  workspace with 300 people. A run that sends more than 1,000 queries to D1
   fails, because Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts
-  as one query. A job that worked with a few people and breaks with 300 fails too:
-  D1 takes at most 100 parameters in one query. The number of queries is only a
-  warning for the job with which the SDK keeps a projection, because most of them
-  are the SDK's own.
+  as one query. The kit stops a job after 850 queries. That is fine when its next
+  runs do the rest, as with `ctx.processRow`, `ctx.deliver` or a projection. So
+  the check starts the job again as long as each run changes something in the
+  database or in Clockify. A job that only does the same again fails, and so does
+  one that has not ended after 20 runs. A job that worked with a few people and
+  breaks with 300 fails too: D1 takes at most 100 parameters in one query.
 - `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
   job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page

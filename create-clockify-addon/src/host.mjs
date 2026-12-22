@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
 import { launchBrowser } from "./browser.mjs";
+import { memoryCodec } from "./link-pages.mjs";
 
 export const HOST_ROLES = Object.freeze([
   "owner",
@@ -84,7 +85,7 @@ export async function openHostSession({
     { emulateAddon },
     { canPerform },
     sdk,
-    { formatRefusal, outsideReceiver, refusalLog },
+    { formatRefusal, outsideReceiver, refusalLog, withErrorText },
   ] = await Promise.all([
     load("@apet97/clockify115-testkit/addon"),
     load("@apet97/clockify115-sdk/capabilities"),
@@ -141,7 +142,7 @@ export async function openHostSession({
       db,
       codec,
       observe,
-      onError,
+      onError: onError && withErrorText(onError),
       jobOptions,
     });
   } catch (error) {
@@ -209,6 +210,7 @@ export async function openHostSession({
     canPerform,
     emulator,
     app,
+    outside,
     identity,
     /** The add-on's requests that the twin refused for want of a measured answer, one line each. */
     refusals: () => twin.refusals.map(formatRefusal),
@@ -898,7 +900,6 @@ export async function startLocalHost(options) {
     network = "blocked",
     chrome,
     db,
-    codec,
     operations,
     seed,
     scenarios,
@@ -917,6 +918,9 @@ export async function startLocalHost(options) {
     timeZone: options.timeZone,
   };
   checkSwitches(switches);
+  // One key for the whole host, so that the add-on still reads its secrets after `switch`.
+  const codec =
+    options.codec ?? (await memoryCodec(load ?? ((name) => import(name))));
   const events = [];
   const errors = [];
   const blocked = [];
@@ -960,8 +964,8 @@ export async function startLocalHost(options) {
       codec,
       jobOptions,
       observe: (event) => events.push(event),
-      onError: (error, context) =>
-        errors.push({ source: context.source, error }),
+      onError: (error, { source }, message) =>
+        errors.push({ source, message, error }),
     });
   }
   try {
@@ -977,7 +981,7 @@ export async function startLocalHost(options) {
     manifest,
     /** Structured events from the add-on: requests, Clockify calls, webhooks, lifecycle, cleanup. */
     events,
-    /** Errors the add-on reported, already redacted by the SDK. */
+    /** Errors the add-on reported: `message` is the text of the error and of its causes, `error` the redacted copy of a log. */
     errors,
     /** Origins that something in this process tried to reach and the host refused. */
     blocked,
@@ -992,6 +996,10 @@ export async function startLocalHost(options) {
     },
     get app() {
       return session.app;
+    },
+    /** Stands in for the outside services that the add-on declares. */
+    get outside() {
+      return session.outside;
     },
     async install() {
       const response = await session.emulator.sendLifecycle("INSTALLED");
@@ -1181,9 +1189,9 @@ export async function startLocalHost(options) {
         refusals: session.refusals(),
         metrics: app.metrics(),
         blocked: [...blocked],
-        errors: errors.map(({ source, error }) => ({
+        errors: errors.map(({ source, message }) => ({
           source,
-          message: hideSecrets(error?.message ?? String(error), secrets()),
+          message: hideSecrets(message, secrets()),
         })),
       };
     },

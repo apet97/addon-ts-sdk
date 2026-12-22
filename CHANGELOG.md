@@ -26,7 +26,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   slower than in 1.4.0. On D1 and PostgreSQL the budget is shared by every isolate and process
   through a new kit table, `clockify_addon_request_budget` (kit migration 3), because Clockify's
   limit counts the add-on's calls in a workspace together: each call reserves its slot with one
-  upsert. `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
+  upsert. A second has 38 slots at the default of 40, and a process that is held up adds one late request at most.
+  `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
 - `AddonErrorSource` gains `"job"` and `"storage"`, which the `/define` runtime reports, and
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
@@ -246,6 +247,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The kit keeps its own values in `clockify_addon_data` under names with a slash, such as `kit/secrets` and `kit/setup`.
+  `ctx.storage` refuses such a name, so an add-on cannot overwrite them.
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
   `SKILL.md` has at most 8,000 bytes and says first when an add-on is done. A recipe has at most 10,000. The long recipes
   are split: `context.md`, `emulator.md`, `import-job.md`, `installation-job.md`, `invariants.md`, `invariants-world.md`,
@@ -408,9 +411,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `npm run regenerate` takes such a button away from a page that has one.
 - The error for a `body` that declares `<field>:clear` says how an action reads the box that clears a secret.
 - `--ready` says at its end that it did not run `npm run verify`.
+- `--ready` has the check `pages.people`: it opens each page and view in a workspace with 300 people. It warns about one
+  that asks Clockify about once for each person, with the number of requests and the seconds that they take, and fails
+  one that breaks only there.
+- The shape `team-report` reads one detailed report for everybody instead of the entries of each person, so its page
+  opens without a wait in a large workspace. It allows at most 31 days, because Clockify refuses a longer report on the
+  plan FREE. Its tables begin with the most hours.
 - `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
-  that sends more than 1,000 queries to D1 in one run or that breaks only there. It only warns about the queries of
-  the job with which the SDK keeps a projection.
+  that sends more than 1,000 queries to D1 in one run or that breaks only there. A job that the kit stops before that
+  limit runs again as long as each run does something new. It passes when it comes to its end, and fails when a run only
+  does the same again, or when it has not ended after 20 runs.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
@@ -430,6 +440,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   recordings say which lists have pages: the holidays come all at once.
 - `fillWorkspace` gives every second record values in the fields that Clockify resets when an update leaves them out, such
   as the note of a client. Without them a run could not show the loss.
+- `fillWorkspace` adds a time entry of the owner without a description. An add-on that looks for such entries now has
+  something to do in `--ready` and in the generated test.
 - The handler stubs of the four PATCHes that replace a list or a group of fields, such as `projects.updateMemberships`,
   build the body from the record, as those of a PUT do. `E_STALE_RESEND` covers these PATCHes too.
 - `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
@@ -619,6 +631,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `twin.finished("typo")` says that no job has this subject ID, and names the IDs that there are. Before, it said that the
+  job did not end in 2 hours.
 - `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
   Clockify's `message` and the `statusCode`. Before, it waited 35 s for a change that could not come, and then returned
   `unresolved` without the message, as if Clockify could have applied the write. `stopTimer` does the same.
@@ -787,6 +801,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   middle of the work, the run stayed open until its lease ended, and the installations behind it got nothing.
   `JobFenceReason` and `JobRefusal` have the new reason.
   [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) says how many installations one run serves.
+- A job with `ctx.processRow` for more than about 210 rows never ended in a Worker. Each row that had ended cost four D1
+  queries again, so after some checks a run used all its queries for them. A run now reads the ended rows of its subject
+  with one query, the latest 5,000.
 - `ctx.deliver` needs three D1 queries for a message that it sends, not four, and none for one that was delivered, was
   refused or waits for a person. So an hourly job whose 300 messages are all delivered costs 13 queries, not 311. A job
   with more messages than one run of a Worker can send goes on at the next check: 1,000 people get one message each in
@@ -1195,6 +1212,14 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The skill has a recipe for a value that people change too (`own-values.md`): what to store, whose value Clockify shows,
+  and what an undo may take back.
+- `startLocalHost` returns `outside`, the stand-in for the services that the add-on declares. Without a `codec` it makes a
+  key, so `ctx.secrets` works, and `host.errors` holds the text of each error and of its causes in `message`.
+- `twin.open(link)` and `world.open(link)` open a link of `ctx.links.url` in a test, as a person without an account does.
+  `open(link, form)` sends the form of the page.
+- `twin.addPerson({ name, manages, role, left })` adds a person to the workspace of a test and returns the ID. `manages`
+  takes the IDs of the people and the projects of a manager.
 - `npm run ready` (`settings.limited`) and the generated end-to-end test save other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and name each write that never comes again. A loop of
   the add-on's own often looks right and never waits, for example because it reads `status` of an error that has
@@ -1381,6 +1406,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   people. The owner and the admins stand in when nobody does, and `standIn` says so. `projectManagers`
   throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
   shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
+- `entryFingerprint` from `/define` gives a short text that changes with every field of an entry that a person can edit,
+  custom fields included. An action that deletes an entry compares it with what the person saw. The stub of a handler with
+  `timeEntries.delete` shows it.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
   follows a source outside it, such as a calendar. An event that moves is one update of its entry, also when its whole
   series moves, which changes every original start: `seriesOf` says which events belong together. When a person changed
@@ -1751,6 +1779,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   rewrite or hold each Clockify request, `emulator` may be a function of the run's seed, and
   `removed` rules are checked after removal. The four M4 reference apps declare their invariants
   with it.
+- `examples/approval-nudges` is a Cloudflare Worker with a D1 database that the request workflow made. It reminds people in
+  Slack of a timesheet that is not submitted, and managers of those to approve, in each person's own morning and never on a
+  day off. A tab on the time-off page says who gets no reminder, and why. Its tests run the built Worker with 300 people
+  and count the D1 queries of a run. Its README says how to deploy it.
 - `examples/time-ledger` uses every spec feature: a component with a job action, managed settings,
   two migrations, an hourly and a resumable job, webhooks and all four lifecycle handlers. Its tests
   declare its invariants, pass them, and show that each of three planted bugs breaks one.
