@@ -473,6 +473,62 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
     );
   });
 
+  describe("a rule in settled that the hourly job keeps", () => {
+    /** Two steps, and what ran by the time of the last look at the rule. */
+    const looked = async (
+      rule: { holds: (done: readonly string[]) => boolean; delivered?: boolean },
+      runs = 1,
+    ) => {
+      const done: string[] = [];
+      const report = await checkInvariants({
+        addon: defineAddon({
+          ...base,
+          key: "hourly",
+          jobs: { sum: job({ every: "hour", run: () => void done.push("job") }) },
+        }),
+        ...bareWorld,
+        steps: [{ name: "a person does something", run: () => void done.push("step") }],
+        invariants: [],
+        settled: [
+          {
+            name: "the job knows the last step",
+            delivered: rule.delivered,
+            check(world) {
+              world.compared(1, "a step");
+              return rule.holds(done);
+            },
+          },
+        ],
+        runs,
+        length: 2,
+      });
+      return { done, report };
+    };
+
+    it("gets a scheduled run when it does not hold yet and the suite has no settle", async () => {
+      const { done, report } = await looked({ holds: (all) => all.at(-1) === "job" });
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+      expect(done).toEqual(["step", "step", "job"]);
+    });
+
+    it("gets none when it holds, so a suite that counts the runs of its jobs stays right", async () => {
+      const { done, report } = await looked({ holds: (all) => !all.includes("job") });
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+      expect(done).toEqual(["step", "step"]);
+    });
+
+    it("gets none when the deliveries alone must keep it", async () => {
+      const { done, report } = await looked({
+        holds: (all) => all.at(-1) === "job",
+        delivered: true,
+      });
+      expect(report.failures).toMatchObject([
+        { invariant: "the job knows the last step", phase: "settled" },
+      ]);
+      expect(done).not.toContain("job");
+    });
+  });
+
   it("holds the time zone and the week start that the suite holds", async () => {
     const seen = new Set<string>();
     await checkInvariants({

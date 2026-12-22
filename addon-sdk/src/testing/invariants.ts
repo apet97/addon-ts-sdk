@@ -449,8 +449,9 @@ export interface CheckInvariantsOptions {
     world: InvariantWorld,
   ): Promise<Response>;
   /**
-   * Finish pending work, for example by running the scheduled jobs, before the settled rules. A projection needs none:
-   * its hourly job runs after this.
+   * Finish pending work before the settled rules, for example with several runs of the scheduled jobs. Without it, the
+   * scheduled jobs run once more when a settled rule does not hold yet. A projection needs none: its hourly job runs
+   * after this.
    */
   settle?(world: InvariantWorld): unknown;
   /**
@@ -1460,16 +1461,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       for (const projection of projections)
         await builtIn(INVARIANT_PROJECTION, phase, () => projectionDifference(world, projection));
     };
+    /** Run the scheduled jobs until each of them succeeds. */
+    const runJobs = async () => {
+      for (let run = 0; run < REPAIR_RUNS; run++) {
+        const outcomes = await world.runSchedules();
+        if (outcomes.every(({ status }) => status === "succeeded")) break;
+      }
+    };
     /** After a default step: the faults are over, and the add-on repairs what it can in its own ways. */
     const repair = async () => {
       services.recover();
       // The suite says how its work ends, for example with the scheduled jobs.
       if (options.settle) await options.settle(world);
-      else if (facts.scheduled)
-        for (let run = 0; run < REPAIR_RUNS; run++) {
-          const outcomes = await world.runSchedules();
-          if (outcomes.every(({ status }) => status === "succeeded")) break;
-        }
+      else if (facts.scheduled) await runJobs();
       await checkProjections("step");
     };
     /** One default step, every second time with a default fault. */
@@ -1696,6 +1700,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           doing = { phase: "settle", what: "settle" };
           trace.push("settle");
           await options.settle(world);
+        } else if (
+          facts.scheduled &&
+          (await holds([...options.invariants, ...delivered])) &&
+          !(await holds(options.settled ?? []))
+        ) {
+          // Only a job can still do the work that a settled rule waits for. A suite whose rules hold counts no more runs.
+          trace.push("the scheduled jobs run before the settled rules");
+          await runJobs();
         }
         // The settled rules read a table that is right, or the failure names the table.
         await checkProjections("settled");

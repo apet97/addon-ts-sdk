@@ -291,6 +291,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `npm run regenerate` in an existing project. `--workflow propose` refuses the same mistakes with `E_INVARIANTS_LINT`,
   so that a correction does not cost a second approval. It loads `eslint` and
   `typescript-eslint` for this, and uses the `eslint.config.mjs` of the project when there is one.
+- `checkInvariants` runs the scheduled jobs at the end of a run when the suite has no `settle` and a rule in `settled` does
+  not hold yet, and then checks again. Before, a rule that only a job keeps failed there, although the add-on was right.
 - `checkInvariants` names the place of an error that no rule reports: `setup`, `step`, `settle`, `upgrade` or
   `uninstall`. Before, an error in `settle` was reported as "failed in install". `InvariantPhase` has the new members
   `setup` and `settle`.
