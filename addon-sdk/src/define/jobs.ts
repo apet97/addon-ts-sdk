@@ -355,9 +355,15 @@ export async function startRunners(
         return rows.map((row) => ({ ...row, subjectId }));
       },
       async progress(subjectId) {
-        if (owner !== undefined)
-          observe({ type: "job-progress", workspaceId, subjectId, askedBy: owner });
         const found = await lookup(subjectId);
+        if (owner !== undefined)
+          observe({
+            type: "job-progress",
+            workspaceId,
+            subjectId,
+            askedBy: owner,
+            found: Boolean(found),
+          });
         if (!found || !kit) return;
         return kit.progress(workspaceId, addonId, {
           id: scoped(subjectId),

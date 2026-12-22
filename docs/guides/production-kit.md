@@ -173,8 +173,8 @@ await ctx.progress({
 Read it with `ctx.jobs.progress(subjectId)` from a page or action. Give the `subjectId` of the `jobs.start` call. An ID
 that no job has answers `undefined`, as a job that has not started does, so a wrong ID shows nothing. `checkInvariants`
 finds it: at the end of each run in which a job reported progress, it opens each page, and it fails when a handler
-asked only for IDs that no job reported (`INVARIANT_JOB_PROGRESS`). When a page shows progress only for a while, let a
-step open it in that time.
+asked only for IDs that no job has (`INVARIANT_JOB_PROGRESS`). A job that had nothing to report counts, once a step
+starts it. When a page shows progress only for a while, let a step open it in that time.
 
 ## Webhooks: verification, deduplication and replay
 

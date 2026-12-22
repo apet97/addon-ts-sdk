@@ -329,7 +329,7 @@ export interface InvariantReport {
 export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
-export const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that reports it";
+export const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
 
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(

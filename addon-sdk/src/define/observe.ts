@@ -47,6 +47,8 @@ export type AddonEvent =
       readonly subjectId: string;
       /** The route or job whose handler asked `jobs.progress`. Without it, a run of this subject reported its progress. */
       readonly askedBy?: string;
+      /** With `askedBy`: whether a job has this subject ID, also when it has reported no progress. */
+      readonly found?: boolean;
     };
 
 export type AddonObserver = (event: AddonEvent) => void;

@@ -500,11 +500,11 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 - `clockHourIn(day, hour, timeZone)` in `/define` gives the instant when a clock in a time zone shows an hour of a day,
   also on the day of a clock change: 09:00 in New York on 1 November 2026 is 14:00 UTC.
-- `checkInvariants` fails when a handler asks `jobs.progress` only for IDs under which no job reported
-  progress, and names the IDs that the jobs used (`INVARIANT_JOB_PROGRESS`). At the end of a run in
-  which a job reported progress, it opens each page of the manifest once, without faults.
+- `checkInvariants` fails when a handler asks `jobs.progress` only for IDs that no job has, and names the
+  IDs under which the jobs reported (`INVARIANT_JOB_PROGRESS`). At the end of a run in which a job
+  reported progress, it opens each page of the manifest once, without faults.
 - `observe` receives `job-progress` events: a report of a run, and each `jobs.progress` read with the
-  route or job that asked. A `switch` over the event type without a default needs the new case.
+  route or job that asked and whether a job has the ID (`found`). A `switch` over the event type without a default needs the new case.
 - `createBridgeGuard` and `createClockifyBridgeClient` take `writes`, a counter of the writes that
   Clockify can have applied.
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
