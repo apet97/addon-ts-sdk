@@ -115,14 +115,22 @@ it(
 it(
   "fails a job of a Worker that has too much to do on one day of the week only",
   async () => {
-    const onWednesday = (statement: string) =>
-      peopleCheck(`if (new Date(ctx.now()).getUTCDay() === 3) ${statement}`, "hour");
+    // The day is three days after the first run with all the people, whatever day the test runs on. So the round that
+    // comes before the week never meets it.
+    const onOneDay = (statement: string) =>
+      peopleCheck(
+        `const day = new Date(ctx.now()).getUTCDay();
+  const first = await ctx.storage.get<number>("day", "first");
+  if (!first && people.length >= 300) await ctx.storage.put("day", "first", day);
+  if (first && day === (first.value + 3) % 7) ${statement}`,
+        "hour",
+      );
     const [batch, each, wide] = await Promise.all([
-      onWednesday("await ctx.db.atomic(statements);"),
-      onWednesday(
+      onOneDay("await ctx.db.atomic(statements);"),
+      onOneDay(
         "for (const statement of statements)\n    for (let turn = 0; turn < 4; turn++) await ctx.db.run(statement);",
       ),
-      onWednesday(`await ctx.db.run({
+      onOneDay(`await ctx.db.run({
     sql: \`DELETE FROM people WHERE workspace_id = ? AND user_id NOT IN (\${people.map(() => "?").join(", ")})\`,
     params: [ctx.workspaceId, ...people.map(({ id }) => id)],
   });`),
