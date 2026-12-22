@@ -1,5 +1,5 @@
 import type { ClockifyRequestTypes } from "@apet97/clockify115-sdk";
-import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
+import { dayIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { durationSeconds, roundDuration } from "@apet97/clockify115-sdk/domain";
 
 const DAY_MS = 86_400_000;
@@ -17,7 +17,7 @@ const MODES: Partial<Record<string, "nearest" | "up" | "down">> = {
   "Round up to": "up",
   "Round down to": "down",
 };
-/** The longest custom period, in days. */
+/** The longest custom period, in days. The projection in addon.spec.json keeps two of them, for a carry rollover. */
 export const MAX_PERIOD_DAYS = 92;
 const MONDAY = 1;
 
@@ -83,11 +83,10 @@ export interface Pace {
   readonly overrun: Overrun;
 }
 
-/** An entry as the ledger keeps it. A running timer has no seconds yet. */
+/** The part of an entry that a total needs, in epoch milliseconds. A running timer has no end yet. */
 export interface Counted {
-  readonly state: "finished" | "running";
   readonly startedAt: number;
-  readonly seconds: number;
+  readonly endedAt: number | null;
 }
 
 const dayMs = (day: string) => Date.parse(day + "T00:00:00Z");
@@ -96,16 +95,6 @@ const addDays = (day: string, days: number) =>
   dayAt(dayMs(day) + days * DAY_MS);
 const weekday = (day: string) => new Date(dayMs(day)).getUTCDay();
 const later = (a: string, b: string) => (a > b ? a : b);
-
-/** The calendar day of an instant in an IANA time zone, as YYYY-MM-DD. */
-export function localDay(at: number, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(at);
-}
 
 /** Read the week start, working days and report rounding from the workspace settings. */
 export function calendarOf(
@@ -130,19 +119,20 @@ export function calendarOf(
 
 /** The seconds an entry adds: a finished entry with the report rounding, a running timer unrounded until now. */
 export function counted(
-  entry: Counted,
+  { startedAt, endedAt }: Counted,
   rounding: Rounding,
   now: number,
 ): number {
-  if (entry.state === "running")
-    return Math.max(0, Math.floor((now - entry.startedAt) / 1000));
+  if (endedAt === null)
+    return Math.max(0, Math.floor((now - startedAt) / 1000));
+  const seconds = Math.round((endedAt - startedAt) / 1000);
   return rounding.kind === "on"
     ? roundDuration(
-        durationSeconds(entry.seconds),
+        durationSeconds(seconds),
         durationSeconds(rounding.step),
         rounding.mode,
       )
-    : entry.seconds;
+    : seconds;
 }
 
 function window(firstDay: string, endDay: string, timeZone: string): Window {
@@ -179,7 +169,7 @@ export function standing(
   now: number,
 ): Standing {
   const { startDay, timeZone } = retainer;
-  const today = localDay(now, timeZone);
+  const today = dayIn(now, timeZone);
   if (today < startDay) return { kind: "upcoming", startDay };
   const [first, end] = span(retainer, calendar, today);
   const current = window(later(first, startDay), end, timeZone);

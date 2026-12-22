@@ -40,7 +40,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
   const manifest = validated.value;
   const parentOrigin = "https://app.clockify.me";
   // The add-on runs on this machine's clock, so its workspace does too. The emulator's own clock stands still, so
-  // its limit of requests in one second is off. It holds more rows than one page of each list in uses.
+  // its limit of requests in one second is off. It holds more rows than one page of each list in uses or of the projection.
   const clock = emulateAddon({
     manifest,
     role: "owner",
@@ -50,7 +50,12 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     decisions: "model",
   });
   t.after(() => clock.close());
-  fillWorkspace(clock, Object.values(operations).flat());
+  fillWorkspace(clock, [
+    ...Object.values(operations).flat(),
+    "timeEntries.get",
+    "users.list",
+    "timeEntries.listForUser",
+  ]);
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(32)),
   ).toString("base64");

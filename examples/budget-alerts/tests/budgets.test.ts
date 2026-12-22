@@ -28,7 +28,7 @@ test("thresholds are sorted whole percentages without repeats", () => {
     assert.ok("invalid" in thresholdsOf(text), text);
 });
 
-test("a budget period starts at the last reset at or before now, in the period time zone", () => {
+test("a budget period runs from the last reset at or before now to the next one, in the period time zone", () => {
   const monday = reset({
     reset: "week",
     resetMonth: 1,
@@ -37,8 +37,10 @@ test("a budget period starts at the last reset at or before now, in the period t
   });
   assert.deepEqual(periodOf(monday, "UTC", at("2026-12-16T12:00:00Z")), {
     firstDay: "2026-12-14",
+    nextDay: "2026-12-21",
     hour: 0,
     start: at("2026-12-14T00:00:00Z"),
+    end: at("2026-12-21T00:00:00Z"),
   });
   const mondayAfternoon = { ...monday, resetHour: 13 };
   assert.equal(
@@ -70,8 +72,10 @@ test("a budget period starts at the last reset at or before now, in the period t
     periodOf(first, "Europe/Berlin", at("2025-12-31T23:30:00Z")),
     {
       firstDay: "2026-01-01",
+      nextDay: "2026-02-01",
       hour: 0,
       start: at("2025-12-31T23:00:00Z"),
+      end: at("2026-01-31T23:00:00Z"),
     },
     "Local midnight in Berlin is 23:00 UTC.",
   );
@@ -116,10 +120,24 @@ test("a budget period starts at the last reset at or before now, in the period t
     periodOf({ ...april, reset: "none" }, "UTC", at("2026-03-15T00:00:00Z")),
     {
       firstDay: LIFETIME_FIRST_DAY,
+      nextDay: null,
       hour: 0,
       start: at(`${LIFETIME_FIRST_DAY}T00:00:00Z`),
+      end: null,
     },
   );
+  // Whatever the reset and the zone, each period begins where the one before it ends.
+  for (const budget of [mondayAfternoon, thirtyFirst, april])
+    for (const zone of ["America/New_York", "Europe/Berlin", "Asia/Tokyo"]) {
+      let { start, end } = periodOf(budget, zone, at("2025-10-01T00:00:00Z"));
+      for (let count = 0; count < 60; count++) {
+        assert.ok(end !== null && end > start);
+        assert.equal(periodOf(budget, zone, end - 1).start, start);
+        const next = periodOf(budget, zone, end);
+        assert.equal(next.start, end, `${budget.reset} in ${zone}`);
+        ({ start, end } = next);
+      }
+    }
 });
 
 test("budgets come from active manual estimates of unarchived projects", () => {

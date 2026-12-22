@@ -234,7 +234,7 @@ export async function main(load, output) {
     ({ fetch: unlogged } = emulator);
     fillWorkspace(
       emulator,
-      plan.slots.flatMap((slot) => slot.uses ?? []),
+      [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
     );
     return timedEmulator(emulator, timed);
   };

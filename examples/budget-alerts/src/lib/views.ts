@@ -145,8 +145,20 @@ export const alertColumns: readonly Column<Alert>[] = [
   },
   {
     label: "Used",
-    value: ({ unit, used, budget, currency }) =>
-      `${amountOf(unit, used, currency)} of ${amountOf(unit, budget, currency)}`,
+    value: ({
+      unit,
+      used,
+      budget,
+      currency,
+      periodStart,
+      periodEnd,
+      raisedAt,
+    }) =>
+      `${amountOf(unit, used, currency)} of ${amountOf(unit, budget, currency)}` +
+      // Without its period, an alert about an ended one reads as one about the period that runs.
+      (periodEnd !== null && periodEnd <= raisedAt
+        ? `, from ${at(periodStart)} to ${at(periodEnd)}`
+        : ""),
   },
   { label: "Raised", value: ({ raisedAt }) => at(raisedAt) },
   {

@@ -11,8 +11,8 @@ const resenders = {
 };
 
 /**
- * The checks of code that works with time: a decimal limit in hours, a write that waits with an old body, and a
- * request that names no record. `callsOf` lists the operations that a function reaches.
+ * The checks of code that works with time: a decimal limit in hours, a write that waits with an old body, a request
+ * that names no record, and a stop that ended another timer. `callsOf` lists the operations that a function reaches.
  */
 export function timeChecks({
   ts,
@@ -356,5 +356,31 @@ export function timeChecks({
         }
       : undefined;
 
-  return { hoursProduct, staleResend, unnamedCall };
+  /** Whether the code of the project holds a text. A type that lists it does nothing when the add-on runs. */
+  function holds(text) {
+    const look = (node) =>
+      !ts.isTypeNode(node) &&
+      ((ts.isStringLiteralLike(node) && node.text === text) ||
+        Boolean(ts.forEachChild(node, look)));
+    return program.getSourceFiles().some((file) => own(file) && look(file));
+  }
+  /** A stop whose answer can say that another timer ended, in a project that never looks for that answer. */
+  function otherStopped(declaration) {
+    if (
+      declaration?.name?.getText?.() !== "stopTimer" ||
+      packageOf(declaration.getSourceFile().fileName) !== sdk ||
+      holds("other-stopped")
+    )
+      return;
+    return {
+      code: "E_OTHER_STOPPED",
+      escape: "other-stopped",
+      says: (id, at) =>
+        `${id} stops a timer at ${at}, and no code looks for the answer "other-stopped".`,
+      advice:
+        'The stop names a person and no timer. When the person starts another timer directly before it, Clockify ends that one, and they do not know. Tell them: if (stopped.status === "other-stopped"), the timer in stopped.entry has ended. When nobody can start a timer in that moment, write a // other-stopped: <reason> comment above the line.',
+    };
+  }
+
+  return { hoursProduct, staleResend, unnamedCall, otherStopped };
 }

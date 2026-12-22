@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { redefineAddon } from "@apet97/clockify-addon-sdk/define";
 import {
   serve,
   type RunningAddon,
@@ -17,9 +17,9 @@ import {
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
-import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import {
   outsideReceiver,
+  refusalLog,
   type OutsideCall,
   type OutsideReceiver,
 } from "@apet97/clockify-addon-sdk/testing";
@@ -33,7 +33,6 @@ import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
 import expected from "../manifest.json" with { type: "json" };
-import release1 from "./release-1.json" with { type: "json" };
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const WORKSPACE = "000000000000000000000001";
@@ -69,10 +68,14 @@ const manifest = (() => {
 export const stores = ["sqlite", "postgres"] as const;
 export type Store = (typeof stores)[number];
 
-/** The add-on on this store, with the tables of the spec or those of release 1. */
-const addonOn = (store: Store, migrations = addon.definition.migrations) =>
-  // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-  defineAddon({ ...addon.definition, store, migrations });
+/** The add-on on this store, with the tables of the release whose last migration is `release`. */
+const addonOn = (store: Store, release = Infinity) =>
+  redefineAddon(addon, {
+    store,
+    migrations: addon.definition.migrations?.filter(
+      ({ version }) => version <= release,
+    ),
+  });
 
 function postgresUrl(): string {
   const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
@@ -265,8 +268,8 @@ export interface LabOptions {
   readonly projects?: Seed["projects"];
   readonly transport?: Transport;
   /**
-   * The rows that release 1 stored. Then the add-on is installed on the tables of that release, which release-1.json
-   * keeps, and starts on them as an update does.
+   * The rows that release 1 stored. Then the add-on is installed on the tables of that release, which migration 1
+   * makes, and starts on them as an update does.
    */
   readonly stored?: (site: {
     readonly workspaceId: string;
@@ -334,7 +337,7 @@ export async function lab(options: LabOptions): Promise<Lab> {
   const { stored } = options;
   const first = await boot(
     options.transport,
-    addonOn(options.store, stored && [release1]),
+    addonOn(options.store, stored && 1),
   );
   const installed = await clock.sendLifecycle("INSTALLED");
   assert.ok(installed.ok, "INSTALLED is accepted.");

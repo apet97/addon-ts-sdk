@@ -45,6 +45,12 @@ describe("an add-on with a projection, defined again", { timeout: 60_000 }, () =
     expect(ran).toContain(projection.job);
   });
 
+  it("is refused by defineAddon, which names the function for it", () => {
+    expect(() => defineAddon({ ...addon.definition } as never)).toThrow(
+      "Projection entries owns the job projection.entries. Rename the other. To change a compiled add-on, call redefineAddon.",
+    );
+  });
+
   it("can be the earlier release of an upgrade", async () => {
     const report = await checkInvariants({
       ...run,

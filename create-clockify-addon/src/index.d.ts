@@ -392,16 +392,29 @@ type Migration = {
   >;
 };
 
-type Target<R, S, J = SpecJob, M = Migration> = {
+type SpecProjection = {
+  readonly source: "timeEntries";
+  readonly fields?: readonly (
+    "projectId" | "taskId" | "billable" | "description"
+  )[];
+  readonly running: boolean;
+  readonly since?: { readonly days: number };
+  readonly changed?: Hook;
+  readonly reconciled?: Hook;
+};
+
+type Target<R, S, J = SpecJob, M = Migration, P = SpecProjection> = {
   readonly runtime: R;
   readonly store: S;
   readonly jobs?: Named<J>;
   readonly migrations?: readonly M[];
+  /** One copy of the workspace's time entries, by its table name. */
+  readonly projections?: Named<P>;
 };
 
 export type AddonSpec = Spec &
   (
-    | Target<ClockifyAddonRuntime, "memory", never, never>
+    | Target<ClockifyAddonRuntime, "memory", never, never, never>
     | Target<"node", "sqlite" | "postgres">
     | Target<"worker", "d1">
   );
@@ -502,6 +515,7 @@ export interface ScopeFinding {
     | "E_STALE_RESEND"
     | "E_HOURS_FRACTION"
     | "E_RECORD_UNNAMED"
+    | "E_OTHER_STOPPED"
     | "E_RAW_CLOCK"
     | "E_OUTSIDE_UNDECLARED"
     | "E_OUTSIDE_ADDRESS"
@@ -600,6 +614,7 @@ export interface ScopeReport {
  * Slack Web API without `readAnswer` E_ANSWER_UNREAD, and a variable read from the environment E_VARIABLE_UNDECLARED.
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
+ * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */
 export function checkAddonScopes(
@@ -645,7 +660,10 @@ export interface AddonImpact {
         readonly name: string;
         readonly uses: readonly (ImpactHandler & {
           readonly operation: string;
-          /** The file and line of the call, relative to the project. */
+          /**
+           * The file and line of the call, relative to the project. The SDK itself makes the calls that keep a
+           * projection, so they have `addon.spec.json`, which declares it.
+           */
           readonly at: string;
           /** The helper of the SDK or the kit that makes the call. */
           readonly via?: string;

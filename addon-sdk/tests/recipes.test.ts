@@ -17,14 +17,20 @@ afterAll(() =>
   Promise.all(directories.map((directory) => rm(directory, { recursive: true, force: true }))),
 );
 
-/** Write the recipe's project, with this test beside its generated tests. */
-async function recipe(name: string, test = "") {
+/**
+ * Write the recipe's project, with this test beside its generated tests. `written` holds the handlers that the recipe
+ * leaves as stubs, by file.
+ */
+async function recipe(name: string, test = "", written: Record<string, string> = {}) {
   const directory = await mkdtemp(join(tmpdir(), "recipe-"));
   directories.push(directory);
   const project = projects[name]!;
   await generateFromSpec({ directory, spec: JSON.parse(project["addon.spec.json"]!) as never });
   const files = Object.entries(project).filter(([file]) => file.startsWith("src/handlers/"));
-  for (const [file, text] of [...files, ["tests/recipe.test.ts", test] as const])
+  const own = Object.entries(written).map(
+    ([file, text]) => [`src/handlers/${file}`, text] as const,
+  );
+  for (const [file, text] of [...files, ...own, ["tests/recipe.test.ts", test] as const])
     await writeFile(join(directory, file), await format(text, { parser: "typescript" }));
   await symlink(
     resolve(import.meta.dirname, "../../node_modules"),
@@ -354,6 +360,29 @@ test("the right people are told", async (t) => {
   );
 
   it.concurrent(
+    "people.md shows an admin everyone and a team manager the team, and refuses another member",
+    async () => {
+      const directory = await recipe(
+        "team",
+        `${imports}
+test("the view asks Clockify for the role of the viewer", async (t) => {
+  const { clock, call } = await startTwin(t);
+  const other = clock.state.users.find(({ id }) => id !== clock.userId)!;
+  const everyone = clock.state.users.map(({ id, name }) => ({ id, name }));
+  assert.deepEqual(await call("/api/team"), { status: 200, body: { people: everyone } });
+  const team = () => call("/api/team", { user: String(other.id) });
+  assert.deepEqual(await team(), { status: 403, body: { error: "This list is for team managers." } });
+  const entities = [{ id: clock.userId, name: "Owner" }];
+  Object.assign(other, { roles: [{ role: "TEAM_MANAGER", entities }] });
+  assert.deepEqual(await team(), { status: 200, body: { people: entities } });
+});`,
+      );
+      await passes(directory);
+    },
+    timeoutMs,
+  );
+
+  it.concurrent(
     "link-page.md renews a link for the same client",
     async () => {
       const directory = await recipe(
@@ -382,6 +411,22 @@ test("the new link opens the same page after the old one ended", async (t) => {
   assert.equal(page.status, 200);
   assert.match(page.body, /client-42/);
 });`,
+        {
+          "links.decide.ts": `import { html } from "@apet97/clockify-addon-sdk/ui/blocks";
+import type { LinkHandler } from "../generated/handlers.js";
+
+const handler: LinkHandler<"links.decide"> = (ctx) => html\`<p>Decide for \${ctx.subject}.</p>\`;
+export default handler;
+`,
+          "links.decide.submit.ts": `import type { LinkSubmitHandler } from "../generated/handlers.js";
+
+const handler: LinkSubmitHandler<"links.decide.submit"> = async (ctx) => {
+  await ctx.storage.put("decisions", ctx.subject, { decidedAt: ctx.now() });
+  return { message: "Thank you." };
+};
+export default handler;
+`,
+        },
       );
       await passes(directory);
     },
@@ -392,22 +437,19 @@ test("the new link opens the same page after the old one ended", async (t) => {
 it.concurrent(
   "outside-service.md reads what Slack answers, and sends a blocked message after the token is corrected",
   async () => {
+    const field = (set: string) =>
+      `secret({ id: "token", name: "Token of the Slack app", set: ${set} })`;
     const directory = await recipe(
       "slack",
       `${imports}
 test("a 200 of Slack counts as its body says", async (t) => {
-  let now = new Date().setUTCHours(1, 0, 0, 0);
-  t.mock.timers.enable({ apis: ["Date"], now });
-  const { call, outside, server } = await startTwin(t);
+  const { call, now, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T01:00:00Z" });
   const save = async (token: string) =>
     assert.equal((await call("/actions/connect", { method: "POST", role: "admin", body: { token } })).status, 200);
   const nextRun = async (hours = 1) => {
-    t.mock.timers.setTime((now += hours * 3_600_000));
-    const [outcome] = await server.addon.runSchedules();
-    assert.equal(outcome?.status, "started");
-    const done = await outcome.completion;
-    assert.equal(done.status, "succeeded");
-    return done.result;
+    const [run] = await runSchedules({ at: now() + hours * 3_600_000 });
+    assert.equal(run?.status, "succeeded", run?.error);
+    return run.result;
   };
   outside.answer = ({ headers }) =>
     Response.json(headers.get("authorization") === "Bearer right" ? { ok: true } : { ok: false, error: "invalid_auth" });
@@ -437,13 +479,8 @@ test("a 200 of Slack counts as its body says", async (t) => {
   assert.deepEqual(await nextRun(), unknown);
   assert.equal(outside.calls.length, 4);
 });`,
-    );
-    const field = (set: string) =>
-      `secret({ id: "token", name: "Token of the Slack app", set: ${set} })`;
-    for (const [file, text] of [
-      [
-        "components.panel.ts",
-        `import { form, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+      {
+        "components.panel.ts": `import { form, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
@@ -460,10 +497,7 @@ const handler: ComponentHandler<"components.panel"> = async (ctx) =>
   })(ctx);
 export default handler;
 `,
-      ],
-      [
-        "components.panel.actions.connect.ts",
-        `import { parseForm, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+        "components.panel.actions.connect.ts": `import { parseForm, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { ActionHandler } from "../generated/handlers.js";
 
 const handler: ActionHandler<"components.panel.actions.connect"> = async (ctx) => {
@@ -474,9 +508,8 @@ const handler: ActionHandler<"components.panel.actions.connect"> = async (ctx) =
 };
 export default handler;
 `,
-      ],
-    ] as const)
-      await writeFile(join(directory, "src/handlers", file), text);
+      },
+    );
     await passes(directory);
   },
   timeoutMs,
@@ -489,19 +522,12 @@ it.concurrent(
       "outside",
       `${imports}
 test("a corrected address gets the summary, and the mail goes out once", async (t) => {
-  let now = new Date().setUTCHours(9, 0, 0, 0);
-  t.mock.timers.enable({ apis: ["Date"], now });
-  const { call, outside, server } = await startTwin(t);
+  const { call, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T09:00:00Z" });
   const connect = async (hook: string) =>
     (await call("/actions/connect", { method: "POST", role: "admin", body: { hook } })).status;
   const nextRun = async () => {
-    t.mock.timers.setTime((now += 3_600_000));
-    const outcomes = await server.addon.runSchedules();
-    assert.equal(outcomes.length, 1);
-    for (const outcome of outcomes) {
-      assert.equal(outcome.status, "started");
-      assert.equal((await outcome.completion).status, "succeeded");
-    }
+    const runs = await runSchedules();
+    assert.deepEqual(runs.map(({ status, error }) => [status, error]), [["succeeded", undefined]]);
   };
   const summaries = () => outside.calls.filter(({ body }) => body.includes(" people on ")).map(({ path }) => path);
   outside.answer = ({ path }) => (path === "/wrong" ? 404 : 200);

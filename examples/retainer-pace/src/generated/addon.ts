@@ -4,14 +4,15 @@ import { metadata, operations } from "./operations.js";
 import { handlers, startJob } from "./handlers.js";
 
 import { assets } from "./pages.js";
+import { projections } from "./projections.js";
 import lifecycle$deleted from "../handlers/lifecycle.deleted.js";
 import actions$save from "../handlers/actions.save.js";
 import actions$remove from "../handlers/actions.remove.js";
 import components$overview from "../handlers/components.overview.js";
 import components$retainers from "../handlers/components.retainers.js";
-import webhooks$entries from "../handlers/webhooks.entries.js";
 import settings from "../handlers/settings.js";
-import jobs$reconcile from "../handlers/jobs.reconcile.js";
+import projections$time_entries$changed from "../handlers/projections.time_entries.changed.js";
+import projections$time_entries$reconciled from "../handlers/projections.time_entries.reconciled.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
@@ -32,6 +33,26 @@ export const addon = defineAddon({
         "ALTER TABLE project_clients ADD COLUMN observed_at BIGINT NOT NULL DEFAULT 0",
       ],
     },
+    {
+      version: 3,
+      statements: [
+        "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
+        "DROP TABLE entries",
+        "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)",
+      ],
+    },
+  ],
+  projections: [
+    projections.time_entries.with({
+      changed: {
+        uses: operations["projections.time_entries.changed"],
+        handler: projections$time_entries$changed,
+      },
+      reconciled: {
+        uses: operations["projections.time_entries.reconciled"],
+        handler: projections$time_entries$reconciled,
+      },
+    }),
   ],
   onDeleted: lifecycle$deleted,
   actions: {
@@ -54,33 +75,13 @@ export const addon = defineAddon({
       handler: components$retainers,
     }),
   },
-  webhooks: {
-    entries: handlers.webhook({
-      events: [
-        "NEW_TIME_ENTRY",
-        "NEW_TIMER_STARTED",
-        "TIMER_STOPPED",
-        "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED",
-      ],
-      mode: "reconcile",
-      uses: operations["webhooks.entries"],
-      handler: webhooks$entries,
-    }),
-  },
   settings: hostedSettings({
-    actions: { reconcile: handlers.action({ handler: startJob("reconcile") }) },
+    actions: {
+      reconcile: handlers.action({
+        handler: startJob("projection.time_entries"),
+      }),
+    },
     uses: operations["settings"],
     handler: settings,
   }),
-  jobs: {
-    reconcile: handlers.job({
-      id: "reconcile",
-      concurrency: "one-per-workspace",
-      every: "hour",
-      uses: operations["jobs.reconcile"],
-      run: jobs$reconcile,
-    }),
-  },
 });

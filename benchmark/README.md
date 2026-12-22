@@ -30,7 +30,7 @@ npm run bench:agents                     # the default 5-task sample, platform a
 npm run bench:agents -- --tasks all --jobs 4
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3 --resume
-npm run bench:agents -- --dry-run        # no agents: validate all 32 tasks and grade the reference solutions
+npm run bench:agents -- --dry-run        # no agents: validate all 33 tasks and grade the reference solutions
 npm run bench:agents:test                # unit tests for the statistics
 ```
 
@@ -68,17 +68,17 @@ commits in its "Toolkit built from" line.
 
 ### The default sample
 
-A run without `--tasks` covers one task for each kind of work, at about a sixth of the cost of all 32:
+A run without `--tasks` covers one task for each kind of work, at about a sixth of the cost of all 33:
 
-| Task | Kind of work |
-| --- | --- |
-| `t01-long-entry-flag` | A webhook write and a setting |
-| `t10-hours-by-project` | Paged reads |
-| `t11-billable-amount` | Money in a non-USD workspace currency |
-| `t17-week-total` | Time zones and week start |
-| `t23-overtime-job` | A background job |
+| Task                   | Kind of work                          |
+| ---------------------- | ------------------------------------- |
+| `t01-long-entry-flag`  | A webhook write and a setting         |
+| `t10-hours-by-project` | Paged reads                           |
+| `t11-billable-amount`  | Money in a non-USD workspace currency |
+| `t17-week-total`       | Time zones and week start             |
+| `t23-overtime-job`     | A background job                      |
 
-The dry run grades a reference solution for each task in the sample. Use `--tasks all` for all 32.
+The dry run grades a reference solution for each task in the sample. Use `--tasks all` for all 33.
 With 5 tasks, one task moves the pass rate of a condition by 20 points. Read the sample as a smoke
 run, not a measurement.
 
@@ -140,13 +140,13 @@ A run passes only when the grader finishes in time, reports as many tests as the
 declares (its top-level `test(` calls), and every test passes. A grading timeout or a missing test
 makes the run `failed`. Its record then has a `(grading)` test that gives the reason.
 
-| Status | Meaning |
-| --- | --- |
-| `passed` | Every hidden test passed. |
-| `failed` | A hidden test failed, or grading timed out or lost a test. |
-| `timeout` | The agent run hit its time cap. |
-| `outage` | The agent stopped on a service error, such as overload or a usage limit. Excluded from pass rates and pairs. |
-| `harness-error` | The twin refused the setup of the test itself. A benchmark defect, also excluded. |
+| Status          | Meaning                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `passed`        | Every hidden test passed.                                                                                    |
+| `failed`        | A hidden test failed, or grading timed out or lost a test.                                                   |
+| `timeout`       | The agent run hit its time cap.                                                                              |
+| `outage`        | The agent stopped on a service error, such as overload or a usage limit. Excluded from pass rates and pairs. |
+| `harness-error` | The twin refused the setup of the test itself. A benchmark defect, also excluded.                            |
 
 Only what the CLI reports decides an outage: `api_error_status` 429 or 5xx in its JSON, a
 `terminal_reason` or `subtype` that names an API, rate-limit, usage-limit or network error, or a
@@ -207,12 +207,12 @@ and `other`.
 
 | Path                                                        | Contents                                                                                           |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `tasks/<id>/request.md`, `task.json`                        | The 32 requests and their categories. This is all the agent sees of a task.                        |
+| `tasks/<id>/request.md`, `task.json`                        | The 33 requests and their categories. This is all the agent sees of a task.                        |
 | `CONTRACT.md`                                               | How the add-on is started and called. Appended to every request.                                   |
 | `hidden/<id>.test.mjs`                                      | The hidden acceptance tests.                                                                       |
 | `grader/`                                                   | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
 | `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper.       |
-| `solutions/<id>/platform`, `raw`, `wrong`                   | Reference solutions, and a deliberately wrong one for `t10`.                                       |
+| `solutions/<id>/platform`, `raw`, `wrong`                   | Reference solutions, and a deliberately wrong one for `t10` and `t33`.                             |
 | `lib/`                                                      | Toolkit builder, results table, statistics, run outcomes, process cleanup, tests and a fake agent. |
 
 ## The dry run
@@ -225,15 +225,15 @@ and `other`.
   agent does. It must pass, so a correct add-on made with the kit passes the kit's own checks. After a template
   of the creator changes, this fails with `E_GENERATED_DRIFT` until you run
   `node create-clockify-addon/bin/create-clockify-addon.mjs <solution> --regenerate` for each named solution;
-- grades every reference solution, which must pass under the run sandbox, and the wrong one, which must fail.
+- grades every reference solution, which must pass under the run sandbox, and the wrong ones, which must fail.
 
-A platform reference solution exists for each of the 32 tasks, and a raw one for t11, t12, t17, t19, t23 and
+A platform reference solution exists for each of the 33 tasks, and a raw one for t11, t12, t17, t19, t23 and
 t26–t32. So the dry run shows that both conditions can pass. This includes t12 and t19,
 which depend most on twin gaps: the ranged entry list for a user outside UTC, and a 404 for an
-unknown project. One hidden test of t09 cannot pass at the pinned twin: it expects a tag name with a space in
-front, and the twin stores a tag name trimmed. The dry run also runs the isolation probe above. It builds the raw-twin toolkit
-and checks that its twin helper starts the stub add-on, installs it and opens its page. It writes
-`dry-run.md` and `dry-run.json`. It exits non-zero when a check fails.
+unknown project. The dry run also runs the isolation probe above. On macOS the probe must pass. Another system has no
+sandbox, so there the dry run says "not checked on this system" and counts the probe neither as a pass nor as a failure.
+It builds the raw-twin toolkit and checks that its twin helper starts the stub add-on, installs it and opens its page.
+It writes `dry-run.md` and `dry-run.json`. It exits non-zero when a check fails.
 
 To test the runner end to end without model calls, run the fake agent. It copies a reference
 solution into the scratch folder. Raw-twin uses the raw solution:

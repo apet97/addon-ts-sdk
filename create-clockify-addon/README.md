@@ -104,8 +104,8 @@ npm run studio
 
 A new project passes `npm run verify:fast`. It prints a `pending` line for each
 handler that is still the generated stub and has work to do: a handler that
-lists operations in `uses`, a webhook, job, action, view or link, and a page
-with nothing on it.
+lists operations in `uses`, a webhook, job, action, view or link, the handlers of
+a projection, and a page with nothing on it.
 `npm run verify` fails on those handlers until you write them.
 
 With no directory argument, `--spec` generates beside the input file. A spec
@@ -189,8 +189,8 @@ of the action in the spec. The proposal shows it. Nested actions and views use t
 
 An action with `start` has no handler file. The generated handler starts the
 named job and returns `{ status: "started", subjectId }` or the refusal.
-Declare the operations on the job. The signed test checks that the job
-starts and, on Node SQL stores, that it succeeds.
+Declare the operations on the job. `projection.<name>` names the hourly job of
+a projection. The signed test checks that the job starts and succeeds.
 
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
@@ -200,6 +200,29 @@ while the previous run is still running. Node checks for due jobs every five
 minutes, and so does the cron trigger in the generated `wrangler.toml` of a
 Worker. The signed test runs each scheduled job and checks
 that it succeeds.
+
+Declare a copy of the workspace's time entries in `projections` when the add-on
+needs many entries often:
+
+```json
+"projections": {
+  "entries": {
+    "source": "timeEntries",
+    "fields": ["projectId"],
+    "running": false,
+    "changed": { "uses": ["projects.get"] }
+  }
+}
+```
+
+The SDK owns the table, five time-entry webhooks, an hourly reconcile job, the
+deletes and the scopes of its own calls. A handler reads the copy with
+`projections.entries.rows(ctx, filter)` from `src/generated/projections.js`.
+`changed` runs after each delivery and `reconciled` after each complete
+reconcile. Their handler files are `src/handlers/projections.<name>.changed.ts`
+and `.reconciled.ts`. `tests/projections.test.ts` checks that the copy equals
+Clockify's entries after changes, lost webhooks and failed requests. The recipe
+is `projection.md` in the skill.
 
 Set `icon` to an SVG file in the project. The add-on serves it at `iconPath`,
 by default `/icon.svg`. Each component without its own `iconPath` uses the
@@ -220,7 +243,7 @@ Keep it in a secret store. Offline tests use a fresh key.
 
 | Runtime        | Store      | Configuration                                                                                                                               |
 | -------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Node or Worker | `memory`   | Local development only. Jobs and migrations require SQL.                                                                                    |
+| Node or Worker | `memory`   | Local development only. Jobs, migrations and projections require SQL.                                                                       |
 | Node           | `sqlite`   | Set `DATABASE_PATH` to a file. Tests use a temporary in-memory SQLite database.                                                             |
 | Node           | `postgres` | Set `DATABASE_URL` for the service. Export `CLOCKIFY_TEST_POSTGRES_URL` for tests to create and drop an isolated schema in a test database. |
 | Worker         | `d1`       | `npm run deploy` creates the database and writes its ID over the placeholder in `wrangler.toml`. Miniflare supplies a local `DB` in tests.  |
@@ -256,6 +279,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                  |
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                            |
 | `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                                                           |
+| `E_OTHER_STOPPED`                                  | Look for the answer `other-stopped` of `stopTimer`, and tell the person that the timer that they had just started has ended. A `// other-stopped: <reason>` comment accepts a stop where that cannot matter.                 |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                 |
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                     |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                  |
@@ -264,7 +288,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_ANSWER_UNREAD`                                  | Give the message to the Slack Web API `readAnswer`. Slack answers 200 for a failure too, and without the function the message counts as delivered.                                                                           |
 | `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                                                  |
 | `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not.                                                                                                        |
-| `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and no job with `every` sends or starts the job that does. A waiting message then never goes out.                                                                                         |
+| `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and neither a job with `every` nor `reconciled` of a projection sends or starts the job that does. A waiting message then never goes out.                                                 |
 | `E_RAW_SEND`                                       | A job, a webhook or a lifecycle hook sends data with `ctx.outside`, and nobody waits for the answer. Send it with `ctx.deliver` from a job. A `// raw-send: <reason>` comment accepts a call whose answer the handler needs. |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                                                        |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                                                             |
@@ -330,7 +354,9 @@ that a tool can read. The checks are:
   `E_ROUNDED_AMOUNT` (`// rounded-amount: <reason>` accepts it), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
-  the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`). In a Worker
+  the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), and a `stopTimer`
+  in a project that never looks for the answer that another timer ended fails with
+  `E_OTHER_STOPPED` (`// other-stopped: <reason>`). In a Worker
   project, code in `src` that uses a global of Node that Workers do not have,
   such as `Buffer`, fails with `E_WORKER_GLOBAL`. The check fails when it cannot
   run.
@@ -605,7 +631,7 @@ rule. It fails when the emulator refused a request of the add-on with 501. `prev
 exact deploy commands, and fails until verify and the audit have passed for the current code;
 `--dry-run` starts a Node bundle offline and compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
 `generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and `runWorkflow` do the same
-from code. The [request guide](../docs/guides/request-to-addon.md) explains each step.
+from code. The [request guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/request-to-addon.md) explains each step.
 
 ### Generate programmatically
 

@@ -60,13 +60,21 @@ function triggerLists(wrangler) {
   return lists;
 }
 
+/** Each scheduled job of a spec with its period, by its part of the spec. The SDK reconciles a projection each hour. */
+const schedulesOf = ({ jobs = {}, projections = {} }) => [
+  ...Object.entries(jobs).flatMap(([id, { every }]) =>
+    every ? [[`jobs.${id}`, every]] : [],
+  ),
+  ...Object.keys(projections).map((name) => [`projections.${name}`, "hour"]),
+];
+
 /**
  * What to change in wrangler.toml so that its cron triggers keep the period of each scheduled job, or undefined. A
  * period is kept when, after each time that a trigger fires, the next check that finds the job due comes in time. More
  * triggers than that do no harm. Each list of triggers counts alone, because a deployment has only one of them: the top level, or an environment.
  */
-export function cronAdvice(wrangler, jobs = {}) {
-  const scheduled = Object.entries(jobs).filter(([, { every }]) => every);
+export function cronAdvice(wrangler, spec) {
+  const scheduled = schedulesOf(spec);
   if (!scheduled.length) return;
   const lists = triggerLists(wrangler);
   // Each environment takes the triggers of the top level unless it has its own.
@@ -75,7 +83,7 @@ export function cronAdvice(wrangler, jobs = {}) {
   for (const { table, crons } of lists) {
     const place = table === "triggers" ? "there" : `in [${table}]`;
     const minutes = new Set(crons.flatMap((cron) => fires(cron) ?? []));
-    const unkept = scheduled.filter(([, { every }]) => {
+    const unkept = scheduled.filter(([, every]) => {
       const period = periods[every] ?? Number.parseInt(every, 10);
       return (
         !minutes.size ||
@@ -92,7 +100,7 @@ export function cronAdvice(wrangler, jobs = {}) {
     const reason = unread.length
       ? `this check cannot read the trigger ${unread.map((cron) => `"${cron}"`).join(" and ")} ${place}`
       : `the trigger ${place} does not keep the period of ${unkept
-          .map(([id, { every }]) => `jobs.${id} (every ${every})`)
+          .map(([part, every]) => `${part} (every ${every})`)
           .join(" and ")}`;
     return `set ${cronLine} in wrangler.toml, because ${reason}`;
   }

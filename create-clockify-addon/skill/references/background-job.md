@@ -168,4 +168,4 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
 export default handler;
 ```
 
-The signed test starts each job and, on Node SQL stores, waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.
+The signed test starts each job and waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.

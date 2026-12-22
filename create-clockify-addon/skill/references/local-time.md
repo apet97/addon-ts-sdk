@@ -163,7 +163,7 @@ export default handler;
 
 ## Stop a timer
 
-`timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`.
+`timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. The race can still end the other timer: the answer is then `other-stopped`, with that timer in `stopped.entry`. Tell the person. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`, and code that never looks for `other-stopped` with `E_OTHER_STOPPED`.
 
 ```ts
 import {
@@ -187,10 +187,13 @@ const handler: JobHandler<"jobs.overdue"> = async (ctx) => {
       userId,
       timeInterval: { start: timeInterval.start },
     };
-    const { status } = await stopTimer(ctx.clockify, timer, { end });
-    // "not-running" needs nothing. For "other-stopped", tell the person: the timer that they had just started ended.
-    // The next run looks again at a timer that is still running after any other status.
-    results.push({ id, status });
+    const stopped = await stopTimer(ctx.clockify, timer, { end });
+    // The person had just started another timer, and Clockify ended that one. Keep a note that their page shows, so
+    // that they start it again.
+    if (stopped.status === "other-stopped")
+      await ctx.storage.put("endedTimers", userId, { at: ctx.now() });
+    // "not-running" needs nothing. The next run looks again at a timer that still runs after any other status.
+    results.push({ id, status: stopped.status });
   }
   return { results };
 };

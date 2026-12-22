@@ -43,18 +43,31 @@ export async function currentRecord<T>(
   read: () => PromiseLike<T>,
 ): Promise<T | undefined> {
   const { event, receivedAt } = delivery;
+  if (event.endsWith("_DELETED") || delivery.now() - receivedAt >= SHOWN_WITHIN_MS)
+    return recordOrGone(read);
   const created = reportsNewRecord(event);
-  const settled = event.endsWith("_DELETED") || delivery.now() - receivedAt >= SHOWN_WITHIN_MS;
   // The optional peer loads here, not at import, so `/define` starts without it.
   const { createClockifyLag } = await import("@apet97/clockify115-sdk/lag");
   const lag = createClockifyLag({ scale: LAG_SCALE });
   try {
-    if (settled) return await read();
     return await (created
       ? lag.readJustCreated(async () => read())
       : lag.retryNotFound(async () => read()));
   } catch (error) {
-    if ((settled || !created) && (await isClockifyNotFound(error))) return undefined;
+    if (!created && (await isClockifyNotFound(error))) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The record as one read returns it, or undefined when Clockify no longer has it. Use it where the record is not new.
+ * Each other failure is thrown, because it does not say that the record is gone.
+ */
+export async function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (error) {
+    if (await isClockifyNotFound(error)) return undefined;
     throw error;
   }
 }

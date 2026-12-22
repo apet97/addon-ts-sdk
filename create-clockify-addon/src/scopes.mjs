@@ -1051,7 +1051,10 @@ function analyse(ts, directory, catalog, library = false) {
         const reading =
           declaration && !own(declaration) && readingOf(node, declaration);
         if (reading) shown.push({ ...reading, at: where(node) });
-        if (time) note(time.staleResend(node, declaration), node);
+        if (time) {
+          note(time.staleResend(node, declaration), node);
+          note(time.otherStopped(declaration), node);
+        }
       }
       if (ts.isIdentifier(node)) follow(node);
       ts.forEachChild(node, visit);
@@ -1145,9 +1148,10 @@ export async function analyseAddon(directory) {
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
- * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), and
- * a send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`). The result lists the accepted
- * ones as escapes.
+ * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), a
+ * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), and a `stopTimer` in a project
+ * that never looks for the answer that another timer ended (`// other-stopped: <reason>`). The result lists the
+ * accepted ones as escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
@@ -1166,6 +1170,9 @@ export async function checkAddonScopes(options = {}) {
   const escapes = [];
   const slots = {};
   const used = new Map();
+  // The SDK makes these calls to keep a projection, so no handler of the project shows them.
+  for (const { id, uses } of plan.kept)
+    for (const operation of uses) used.set(operation, id);
   /** The places of the direct time-window calls and raw reads already reported, since handlers share code. */
   const reported = new Set();
   const groups = new Map();
@@ -1395,7 +1402,7 @@ export async function checkAddonScopes(options = {}) {
       ...analysis,
       ts,
       spec,
-      ids: plan.slots.filter(({ start }) => !start).map(({ id }) => id),
+      slots: plan.slots.filter(({ start }) => !start),
     }),
     ...pageFindings({
       ...analysis,

@@ -27,34 +27,6 @@ function entry(start: string, end?: string, projectId = publicProject) {
   };
 }
 
-type Twin = Awaited<ReturnType<typeof startTwin>>;
-
-/**
- * Split an entry. Clockify reports both parts: the first as updated, the second as new (measured 2026-12-22). The emulator
- * reports only the first, so the test sends the delivery about the second.
- */
-async function split(clock: Twin["clock"], id: string, at: string) {
-  const { record } = await clock.act("timeEntries.split", {
-    timeEntryId: id,
-    at,
-  });
-  await clock.advance(0);
-  const [, second] = record as Record<string, unknown>[];
-  // A delivery holds the task and the tags as objects, and neither `taskId` nor `tagIds`.
-  const { taskId, tagIds, ...part } = second!;
-  assert.ok(!taskId && ![tagIds].flat().filter(Boolean).length);
-  const response = await clock.sendWebhook("NEW_TIME_ENTRY", {
-    ...part,
-    task: null,
-    tags: [],
-    hourlyRate: null,
-    costRate: null,
-    customFieldValues: [],
-    isLocked: false,
-  });
-  assert.ok(response.ok, `NEW_TIME_ENTRY answered ${response.status}`);
-}
-
 async function start(t: TestContext) {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
   const twin = await startTwin(t, {
@@ -275,7 +247,11 @@ test("A split corrects the first part and adds the new part, before the hourly j
     "/time-entries",
     entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
   );
-  await split(clock, id, "2026-11-02T08:30:00Z");
+  await clock.act("timeEntries.split", {
+    timeEntryId: id,
+    at: "2026-11-02T08:30:00Z",
+  });
+  await clock.advance(0);
   assert.equal(await sidebar(), "2 entries, 2.00 hours");
   // Two entries of one hour from before the installation.
   assert.deepEqual(await runDueJobs(), ["succeeded"]);
@@ -366,14 +342,7 @@ test("A late delivery of an older version does not undo an edit or bring a delet
     entry("2026-11-02T10:00:00Z", "2026-11-02T11:00:00Z"),
   );
   const second = delivered("NEW_TIME_ENTRY");
-  // No recording shows a read of an entry after DELETE, so the emulator refuses it. It has the recorded answer for an
-  // unknown ID: take the entry away and send the delete that Clockify would send.
-  const { entries } = clock.state;
-  entries.splice(
-    entries.findIndex((row) => row.id === removed.id),
-    1,
-  );
-  assert.ok((await clock.sendWebhook("TIME_ENTRY_DELETED", second)).ok);
+  await save("DELETE", "/time-entries/" + removed.id);
   assert.equal(await sidebar(), "3 entries, 2.50 hours");
   // Older versions of both entries arrive after the edit and after the deletion.
   for (const late of [first, second]) {
@@ -540,7 +509,7 @@ test("A stopped backfill continues with everyone it did not finish, also when th
     email: id + "@example.com",
   });
   // The other person gets a second page, which fails the run after the owner is done.
-  for (let i = 0; i < 59; i++) add(i, otherUser, "2026-10-30T09:06:00Z");
+  for (let i = 0; i < 209; i++) add(i, otherUser, "2026-10-30T09:06:00Z");
   users.push(person("0000000000000000000000c3"));
   assert.equal(users[0]!.id, clock.userId);
   clock.inject({
@@ -555,10 +524,10 @@ test("A stopped backfill continues with everyone it did not finish, also when th
   // One person leaves. Another joins, is first in the list and has 30 minutes.
   users.pop();
   users.unshift(person("0000000000000000000000d4"));
-  add(59, "0000000000000000000000d4", "2026-10-30T09:30:00Z");
+  add(209, "0000000000000000000000d4", "2026-10-30T09:30:00Z");
   assert.equal(await backfill(), "succeeded");
-  // 1 h + 1 h + 59 x 6 min + 30 min
-  assert.equal(await sidebar(), "62 entries, 8.40 hours");
+  // 1 h + 1 h + 209 x 6 min + 30 min
+  assert.equal(await sidebar(), "212 entries, 23.40 hours");
 });
 
 test("A repeated or skipped page from Clockify fails the job and removes nothing, and the next hour tries again", async (t) => {

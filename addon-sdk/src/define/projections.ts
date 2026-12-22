@@ -1,5 +1,6 @@
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import type { FencedAtomic } from "../jobs/fence";
+import { installationSource } from "../stores/schema";
 import {
   migrate,
   sql,
@@ -11,6 +12,8 @@ import {
   type SqlValue,
 } from "../stores/sql";
 import { AddonDefinitionError, entries, slug, type Collection } from "./common";
+import { InstallationRemoved } from "./context";
+import { currentRecord, recordOrGone, type EntryDelivery } from "./deliveries";
 import type { WebhookContext, Webhook } from "./handlers";
 import type { AddonJobContext, JobDefinition } from "./jobs";
 import type { Uses } from "./policy";
@@ -19,8 +22,8 @@ import {
   entryRow,
   inScope,
   observe,
+  type Observation,
   PROJECTION_FIELDS,
-  type DeliveryRead,
   type EntryRow,
   type ProjectedEntry,
   type ProjectionField,
@@ -32,23 +35,48 @@ import {
 import { listAll } from "./reports";
 import type { Values } from "./settings";
 
-/** The deliveries that tell a time-entry projection to read one entry again. */
+/**
+ * The deliveries that tell a time-entry projection to read one entry again. A split sends TIME_ENTRY_UPDATED for its
+ * first part and NEW_TIME_ENTRY for its second, and an undone deletion sends NEW_TIME_ENTRY with the old ID, so
+ * TIME_ENTRY_SPLIT and TIME_ENTRY_RESTORED would add nothing.
+ */
 export const PROJECTION_EVENTS = [
   "NEW_TIME_ENTRY",
   "NEW_TIMER_STARTED",
   "TIMER_STOPPED",
   "TIME_ENTRY_UPDATED",
   "TIME_ENTRY_DELETED",
-  "TIME_ENTRY_RESTORED",
 ] as const satisfies readonly WebhookEventName[];
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
 
 const DAY_MS = 86_400_000;
+/** The operations that a delivery and the reconcile job of a time-entry projection call. */
+const DELIVERY_USES = ["timeEntries.get"] as const satisfies readonly Uses[];
+const RECONCILE_USES = [
+  "users.list",
+  "timeEntries.listForUser",
+  "timeEntries.get",
+] as const satisfies readonly Uses[];
 /** How often a delivery reads and decides again when another writer changed the row first. */
 const WRITE_ATTEMPTS = 3;
-/** Statements in one reconcile transaction. */
+/** Statements in one reconcile transaction, and IDs in one query. */
 const BATCH = 50;
+/** Rows that one reconcile reads again by ID before it removes them. The next run reads the rest. */
+const MAX_CONFIRMED = 1_000;
 const NAME = /^[a-z][a-z0-9_]{0,47}$/;
+/** The words that SQLite or PostgreSQL refuses as a table name without quotes. */
+const RESERVED: ReadonlySet<string> = new Set(
+  `add all alter analyse analyze and any array as asc asymmetric authorization autoincrement
+  between binary both case cast check collate collation column commit concurrently constraint
+  create cross current_catalog current_date current_role current_schema current_time
+  current_timestamp current_user default deferrable delete desc distinct do drop else end escape
+  except exists false fetch for foreign freeze from full grant group having if ilike in index
+  initially inner insert intersect into is isnull join lateral leading left like limit localtime
+  localtimestamp natural not nothing notnull null offset on only or order outer overlaps placing
+  primary references returning right select session_user set similar some symmetric system_user
+  table tablesample then to trailing transaction true union unique update user using values
+  variadic verbose when where window with`.split(/\s+/),
+);
 
 export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
   /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
@@ -79,6 +107,9 @@ export interface ProjectionReconciled {
 export interface ProjectionReader {
   readonly db: SqlDatabase | undefined;
   readonly workspaceId: string;
+}
+interface ProjectionWriter extends ProjectionReader {
+  readonly addonId: string;
 }
 
 type FilterValues = ProjectionFieldValues & { readonly userId: string };
@@ -119,6 +150,10 @@ export interface DeclaredProjection {
   readonly fields: readonly ProjectionField[];
   readonly running: boolean;
   readonly since?: { readonly days: number };
+  /** The operations that the kit calls to keep the table. The `uses` of `changed` and `reconciled` come on top. */
+  readonly uses: readonly Uses[];
+  /** The SQL that creates the table and its indexes. The kit runs it once, before the add-on's own migrations. */
+  readonly statements: readonly string[];
   /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
   rows(ctx: ProjectionReader): Promise<EntryRow[]>;
   readonly changed?: {
@@ -202,13 +237,10 @@ function database(db: SqlDatabase | undefined): SqlDatabase {
 }
 
 /** The table of a projection and its two indexes. */
-function tableStatements(projection: DeclaredProjection): string[] {
-  const { name } = projection;
-  const fields = projection.fields.map(
-    (field) => `${COLUMNS[field].name} ${COLUMNS[field].type}, `,
-  );
+function tableStatements(name: string, fields: readonly ProjectionField[]): string[] {
+  const columns = fields.map((field) => `${COLUMNS[field].name} ${COLUMNS[field].type}, `);
   return [
-    `CREATE TABLE ${name} (workspace_id TEXT NOT NULL, id TEXT NOT NULL, user_id TEXT NOT NULL, started_at BIGINT NOT NULL, ended_at BIGINT, ${fields.join("")}observed_at BIGINT NOT NULL, gone INTEGER NOT NULL, PRIMARY KEY (workspace_id, id))`,
+    `CREATE TABLE ${name} (workspace_id TEXT NOT NULL, id TEXT NOT NULL, user_id TEXT NOT NULL, started_at BIGINT NOT NULL, ended_at BIGINT, ${columns.join("")}observed_at BIGINT NOT NULL, gone INTEGER NOT NULL, PRIMARY KEY (workspace_id, id))`,
     `CREATE INDEX ${name}_by_user ON ${name} (workspace_id, user_id)`,
     `CREATE INDEX ${name}_by_start ON ${name} (workspace_id, started_at)`,
   ];
@@ -224,43 +256,46 @@ export async function migrateProjections(
   for (const projection of projections)
     await migrate(database(db), {
       namespace: `addon:${key}:projection:${projection.name}`,
-      migrations: [{ version: 1, statements: tableStatements(projection) }],
+      migrations: [{ version: 1, statements: projection.statements }],
       now,
     });
 }
 
 /**
  * The statement that applies one decision. It changes the row only while the row is still what the decision read
- * (`stored`), and returns the ID when it did.
+ * (`stored`), and returns the ID when it did. It adds a row only while the add-on is installed: an uninstall that
+ * overtook the read has already emptied the table, and nothing would delete the row later.
  */
 function writeStatement(
   projection: DeclaredProjection,
-  workspaceId: string,
+  { db, workspaceId, addonId }: ProjectionWriter,
   id: string,
   stored: StoredEntry | undefined,
   write: Exclude<ProjectionWrite, { kind: "keep" }>,
 ): SqlStatement {
   const { name } = projection;
   const columns = valueColumns(projection);
-  const key = [workspaceId, id];
   if (!stored) {
     const values =
       write.kind === "put"
         ? rowValues(projection, write.row)
         : ["", 0, null, ...projection.fields.map((field) => COLUMNS[field].empty)];
     return sql(
-      `INSERT INTO ${name} (workspace_id, id, ${columns.join(", ")}, observed_at, gone) VALUES (${columns.map(() => "?, ").join("")}?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING RETURNING id`,
-      [...key, ...values, write.at, write.kind === "put" ? 0 : 1],
+      `INSERT INTO ${name} (workspace_id, id, ${columns.join(", ")}, observed_at, gone) SELECT workspace_id, ${columns.map(() => "?, ").join("")}?, ?, ? ${installationSource(database(db))} ON CONFLICT (workspace_id, id) DO NOTHING RETURNING id`,
+      [id, ...values, write.at, write.kind === "put" ? 0 : 1, workspaceId, addonId],
     );
   }
-  const unchanged = [...key, stored.at, stored.gone ? 1 : 0];
+  const unchanged = [workspaceId, id, stored.at, stored.gone ? 1 : 0];
   const where = "WHERE workspace_id = ? AND id = ? AND observed_at = ? AND gone = ? RETURNING id";
   return write.kind === "put"
     ? sql(
         `UPDATE ${name} SET ${columns.map((column) => `${column} = ?, `).join("")}observed_at = ?, gone = 0 ${where}`,
         [...rowValues(projection, write.row), write.at, ...unchanged],
       )
-    : sql(`UPDATE ${name} SET observed_at = ?, gone = 1 ${where}`, [write.at, ...unchanged]);
+    : sql(
+        `UPDATE ${name} SET observed_at = ?${write.kind === "tombstone" ? ", gone = 1" : ""} ${where}`,
+        [write.at, ...unchanged],
+      );
 }
 
 const selectStored = (projection: DeclaredProjection) =>
@@ -268,47 +303,24 @@ const selectStored = (projection: DeclaredProjection) =>
 
 // The functions below take the context and not its client. scripts/generate-helper-operations.mjs reads a call on a
 // client parameter as a helper's own call, and would list defineAddon as a helper that calls Clockify.
-interface DeliveryContext extends ProjectionReader {
-  /** The add-on's clock. It orders observations and bounds `since`. */
-  now(): number;
-  readonly clockify: {
-    readonly timeEntries: { get(request: { timeEntryId: string }): PromiseLike<unknown> };
-  };
+interface EntryReader {
+  readonly timeEntries: { get(request: { timeEntryId: string }): PromiseLike<unknown> };
+}
+interface DeliveryContext extends ProjectionWriter, EntryDelivery {
+  readonly clockify: EntryReader;
 }
 type Page<Item> = PromiseLike<readonly Item[]>;
-interface ReconcileContext extends ProjectionReader {
+interface ReconcileContext extends ProjectionWriter {
   /** The add-on's clock. It orders observations and bounds `since`. */
   now(): number;
   readonly clockify: {
     readonly users: { list(request: never): Page<{ readonly id: string }> };
-    readonly timeEntries: { listForUser(request: never): Page<unknown> };
+    readonly timeEntries: EntryReader["timeEntries"] & {
+      listForUser(request: never): Page<unknown>;
+    };
   };
   readonly fencedAtomic: FencedAtomic;
   progress(report: { readonly done: number; readonly total: number }): Promise<void>;
-}
-
-/**
- * What a delivery learns about its entry. A delete is taken from the event, without a read: no recording shows what
- * Clockify answers for a deleted entry. Another event reads the entry as it is now. A failure that a later attempt
- * can pass is thrown, so that Clockify sends the delivery again.
- */
-async function readEntry(
-  projection: DeclaredProjection,
-  ctx: DeliveryContext,
-  event: string,
-  id: string,
-): Promise<DeliveryRead> {
-  if (event === "TIME_ENTRY_DELETED") return "deleted";
-  let entry: unknown;
-  try {
-    entry = await ctx.clockify.timeEntries.get({ timeEntryId: id });
-  } catch (error) {
-    // The optional peer loads here, not at import, so `/define` starts without it.
-    const { classifyClockifyError } = await import("@apet97/clockify115-sdk/errors");
-    if (classifyClockifyError(error)?.retryable === false) return "refused";
-    throw error;
-  }
-  return entryRow(entry, projection.fields);
 }
 
 function scopeAt(projection: DeclaredProjection, at: number): ProjectionScope {
@@ -324,42 +336,67 @@ function scopeAt(projection: DeclaredProjection, at: number): ProjectionScope {
  */
 export const scopeNow = (projection: DeclaredProjection, now: number) => scopeAt(projection, now);
 
+/** What the read of one entry says that started at `at`. Without an entry, Clockify no longer has it. */
+const observed = (projection: DeclaredProjection, entry: unknown, at: number) =>
+  observe(
+    entry === undefined ? undefined : entryRow(entry, projection.fields),
+    scopeAt(projection, at),
+    at,
+  );
+
 /**
- * Apply one webhook delivery: learn what it says about the entry, decide against the stored row and write the
- * decision. Returns the stored row before and after.
+ * Apply one webhook delivery: read its entry as it is now, decide against the stored row and write the decision.
+ * `currentRecord` says when an entry is gone. A failure it throws fails the delivery, and Clockify sends it again.
+ * Returns the stored row before and after.
  */
 export async function applyDelivery(
   projection: DeclaredProjection,
   ctx: DeliveryContext,
-  event: string,
-  id: string,
 ): Promise<ProjectionChange<ProjectionField>> {
   const db = database(ctx.db);
-  const at = ctx.now();
-  const read = await readEntry(projection, ctx, event, id);
-  const seen = observe(read, scopeAt(projection, at), at);
+  const { id } = ctx.payload;
+  // When the read started that gave the answer: it orders this observation among the others.
+  let at = ctx.now();
+  const entry = await currentRecord(ctx, () => {
+    at = ctx.now();
+    return ctx.clockify.timeEntries.get({ timeEntryId: id });
+  });
+  const seen = observed(projection, entry, at);
   const select = sql(`${selectStored(projection)} WHERE workspace_id = ? AND id = ?`, [
     ctx.workspaceId,
     id,
+  ]);
+  const installed = sql(`SELECT addon_id ${installationSource(db)}`, [
+    ctx.workspaceId,
+    ctx.addonId,
   ]);
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
     const found = (await db.run(select)).at(0);
     const stored = found && readStored(projection, found);
     const before = live(stored) as ProjectedEntry<ProjectionField> | undefined;
-    const write: ProjectionWrite = seen ? decide(stored, seen) : { kind: "keep" };
+    const write = decide(stored, seen);
     if (write.kind === "keep") return { before, after: before };
-    const written = await db.run(writeStatement(projection, ctx.workspaceId, id, stored, write));
+    const written = await db.run(writeStatement(projection, ctx, id, stored, write));
     if (written.length)
       return {
         before,
-        after: write.kind === "put" ? (write.row as ProjectedEntry<ProjectionField>) : undefined,
+        after:
+          write.kind === "put"
+            ? (write.row as ProjectedEntry<ProjectionField>)
+            : write.kind === "seen"
+              ? before
+              : undefined,
       };
+    // Another delivery added the row, or the add-on was removed while this one ran.
+    if (!stored && !(await db.run(installed)).length)
+      throw new InstallationRemoved("The installation is no longer available.");
   }
   throw new Error(
     `Projection ${projection.name}: entry ${id} changed ${WRITE_ATTEMPTS} times while a delivery was applied.`,
   );
 }
 
+/** Every entry of one user in the window, and those just around it: the caller cuts with `inScope`. */
 async function listEntries(
   projection: DeclaredProjection,
   ctx: ReconcileContext,
@@ -378,14 +415,16 @@ async function listEntries(
   const listed = new Map<string, EntryRow>();
   for (const entry of await listAll(list, request)) {
     const row = entryRow(entry, projection.fields);
-    if (inScope(row, scope)) listed.set(row.id, row);
+    listed.set(row.id, row);
   }
   return listed;
 }
 
 /**
  * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ * list arrived: a failed or partial page throws first. A list alone removes no row: an entry can move to an earlier
+ * page while the list is read, so each row that a list lacks is read by its ID first. Every write commits only while
+ * the run owns its job.
  */
 export async function reconcileProjection(
   projection: DeclaredProjection,
@@ -400,30 +439,98 @@ export async function reconcileProjection(
   );
   let listedEntries = 0;
   let corrected = 0;
+  let confirmed = 0;
+  let unconfirmed = 0;
+
+  const storedWhere = async (condition: string, params: readonly SqlValue[]) =>
+    new Map(
+      (
+        await db.run(
+          sql(`${selectStored(projection)} WHERE workspace_id = ? AND ${condition}`, [
+            workspaceId,
+            ...params,
+          ]),
+        )
+      ).map((row) => [sqlText(row.id, "id"), readStored(projection, row)]),
+    );
+
+  /** Decide and write. Returns the IDs that the table held although `stored` did not have them. */
+  async function apply(
+    seen: ReadonlyMap<string, Observation>,
+    stored: ReadonlyMap<string, StoredEntry>,
+  ): Promise<string[]> {
+    const writes = [...seen].flatMap(([id, observation]) => {
+      const kept = stored.get(id);
+      const write = decide(kept, observation);
+      // A row that is right stays as it is: its new time would cost one write for each entry and hour.
+      return write.kind === "keep" || write.kind === "seen"
+        ? []
+        : [{ id, kept, statement: writeStatement(projection, ctx, id, kept, write) }];
+    });
+    const held: string[] = [];
+    for (let next = 0; next < writes.length; next += BATCH) {
+      const batch = writes.slice(next, next + BATCH);
+      const results = await ctx.fencedAtomic(batch.map(({ statement }) => statement));
+      for (const [index, { id, kept }] of batch.entries())
+        if (results[index]!.length) corrected++;
+        else if (!kept) held.push(id);
+    }
+    return held;
+  }
+
+  /** Read each stored row that no list has by its ID: a row is removed only when Clockify does not find the entry. */
+  async function confirm(rows: ReadonlyMap<string, StoredEntry>): Promise<void> {
+    const seen = new Map<string, Observation>();
+    for (const id of rows.keys()) {
+      if (confirmed === MAX_CONFIRMED) {
+        unconfirmed += rows.size - seen.size;
+        break;
+      }
+      confirmed++;
+      const at = ctx.now();
+      const entry = await recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId: id }));
+      seen.set(id, observed(projection, entry, at));
+    }
+    await apply(seen, rows);
+  }
+
   for (const [index, { id: userId }] of users.entries()) {
     const at = ctx.now();
-    const listed = await listEntries(projection, ctx, userId, scopeAt(projection, at));
-    // A tombstone stored without a row has no user, so each user's pass also reads those: a listed entry replaces one.
-    const rows = await db.run(
-      sql(`${selectStored(projection)} WHERE workspace_id = ? AND user_id IN (?, '')`, [
-        workspaceId,
-        userId,
-      ]),
-    );
-    const stored = new Map(rows.map((row) => [sqlText(row.id, "id"), readStored(projection, row)]));
-    const statements: SqlStatement[] = [];
-    for (const id of new Set([...listed.keys(), ...stored.keys()])) {
-      const row = listed.get(id);
-      const kept = stored.get(id);
-      const write = decide(kept, row ? { at, kind: "present", row } : { at, kind: "absent" });
-      if (write.kind !== "keep")
-        statements.push(writeStatement(projection, workspaceId, id, kept, write));
+    const scope = scopeAt(projection, at);
+    const listed = await listEntries(projection, ctx, userId, scope);
+    const stored = await storedWhere("user_id = ?", [userId]);
+    const seen = new Map<string, Observation>();
+    for (const [id, row] of listed) {
+      if (inScope(row, scope)) {
+        listedEntries++;
+        seen.set(id, { at, kind: "present", row });
+      } else if (stored.has(id)) seen.set(id, { at, kind: "absent" });
     }
-    for (let next = 0; next < statements.length; next += BATCH)
-      corrected += (await ctx.fencedAtomic(statements.slice(next, next + BATCH))).flat().length;
-    listedEntries += listed.size;
+    const held = await apply(seen, stored);
+    // The table has these rows under another user, or without one: the entry moved, an add-on's migration copied the
+    // row, or a tombstone never had a user. Decide again with the stored row.
+    for (let next = 0; next < held.length; next += BATCH) {
+      const ids = held.slice(next, next + BATCH);
+      await apply(
+        new Map(ids.map((id) => [id, seen.get(id)!])),
+        await storedWhere(`id IN (${ids.map(() => "?").join(", ")})`, ids),
+      );
+    }
+    await confirm(
+      new Map(
+        [...stored].filter(
+          ([id, kept]) =>
+            !listed.has(id) &&
+            !kept.gone &&
+            // The end of the run removes a row that left the window.
+            (scope.from === undefined || kept.row.startedAt >= scope.from),
+        ),
+      ),
+    );
     await ctx.progress({ done: index + 1, total: users.length });
   }
+  // Rows that an add-on's migration copied without a user, and that no user's list has.
+  await confirm(await storedWhere("user_id = '' AND gone = 0", []));
   // Every list of this run started after `startedAt`, so no list of this run can bring an older tombstone's entry back.
   const { from } = scopeAt(projection, startedAt);
   await ctx.fencedAtomic([
@@ -441,6 +548,10 @@ export async function reconcileProjection(
           ),
         ]),
   ]);
+  if (unconfirmed)
+    throw new Error(
+      `Projection ${projection.name}: no list has ${confirmed + unconfirmed} stored entries, and one run reads ${MAX_CONFIRMED} of them again. The next run reads the other ${unconfirmed}.`,
+    );
   return { users: users.length, entries: listedEntries, corrected };
 }
 
@@ -499,6 +610,10 @@ export function defineProjection<const F extends ProjectionField = never>(
     throw new AddonDefinitionError(
       `Name a projection with lower-case letters, digits and _, starting with a letter and not with clockify_: ${JSON.stringify(name)}.`,
     );
+  if (RESERVED.has(name))
+    throw new AddonDefinitionError(
+      `A projection cannot have the name ${name}: it is also the table's name, and SQL reserves that word.`,
+    );
   if ((source as string) !== "timeEntries")
     throw new AddonDefinitionError(`Projection ${name}: the source must be "timeEntries".`);
   const unknown = fields.find((field) => !PROJECTION_FIELDS.includes(field));
@@ -519,6 +634,8 @@ export function defineProjection<const F extends ProjectionField = never>(
     fields,
     running,
     ...(since && { since: { days: since.days } }),
+    uses: [...new Set<Uses>([...DELIVERY_USES, ...RECONCILE_USES])],
+    statements: tableStatements(name, fields),
   };
   type Hooks = Pick<DeclaredProjection, "changed" | "reconciled">;
   const build = (hooks: Hooks): Projection<F> => {
@@ -563,6 +680,10 @@ export function withProjections(
     if (typeof projection.job !== "string" || !Array.isArray(projection.fields))
       throw new AddonDefinitionError("Make each projection with defineProjection.");
     const { name, job, changed, reconciled } = projection;
+    if (own.jobs && Object.hasOwn(own.jobs, job))
+      throw new AddonDefinitionError(
+        `Projection ${name} owns the job ${job}. Rename the other. To change a compiled add-on, call redefineAddon.`,
+      );
     const taken = entries(own.webhooks)
       .flatMap(([, spec]) => spec.events)
       .find((event) => (PROJECTION_EVENTS as readonly string[]).includes(event));
@@ -570,21 +691,14 @@ export function withProjections(
       throw new AddonDefinitionError(
         `Projection ${name} receives ${taken}. Remove the webhook on it and react in the projection's changed handler.`,
       );
-    if (own.jobs && Object.hasOwn(own.jobs, job))
-      throw new AddonDefinitionError(`Projection ${name} owns the job ${job}. Rename the other.`);
     for (const event of PROJECTION_EVENTS) {
       const spec: Webhook<ProjectionEvent, Uses, Values> = {
         id: `${job}.${event}`,
         events: event,
         path: `/projections/${name}/${slug(event)}`,
-        uses: ["timeEntries.get", ...(changed?.uses ?? [])],
+        uses: [...DELIVERY_USES, ...(changed?.uses ?? [])],
         async handler(ctx) {
-          const change = await applyDelivery(
-            projection,
-            ctx as unknown as DeliveryContext,
-            ctx.event,
-            ctx.payload.id,
-          );
+          const change = await applyDelivery(projection, ctx as unknown as DeliveryContext);
           await changed?.handler(ctx as never, change as never);
         },
       };
@@ -594,7 +708,7 @@ export function withProjections(
       id: job,
       every: "hour",
       concurrency: "one-per-job",
-      uses: ["users.list", "timeEntries.listForUser", ...(reconciled?.uses ?? [])],
+      uses: [...RECONCILE_USES, ...(reconciled?.uses ?? [])],
       async run(ctx) {
         const result = await reconcileProjection(projection, ctx as unknown as ReconcileContext);
         await reconciled?.handler(ctx as never, result);

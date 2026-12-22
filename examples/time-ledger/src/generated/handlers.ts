@@ -26,9 +26,3 @@ export type LifecycleHandler<
 export type ComponentHandler<K extends "components.ledger"> = (
   ctx: Context[K],
 ) => HandlerResponse | Promise<HandlerResponse>;
-export type WebhookHandler<K extends "webhooks.entries"> = (
-  ctx: Context[K],
-) => HandlerResponse | Promise<HandlerResponse>;
-export type JobHandler<K extends "jobs.reconcile" | "jobs.backfill"> = (
-  ctx: Context[K],
-) => unknown;

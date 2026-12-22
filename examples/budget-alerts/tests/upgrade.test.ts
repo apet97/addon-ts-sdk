@@ -1,5 +1,5 @@
-// Release 1 of this add-on is installed in workspaces. These tests start on its tables, as release-1.json keeps them,
-// with the rows that it stored, so they fail when a change of the tables forgets the installations that exist.
+// Release 1 of this add-on is installed in workspaces. These tests start on its tables, which migration 1 makes, with
+// the rows that it stored, so they fail when a change of the tables forgets the installations that exist.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
@@ -85,7 +85,7 @@ function received(it: Lab, secret: string): (string | null)[] {
 
 for (const store of stores) {
   test(`${store}: an installation of release 1 keeps its settings, its secret and its alerts`, async (t) => {
-    const it = await lab(t, store, { stored });
+    const it = await lab(t, store, { upgrade: { from: 1, stored } });
     assert.deepEqual(
       await listed(it),
       RAISED_BEFORE.map((alert, index) => [index + 1, ...alert]),
@@ -128,14 +128,14 @@ for (const store of stores) {
   });
 
   test(`${store}: the first view of the settings after the update finds the secret of release 1`, async (t) => {
-    const it = await lab(t, store, { stored });
+    const it = await lab(t, store, { upgrade: { from: 1, stored } });
     const settings = await (await it.clock.sendComponent("/settings")).text();
     assert.ok(settings.includes("Status: set."));
     assert.ok(!(await readable(it, SECRET)), "No table shows the secret.");
   });
 
   test(`${store}: the first save of the settings after the update keeps the secret of release 1`, async (t) => {
-    const it = await lab(t, store, { stored });
+    const it = await lab(t, store, { upgrade: { from: 1, stored } });
     await it.configure({ secret: "" });
     await it.alerts();
     assert.deepEqual(received(it, SECRET), [alertId(5)]);
@@ -143,7 +143,7 @@ for (const store of stores) {
   });
 
   test(`${store}: a secret that an admin saved stays when the move of the old one was cut off`, async (t) => {
-    const it = await lab(t, store, { stored });
+    const it = await lab(t, store, { upgrade: { from: 1, stored } });
     await it.configure({ secret: NEW_SECRET });
     // The database after a process that saved the secret and stopped before it emptied the old column.
     await it.db.run(sql("UPDATE config SET old_secret = ?", [SECRET]));

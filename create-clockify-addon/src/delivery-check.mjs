@@ -39,16 +39,23 @@ function messagesOf({ ts, checker, reach }, id) {
   return { delivers, starts };
 }
 
-/** Whether a job with `every` holds `ctx.deliver`, or starts a job that does, at once or through other jobs. */
-function scheduled(jobs, messages) {
-  const due = Object.keys(jobs).filter((name) => jobs[name].every);
-  const run = new Set(due);
-  for (const name of run) {
-    const { delivers, starts } = messages.get(`jobs.${name}`) ?? {};
+/**
+ * Whether a handler that runs on a schedule holds `ctx.deliver`, or starts a job that does, at once or through other
+ * jobs. These are the jobs with `every`, and `reconciled` of a projection, which the kit's hourly job calls.
+ */
+function scheduled(jobs, slots, messages) {
+  const due = slots.filter(
+    ({ id, type }) =>
+      type === "ProjectionReconciled" ||
+      (type === "Job" && jobs[id.slice("jobs.".length)].every),
+  );
+  const run = new Set(due.map(({ id }) => id));
+  for (const id of run) {
+    const { delivers, starts } = messages.get(id) ?? {};
     if (delivers?.length) return true;
     for (const next of starts ?? [])
       for (const job of next === undefined ? Object.keys(jobs) : [next])
-        run.add(job);
+        run.add(`jobs.${job}`);
   }
   return false;
 }
@@ -56,11 +63,13 @@ function scheduled(jobs, messages) {
 /**
  * What the spec must say before code may send messages with `ctx.deliver`, beside the service itself, which
  * outside-calls.mjs checks: what happens after a lost answer, which only a person can decide, and a schedule, because
- * `ctx.deliver` never waits and a message that has to wait goes out in a later run. `ids` are the slots of the spec
- * that have a handler.
+ * `ctx.deliver` never waits and a message that has to wait goes out in a later run. `slots` are those of the spec that
+ * have a handler.
  */
-export function deliveryFindings({ spec, ids, ...analysis }) {
-  const messages = new Map(ids.map((id) => [id, messagesOf(analysis, id)]));
+export function deliveryFindings({ spec, slots, ...analysis }) {
+  const messages = new Map(
+    slots.map(({ id }) => [id, messagesOf(analysis, id)]),
+  );
   const first = [...messages.values()].find(({ delivers }) => delivers.length);
   if (!first) return [];
   const at = analysis.where(first.delivers[0]);
@@ -72,12 +81,12 @@ export function deliveryFindings({ spec, ids, ...analysis }) {
       at,
       message: `The code sends messages with ctx.deliver at ${at}, but the spec does not say what happens after a lost answer. Ask the requester whether the receiver may get a message twice (\`send-again\`) or whether a message may be lost (\`leave\`). Record the answer with its reason as decisions["${decision}"] in addon.spec.json, then run npm run regenerate.`,
     });
-  if (!scheduled(spec.jobs ?? {}, messages))
+  if (!scheduled(spec.jobs ?? {}, slots, messages))
     findings.push({
       code: "E_DELIVERY_UNSCHEDULED",
       item: "jobs",
       at,
-      message: `The code sends messages with ctx.deliver at ${at}, but no job that runs on a schedule sends them or starts the job that does. A message that has to wait, for example after a 429, is then never sent. Set every on the job that sends, and let it call ctx.deliver for each message that is not final.`,
+      message: `The code sends messages with ctx.deliver at ${at}, but nothing that runs on a schedule sends them or starts the job that does. A message that has to wait, for example after a 429, is then never sent. Set every on the job that sends, and let it call ctx.deliver for each message that is not final.`,
     });
   return findings;
 }

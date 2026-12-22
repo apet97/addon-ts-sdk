@@ -40,7 +40,7 @@ describe("secure server example", () => {
       addonId: "addon-test",
       backendUrl: "https://backend.example/api",
       workspaceRole: "OWNER",
-    };
+    } as const;
     const token = await signTestToken(privateKey, key, claims);
     const component = await addon.handle(createTestComponentRequest(token));
     expect(component.headers?.["content-security-policy"]).toContain(
