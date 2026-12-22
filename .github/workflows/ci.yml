@@ -17,17 +17,27 @@ env:
   CLOCKIFY_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/end_state_test
 
 jobs:
+  # Each job runs one named part of `npm run ci:verify`, and ci:minimum repeats the tests on the
+  # oldest Node. addon-sdk/tests/ci-workflow.test.ts fails when a part has no job or two jobs.
   verify:
-    name: Node ${{ matrix.node-version }} (${{ matrix.gate }})
+    name: ${{ matrix.script }} (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
           - node-version: 22.13.0
-            gate: minimum
+            script: ci:minimum
           - node-version: 24.x
-            gate: full
+            script: ci:sdk
+          - node-version: 24.x
+            script: ci:packages
+          - node-version: 24.x
+            script: verify:examples:1
+          - node-version: 24.x
+            script: verify:examples:2
+          - node-version: 24.x
+            script: verify:formal
     services:
       postgres:
         image: postgres:16
@@ -78,7 +88,7 @@ jobs:
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
 
       - name: Install pinned TLC
-        if: matrix.gate == 'full'
+        if: matrix.script == 'verify:formal'
         run: |
           jar="$HOME/.cache/tla2tools/v1.7.4/tla2tools.jar"
           mkdir -p "$(dirname "$jar")"
@@ -87,14 +97,11 @@ jobs:
           [ -x /usr/bin/java ] || sudo ln -s "$JAVA_HOME/bin/java" /usr/bin/java
           /usr/bin/java -version
 
-      - name: Verify the SDK on its minimum Node
-        if: matrix.gate == 'minimum'
-        run: npm run type-check && npm run test:minimum
+      # The build writes the generated files again. So ci:sdk checks the committed files first and then
+      # builds. ci:minimum type-checks without a build and then builds.
+      - name: Build the SDK
+        if: matrix.script != 'ci:sdk' && matrix.script != 'ci:minimum'
+        run: npm run build
 
-      - name: Verify SDK, creator and examples
-        if: matrix.gate == 'full'
-        run: npm run ci:verify
-
-      - name: Verify formal invariants
-        if: matrix.gate == 'full'
-        run: npm run verify:formal
+      - name: Verify
+        run: npm run ${{ matrix.script }}

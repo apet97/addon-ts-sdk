@@ -7,6 +7,7 @@ import {
   verifyStandalonePeers,
 } from "../scripts/verify-package-consumer.mjs";
 import { resolve } from "node:path";
+import { ciSteps } from "./ci-steps.js";
 
 describe("package consumer verification script", () => {
   const packageRoot = process.cwd();
@@ -80,9 +81,9 @@ describe("package consumer verification script", () => {
     expect(rootPackageJson.scripts["verify:package-lint"]).toBe(
       "npm run verify:package-lint -w @apet97/clockify-addon-sdk",
     );
-    expect(rootPackageJson.scripts["ci:verify"]).toContain("npm run verify:package-lint");
-    expect(rootPackageJson.scripts["ci:verify"]).toContain("npm run verify:deps");
-    expect(rootPackageJson.scripts["ci:verify"]).toContain("npm run verify:package-consumer");
+    expect(ciSteps("ci:verify")).toContain("npm run verify:package-lint");
+    expect(ciSteps("ci:verify")).toContain("npm run verify:deps");
+    expect(ciSteps("ci:verify")).toContain("npm run verify:package-consumer");
     expect(script).toContain("--ignore-scripts");
     expect(script).toContain("cpSync");
     expect(script).toContain("tsc");
