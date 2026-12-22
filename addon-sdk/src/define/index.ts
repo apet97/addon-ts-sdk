@@ -39,6 +39,20 @@ export {
   type EntryType,
 } from "./reports";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers";
+export { projectManagers, teamManagers, type Managers, type Person } from "./people";
+export {
+  currentRecord,
+  deliveredEntries,
+  type DeliveredEntry,
+  type EntryDelivery,
+} from "./deliveries";
+export {
+  planImport,
+  type ImportPiece,
+  type ImportPlan,
+  type ImportPlanInput,
+  type ImportedPiece,
+} from "./import-plan";
 export { workedDays, workShifts, type WorkShift } from "./shifts";
 export { stopTimer, type StopTimerResult } from "./timers";
 export {

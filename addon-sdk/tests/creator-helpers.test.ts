@@ -275,8 +275,11 @@ describe("the kit's helper-operations.json", () => {
     const expected = {
       package: "@apet97/clockify-addon-sdk",
       helpers: {
+        deliveredEntries: { uses: ["timeEntries.get"], mayUse: [entryList] },
+        projectManagers: { uses: ["users.list"] },
         projectNames: { uses: ["projects.list"] },
         stopTimer: { uses: [entryList, "timeEntries.updateForUser"] },
+        teamManagers: { uses: ["users.findUserTeamManagers", "users.list"] },
         timeEntriesIn: { uses: [entryList], mayUse: ["users.list"] },
         userNames: { uses: ["users.list"] },
         viewerCalendar: { uses: ["users.getCurrentUser"] },

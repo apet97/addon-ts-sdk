@@ -15,6 +15,7 @@ import schema from "../create-clockify-addon/addon.spec.schema.json" with { type
 import { compileSpec } from "../create-clockify-addon/src/compile.mjs";
 import { project, skillFiles } from "../create-clockify-addon/src/project.mjs";
 import { generateFromSpec } from "../create-clockify-addon/src/spec.mjs";
+import { recordHandlers, recordSpecs } from "./agent-recipes.mjs";
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 const skill = "create-clockify-addon/skill";
@@ -40,7 +41,7 @@ const exampleFiles = [
   "src/handlers/components.audit.ts",
   "src/handlers/jobs.backfill.ts",
 ];
-const base = {
+export const base = {
   specVersion: 2,
   key: "recipe",
   name: "Recipe",
@@ -48,14 +49,7 @@ const base = {
   store: "sqlite",
 };
 const specs = {
-  webhook: {
-    webhooks: {
-      entries: {
-        events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
-        uses: ["timeEntries.get"],
-      },
-    },
-  },
+  ...recordSpecs,
   daily: { jobs: { digest: { every: "day", uses: ["users.list"] } } },
   managed: {
     settings: {
@@ -75,11 +69,6 @@ const specs = {
   hosted: {
     settings: { kind: "hosted", actions: { backfill: { start: "backfill" } } },
     jobs: { backfill: { concurrency: "one-per-workspace" } },
-  },
-  link: {
-    links: {
-      decide: { title: "Decision", uses: ["workspaces.get"], submit: true },
-    },
   },
   page: {
     components: {
@@ -173,6 +162,7 @@ const specs = {
 
 // Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
 const written = {
+  ...recordHandlers,
   outside: {
     "src/handlers/components.panel.actions.share.ts": `import {
   HttpError,
@@ -786,7 +776,17 @@ function references(types, scripts, projects) {
       `Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. With \`reconcile\`, the default, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most ${passes.value} runs in all. So when the result depends on the order of the changes, read the entity again with an operation in \`uses\`, such as \`timeEntries.get\`, and keep what the read returns, not the payload. With \`once\`, identical payloads are one business event and the handler runs once for them.`,
       `The handler type is \`WebhookHandler<"webhooks.<id>">\`. Each operation in \`uses\` is on \`ctx.clockify\`, bound to the workspace.\n\n${members(context("WebhookContext"))}`,
       "Call an operation with its parameters by name and without `workspaceId`, such as `ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id })`. The new handler stub lists the parameters of each operation in `uses`. A PUT replaces the whole entity, so build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`, keeps every field you do not change. Do not cast a request with `as never`: a cast hides a wrong parameter name until the call fails.",
-      exampleFile("src/handlers/webhooks.changes.ts"),
+      "For time entries, read through `deliveredEntries(ctx.clockify, ctx)`. A handler for another record uses `currentRecord(() => ctx.clockify.projects.get({ projectId: id }))` with the `id` of the payload. The generated stub starts with the one that fits.",
+      [
+        "| What happens | What the handler gets | What to do |",
+        "| --- | --- | --- |",
+        "| The record is gone when the handler reads it | Clockify answers 400 `Time entry doesn't belong to Workspace`, rarely 404. Both helpers return `undefined`. Another failure is thrown, and Clockify sends the delivery again. | Remove what you keep for the ID. |",
+        "| A person splits an entry | One `TIME_ENTRY_SPLIT` with one ID. No event names the second entry. | `deliveredEntries` returns both parts. It needs `timeEntries.listForUser` in `uses`, and `E_SPLIT_SECOND_ENTRY` says so. |",
+        "| A person edits or deletes many entries at once | One event for each entry, or none. | Add a job with `every` that reads the entries again. The proposal names a webhook without one. |",
+        "| The handler reads right after a create | Clockify can answer for a short time that the new record does not exist: 17 of about 6,600 reads in one import. | The same job finds the entry. |",
+      ].join("\n"),
+      "The rows about splits and bulk edits describe the emulator and Clockify's event list. No live delivery of them is recorded, so check them in a developer workspace when the add-on depends on them.",
+      stub("webhook", "webhooks.entries"),
       "Run `npm run regenerate`, write the handler, then `npm run verify`. The signed test sends each event example and expects success. `npm run studio` sends an example again with the same idempotency key, to show how the add-on handles a repeated delivery.",
     ]),
     "scheduled-job.md": recipe("Add a scheduled job", [
@@ -812,6 +812,7 @@ function references(types, scripts, projects) {
       json("managed"),
       "`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.",
       'A `TXT` or `LINK` setting may leave out `value`, or give `""`, for an empty default. Clockify needs at least one character, so the manifest carries a single space, and `ctx.settings` reads a value of exactly one space as `""`.',
+      'A dropdown of people (`USER_DROPDOWN_SINGLE` or `USER_DROPDOWN_MULTIPLE`) cannot start empty. The manifest needs a `value`, and at installation Clockify sets it to the person who installs the add-on. So "nobody chosen yet" is not possible with `managed`. When the request needs it, use `hosted`: the add-on draws the form and can offer "nobody". With `managed`, give any text such as `"installer"` as the `value`, and treat an ID that `users.list` does not know as the installer.',
 
       `The handler type is \`LifecycleHandler<"lifecycle.settingsUpdated">\`.\n\n${members(context("LifecycleContext"))}`,
       stub("managed", "lifecycle.settingsUpdated"),
@@ -829,6 +830,18 @@ function references(types, scripts, projects) {
       `The handler types are \`LinkHandler<"links.<id>">\` and \`LinkSubmitHandler<"links.<id>.submit">\`. The submit handler also gets \`body\`. A \`FormError\` from \`parseForm\` becomes HTTP 400 with the field errors.\n\n${members(context("LinkContext"))}`,
       stub("link", "links.decide"),
       stub("link", "links.decide.submit"),
+      "## A page for a client who comes back",
+      [
+        "| The request | Take | Why |",
+        "| --- | --- | --- |",
+        "| A client decides or looks once | A page link | It ends by itself, so a forwarded link does not stay open. |",
+        "| A client opens their page again and again | A page link that an admin renews | The credential stays in the fragment, which no server log holds. Each link still ends. |",
+        "| A tool such as Excel reads data on a schedule | A `feed` link | It has no end, and a tool cannot ask for a new link. |",
+      ].join("\n"),
+      "Do not take a feed link for a person only because it never ends. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script and no `submit`.",
+      `A page link ends after ${days(longest.value)} days at the latest, and an open page cannot make it longer. The add-on renews it by making a new link for the same subject, before or after the old one ends. The old link works until its own end. Name the subject after the client, not after the link, so that the new link opens the same data. This action makes the link and stores its end:`,
+      stub("link", "actions.renew"),
+      'List the stored ends on the admin page, so that a person sees which link to send next. An add-on that can send messages does it alone: a job with `every: "day"` makes and sends the next link a few days before `endsAt`.',
     ]),
     "ui-block.md": recipe("Add a page or UI block", [
       "A component is a page that Clockify shows in a frame: the sidebar, a widget, a tab, an invoice action or a block in the time entry actions. Declare it in `components`. The generator adds `src/handlers/components.<id>.ts` and a file for each action and view of the page. See the [component fields](spec.md#component).",
@@ -912,6 +925,57 @@ function references(types, scripts, projects) {
       `For a service with \`url\` or \`variable\`:\n\n${members(types.members(outsideTypes, "OutsideService"), "")}\n\nFor a service with \`typedBy\`:\n\n${members(types.members(outsideTypes, "TypedOutsideService"), "")}`,
       "The add-on refuses to start while a variable is missing or malformed, and the message names it. `.env.example` lists the variables with their meaning. Never log a secret one.",
       "Tests and local runs send nothing to the internet. `OUTSIDE_LOCAL_ORIGIN` holds one loopback origin that gets every call to an outside service, with the path and query of the real address. The generated tests set it. `twin.outside.calls` lists what the add-on sent, and `twin.outside.answer = () => new Response(null, { status: 503 })` changes the answer. In `workflow/invariants.ts` the same receiver is `world.outside`. The local host and `npm run ready` start one too.",
+    "import-in-step.md": recipe("Import from outside and keep in step", [
+      "Use this when Clockify follows a source that changes, such as a calendar: events move, become shorter or longer, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`).",
+      "Give each imported piece a key that stays the same in every read of the source: the event's own ID, the original start of the occurrence and the day. All occurrences of a series share the event ID, so the ID alone merges them. In an iCal file the original start is `RECURRENCE-ID`, or `DTSTART` for an occurrence that nobody moved. An event of several days is one piece for each day. Do not match by day or by row number: an event that moves by a day is then booked twice.",
+      "Store for each piece the entry ID and a fingerprint of what the add-on wrote. `planImport` from `@apet97/clockify-addon-sdk/define` compares the source, the stored pieces and the entries that Clockify has now:",
+      [
+        "| What happened | The plan |",
+        "| --- | --- |",
+        "| The source has a new piece, or an event covers one more day | `create` |",
+        "| The piece moved inside its day, or its title or length changed | `update` of the same entry |",
+        "| The event moved to another day | `create` on the new day and `remove` on the old day |",
+        "| The event became shorter and lost a day, or the source lost it | `remove` |",
+        "| A person changed the entry in Clockify | `left`, by `changed`. Their version wins, also when the source changes or loses the piece later. |",
+        "| A person deleted the entry in Clockify | `left`, by `deleted`. Keep the stored row, or the next run creates the entry again. |",
+        "| A stored piece is outside the days that you read | Nothing. The source was not read there. |",
+        "| Two pieces have the same key | It throws. The key lacks the original start or the day. |",
+      ].join("\n"),
+      json("sync"),
+      "The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`; put your own read there. It checks each entry again right before it changes or deletes it. A run that stopped after a create finds the entry by its content and takes it over.",
+      stub("sync", "jobs.sync"),
+      "Test it with a second run that changes nothing, a moved event, an event that lost a day, two occurrences of a series on one day, an entry that a person changed, and one that a person deleted.",
+    ]),
+    "people.md": recipe("Find people: who works here, who left, who manages", [
+      [
+        "| Question | Read |",
+        "| --- | --- |",
+        '| Who works here now? | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })` |',
+        "| Whose time counts? | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window)` reads them without `userId`. |",
+        "| What is the person called? | `userNames(ctx.clockify)`, people who left included. |",
+        "| Who manages this project? | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`. |",
+        "| Who manages this person? | `teamManagers(ctx.clockify, userId)`. It needs the STANDARD plan. |",
+      ].join("\n"),
+      "Do not use `userNames` as a list of employees: a reminder for people without entries then goes to those who left. Do not use the active people as the list for a total: the hours of a person who left in the middle of the month are then missing. The answer to `people.inactiveUsers` in `decisions` says which one the request means.",
+      "Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a name that two people share, so that a table shows two rows.",
+      'Clockify documents that the list leaves out limited and deleted accounts, also with `status: "ALL"`. An entry of such a person has a `userId` that no list names: show it with `names.get(id) ?? id`, and do not drop the row. To read their entries, pass their `userIds` to `timeEntriesIn`.',
+      "## The manager of a project or of a person",
+      json("managers"),
+      stub("managers", "webhooks.timers"),
+      "`people` is never empty. Clockify's role list names the projects of each project manager. A project without an active manager gets the owner and the admins, and `standIn` is true, so the message can say why they got it. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when nobody has the role.",
+      "In a test, give the people their roles before the add-on reads them. The emulator starts without a manager:",
+      block(
+        "ts",
+        `const { clock } = await startTwin(t);
+const other = clock.state.users.find((user) => user.id !== clock.userId);
+Object.assign(other!, {
+  roles: [
+    { role: "PROJECT_MANAGER", entities: [{ id: projectId, name: "Website" }] },
+    { role: "TEAM_MANAGER", entities: [{ id: userId, name: "Ivan" }] },
+  ],
+});`,
+      ),
+      "Test a project with two managers, one without a manager, and one whose manager was deactivated.",
     ]),
     "background-job.md": recipe("Add a background job with recovery", [
       "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the run is interrupted when its lease expires, and the job can start again. A start refused while that lease lasts tries once more right after it expires. Jobs need a SQL store. See the [job fields](spec.md#job).",
@@ -1100,7 +1164,7 @@ For a plain-language request that a person must approve, follow \`request-workfl
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a service outside Clockify, such as mail or chat, \`outside-service.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
+4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a service outside Clockify, such as mail or chat, \`outside-service.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`. For managers, people who left and names, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
 6. Finish: run \`npm run format\`, then \`npm run verify\`. The add-on is done only when \`npm run verify\` passes. It fails while a handler that lists operations in \`uses\` is still the generated stub. When it fails, fix the code. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
 7. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
@@ -1343,8 +1407,8 @@ export async function renderLlms(
   ].join("\n");
 }
 
-/** Render the skill, its references, the repository copies of the skill and llms.txt. */
-export async function renderAgentDocs() {
+/** The files of each recipe project, with the written handlers in place of the stubs. */
+export function recipeProjects() {
   const projects = Object.fromEntries(
     Object.entries(specs).map(([name, spec]) => [name, compile(spec)]),
   );
@@ -1354,6 +1418,12 @@ export async function renderAgentDocs() {
         fail(`The generator wrote no ${file} for the ${name} recipe.`);
       projects[name][file] = text;
     }
+  return projects;
+}
+
+/** Render the skill, its references, the repository copies of the skill and llms.txt. */
+export async function renderAgentDocs() {
+  const projects = recipeProjects();
   const types = loadTypes(projects);
   const scripts = JSON.parse(compile({})["package.json"]).scripts;
   const files = {

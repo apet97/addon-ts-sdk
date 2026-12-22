@@ -25,7 +25,7 @@ Example: Ana started a timer at 09:00. It is still running at 11:00, when the ad
 
 ### `people.viewers`: Who may see the result or get the message? Who counts as a "manager" or a "team lead"?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the add-on has a page.
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the add-on has a page.
 
 **Answer: `admins`, given by the requester.** The request asks for an admin-only page.
 
@@ -41,7 +41,7 @@ Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan
 
 ### `records.deletedEntries`: What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the request says "deleted".
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "deleted".
 
 **Answer: `follow`, given by the requester.** The request says to take a deleted entry off the list. No restore event is received, so a restored entry returns only at its next update.
 
@@ -96,4 +96,4 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 ## Risks to review
 
-- `records.deletedEntries` is `follow`, but no webhook receives TIME_ENTRY_RESTORED. The add-on then learns of that change only when a handler reads the entries again.
+- `webhooks.entries` follows time entries, and no scheduled job reads them again. A bulk edit in Clockify can send one event for each entry, or none, and Clockify stops sending a refused delivery again after 24 hours. What the add-on misses stays wrong until that entry changes again. Accept this, or add a job with `every` that uses `timeEntries.listForUser`.

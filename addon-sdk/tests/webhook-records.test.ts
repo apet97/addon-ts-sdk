@@ -1,0 +1,193 @@
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { generateFromSpec, proposeAddon, startAddonRequest } from "create-clockify-addon";
+import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
+
+const timeoutMs = 300_000;
+const base = {
+  specVersion: 2,
+  key: "records",
+  name: "Records",
+  runtime: "node",
+  store: "sqlite",
+} as const;
+const compile = (fields: object) => compileSpec({ ...base, ...fields }, { directory: "." });
+const refusal = (fields: object) => {
+  try {
+    compile(fields);
+  } catch (error) {
+    return error as { code: string; item: string; reason: string };
+  }
+  throw new Error("The spec was accepted.");
+};
+const hook = (events: string[], uses: string[]) => ({ webhooks: { entries: { events, uses } } });
+const job = (every?: string) => ({
+  jobs: { again: { ...(every && { every }), uses: ["users.list", "timeEntries.listForUser"] } },
+});
+
+async function directoryWithModules() {
+  const directory = await mkdtemp(join(tmpdir(), "webhook-records-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await symlink(
+    resolve(import.meta.dirname, "../../node_modules"),
+    join(directory, "node_modules"),
+    "junction",
+  );
+  return directory;
+}
+
+describe("a webhook that gets a split", () => {
+  const split = ["TIMER_STOPPED", "TIME_ENTRY_SPLIT"];
+
+  it("is refused while it cannot find the second entry, with the operation and the helper", () => {
+    expect(refusal(hook(split, ["timeEntries.get"]))).toMatchObject({
+      code: "E_SPLIT_SECOND_ENTRY",
+      item: "webhooks.entries.uses",
+      reason: expect.stringMatching(/Add timeEntries\.listForUser to uses: deliveredEntries/),
+    });
+  });
+
+  it("is accepted with the entry list, with a job that lists the entries, or without a read", () => {
+    compile(hook(split, ["timeEntries.get", "timeEntries.listForUser"]));
+    compile({ ...hook(split, ["timeEntries.get"]), ...job() });
+    compile(hook(split, []));
+    compile(hook(["TIMER_STOPPED"], ["timeEntries.get"]));
+  });
+});
+
+describe("the generated webhook stub", () => {
+  it(
+    "reads the record again, handles one that is gone, and passes the type check and lint",
+    async () => {
+      const directory = await directoryWithModules();
+      await generateFromSpec({
+        directory,
+        spec: {
+          ...base,
+          webhooks: {
+            entries: {
+              events: ["TIME_ENTRY_SPLIT", "TIME_ENTRY_DELETED"],
+              uses: ["timeEntries.get", "timeEntries.listForUser"],
+            },
+            stopped: { events: ["TIMER_STOPPED"], uses: ["timeEntries.get"] },
+            started: {
+              events: ["TIME_ENTRY_SPLIT"],
+              path: "/webhooks/started",
+              uses: ["timeEntries.get"],
+            },
+            projects: {
+              events: ["NEW_PROJECT", "PROJECT_UPDATED", "PROJECT_DELETED"],
+              uses: ["projects.get"],
+            },
+            tags: { events: ["TAG_UPDATED"], uses: ["tags.get"] },
+            clients: { events: ["CLIENT_DELETED"], uses: ["clients.get"] },
+            mixed: { events: ["NEW_TASK", "NEW_TAG"], uses: ["tags.get"] },
+          },
+          ...job("day"),
+        } as never,
+      });
+      const handler = (id: string) =>
+        readFile(join(directory, `src/handlers/webhooks.${id}.ts`), "utf8");
+      for (const id of ["entries", "stopped"]) {
+        const text = await handler(id);
+        expect(text).toContain("await deliveredEntries(ctx.clockify, ctx)");
+        expect(text).toContain("A bulk edit can send no event");
+        expect(text.includes("for a split both parts")).toBe(id === "entries");
+      }
+      expect(await handler("started")).toContain("A split makes a second entry");
+      const projects = await handler("projects");
+      expect(projects).toContain('ctx.event === "PROJECT_DELETED"');
+      expect(projects).toContain("ctx.clockify.projects.get({ projectId: id })");
+      expect(await handler("tags")).toContain("ctx.clockify.tags.get({ tagId: id })");
+      for (const id of ["clients", "mixed"]) expect(await handler(id)).toContain("() => undefined");
+      for (const script of ["typecheck", "lint", "format:check"]) {
+        const { status, stdout, stderr } = spawnSync("npm", ["run", "--silent", script], {
+          cwd: directory,
+          encoding: "utf8",
+        });
+        expect(status, script + stdout + stderr).toBe(0);
+      }
+    },
+    timeoutMs,
+  );
+});
+
+describe("the proposal of an add-on that follows time entries", () => {
+  it(
+    "names the bulk edit until a scheduled job reads the entries again",
+    async () => {
+      const directory = await directoryWithModules();
+      await startAddonRequest({
+        directory,
+        request: "Keep a copy of each time entry.",
+        key: "records",
+        name: "Records",
+      } as never);
+      await writeFile(
+        join(directory, "workflow/invariants.ts"),
+        `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+export const invariants = defineInvariants({
+  invariants: [{ name: "each entry has one copy", check: () => undefined }],
+  steps: [{ name: "wait", run: () => undefined }],
+});
+`,
+      );
+      const propose = async (fields: object) => {
+        const file = join(directory, "addon.spec.json");
+        const events = ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED"];
+        const decisions = Object.fromEntries(
+          Object.entries({ "people.covered": "everyone", "people.inactiveUsers": "included" }).map(
+            ([id, choice]) => [id, { choice, by: "defaulted", reason: "Each entry is copied." }],
+          ),
+        );
+        const spec = { ...base, ...hook(events, ["timeEntries.get"]), ...fields };
+        await writeFile(file, JSON.stringify(spec));
+        await proposeAddon({ directory }).catch(async () => {
+          await writeFile(file, JSON.stringify({ ...spec, decisions }));
+          await proposeAddon({ directory });
+        });
+        return readFile(join(directory, "workflow/PROPOSAL.md"), "utf8");
+      };
+      const point =
+        "`webhooks.entries` follows time entries, and no scheduled job reads them again";
+      expect(await propose({})).toContain(point);
+      expect(await propose(job())).toContain(point);
+      expect(await propose(job("hour"))).not.toContain(point);
+    },
+    timeoutMs,
+  );
+});
+
+describe("a dropdown of people that starts empty", () => {
+  const people = (setting: object) => ({
+    settings: {
+      kind: "managed",
+      tabs: [
+        { id: "a", name: "A", settings: [{ id: "x", name: "X", type: "NUMBER", value: 1 }] },
+        { id: "b", name: "B", settings: [{ id: "who", name: "Who", ...setting }] },
+      ],
+    },
+  });
+
+  it("says what Clockify does and names the hosted settings page", () => {
+    for (const setting of [
+      { type: "USER_DROPDOWN_MULTIPLE", value: [] },
+      { type: "USER_DROPDOWN_MULTIPLE", value: [""] },
+      { type: "USER_DROPDOWN_MULTIPLE" },
+      { type: "USER_DROPDOWN_SINGLE", value: "" },
+      { type: "USER_DROPDOWN_SINGLE" },
+    ]) {
+      const error = refusal(people(setting));
+      expect(error).toMatchObject({ code: "E_SPEC_SCHEMA" });
+      expect(error.item).toContain("$.settings.tabs[1].settings[0].value");
+      expect(error.reason).toContain("the person who installs the add-on");
+      expect(error.reason).toContain('"kind": "hosted"');
+    }
+    expect(refusal(people({ type: "DROPDOWN_MULTIPLE", value: [] })).reason).toBe(
+      "Supply a nonempty list.",
+    );
+  });
+});

@@ -1,0 +1,262 @@
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { describe, expect, it, vi } from "vitest";
+import {
+  currentRecord,
+  deliveredEntries,
+  planImport,
+  projectManagers,
+  teamManagers,
+  userNames,
+  type ImportedPiece,
+} from "../src/define";
+
+const DAY = "2026-11-03";
+const at = (clock: string) => `${DAY}T${clock}:00Z`;
+const entry = (id: string, start: string, end: string | null) => ({
+  id,
+  timeInterval: { start: at(start), end: end && at(end) },
+});
+/** What the Clockify SDK throws for an answer with this status and body. */
+async function refusal(statusCode: number, body: unknown) {
+  const { ClockifyApiError } = await import("@apet97/clockify115-sdk");
+  return new ClockifyApiError({ message: "refused", statusCode, body });
+}
+const gone = () => refusal(400, { code: 501, message: "Time entry doesn't belong to Workspace" });
+
+describe("the entries of a delivery", () => {
+  const payload = { id: "a", userId: "u" };
+
+  it("gives the entry as Clockify has it now, and reads nothing for a deletion", async () => {
+    const get = vi.fn().mockResolvedValue(entry("a", "09:00", "10:00"));
+    const clockify = { timeEntries: { get } };
+    expect(await deliveredEntries(clockify, { event: "TIME_ENTRY_UPDATED", payload })).toEqual([
+      { id: "a", entry: entry("a", "09:00", "10:00") },
+    ]);
+    expect(await deliveredEntries(clockify, { event: "TIME_ENTRY_DELETED", payload })).toEqual([
+      { id: "a", entry: undefined },
+    ]);
+    expect(get.mock.calls).toEqual([[{ timeEntryId: "a" }]]);
+  });
+
+  it("says that an entry is gone for Clockify's 400 and for a 404, and throws any other failure", async () => {
+    for (const error of [await gone(), await refusal(404, { message: "Not found" })])
+      expect(await currentRecord(() => Promise.reject(error))).toBeUndefined();
+    for (const error of [
+      await refusal(400, { code: 501, message: "Page size cannot be larger than 5,000." }),
+      await refusal(429, { message: "Too many requests" }),
+      await refusal(503, {}),
+      new Error("The add-on's own mistake"),
+    ])
+      await expect(currentRecord(() => Promise.reject(error))).rejects.toBe(error);
+  }, 30_000);
+
+  it("finds the second part of a split, whichever part the event names, and no neighbour", async () => {
+    const all = [
+      entry("before", "07:00", "08:59"),
+      entry("a", "09:00", "10:00"),
+      entry("b", "10:00", "12:00"),
+      entry("running", "12:01", null),
+    ];
+    const clockify = {
+      timeEntries: {
+        get: ({ timeEntryId }: { timeEntryId: string }) =>
+          Promise.resolve(all.find(({ id }) => id === timeEntryId)!),
+        listForUser: vi.fn().mockResolvedValue(all),
+      },
+    };
+    for (const [named, other] of [
+      ["a", "b"],
+      ["b", "a"],
+    ] as const) {
+      const found = await deliveredEntries(clockify, {
+        event: "TIME_ENTRY_SPLIT",
+        payload: { id: named, userId: "u" },
+      });
+      expect(found.map(({ id }) => id)).toEqual([named, other]);
+      expect(found[1]?.entry).toEqual(all.find(({ id }) => id === other));
+    }
+  });
+
+  it("asks for the entry list in the type when the webhook gets a split", () => {
+    const clockify = { timeEntries: { get: () => Promise.resolve(entry("a", "09:00", "10:00")) } };
+    const event = "TIME_ENTRY_SPLIT" as "TIME_ENTRY_SPLIT" | "TIMER_STOPPED";
+    // @ts-expect-error A split needs timeEntries.listForUser in uses.
+    void (() => deliveredEntries(clockify, { event, payload }));
+  });
+});
+
+describe("people", () => {
+  const user = (id: string, name: string, roles: object[] = [], status = "ACTIVE") => ({
+    id,
+    name,
+    email: `${id}@x.example`,
+    status,
+    roles,
+  });
+  const manages = (role: string, ...ids: string[]) => ({
+    role,
+    entities: ids.map((id) => ({ id })),
+  });
+  const people = [
+    user("olga", "Olga", [{ role: "WORKSPACE_OWN" }]),
+    user("ana", "Ana", [{ role: "WORKSPACE_ADMIN" }]),
+    user("petra", "Petra", [manages("PROJECT_MANAGER", "website", "shop")]),
+    user("paul", "Paul", [manages("PROJECT_MANAGER", "website")]),
+    user("mark", "Mark", [manages("TEAM_MANAGER", "website")]),
+  ];
+  const list = vi.fn((request: { status: string }) =>
+    Promise.resolve(request.status === "ACTIVE" ? people : [...people, user("lea", "Lea")]),
+  );
+
+  it("names every manager of a project, reads the people once, and lets the admins stand in", async () => {
+    list.mockClear();
+    const managersOf = await projectManagers({ users: { list } });
+    const ids = (projectId: string) => {
+      const { people: found, standIn } = managersOf(projectId);
+      return [found.map(({ id }) => id), standIn];
+    };
+    expect(ids("website")).toEqual([["petra", "paul"], false]);
+    expect(ids("shop")).toEqual([["petra"], false]);
+    expect(ids("nobody-manages-it")).toEqual([["olga", "ana"], true]);
+    expect(list).toHaveBeenCalledOnce();
+    expect(list.mock.calls[0]?.[0]).toMatchObject({ status: "ACTIVE", "include-roles": true });
+  });
+
+  it("leaves out a team manager who left, and lets the admins stand in for a person without one", async () => {
+    const managers = (...found: object[]) => ({
+      users: { list, findUserTeamManagers: () => Promise.resolve(found as never) },
+    });
+    const mark = user("mark", "Mark");
+    expect(await teamManagers(managers(mark, user("lea", "Lea")), "ivan")).toEqual({
+      people: [{ id: "mark", name: "Mark", email: "mark@x.example" }],
+      standIn: false,
+    });
+    for (const clockify of [managers(), managers(user("lea", "Lea"))])
+      expect(await teamManagers(clockify, "ivan")).toMatchObject({
+        people: [{ id: "olga" }, { id: "ana" }],
+        standIn: true,
+      });
+  });
+
+  it("gives two people with one name two labels, and a person without a name their email", async () => {
+    const rows = [
+      { id: "1", name: "Ana Lee", email: "ana@a.example" },
+      { id: "2", name: "Ana Lee", email: "ana@b.example" },
+      { id: "3", name: "Ben", email: "ben@a.example" },
+      { id: "4", name: "", email: "new@a.example" },
+      { id: "5", name: "Kim", email: "" },
+      { id: "6", name: "Kim", email: "" },
+      { id: "7", name: "Bo", email: "same@a.example" },
+      { id: "8", name: "Bo", email: "same@a.example" },
+    ];
+    const names = await userNames({ users: { list: () => Promise.resolve(rows) } });
+    expect([...names.values()]).toEqual([
+      "Ana Lee (ana@a.example)",
+      "Ana Lee (ana@b.example)",
+      "Ben",
+      "new@a.example",
+      "Kim (5)",
+      "Kim (6)",
+      "Bo (7)",
+      "Bo (8)",
+    ]);
+  });
+
+  it("reads the managers from the emulator's own answer, without one who was deactivated", async () => {
+    const emulator = emulateAddon({
+      manifest: { key: "k", name: "K", baseUrl: "https://k.example" },
+      handler: () => new Response(),
+    } as never);
+    const { createClockifyClient } = await import("@apet97/clockify115-sdk");
+    const { workspaceId, userId, state } = emulator;
+    const [owner, other] = state.users;
+    const joined = (id: string, membershipStatus = "ACTIVE") => ({
+      ...structuredClone(other!),
+      id,
+      email: `${id}@x.example`,
+      roles: [manages("PROJECT_MANAGER", "website")],
+      memberships: [
+        { userId: id, targetId: workspaceId, membershipType: "WORKSPACE", membershipStatus },
+      ],
+    });
+    const petra = "0000000000000000000000c1";
+    const paul = "0000000000000000000000c2";
+    state.users.splice(0, state.users.length, owner!, joined(petra), joined(paul));
+    const client = createClockifyClient({
+      apiKey: "test",
+      baseUrl: emulator.backendUrl,
+      fetch: emulator.fetch,
+    } as never);
+    const users = {
+      list: (request: object) => client.users.list({ workspaceId, ...request } as never),
+    };
+    const before = await projectManagers({ users });
+    expect(before("website").people).toHaveLength(2);
+    state.users[1] = joined(petra, "INACTIVE");
+    const after = await projectManagers({ users });
+    expect(after("website").people.map(({ id }) => id)).toEqual([paul]);
+    expect(after("shop")).toMatchObject({ people: [{ id: userId }], standIn: true });
+    await emulator.close();
+  }, 30_000);
+});
+
+describe("the plan of an import", () => {
+  const window = { from: "2026-11-02", to: "2026-11-08" };
+  const piece = (key: string, text = key, day = DAY) => ({ key, day, entry: text });
+  const row = (key: string, written = key, day = DAY): ImportedPiece => ({
+    key,
+    day,
+    entryId: `entry-${key}`,
+    written,
+  });
+  const plan = (
+    source: ReturnType<typeof piece>[],
+    stored: ImportedPiece[],
+    current: Record<string, string>,
+  ) =>
+    planImport({
+      window,
+      source,
+      stored,
+      current: new Map(Object.entries(current).map(([key, text]) => [`entry-${key}`, text])),
+      fingerprint: (text) => text,
+    });
+  const nothing = { create: [], update: [], remove: [], left: [] };
+
+  it("writes nothing when nothing changed", () => {
+    expect(plan([piece("a")], [row("a")], { a: "a" })).toEqual(nothing);
+  });
+  it("creates a new piece, updates a changed one and removes a lost one", () => {
+    expect(
+      plan([piece("new"), piece("a", "a2")], [row("a"), row("lost")], { a: "a", lost: "lost" }),
+    ).toEqual({
+      ...nothing,
+      create: [piece("new")],
+      update: [{ ...piece("a", "a2"), entryId: "entry-a" }],
+      remove: [row("lost")],
+    });
+  });
+  it("leaves an entry that a person changed or deleted, also when the source changed or lost it", () => {
+    for (const source of [[piece("a"), piece("b")], [piece("a", "a2"), piece("b", "b2")], []])
+      expect(plan(source, [row("a"), row("b")], { a: "mine" })).toEqual({
+        ...nothing,
+        left: [
+          { ...row("a"), by: "changed" },
+          { ...row("b"), by: "deleted" },
+        ],
+      });
+  });
+  it("records an update that Clockify applied although its answer was lost", () => {
+    expect(plan([piece("a", "a2")], [row("a")], { a: "a2" })).toEqual({
+      ...nothing,
+      update: [{ ...piece("a", "a2"), entryId: "entry-a" }],
+    });
+  });
+  it("does not touch a stored piece outside the days that it read", () => {
+    expect(plan([], [row("old", "old", "2026-11-01")], { old: "old" })).toEqual(nothing);
+  });
+  it("refuses two pieces with one key and a piece outside the window", () => {
+    expect(() => plan([piece("a"), piece("a")], [], {})).toThrow("original start");
+    expect(() => plan([piece("a", "a", "2026-11-09")], [], {})).toThrow("outside the window");
+  });
+});

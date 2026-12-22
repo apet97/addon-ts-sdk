@@ -87,7 +87,7 @@ export interface EntryOptions {
    * breaks, holidays and time off as well. The spec's decision `period.entryTypes` holds the answer of the requester.
    */
   readonly types: "all" | readonly [EntryType, ...EntryType[]];
-  /** Only this user's entries. Without it or `userIds`, every user in the workspace, inactive ones too. */
+  /** Only this user's entries. Without it or `userIds`, every user that Clockify lists, inactive ones too. */
   readonly userId?: string;
   /** Only these users' entries. */
   readonly userIds?: readonly string[];
@@ -102,8 +102,10 @@ type NamedUsers = EntryOptions &
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
  * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
- * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
- * `users.list`. A list that comes back incomplete throws.
+ * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
+ * every user's entries, which also needs `users.list`. That includes people who were deactivated, whose entries still
+ * count. Clockify documents that its list leaves out limited and deleted accounts: pass their `userIds` to read their
+ * entries. A list that comes back incomplete throws.
  */
 export function timeEntriesIn<E extends Entry>(
   clockify: EntryReader<E>,

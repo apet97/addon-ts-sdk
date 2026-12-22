@@ -161,7 +161,7 @@ export function e2e({ runtime, store, outside }) {
       assert.ok(validated.ok);
       const manifest = validated.value;
       const parentOrigin="https://app.clockify.me";
-      const clock = emulateAddon({manifest,role:"owner",handler:req=>dispatch(req)});
+      const clock = emulateAddon({manifest,role:"owner",decisions:"model",handler:req=>dispatch(req)});
       t.after(()=>clock.close());
       ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
       ${local.setup}
@@ -356,7 +356,7 @@ export function twinHelper(spec) {
       if (!validated.ok) throw new Error("manifest.json is invalid: run npm run regenerate.");
       const manifest = validated.value;
       const parentOrigin = "https://app.clockify.me";
-      const clock = emulateAddon({manifest, role:"owner", handler:request=>dispatch(request), ...options});
+      const clock = emulateAddon({manifest, role:"owner", decisions:"model", handler:request=>dispatch(request), ...options});
       t.after(()=>clock.close());
       ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
       ${target.start}

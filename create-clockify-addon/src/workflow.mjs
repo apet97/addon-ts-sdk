@@ -54,6 +54,7 @@ import {
   unnamedRepeat,
   unnamedRisk,
 } from "./unnamed-records.mjs";
+import { recordRisks } from "./webhook-records.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -448,7 +449,7 @@ function effectRows(plan, catalog) {
 }
 
 function risks({ spec, plan, effects, outline, decisions, directory }) {
-  const found = decisionRisks(decisions, spec);
+  const found = [...decisionRisks(decisions, spec), ...recordRisks(spec)];
   found.push(...outsideRisks(spec.outside));
   found.push(...planRisks(directory, plan, effects), ...tableRisks(spec));
   for (const row of effects) {

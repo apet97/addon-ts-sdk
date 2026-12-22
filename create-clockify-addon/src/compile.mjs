@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkDecisions } from "./decisions.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
+import { checkSplits } from "./webhook-records.mjs";
 
 export const sdk = "@apet97/clockify-addon-sdk";
 export const client = "@apet97/clockify115-sdk";
@@ -450,13 +451,25 @@ const helperExamples = {
     "const { timeZone, weekStart, assumed } = await viewerCalendar(ctx.clockify, ctx.claims);",
     `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start, and the page still opens when Clockify does not answer.`,
   ],
+  deliveredEntries: [
+    "for (const { id, entry } of await deliveredEntries(ctx.clockify, ctx)) …",
+    `deliveredEntries comes from "${sdk}/define", for a webhook of time entries. It gives each entry of the delivery as Clockify has it now, or undefined for one that is gone. For a split it gives both parts and needs timeEntries.listForUser in uses.`,
+  ],
   timeEntriesIn: [
     'for await (const entry of timeEntriesIn(ctx.clockify, dayWindow("2026-01-05", "2026-01-11", "Europe/Belgrade"), { userId, types: ["REGULAR"] })) …',
     `timeEntriesIn and dayWindow come from "${sdk}/define". The loop gets each finished entry of working time that starts in those days of that time zone. Breaks, holidays and time off are entries too: list their types, BREAK, HOLIDAY and TIME_OFF, or pass "all", as decisions["period.entryTypes"] says. Without { userId } it reads every user, which needs users.list in uses.`,
   ],
   userNames: [
     "const names = await userNames(ctx.clockify);",
-    `userNames comes from "${sdk}/define". It gives a Map from user ID to name and reads every page.`,
+    `userNames comes from "${sdk}/define". It gives a Map from user ID to a name that no other person has. People who left are in it, because their entries still count. For the people who work here now, use listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false }).`,
+  ],
+  projectManagers: [
+    "const managersOf = await projectManagers(ctx.clockify); const { people, standIn } = managersOf(projectId);",
+    `projectManagers comes from "${sdk}/define". It gives who manages a project. The owner and the admins stand in for a project without a manager.`,
+  ],
+  teamManagers: [
+    "const { people, standIn } = await teamManagers(ctx.clockify, userId);",
+    `teamManagers comes from "${sdk}/define". It gives who manages a person, and needs users.findUserTeamManagers and users.list in uses.`,
   ],
   projectNames: [
     "const names = await projectNames(ctx.clockify);",
@@ -577,6 +590,7 @@ export function compileSpec(
   }
   validateSpec(spec);
   checkDecisions(spec.decisions);
+  checkSplits(spec);
   const {
     runtime,
     store,
