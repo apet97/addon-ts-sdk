@@ -866,34 +866,47 @@ test("adds", () => assert.equal(total(60, 30, 0), 90));`),
     expect(report.untested).toEqual([{ place: "src/a.ts:1", code: "seconds + more + rest" }]);
   });
 
-  it.each([
-    {
-      name: "does not count one more state of a page that slow runs see until a job ends",
-      shows: "wrong && turn <= 2 ? ['Checking', 'Done'] : ['Done']",
-      counts: "unseen",
-      pairs: 2,
-    },
-    {
-      name: "does not count an order that a random ID decides",
-      shows: "[(wrong ? turn <= 2 : turn > 3) ? 'Bo, Ana' : 'Ana, Bo']",
-      counts: "unseen",
-      pairs: 2,
-    },
-    {
-      name: "counts what all runs with the bug show in the same way",
-      shows: "[wrong ? 'Bo, Ana' : 'Ana, Bo']",
-      counts: "missed",
-      line: /^warning E_PLANTED_BUG src\/a\.ts:2: .* With it, GET \/manifest answered 200: .*Bo, Ana.* instead of .*Ana, Bo/,
-      pairs: 3,
-    },
-    {
-      name: "names a bug with another wrong value in each run",
-      shows: "[wrong ? 'Bo ' + turn : 'Ana']",
-      counts: "undecided",
-      line: /^warning E_PLANTED_UNSTABLE src\/a\.ts:2: .* the answers differ from run to run: GET \/manifest answered 200 gives .*Bo 1.* or .*Ana/,
-      pairs: 3,
-    },
-  ] as const)("$name", async ({ shows, counts, pairs, ...expected }) => {
+  it.each<
+    [
+      string,
+      { shows: string; counts: "missed" | "undecided" | "unseen"; pairs: number; line?: RegExp },
+    ]
+  >([
+    [
+      "does not count one more state of a page that slow runs see until a job ends",
+      {
+        shows: "wrong && turn <= 2 ? ['Checking', 'Done'] : ['Done']",
+        counts: "unseen",
+        pairs: 2,
+      },
+    ],
+    [
+      "does not count an order that a random ID decides",
+      {
+        shows: "[(wrong ? turn <= 2 : turn > 3) ? 'Bo, Ana' : 'Ana, Bo']",
+        counts: "unseen",
+        pairs: 2,
+      },
+    ],
+    [
+      "counts what all runs with the bug show in the same way",
+      {
+        shows: "[wrong ? 'Bo, Ana' : 'Ana, Bo']",
+        counts: "missed",
+        pairs: 3,
+        line: /^warning E_PLANTED_BUG src\/a\.ts:2: .* With it, GET \/manifest answered 200: .*Bo, Ana.* instead of .*Ana, Bo/,
+      },
+    ],
+    [
+      "names a bug with another wrong value in each run",
+      {
+        shows: "[wrong ? 'Bo ' + turn : 'Ana']",
+        counts: "undecided",
+        pairs: 3,
+        line: /^warning E_PLANTED_UNSTABLE src\/a\.ts:2: .* the answers differ from run to run: GET \/manifest answered 200 gives .*Bo 1.* or .*Ana/,
+      },
+    ],
+  ])("%s", async (_, { shows, counts, pairs, line }) => {
     // Each run writes R (without the bug) or W (with it) when it starts, and a dot when it ends. By its turn it knows
     // what to show, so nothing here depends on chance.
     const log = join(await mkdtemp(join(tmpdir(), "planted-turns-")), "log");
@@ -930,7 +943,7 @@ test("answers", async () => {
       bugs.length,
     ]);
     expect(Object.fromEntries(count)).toEqual({ missed: 0, undecided: 0, unseen: 0, [counts]: 1 });
-    if ("line" in expected) expect(plantedLines(report)[0]).toMatch(expected.line);
+    if (line) expect(plantedLines(report)[0]).toMatch(line);
     // After two runs side by side and the first one with the bug, the pairs run in turn.
     expect((await readFile(log, "utf8")).slice("RR..".length)).toBe(`W.${"R.W.".repeat(pairs)}`);
   });
