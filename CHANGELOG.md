@@ -507,6 +507,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   projection, which has the same rule. Before, a deletion that arrived again after a restore, and an update that
   overlapped a deletion, left a wrong row. The first "not found" for a new entry is no longer taken for a deletion. A
   read that Clockify refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
+- A job on D1 keeps its lease for as long as it runs, as on SQLite and PostgreSQL. Before, a job that took longer than 2
+  minutes ended as `interrupted` on Workers, and its next call to Clockify failed. A run that has lost its lease still
+  writes nothing: `job-lease.test.ts` lets two runs of one job overlap on SQLite and on D1.
+- `timeEntriesIn` reads the entries of 8 users at the same time. Before, it read one user after another: with answers in
+  150 ms, a page for 300 users got no answer within the 30 seconds that Clockify waits. Now it takes 9 seconds. The order
+  of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
+  left out of the total without a word.
+- The request budget that processes share through the database counts on the add-on's clock, the `now` given to
+  `instantiate`, as the rest of the kit does.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
@@ -1007,10 +1016,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   record. It also knows the malformed ID that the SDK refuses to send.
 - The example payload of a time-entry webhook has `task` and `tags`, as Clockify's deliveries have, and
   no `taskId` and `tagIds`.
-- `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify, userId)` from `/define` find who
-  manages a project or a person. The owner and the admins stand in when nobody does, and `standIn`
-  says so. `projectManagers` throws when Clockify's list does not say which projects a project manager
-  has. The recipe `people.md` shows both.
+- `isWorkspaceAdmin(user)` from `/define` tells whether a person of `users.list` is the owner or an admin. The list calls
+  the owner `WORKSPACE_OWN`, not `OWNER`. It throws for a person that was read without `"include-roles": true`.
+- `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify)` from `/define` find who
+  manages a project or a person. Each reads the list of people once, for any number of projects or
+  people. The owner and the admins stand in when nobody does, and `standIn` says so. `projectManagers`
+  throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
+  shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
   follows a source outside it, such as a calendar. An event that moves away from an entry that a person
   changed or deleted, or from a past day, is `held` and not booked twice. The recipe

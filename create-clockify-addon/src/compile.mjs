@@ -502,7 +502,7 @@ function parameters(schema, skip = []) {
 }
 
 /** A short working call of each kit helper that its helper-operations.json names, and what the call gives. */
-const helperExamples = {
+export const helperExamples = {
   stopTimer: [
     "const stopped = await stopTimer(ctx.clockify, entry, { end: ctx.now() });",
     `stopTimer comes from "${sdk}/define". It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
@@ -528,8 +528,8 @@ const helperExamples = {
     `projectManagers comes from "${sdk}/define". It gives who manages a project. The owner and the admins stand in for a project without a manager.`,
   ],
   teamManagers: [
-    "const { people, standIn } = await teamManagers(ctx.clockify, userId);",
-    `teamManagers comes from "${sdk}/define". It gives who manages a person, and needs users.findUserTeamManagers and users.list in uses.`,
+    "const managersOf = await teamManagers(ctx.clockify); const { people, standIn } = await managersOf(userId);",
+    `teamManagers comes from "${sdk}/define". It gives who manages a person, for as many people as you like: call it once, before a loop. It needs users.findUserTeamManagers and users.list in uses.`,
   ],
   projectNames: [
     "const names = await projectNames(ctx.clockify);",

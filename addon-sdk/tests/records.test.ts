@@ -5,6 +5,7 @@ import {
   currentRecord,
   defineAddon,
   deliveredEntry,
+  isWorkspaceAdmin,
   planImport,
   projectManagers,
   teamManagers,
@@ -223,6 +224,18 @@ describe("people", () => {
     expect(list.mock.calls[0]?.[0]).toMatchObject({ status: "ACTIVE", "include-roles": true });
   });
 
+  it("knows the owner and the admins in the list of people", () => {
+    const admin = (...roles: object[]) => isWorkspaceAdmin({ roles });
+    // The two codes of the recorded lists. The owner's token says OWNER, and no list does.
+    expect(admin({ role: "WORKSPACE_OWN" })).toBe(true);
+    expect(admin({ role: "WORKSPACE_ADMIN" })).toBe(true);
+    expect(admin(manages("TEAM_MANAGER", "ivan"), { role: "WORKSPACE_ADMIN" })).toBe(true);
+    expect(admin(manages("TEAM_MANAGER", "ivan"), manages("PROJECT_MANAGER", "shop"))).toBe(false);
+    expect(admin()).toBe(false);
+    // The recorded lists leave `roles` out when the request does not ask for them.
+    expect(() => isWorkspaceAdmin({ roles: undefined })).toThrow('"include-roles": true');
+  });
+
   it("throws when a project manager comes without the projects of the role", async () => {
     // The first form is the only one in the recordings.
     for (const role of [
@@ -235,20 +248,56 @@ describe("people", () => {
     }
   });
 
-  it("leaves out a team manager who left, and lets the admins stand in for a person without one", async () => {
-    const managers = (...found: object[]) => ({
-      users: { list, findUserTeamManagers: () => Promise.resolve(found as never) },
+  describe("the team managers of many people", () => {
+    const team = (...roles: object[]) => [
+      user("olga", "Olga", [{ role: "WORKSPACE_OWN" }]),
+      user("mark", "Mark", roles),
+      user("tess", "Tess", [manages("TEAM_MANAGER", "ivan")]),
+      user("lea", "Lea", [manages("TEAM_MANAGER", "ivan", "ben")], "INACTIVE"),
+    ];
+    const asked = async (rows: object[], ...found: object[]) => {
+      const findUserTeamManagers = vi.fn(() => Promise.resolve(found as never));
+      const read = vi.fn(() => Promise.resolve(rows as never));
+      const managersOf = await teamManagers({ users: { list: read, findUserTeamManagers } });
+      const ids = async (userId: string) => {
+        const { people: who, standIn } = await managersOf(userId);
+        return [who.map(({ id }) => id), standIn];
+      };
+      return { ids, read, findUserTeamManagers };
+    };
+
+    it("come from one read of the people, without a manager who left, and the admins stand in", async () => {
+      const { ids, read, findUserTeamManagers } = await asked(
+        team(manages("TEAM_MANAGER", "ivan"), manages("PROJECT_MANAGER", "ben")),
+      );
+      expect(await ids("ivan")).toEqual([["mark", "tess"], false]);
+      // Lea manages Ben and left. Mark manages a project whose ID is not a person's.
+      for (const person of ["ben", "nobody-manages-me"])
+        expect(await ids(person)).toEqual([["olga"], true]);
+      expect(read).toHaveBeenCalledOnce();
+      expect(findUserTeamManagers).not.toHaveBeenCalled();
     });
-    const mark = user("mark", "Mark");
-    expect(await teamManagers(managers(mark, user("lea", "Lea")), "ivan")).toEqual({
-      people: [{ id: "mark", name: "Mark", email: "mark@x.example" }],
-      standIn: false,
+
+    it.each([
+      ["without the people of the team", { role: "TEAM_MANAGER" }],
+      [
+        "through a user group",
+        {
+          role: "TEAM_MANAGER",
+          entities: [{ id: "group", source: { type: "USER_GROUP", id: "group" } }],
+        },
+      ],
+    ])("come from Clockify for each person when a team is listed %s", async (_form, role) => {
+      const { ids, read, findUserTeamManagers } = await asked(
+        team(role),
+        user("mark", "Mark"),
+        user("lea", "Lea"),
+      );
+      expect(await ids("ben")).toEqual([["mark"], false]);
+      expect(findUserTeamManagers).toHaveBeenCalledWith(expect.objectContaining({ userId: "ben" }));
+      expect(await (await asked(team(role))).ids("ben")).toEqual([["olga"], true]);
+      expect(read).toHaveBeenCalledOnce();
     });
-    for (const clockify of [managers(), managers(user("lea", "Lea"))])
-      expect(await teamManagers(clockify, "ivan")).toMatchObject({
-        people: [{ id: "olga" }, { id: "ana" }],
-        standIn: true,
-      });
   });
 
   it("gives two people with one name two labels, and a person without a name their email", async () => {
