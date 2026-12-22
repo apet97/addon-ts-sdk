@@ -36,7 +36,7 @@ const linesTable = (caption: string, rows: readonly Line[]) =>
   });
 
 const handler: ComponentHandler<"components.report"> = async (ctx) => {
-  const { timeZone, weekStart, assumed } = await viewerCalendar(
+  const { timeZone, weekStart } = await viewerCalendar(
     ctx.clockify,
     ctx.claims,
   );
@@ -65,8 +65,7 @@ const handler: ComponentHandler<"components.report"> = async (ctx) => {
       }),
       html`<p>
         ${hours(report.seconds)} hours from ${from} to ${to}. The days are in
-        the time zone
-        ${timeZone}${assumed.includes("timeZone") ? ", because Clockify named none" : ""}.
+        the time zone ${timeZone}.
       </p>`,
       linesTable("People", report.people),
       linesTable("Projects", report.projects),

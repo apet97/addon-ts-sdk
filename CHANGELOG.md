@@ -1021,8 +1021,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `workedDays` and `workShifts` in `/define`: the time worked on each local day, split at midnight, and the shifts of a
   person with the rest before each. Overlapping entries count once, and a clock change counts the hours that passed.
 - `hoursToMilliseconds` in `/define` converts a limit in hours, such as 8.2, to whole milliseconds.
-- `viewerCalendar` in `/define` gives the viewer's time zone and week start. The page still opens when Clockify does not
-  answer the profile, and `assumed` names what stood in.
+- `viewerCalendar` in `/define` gives the viewer's time zone and week start. It throws when Clockify does not give the
+  profile, so that an action never writes for the wrong days. A page that shows something rather than nothing passes
+  `{ assumeUtc: true }`: UTC and Monday then stand in, and `assumed` says so.
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
   with the code. The proposal and the handler stub say that the stop of a timer names no entry.
 - The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
