@@ -73,6 +73,11 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
         await answerAll(directory);
         const ready = await checkAddonReadiness({ directory, planted: false });
         expect(ready.ready, JSON.stringify(ready.checks, undefined, 2)).toBe(true);
+        // The run sent each form of the shape, and each job had work.
+        const seen = ["routes.success", "jobs.work", "work.seen"];
+        expect(
+          ready.checks.filter(({ id, status }) => seen.includes(id) && status === "warn"),
+        ).toEqual([]);
       } finally {
         await rm(directory, { recursive: true, force: true });
       }

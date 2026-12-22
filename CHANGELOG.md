@@ -411,6 +411,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   recordings say which lists have pages: the holidays come all at once.
 - `fillWorkspace` gives every second record values in the fields that Clockify resets when an update leaves them out, such
   as the note of a client. Without them a run could not show the loss.
+- `fillWorkspace` adds a time entry of the owner without a description. An add-on that looks for such entries now has
+  something to do in `--ready` and in the generated test.
 - The handler stubs of the four PATCHes that replace a list or a group of fields, such as `projects.updateMemberships`,
   build the body from the record, as those of a PUT do. `E_STALE_RESEND` covers these PATCHes too.
 - `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
