@@ -2,6 +2,7 @@ import { UnauthorizedError } from "@apet97/clockify115-sdk/errors";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+  action,
   defineAddon,
   job,
   writeOnce,
@@ -599,6 +600,21 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
       ...base,
       onInstalled: { start: "setup" },
       onStatusChanged: () => undefined,
+      actions: {
+        setup: action({
+          async handler({ jobs }) {
+            const { status } = await jobs.start("setup", { subjectId: "setup" });
+            return { status };
+          },
+        }),
+        // An action with `start` in the spec does this.
+        plain: action({
+          async handler({ jobs }) {
+            const { status } = await jobs.start("setup");
+            return { status };
+          },
+        }),
+      },
       jobs: {
         setup: job({
           uses: ["tags.create"],
@@ -642,6 +658,11 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
       expect((await jobs.start("other")).status).toBe("started");
       await finished();
     };
+    const press = async (button: "setup" | "plain") => {
+      const pressed = await emulator.sendFromComponent(`/actions/${button}`, { method: "POST" });
+      expect(await pressed.json()).toEqual({ status: "started" });
+      await finished();
+    };
     const triggers = {
       "the next event": async () => {
         const event = await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" });
@@ -667,6 +688,7 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
       installed,
       another,
       otherJob,
+      press,
       triggers,
       runs: () => runs,
     };
@@ -696,6 +718,26 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
       await trigger();
       expect(runs()).toBe(3);
       expect(onError).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ["ends the tries when the subject is the job", "setup", 0],
+    ["leaves the next try when the subject is another one", "plain", 1],
+  ] as const)(
+    "starts at once when an admin presses a button, which %s",
+    async (_, button, left) => {
+      const { state, clock, press, check, runs, marks } = await failedSetup(noScope);
+      // The scope is granted now, and the next try would come a day later.
+      state.answer = undefined;
+      await check();
+      expect(runs()).toBe(1);
+      await press(button);
+      expect(runs()).toBe(2);
+      expect(await marks()).toBe(left);
+      clock.now += 1_440 * MINUTE;
+      await check();
+      expect(runs()).toBe(2 + left);
     },
   );
 
