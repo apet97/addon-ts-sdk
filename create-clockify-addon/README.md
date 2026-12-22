@@ -451,13 +451,13 @@ that a tool can read. The checks are:
   check corrects it by what the message says, such as "Enter a month as YYYY-MM."
   Then the jobs run, and the check presses the buttons that the pages show now. A
   view or an action that no page shows gets example values. A route that answers
-  HTTP 500 to any of this fails. A route that refuses it all, whose
-  test in `tests/routes.test.ts` is still the generated one, and that no other
-  test calls, fails too: nothing shows that it works. A test calls a route when it
-  has the whole path, with a value for each parameter, and the method, as in
-  `twin.call("/api/imports/" + id + "/undo", { method: "POST" })`. With a test of
-  your own a refusal is a warning. A route whose path got no ID of a record is a
-  warning until a test calls it.
+  HTTP 500 to any of this fails. For a route that refuses it all, the check runs
+  the project's own tests, `tests/*.test.ts`, until the route has answered one of
+  them with success. It does not matter how the test calls the route. A route that
+  never did fails: nothing shows that it works. The generated test of a route in
+  `tests/routes.test.ts` accepts every answer below 500, so it does not count. A
+  route that the check cannot judge is a warning until a test shows it: the
+  emulator has no answer for one of its calls, or no record for its path.
 - `pages.buttons`: it names the forms that the check filled in and the buttons that
   it pressed. A page that opens in a new workspace and breaks after somebody used
   one of them fails, and so does a form that sends to a path that is no action. A

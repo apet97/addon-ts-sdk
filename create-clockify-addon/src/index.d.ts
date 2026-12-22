@@ -558,7 +558,10 @@ export interface ReadinessOptions {
   readonly directory?: string;
   /** Run npm audit on production dependencies. Defaults to true. */
   readonly audit?: boolean;
-  /** Run tests/invariants.test.ts of the project. Defaults to true. */
+  /**
+   * Run tests/invariants.test.ts of the project, and its other tests when a route gave the check itself no success.
+   * Defaults to true.
+   */
   readonly invariants?: boolean;
   /** Stop the checks and their processes. The call then rejects with the abort reason. */
   readonly signal?: AbortSignal;

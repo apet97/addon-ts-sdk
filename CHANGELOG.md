@@ -306,6 +306,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the buttons that the pages show then. An action that no page shows still gets example values. So a job that waits
   for the data of a form is no warning, and an error that needs a saved row is found. `pages.buttons` names the
   forms and buttons, and fails for a page that breaks after one was used and for a form that sends to no action.
+- `routes.success` of `--ready` counts the routes that answered with success while the project's own tests ran, and no
+  longer reads the text of the tests. So a test can call a route through a helper of its own, and a test that only
+  sees a refusal shows nothing. The tests run only when a route refused what the check itself sent.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
   other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the

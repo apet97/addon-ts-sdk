@@ -141,22 +141,6 @@ describe("an add-on that does nothing", () => {
     },
     readinessTimeoutMs,
   );
-
-  it(
-    "accepts an action that only a test of the project shows",
-    async () => {
-      const { report, found } = await ready(refusing, async (at) => {
-        await write(files)(at);
-        await writeFile(
-          at("tests/save.test.ts"),
-          'export const saved = (twin: { call(path: string, options: object): unknown }) => twin.call("/actions/save", { method: "POST" });\n',
-        );
-      });
-      expect(found("routes.success")?.status).toBe("warn");
-      expect(report.ready).toBe(true);
-    },
-    readinessTimeoutMs,
-  );
 });
 
 describe("a workspace with records in it", () => {

@@ -5,8 +5,10 @@ import { asks } from "./page-forms.mjs";
 import { pageUse, personIn } from "./page-use.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { saveSecrets } from "./secret-fields.mjs";
-import { routeEvidence } from "./stubs.mjs";
+import { untouchedRoutes } from "./stubs.mjs";
+import { fits, routesCheck } from "./tested-routes.mjs";
 import { unmet } from "./traffic.mjs";
+import { verdict } from "./verdict.mjs";
 import { workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
@@ -41,29 +43,6 @@ const exampleValues = {
 
 const join = (items) => items.join(", ");
 const unique = (items) => [...new Set(items)];
-
-/** A check that fails on `failures`, warns on `warnings` and is skipped when the add-on has nothing of the kind. */
-function verdict(
-  id,
-  { failures = [], failed, warnings = [], warned, passed, none, unseen },
-) {
-  if (none) return { id, status: "skip", message: none };
-  const open = [
-    warnings.length ? `${warned} ${join(unique(warnings))}.` : undefined,
-    unseen,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  if (failures.length)
-    return {
-      id,
-      status: "fail",
-      message: `${failed} ${join(unique(failures))}.${open && " " + open}`,
-    };
-  return open
-    ? { id, status: "warn", message: open }
-    : { id, status: "pass", message: passed };
-}
 
 /** What a reply says, in a few words. */
 async function reason(response) {
@@ -158,15 +137,6 @@ function sampleOf({ route, descriptor }, clock, all, recordId) {
     ...(body && { body }),
   };
 }
-
-/** Whether a request to `path` goes to the route `pattern`, such as /api/imports/:id/undo. */
-const fits = (pattern, path) => {
-  const [parts, given] = [pattern, path].map((text) => text.split("/"));
-  return (
-    parts.length === given.length &&
-    parts.every((part, index) => part.startsWith(":") || part === given[index])
-  );
-};
 
 const urlOf = (path, query) => {
   const search = new URLSearchParams(
@@ -370,19 +340,15 @@ export function createExercise(options) {
     );
   }
 
-  const evidence = routeEvidence(directory, plan);
   /** What this check found out about the views and actions, for its three verdicts about them. */
-  const found = { failures: [], warnings: [], refusedButtons: [] };
+  const found = { failures: [], open: [], warnings: [], refusedButtons: [] };
   const examined = new Set();
-  /** Judge an answer without success: `text` says what it was. */
-  async function refusedBy({ route }, text) {
-    const { untouched, named } = await evidence;
-    const generated = untouched.some(
-      ({ method, path }) => method === route.method && path === route.path,
-    );
-    if (generated && !named(route)) found.failures.push(text);
-    else found.warnings.push(text);
-  }
+  /**
+   * An answer without success, which `text` describes. A test of the project can still show that the route works. When
+   * this check could not judge the route, `excused`, it is a warning without such a test, and else a failure.
+   */
+  const refusedBy = (slot, text, excused) =>
+    found.open.push({ name: nameOf(slot), text, excused });
   /** The paths of the actions that a page has a button for. */
   let buttonPaths = new Set();
   /** Press the buttons that the script of a page adds. They send a JSON object without fields. */
@@ -395,7 +361,6 @@ export function createExercise(options) {
   }
   /** Send an example request to each view and action of `chosen`. */
   async function exampleRequests(chosen, button) {
-    const { named } = await evidence;
     for (const slot of chosen) {
       const name = nameOf(slot);
       if (examined.has(name)) continue;
@@ -415,8 +380,8 @@ export function createExercise(options) {
         const text = `${name} (${response.status} ${said})`;
         if (await did(slot, response)) {
           const unanswered = calls.find((each) => each.unanswered)?.unanswered;
-          if (!sample.real && !named(slot.route))
-            found.warnings.push(`${name} (its path got no ID of a record)`);
+          if (!sample.real)
+            refusedBy(slot, `${name} (its path got no ID of a record)`, true);
           else if (sample.madeUp && unanswered)
             found.warnings.push(
               `${name} (${response.status}, but a call got no answer: ${unanswered})`,
@@ -432,7 +397,7 @@ export function createExercise(options) {
           found.failures.push(text);
           break;
         }
-        if (all) await refusedBy(slot, text);
+        if (all) refusedBy(slot, text, response.ok || Boolean(missing));
       }
     }
   }
@@ -449,11 +414,11 @@ export function createExercise(options) {
       (response.status >= 500 && missing) || (await reason(response.clone()));
     const text = `${name} (${response.status} ${said})`;
     if (broken) found.failures.push(text);
-    else if (!ok) await refusedBy(slot, text);
+    else if (!ok) refusedBy(slot, text, response.ok || Boolean(missing));
   }
 
   async function routes() {
-    const { untouched } = await evidence;
+    const untouched = await untouchedRoutes(directory, plan);
     const shown = slots.filter((slot) => sent.has(nameOf(slot)));
     for (const slot of shown) {
       await judgeForms(slot);
@@ -477,17 +442,19 @@ export function createExercise(options) {
           "The test of these routes in tests/routes.test.ts is still the generated one, which accepts every answer below 500. Check the exact answer:",
         passed: "No route test is still the generated one.",
       }),
-      verdict("routes.success", {
+      routesCheck({
         none: slots.length ? undefined : "The add-on has no view or action.",
-        failures: found.failures,
-        failed:
-          "Nothing shows that these routes work. One that answers HTTP 500 has a bug. One that refused what this check sent needs a test that calls it and gets the wanted answer: its test in tests/routes.test.ts is still the generated one, and no other test calls it. Routes:",
-        warnings: found.warnings,
-        warned:
-          "This check did not get the wanted answer of these routes, so only your own tests can show that they work:",
+        ...found,
         passed: shown.length
           ? `Every view and action answered with success. This check sent the forms of the pages with what they offer (${join([...forms, ...names(false)])})${shown.length < slots.length ? ", and an example request to the other routes" : ""}.`
           : "Every view and action answered an example request with success.",
+        routes: slots.map(({ route: { method, path } }) => ({
+          method,
+          path,
+          generated: untouched.some(
+            (route) => route.method === method && route.path === path,
+          ),
+        })),
       }),
       buttonCheck(forms, pressed),
     );

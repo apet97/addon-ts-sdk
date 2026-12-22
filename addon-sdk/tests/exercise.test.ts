@@ -138,18 +138,11 @@ it("calls a route with the ID of a record, and says when it has none", async () 
       "POST /api/imports/:id/undo (its path got no ID of a record).",
     ),
   });
-  const files = {
-    "tests/undo.test.ts": 'await twin.call("/api/imports/" + id + "/undo", { method: "POST" });',
-  };
-  expect((await exercise({ slots, answer, files })).found("routes.success").status).toBe("pass");
 });
 
-it("fails a route that answers HTTP 500 to a correct request, whatever the tests name", async () => {
+it("fails a route that answers HTTP 500 to a correct request", async () => {
   const slots = [action("/actions/save", { body: { projectId: "string" } })];
-  const files = {
-    "tests/save.test.ts": 'await twin.call("/actions/save", { method: "POST", body: {} });',
-  };
-  const { found } = await exercise({ slots, files, answer: failed });
+  const { found } = await exercise({ slots, answer: failed });
   expect(found("routes.success")).toMatchObject({
     status: "fail",
     message: expect.stringContaining("POST /actions/save (500 Internal Server Error)."),
