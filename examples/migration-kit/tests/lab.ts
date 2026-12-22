@@ -95,6 +95,21 @@ export async function plantedAddon(
     throw error;
   }
 }
+
+/** What the page sends when a person presses its button with this action: the hidden fields of the form. */
+function pressed(page: string, action: string): object {
+  const form = new RegExp(
+    `<form[^>]* action="${action}"[^>]*>(.*?)</form>`,
+    "s",
+  ).exec(page)?.[1];
+  assert.ok(form, `The page has a button for ${action}.`);
+  return Object.fromEntries(
+    [...form.matchAll(/ name="([^"]+)" type="hidden" value="([^"]*)"/g)].map(
+      ([, name, value]) => [name, value],
+    ),
+  );
+}
+
 /** Wrap the add-on's Clockify transport. */
 export type Transport = (clock: AddonEmulator) => typeof fetch;
 
@@ -113,6 +128,17 @@ export interface Lab extends AsyncDisposable {
   /** Start another add-on process on the same database. Requests go to the newest process. */
   boot(transport?: Transport): Promise<RunningAddon>;
   post(path: string, body?: object): Promise<Reply>;
+  /** The HTML of the page that an admin opens now. */
+  page(): Promise<string>;
+  /**
+   * Press the button with this action, on the page as it is now or on this page that a person still has open. `typed`
+   * holds the fields that the person fills in.
+   */
+  press(
+    path: "/actions/start" | "/actions/close" | "/actions/mapping",
+    seen?: string,
+    typed?: object,
+  ): Promise<Reply>;
   migration(): Promise<Migration | undefined>;
   /** The SDK row outcome of each source entry, by row key. */
   receipts(): Promise<Map<string, Pick<Receipt, "state"> & { marker: string }>>;
@@ -283,6 +309,13 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     assert.equal(response.status, 200, path);
     return (await response.json()) as Reply;
   }
+  const page = async () => {
+    const response = await clock.sendComponent("/components/migrate", {
+      role: "admin",
+    });
+    assert.equal(response.status, 200);
+    return response.text();
+  };
   const settled = (subjectId: string) =>
     settledJob(
       {
@@ -304,6 +337,9 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     },
     boot,
     post,
+    page,
+    press: async (path, seen, typed) =>
+      post(path, { ...pressed(seen ?? (await page()), path), ...typed }),
     migration: () => storedValue<Migration>(db, "migration", "open"),
     async receipts() {
       const rows = await db.run(
@@ -328,7 +364,10 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
       const preview = await post("/actions/preview");
       assert.equal(preview.status, "previewed", JSON.stringify(preview));
       assert.deepEqual(preview.blockers, []);
-      const started = await post("/actions/start", { digest: preview.digest });
+      const started = await post(
+        "/actions/start",
+        pressed(await page(), "/actions/start"),
+      );
       assert.equal(started.status, "started", JSON.stringify(started));
       return settled(String(started.subjectId));
     },

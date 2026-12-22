@@ -139,7 +139,7 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
       `The final check passed\\. Close the migration\\. .*Final check passed: ${ROWS} compared, 0 missing, 0 refused\\. Expected ${seconds} s and ${cents} cents; found ${seconds} s and ${cents} cents\\.`,
     ),
   );
-  assert.deepEqual(await run.post("/actions/close"), {
+  assert.deepEqual(await run.press("/actions/close"), {
     status: "closed",
     migrationId,
     reason: "COMPLETE",

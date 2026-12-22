@@ -113,7 +113,7 @@ test("Each CSV row becomes one entry of the right person and project, also acros
     await page(app),
     /Final check passed: 5 compared, 0 missing, 0 refused\. Expected 40200 s and 0 cents; found 40200 s and 0 cents\./,
   );
-  assert.equal((await app.post("/actions/close")).reason, "COMPLETE");
+  assert.equal((await app.press("/actions/close")).reason, "COMPLETE");
 });
 
 test("A Harvest import writes finished time on the local day and leaves out a running timer and today's entry", async () => {
@@ -178,7 +178,7 @@ test("Importing the same file again writes nothing, and a row changed since is r
   await using app = await lab();
   await app.importAll(file(THREE));
   await app.check();
-  await app.post("/actions/close");
+  await app.press("/actions/close");
   const before = structuredClone(app.clock.state.entries);
 
   await app.post(
@@ -214,7 +214,7 @@ test("The final check fails when someone edited an imported entry in Clockify", 
     await page(app),
     /Final check failed: 3 compared, 0 missing, 0 refused\. Expected 20400 s and 0 cents; found 22200 s/,
   );
-  assert.equal((await app.post("/actions/close")).reason, "PARTIAL");
+  assert.equal((await app.press("/actions/close")).reason, "PARTIAL");
 });
 
 test("The final check reports an entry deleted in Clockify as missing, also after an earlier check passed", async () => {
@@ -275,7 +275,7 @@ test("An import with a row that Clockify refused does not end as passed and comp
     await page(app),
     /Final check failed: 2 compared, 0 missing, 1 refused\. Expected 20400 s and 0 cents; found 15600 s/,
   );
-  assert.equal((await app.post("/actions/close")).reason, "PARTIAL");
+  assert.equal((await app.press("/actions/close")).reason, "PARTIAL");
 });
 
 test("Each billable entry is written while the member has the row's own rate, and the earlier rate comes back", async () => {
@@ -368,7 +368,7 @@ test("A start needs the current preview, and the mapping is locked once the impo
     }),
   };
   assert.notEqual(
-    (await app.post("/actions/mapping", change)).status,
+    (await app.press("/actions/mapping", undefined, change)).status,
     "refused",
   );
   const stale = await app.post("/actions/start", { digest: old.digest });
@@ -382,9 +382,36 @@ test("A start needs the current preview, and the mapping is locked once the impo
   const started = await app.post("/actions/start", { digest: current.digest });
   await app.settled(String(started.subjectId));
   assert.equal(written(app, "Morning")[1], PUBLIC_PROJECT.name);
-  const late = await app.post("/actions/mapping", change);
+  const late = await app.press("/actions/mapping", undefined, change);
   assert.equal(late.status, "refused");
   assert.match(String(late.message), /locked/);
+});
+
+test("Start, Close and Save mapping act on the migration of the page that the admin has open, not on a newer one of another admin", async () => {
+  await using app = await lab();
+  const preview = async (row: string) => {
+    const { mapping } = await app.post("/actions/read", file([row]));
+    await app.post("/actions/preview");
+    return { page: await app.page(), mapping: JSON.stringify(mapping) };
+  };
+  const first = await preview(THREE[0]!);
+  const second = await preview(THREE[1]!);
+  const open = await app.migration();
+  const started = await app.press("/actions/start", first.page);
+  assert.equal(started.code, "PLAN_STALE");
+  assert.match(String(started.message), /^Nothing was imported\. Someone made/);
+  const saved = await app.press("/actions/mapping", first.page, {
+    mapping: first.mapping,
+  });
+  assert.equal(saved.code, "MIGRATION_CHANGED");
+  const closed = await app.press("/actions/close", first.page);
+  assert.equal(closed.code, "MIGRATION_CHANGED");
+  assert.deepEqual(await app.migration(), open);
+
+  const import2 = await app.press("/actions/start", second.page);
+  await app.settled(String(import2.subjectId));
+  assert.equal(entriesNamed(app.clock, "Night").length, 0);
+  written(app, "Morning");
 });
 
 test("The page counts the rows of its own import, not those of an earlier one", async () => {
@@ -392,14 +419,14 @@ test("The page counts the rows of its own import, not those of an earlier one", 
   assert.doesNotMatch(await page(app), / rows\./);
   await app.importAll(file(THREE));
   assert.match(await page(app), / 3 of 3 rows\./);
-  await app.post("/actions/close");
+  await app.press("/actions/close");
   await app.post(
     "/actions/read",
     file([`4,${MINE},,Next,2026-12-03 09:00,2026-12-03 10:00,,no,,`]),
   );
-  const preview = await app.post("/actions/preview");
+  await app.post("/actions/preview");
   assert.doesNotMatch(await page(app), / of \d+ rows\./);
-  const started = await app.post("/actions/start", { digest: preview.digest });
+  const started = await app.press("/actions/start");
   await app.settled(String(started.subjectId));
   assert.match(await page(app), / 1 of 1 rows\./);
 });
@@ -420,7 +447,7 @@ test("A row whose answer was lost is in Clockify once, also after the add-on res
   await using app = await lab({ transport: losing });
   await app.importAll(file(THREE));
   assert.equal(lost, 1);
-  await app.post("/actions/close");
+  await app.press("/actions/close");
   await app.server.close();
   await app.boot();
   await app.post("/actions/read", file(THREE));
@@ -511,7 +538,7 @@ test("A row that Clockify refused is sent again when the admin starts the same m
     await page(app),
     /Final check passed: 3 compared, 0 missing, 0 refused\. Expected 20400 s and 0 cents; found 20400 s/,
   );
-  assert.equal((await app.post("/actions/close")).reason, "COMPLETE");
+  assert.equal((await app.press("/actions/close")).reason, "COMPLETE");
 });
 
 test("A project that Clockify refused is created when the admin starts the migration again", async () => {
@@ -564,7 +591,7 @@ test("A second file that uses the IDs of the first again does not pass its check
   ];
   await using app = await lab();
   await app.importAll(file(THREE));
-  await app.post("/actions/close");
+  await app.press("/actions/close");
 
   await app.importAll(file(next));
   await app.check();
@@ -572,7 +599,7 @@ test("A second file that uses the IDs of the first again does not pass its check
     await page(app),
     /Final check failed: 0 compared, .* 2 rows were not written, because an earlier import wrote another row under the same ID\./,
   );
-  assert.equal((await app.post("/actions/close")).reason, "PARTIAL");
+  assert.equal((await app.press("/actions/close")).reason, "PARTIAL");
   assert.equal(entriesNamed(app.clock, "Next").length, 0);
 
   await app.importAll({ ...file(next), account: ["December"] });
@@ -583,7 +610,7 @@ test("A second file that uses the IDs of the first again does not pass its check
     /Final check passed: 2 compared, 0 missing, 0 refused\. Expected 10800 s/,
   );
   assert.match(await page(app), /Name of the list/);
-  assert.equal((await app.post("/actions/close")).reason, "COMPLETE");
+  assert.equal((await app.press("/actions/close")).reason, "COMPLETE");
 });
 
 test("A row that repeats a row of an earlier import is not written, wherever it stands in the file", async () => {
@@ -591,7 +618,7 @@ test("A row that repeats a row of an earlier import is not written, wherever it 
     `${id},${THEIRS},${PUBLIC_PROJECT.name},Same,2026-12-01 09:00,2026-12-01 10:00,,no,,`;
   await using app = await lab();
   await app.importAll(file([same(1), same(2)]));
-  await app.post("/actions/close");
+  await app.press("/actions/close");
 
   await app.post("/actions/read", file([same(0), same(1), same(2)]));
   const preview = await app.post("/actions/preview");
@@ -609,7 +636,7 @@ test("A row that repeats a row of an earlier import is not written, wherever it 
 test("The final check does not pass while rows were held back, also when another row was written", async () => {
   await using app = await lab();
   await app.importAll(file(THREE));
-  await app.post("/actions/close");
+  await app.press("/actions/close");
   await app.importAll(
     file([
       `1,${MINE},,January,2026-12-10 09:00,2026-12-10 10:00,,no,,`,
@@ -622,7 +649,7 @@ test("The final check does not pass while rows were held back, also when another
     await page(app),
     /Final check failed: 1 compared, 0 missing, 0 refused\. Expected 7200 s and 0 cents; found 7200 s and 0 cents\. 1 rows were not written/,
   );
-  assert.equal((await app.post("/actions/close")).reason, "PARTIAL");
+  assert.equal((await app.press("/actions/close")).reason, "PARTIAL");
 });
 
 test("An import that a restart continues does not send a refused row again", async () => {
@@ -673,7 +700,7 @@ test("An import that a restart continues does not send a refused row again", asy
 test("The preview names a skipped person's row and a changed row, not an unchanged one, and at most 200 rows", async () => {
   await using app = await lab();
   await app.importAll(file(THREE));
-  await app.post("/actions/close");
+  await app.press("/actions/close");
 
   const read = await app.post(
     "/actions/read",
@@ -687,7 +714,7 @@ test("The preview names a skipped person's row and a changed row, not an unchang
   const people = read.people as { id: string; name: string }[];
   const other = people.find(({ name }) => name === "Someone Else");
   assert.ok(other);
-  await app.post("/actions/mapping", {
+  await app.press("/actions/mapping", undefined, {
     mapping: JSON.stringify({
       ...mapping,
       people: { ...mapping.people, [other.id]: "skip" },
@@ -703,7 +730,7 @@ test("The preview names a skipped person's row and a changed row, not an unchang
     await page(app),
     / 2 An earlier import wrote another row under this ID\. That entry stays as it is\. 8 The mapping skips this person\./,
   );
-  await app.post("/actions/close");
+  await app.press("/actions/close");
 
   // One row and 201 repeats of it.
   await app.post(

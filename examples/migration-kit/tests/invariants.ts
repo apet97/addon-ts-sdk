@@ -216,7 +216,10 @@ async function finish(
   assert.equal(started.status, "started", JSON.stringify(started));
   const check = await settled(world, started.subjectId);
   runOf(world).last = { names, migration, check };
-  assert.equal((await post(world, "/actions/close")).status, "closed");
+  const closed = await post(world, "/actions/close", {
+    migrationId: check.id,
+  });
+  assert.equal(closed.status, "closed");
 }
 
 async function importCsv(world: InvariantWorld) {

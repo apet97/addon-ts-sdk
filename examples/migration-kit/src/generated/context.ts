@@ -12,7 +12,12 @@ export interface Context {
     Outside
   >;
   "actions.mapping": SDK.WithOutside<
-    SDK.ComponentContext<Uses<"actions.mapping">, Settings>,
+    SDK.ComponentContext<Uses<"actions.mapping">, Settings> & {
+      readonly body: SDK.InputValues<{
+        migrationId: "string";
+        mapping: "string";
+      }>;
+    },
     Outside
   >;
   "actions.preview": SDK.WithOutside<
@@ -24,11 +29,15 @@ export interface Context {
     Outside
   >;
   "components.migrate.actions.start": SDK.WithOutside<
-    SDK.ComponentContext<Uses<"components.migrate.actions.start">, Settings>,
+    SDK.ComponentContext<Uses<"components.migrate.actions.start">, Settings> & {
+      readonly body: SDK.InputValues<{ digest: "string" }>;
+    },
     Outside
   >;
   "components.migrate.actions.close": SDK.WithOutside<
-    SDK.ComponentContext<Uses<"components.migrate.actions.close">, Settings>,
+    SDK.ComponentContext<Uses<"components.migrate.actions.close">, Settings> & {
+      readonly body: SDK.InputValues<{ migrationId: "string" }>;
+    },
     Outside
   >;
   "components.migrate": SDK.WithOutside<
