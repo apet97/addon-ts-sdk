@@ -148,6 +148,7 @@ export async function currentPlan(
     destProjects,
     receipts: await receiptsOf(ctx.jobs, migration, "entry"),
     migrationId: migration.id,
+    readAt: migration.createdAt,
   });
 }
 

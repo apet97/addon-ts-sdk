@@ -1,4 +1,5 @@
 import type { DestProject, DestUser } from "./clockify.js";
+import { ratesFrom } from "./rates.js";
 import {
   digest,
   fold,
@@ -169,6 +170,8 @@ export function buildPlan(input: {
   readonly destProjects: readonly DestProject[];
   readonly receipts: ReadonlyMap<string, Receipt>;
   readonly migrationId: string;
+  /** When the source was read. */
+  readonly readAt: number;
 }): Plan {
   const { mapping, users, destProjects, receipts } = input;
   const blockers = new Map<string, Blocker>();
@@ -223,6 +226,11 @@ export function buildPlan(input: {
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
   for (const entry of ordered) {
+    // Each rate that the import sets for the member would reach such an entry too.
+    if (entry.start >= ratesFrom(input.readAt)) {
+      skipped.push({ id: entry.id, reason: "STARTS_LATER" });
+      continue;
+    }
     const target = mapping.people[entry.personId];
     const person = personName.get(entry.personId) ?? entry.personId;
     if (target === SKIP) {

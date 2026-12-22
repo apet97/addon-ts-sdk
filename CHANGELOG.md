@@ -731,6 +731,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `migration-kit`: an import that stops gives the member the own rate back at once, and Close does it when Clockify did
   not answer at the stop. Before, the member kept the rate that the import had reached, also after the migration was
   closed.
+- `migration-kit`: the import leaves out a row that starts after the source was read, and the page names it. Read the
+  source again when it has started. Before, the entry lost the rate of the source to the next rate that the import set.
 - `migration-kit`: a new start takes the earlier final check off the page.
 - `migration-kit`: each start sends the rows and projects again that Clockify refused before.
 - `migration-kit`: the preview names the rows that it leaves out and why.

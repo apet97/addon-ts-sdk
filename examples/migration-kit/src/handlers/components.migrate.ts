@@ -29,6 +29,8 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     "The same person, project, note and times as another row. A different rate or billable state does not count.",
   CHANGED_SINCE_IMPORT:
     "An earlier import wrote another row under this ID. That entry stays as it is.",
+  STARTS_LATER:
+    "It starts after the source was read, so the import could not keep its rate. Read the source again later.",
 };
 
 const zone = text({

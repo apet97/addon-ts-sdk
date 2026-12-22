@@ -2,8 +2,11 @@ import type { Destination } from "./clockify.js";
 import { iso } from "./source.js";
 import type { LentRates, MemberRates } from "./store.js";
 
-/** How far the clock of the add-on may be ahead of Clockify's, which refuses a rate that counts from the future. */
-const CLOCKS_APART_MS = 60_000;
+/**
+ * From when a rate counts that the import sets at this moment: a minute earlier, because the clock of the add-on may be
+ * ahead of Clockify's, which refuses a rate that counts from the future.
+ */
+export const ratesFrom = (at: number) => iso(at - 60_000);
 
 type Kind = keyof MemberRates;
 
@@ -40,7 +43,7 @@ export function lend(
       : (now[kind] ?? latest[kind]);
   return {
     ...member,
-    since: lent?.since ?? iso(at - CLOCKS_APART_MS),
+    since: lent?.since ?? ratesFrom(at),
     sent: [
       ...(last ? [last] : []),
       {

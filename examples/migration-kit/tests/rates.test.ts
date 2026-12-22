@@ -171,6 +171,7 @@ async function run(project: DestProject, lent?: LentRates) {
     destProjects: [project],
     receipts: new Map(),
     migrationId: "m1",
+    readAt: NOW,
   });
   assert.deepEqual(plan.blockers, []);
   const migration = {
@@ -319,6 +320,7 @@ function rateBlockers(
     destProjects: [{ ...PROJECT, members }],
     receipts: new Map(),
     migrationId: "m1",
+    readAt: NOW,
   }).blockers.map((b) => b.code);
 }
 
@@ -350,6 +352,7 @@ test("rates on a project without the member block the preview", () => {
     destProjects: [{ ...PROJECT, members: [] }],
     receipts: new Map(),
     migrationId: "m1",
+    readAt: NOW,
   });
   assert.deepEqual(
     plan.blockers.map((b) => b.code),

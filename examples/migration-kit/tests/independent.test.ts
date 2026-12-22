@@ -392,6 +392,27 @@ test("An import changes the rate of no entry that is there, also of one from the
   );
 });
 
+test("A row that starts after the file was read waits for the next read, because every rate of the import would reach it", async () => {
+  await using app = await lab({ emulator: { now: "2026-12-03T20:00:00Z" } });
+  await setMyRate(app, 4000);
+  const rows = file([
+    `1,${MINE},Joined Project,Started,2026-12-03 14:58,2026-12-03 15:30,,yes,50,`,
+    `2,${MINE},Joined Project,Just now,2026-12-03 14:59,2026-12-03 15:30,,yes,60,`,
+    `3,${MINE},Joined Project,Tomorrow,2026-12-04 09:00,2026-12-04 10:00,,yes,70,`,
+  ]);
+  const names = ["Started", "Just now", "Tomorrow"];
+  await app.importAll(rows);
+  assert.deepEqual(ratesOf(app, names), [5000, undefined, undefined]);
+  const later =
+    "It starts after the source was read, so the import could not keep its rate. Read the source again later.";
+  assert.ok((await page(app)).includes(`2 ${later} 3 ${later}`));
+  await app.check();
+  assert.equal((await app.press("/actions/close")).reason, "COMPLETE");
+  await app.clock.advance(24 * 3_600_000);
+  await app.importAll(rows);
+  assert.deepEqual(ratesOf(app, names), [5000, 6000, 7000]);
+});
+
 test("A later start of a finished import leaves the rate that a member got in between", async () => {
   await using app = await lab({ emulator: { now: "2026-12-10T12:00:00Z" } });
   await setMyRate(app, 4000);
