@@ -1,4 +1,9 @@
-import { form, html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import {
+  form,
+  hidden,
+  html,
+  table,
+} from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
@@ -25,7 +30,7 @@ const LABELS: Readonly<Record<Outcome, string>> = {
   pending: "waiting",
 };
 const STATUSES: Readonly<Record<ImportStatus, string>> = {
-  previewed: "The file is previewed. Press Start to import the rows that wait.",
+  previewed: "Press Start to import the rows that wait.",
   importing: "The import runs.",
   completed: "The import is complete.",
   cancelled: "The import is cancelled.",
@@ -40,6 +45,29 @@ const JOB_STATES = {
 
 function day(time: number) {
   return new Date(time).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
+
+/**
+ * Start and Cancel for an import that is open. Each button names its import, because another person can preview another
+ * file while this page is open.
+ */
+function buttons({ importId, status }: ShownImport) {
+  if (status === "completed" || status === "cancelled") return undefined;
+  const fields = [hidden({ id: "importId", value: importId })];
+  return [
+    form({
+      id: `start-${importId}`,
+      action: "/actions/start",
+      fields,
+      submit: "Start",
+    }),
+    form({
+      id: `cancel-${importId}`,
+      action: "/actions/cancel",
+      fields,
+      submit: "Cancel",
+    }),
+  ];
 }
 
 const rowsTable = (rows: readonly ShownRow[]) =>
@@ -79,8 +107,10 @@ const importsTable = (imports: readonly ShownImport[], total: number) =>
         value: (item) => day(item.createdAt),
         rowHeader: true,
       },
+      { label: "By", value: (item) => item.previewedBy },
       { label: "Status", value: (item) => item.status },
       { label: "Message", value: (item) => item.message },
+      { label: "Continue", value: buttons },
     ],
   });
 
@@ -112,7 +142,10 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
       latest.status === "importing" ? JOB_STATES[job?.status ?? "unowned"] : "";
     body.push(
       html`<h2>Import of ${day(latest.createdAt)}</h2>
-        <p>${STATUSES[latest.status]} ${progress}</p>
+        <p>
+          Previewed by ${latest.previewedBy}. ${STATUSES[latest.status]}
+          ${progress}
+        </p>
         <p>
           ${Object.entries(LABELS)
             .map(
@@ -121,7 +154,7 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
             )
             .join(", ")}.
         </p>
-        ${latest.message && html`<p>${latest.message}</p>`}`,
+        ${latest.message && html`<p>${latest.message}</p>`} ${buttons(latest)}`,
       rowsTable(rows),
     );
   }

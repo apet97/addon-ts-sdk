@@ -42,7 +42,7 @@ test("POST /actions/start", async (t) => {
   //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
   const { status, body } = await twin.call("/actions/start", {
     method: "POST",
-    body: {},
+    body: { importId: "example" },
   });
   assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
   // Then check the exact reply and the workspace, for example:
@@ -53,7 +53,7 @@ test("POST /actions/start", async (t) => {
     (
       await twin.call("/actions/start", {
         method: "POST",
-        body: {},
+        body: { importId: "example" },
         role: "member",
       })
     ).status,
@@ -72,7 +72,7 @@ test("POST /actions/cancel", async (t) => {
   //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
   const { status, body } = await twin.call("/actions/cancel", {
     method: "POST",
-    body: {},
+    body: { importId: "example" },
   });
   assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
   // Then check the exact reply and the workspace, for example:
@@ -83,7 +83,7 @@ test("POST /actions/cancel", async (t) => {
     (
       await twin.call("/actions/cancel", {
         method: "POST",
-        body: {},
+        body: { importId: "example" },
         role: "member",
       })
     ).status,

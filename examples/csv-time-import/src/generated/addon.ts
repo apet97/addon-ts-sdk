@@ -21,6 +21,12 @@ export const addon = defineAddon({
         "CREATE TABLE csv_import_rows (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, import_id TEXT NOT NULL, row_number INTEGER NOT NULL, entry TEXT, mapping TEXT, outcome TEXT NOT NULL CHECK (outcome IN ('invalid', 'exists', 'pending', 'created', 'rejected', 'uncertain')), attempt INTEGER NOT NULL, entry_id TEXT, problem TEXT, PRIMARY KEY (workspace_id, addon_id, import_id, row_number), FOREIGN KEY (workspace_id, addon_id, import_id) REFERENCES csv_imports (workspace_id, addon_id, import_id) ON DELETE CASCADE)",
       ],
     },
+    {
+      version: 2,
+      statements: [
+        "ALTER TABLE csv_imports ADD COLUMN previewed_by TEXT NOT NULL DEFAULT 'An admin'",
+      ],
+    },
   ],
   actions: {
     preview: handlers.action({
@@ -36,10 +42,12 @@ export const addon = defineAddon({
       actions: {
         start: handlers.action({
           accessLevel: "ADMINS",
+          body: { importId: "string" },
           handler: components$import$actions$start,
         }),
         cancel: handlers.action({
           accessLevel: "ADMINS",
+          body: { importId: "string" },
           handler: components$import$actions$cancel,
         }),
       },

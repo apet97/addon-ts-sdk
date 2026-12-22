@@ -152,8 +152,9 @@ test("A preview changes nothing in Clockify, and a cancelled preview cannot star
   );
   await run.clock.advance(3_600_000);
   assert.deepEqual(run.clock.state.entries, before);
+  const opened = await run.page();
   assert.equal((await run.action("/actions/cancel")).status, "cancelled");
-  assert.equal((await run.action("/actions/start")).status, "nothing");
+  assert.equal((await run.action("/actions/start", opened)).status, "nothing");
   assert.deepEqual(run.clock.state.entries, before);
 });
 
