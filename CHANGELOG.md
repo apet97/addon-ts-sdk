@@ -1129,6 +1129,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   that the changes are unknown. A record from before this version has none.
 - A project with a page or a job gets `tests/twin.ts` too, and `tests/routes.test.ts` has a test for each page. Before, a
   project with only a page had no helper to test it.
+- An item of `body` in `defineComponent` can be `false`, `null` or `undefined` and shows nothing, as in `html`. So
+  `people.length > 1 && html` with a template is an item. Before, the type refused it.
 - `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
