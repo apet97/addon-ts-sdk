@@ -63,3 +63,4 @@ Every command and refusal code is in `node_modules/create-clockify-addon/README.
 - Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
 - A handler gets only the operations in its `uses` list. An operation without evidence of add-on token access needs `acceptUnverifiedOperations`.
 - `lifecycle.deleted` runs after the SDK removes the installation, so it cannot call Clockify.
+- Clockify refuses the new installation token until the add-on has answered the installation, so `lifecycle.installed` cannot call Clockify. Set up the workspace in a job and start it with `"installed": { "start": "<job>" }` (`background-job.md`).

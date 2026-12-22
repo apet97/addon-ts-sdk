@@ -150,7 +150,7 @@
 
 ## Lifecycle
 
-- `installed` ({ uses }): Runs after the SDK stores a new installation.
+- `installed` ({ start }): Runs after the SDK stores a new installation. Clockify refuses the new installation token until the add-on has answered, so the hook has no Clockify client. Set up the workspace in a job and name it in `start`.
 - `deleted` ({ }): Runs after the SDK removes the installation. It has no Clockify client.
 - `statusChanged` ({ uses }): Runs after a workspace activates or deactivates the add-on.
 - `settingsUpdated` ({ uses }): Runs after an admin saves the managed settings.

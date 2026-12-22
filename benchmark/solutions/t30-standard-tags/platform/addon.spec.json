@@ -23,8 +23,9 @@
     ]
   },
   "lifecycle": {
-    "installed": { "uses": ["tags.list", "tags.create", "tags.update"] },
+    "installed": { "start": "setup" },
     "settingsUpdated": { "uses": ["tags.list", "tags.create", "tags.update"] }
   },
+  "jobs": { "setup": { "uses": ["tags.list", "tags.create", "tags.update"] } },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
 }

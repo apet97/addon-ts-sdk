@@ -212,7 +212,7 @@ and `other`.
 | `hidden/<id>.test.mjs`                                      | The hidden acceptance tests.                                                                       |
 | `grader/`                                                   | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
 | `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper.       |
-| `solutions/<id>/platform`, `raw`, `wrong`                   | Reference solutions, and a deliberately wrong one for `t10` and `t33`.                             |
+| `solutions/<id>/platform`, `raw`, `wrong`, `wrong-raw`      | Reference solutions, and deliberately wrong ones for `t10`, `t30` and `t33`.                       |
 | `lib/`                                                      | Toolkit builder, results table, statistics, run outcomes, process cleanup, tests and a fake agent. |
 
 ## The dry run
@@ -225,7 +225,8 @@ and `other`.
   agent does. It must pass, so a correct add-on made with the kit passes the kit's own checks. After a template
   of the creator changes, this fails with `E_GENERATED_DRIFT` until you run
   `node create-clockify-addon/bin/create-clockify-addon.mjs <solution> --regenerate` for each named solution;
-- grades every reference solution, which must pass under the run sandbox, and the wrong ones, which must fail.
+- grades every reference solution, which must pass under the run sandbox, and the wrong ones, which must fail. The
+  wrong one of `t30` calls Clockify while it handles `INSTALLED`.
 
 A platform reference solution exists for each of the 33 tasks, and a raw one for t11, t12, t17, t19, t23 and
 t26–t33. So the dry run shows that both conditions can pass. This includes t12 and t19,

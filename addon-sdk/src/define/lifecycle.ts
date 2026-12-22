@@ -4,9 +4,9 @@ import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { resolveClockifyApiBaseUrl } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
 import type { AddonPlan } from "./compile";
-import { InstallationRemoved, type Services } from "./context";
+import { continuation, InstallationRemoved, type Services, type WaitUntil } from "./context";
 import { json, response } from "./responses";
-import type { LifecycleContext } from "./definition";
+import type { InstalledContext, LifecycleContext } from "./definition";
 import type { Result } from "./handlers";
 import type { Passed } from "./outside";
 import type { OperationList, Uses } from "./policy";
@@ -53,6 +53,27 @@ export function registerLifecycle(router: Router, services: Services) {
     });
     if (status && !(await status())) return { status: 409 };
     return response(handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
+  }
+
+  /**
+   * Run the handler without a Clockify client, or start the declared job. The job's name is its subject ID: when
+   * Clockify sends INSTALLED again, or a schedule starts the same job, one run is open at a time.
+   */
+  async function installed(
+    request: AddonRequest & { readonly [continuation]?: WaitUntil },
+    claims: ClockifyLifecycleMatchedClaims,
+    payload: InstalledContext["payload"],
+  ) {
+    const hook = definition.onInstalled;
+    if (!hook) return { status: 204 };
+    if (typeof hook === "function" || hook.handler) {
+      const handler = typeof hook === "function" ? hook : hook.handler;
+      const { clockify: _refused, ...ctx } = await context(request, claims, {});
+      return response(handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
+    }
+    const { workspaceId, addonId } = claims;
+    await services.startSetup({ workspaceId, addonId }, request[continuation]);
+    return { status: 204 };
   }
 
   const upgrade = (workspaceId: string, addonId: string) =>
@@ -124,7 +145,7 @@ export function registerLifecycle(router: Router, services: Services) {
             }
           }
           await upgrade(workspaceId, addonId);
-          return invoke(definition.onInstalled, request, claims, payload);
+          return installed(request, claims, payload);
         });
         break;
       case "DELETED":

@@ -288,7 +288,7 @@ async function scopes(r) {
   const expected = scopesForOperations(uses).scopes.slice().sort();
   const spec = {
     ...base,
-    onInstalled: { handler, uses: [uses[0]] },
+    onStatusChanged: { handler, uses: [uses[0]] },
     webhooks: [webhook({ events: "NEW_TAG", handler, uses: [uses[1]] })],
     jobs: { audit: job({ run: handler, uses: [uses[2]] }) },
   };

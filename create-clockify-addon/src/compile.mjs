@@ -333,6 +333,7 @@ function declarations(spec, directory) {
         "TypeScript reads a file named *.d.ts as a declaration. Choose another ID.",
       );
     filenames.add(filename);
+    const hook = type === "Lifecycle";
     // The proposal shows the reasons in calledBy and forOthers. The runtime does not know them.
     const { start, calledBy, forOthers, ...options } = input;
     if (
@@ -351,11 +352,13 @@ function declarations(spec, directory) {
     const descriptor =
       id === "lifecycle.deleted" || type === "LinkSubmit"
         ? handler
-        : {
-            ...options,
-            [type === "Job" ? "run" : "handler"]: handler,
-            ...(input.mode === "once" && { key: handler }),
-          };
+        : hook && start !== undefined
+          ? { start }
+          : {
+              ...options,
+              [type === "Job" ? "run" : "handler"]: handler,
+              ...(input.mode === "once" && { key: handler }),
+            };
     slots.push({
       type,
       id,

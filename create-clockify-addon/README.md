@@ -234,6 +234,12 @@ named job and returns `{ status: "started", subjectId }` or the refusal.
 Declare the operations on the job. `projection.<name>` names the hourly job of
 a projection. The signed test checks that the job starts and succeeds.
 
+`"installed": { "start": "<job>" }` in `lifecycle` starts a job at each
+installation, also without a handler file. Clockify refuses the new installation
+token until the add-on has answered `INSTALLED`, so the hook itself has no
+Clockify client. The job waits until the token works. Its subject ID is the job
+name, so one run is open at a time when Clockify sends `INSTALLED` again.
+
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
 installation, with the installation's token. The period counts from the check that
@@ -310,6 +316,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                                                                                                                                                                         |
 | `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                                                                                                                                                                    |
 | `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                                                                                                                                                                          |
+| `E_HANDLER_INSTALL_CLOCKIFY`                       | `lifecycle.installed` uses Clockify, which refuses the new token until this hook has answered. Start a job: `"installed": { "start": "<job>" }`.                                                                                                                                        |
 | `E_WEBHOOK_EVENTS`                                 | Add the events that the message names, or give the reason in the webhook's `without` field. A stopped timer sends only `TIMER_STOPPED`, and only `NEW_TIME_ENTRY` names the second part of a split.                                                                                     |
 | `E_WEBHOOK_MODE`                                   | Remove `mode: "once"`. The event can repeat an earlier body for a new change. Read the record again in the handler.                                                                                                                                                                     |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                                                                                                               |
