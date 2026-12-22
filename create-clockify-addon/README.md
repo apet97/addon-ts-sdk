@@ -644,19 +644,26 @@ author chose for them; the proposal shows which. `open` says that nobody has dec
 while a question has no entry, and lists each open question, its options and the spec edit that
 answers it. The approval covers the answers, so a changed answer needs a new approval.
 The generator writes the choices to `src/generated/decisions.ts` for the project's code.
-`npm run spec:check` reports `E_DECISION_CONTRADICTED` for a handler that gives `ctx.days`,
-`dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` records, or
-that reads other entry types than `period.entryTypes` records. With the choice `counted` of
-`period.runningTimers` it reports `timeEntriesIn` without `running: true`, and an add-on that knows
-time only from reports or from a projection without timers. `ctx.days` without a time zone and
-`ctx.timeZone` hold the zone of the viewer's token, which is UTC for a workspace owner, so they do not
-count as `viewer`: take the zone from `viewerCalendar`. That zone also counts for `user`, because on a
-page of the viewer's own entries both are one person. The plain dates `from` and `through` of
-`localPeriod` are the same in each zone, so they contradict nothing. One read for people in several
-zones needs a window that is a day longer on each side, and `dayIn` then gives each entry its day.
-Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The proposal lists a risk when `people.viewers`
-and the access level of a page disagree. The kit cannot check the other answers in code; the reviewer
-and the invariants cover them.
+`npm run spec:check` reports `E_DECISION_CONTRADICTED` for code that shows another answer than the spec
+records. It judges what the code writes out, and not a value that the code gets later. It compares:
+
+| Decision                   | What the check looks at                                                                                                                                                                                                                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `period.timeZone`          | The time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets. `"UTC"` in a request whose bounds are exact instants passes.                                                                                                                                      |
+| `period.weekStart`         | The `weekStart` of `localPeriod` and of a report request. `localPeriod` without it starts a week on Monday.                                                                                                                                                                                           |
+| `period.runningTimers`     | With `skipped`: the clock in place of the end that a timer lacks, and a read with `running: true` in code that never looks for an entry without an end. With `counted`: `timeEntriesIn` without `running: true`, and an add-on that knows time only from reports or from a projection without timers. |
+| `period.entryTypes`        | The `types` of `timeEntriesIn`. With `work` also the rows of a detailed report, when no code looks at their `type`.                                                                                                                                                                                   |
+| `period.rounding`          | The `rounding` of a report request. With `clockify`, `rounding: false` passes when the project rounds the hours itself.                                                                                                                                                                               |
+| `records.archivedProjects` | The `archived` of a report request. `false` leaves out the time on archived projects, and `true` reads nothing else.                                                                                                                                                                                  |
+
+`ctx.days` without a time zone and `ctx.timeZone` hold the zone of the viewer's token, which is UTC for a
+workspace owner, so they do not count as `viewer`: take the zone from `viewerCalendar`. That zone also
+counts for `user`, because on a page of the viewer's own entries both are one person. The plain dates
+`from` and `through` of `localPeriod` are the same in each zone, so they contradict nothing. One read for
+people in several zones needs a window that is a day longer on each side, and `dayIn` then gives each
+entry its day. Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The
+proposal lists a risk when `people.viewers` and the access level of a page disagree. The kit cannot check
+the other answers in code; the reviewer and the invariants cover them.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks
