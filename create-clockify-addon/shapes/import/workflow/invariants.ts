@@ -52,7 +52,7 @@ async function act(world: InvariantWorld, path: string, body: object) {
 /** Upload rows with times in the zone of the user. The file also has a repeated row and an unknown user. */
 async function preview(world: InvariantWorld, rows: readonly Row[]) {
   const line = ({ start, description }: Row) =>
-    `${EMAIL},${local(start, world.timeZone)},1:00,${description}`;
+    `${EMAIL},${local(start, world.setting.timeZone)},1:00,${description}`;
   const reply = await act(world, "/actions/preview", {
     csv: [
       HEADER,

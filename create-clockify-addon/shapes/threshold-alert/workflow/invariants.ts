@@ -81,7 +81,7 @@ function timeIn(world: InvariantWorld, month: string, project: string) {
     const { start, end } = entry.timeInterval;
     if (entry.projectId !== project || !end) continue;
     if ((entry.type ?? "REGULAR") !== "REGULAR") continue;
-    if (monthOf(Date.parse(start), world.timeZone) !== month) continue;
+    if (monthOf(Date.parse(start), world.setting.timeZone) !== month) continue;
     used += Date.parse(end) - Date.parse(start);
   }
   return used;
@@ -100,7 +100,7 @@ async function check(world: InvariantWorld) {
   const { limits, checkedAt, seen, due } = done(world);
   if (!limits.size) return;
   const now = world.now();
-  const today = dayOf(now, world.timeZone);
+  const today = dayOf(now, world.setting.timeZone);
   const month = today.slice(0, 7);
   const late = new Date(Date.parse(today) - LATE_DAYS * DAY);
   const saw = new Map<string, number>();
@@ -112,7 +112,8 @@ async function check(world: InvariantWorld) {
       // A month that has ended counts again when it has more time, or when its limit is newer than the last check.
       const more = time > (seen.get(key) ?? Infinity);
       const newer =
-        savedAt > checkedAt && monthOf(savedAt, world.timeZone) === period;
+        savedAt > checkedAt &&
+        monthOf(savedAt, world.setting.timeZone) === period;
       if (period !== month && !more && !newer) continue;
       for (const percent of PERCENTS)
         if (
@@ -157,9 +158,9 @@ async function logTime(
 /** Wait until the month has 30 minutes left, so that the next check runs in the next month. */
 async function toMonthEnd(world: InvariantWorld) {
   const half = HOUR / 2;
-  const month = monthOf(world.now(), world.timeZone);
+  const month = monthOf(world.now(), world.setting.timeZone);
   let end = Math.ceil(world.now() / half) * half;
-  while (monthOf(end, world.timeZone) === month) end += half;
+  while (monthOf(end, world.setting.timeZone) === month) end += half;
   await world.advance(Math.max(0, end - half - world.now()));
 }
 
@@ -191,7 +192,7 @@ export const invariants = defineInvariants({
     await act(world, "/actions/configure", {
       percents: PERCENTS.join(", "),
       destination: "https://hooks.example.com/clockify",
-      timeZone: world.timeZone,
+      timeZone: world.setting.timeZone,
     });
     // An entry of 3 hours reaches 50 % of the first limit exactly.
     await setLimit(world, PROJECTS[0]!, 6);
@@ -312,7 +313,7 @@ export const invariants = defineInvariants({
         const project = world.random.pick(PROJECTS)!;
         // Also a limit that the hours reach exactly, and in the last minutes of a month.
         if (world.random.chance(0.3)) await toMonthEnd(world);
-        const month = monthOf(world.now(), world.timeZone);
+        const month = monthOf(world.now(), world.setting.timeZone);
         const exact = timeIn(world, month, project) / HOUR;
         await setLimit(world, project, world.random.pick([7.5, 20, exact])!);
         await check(world);

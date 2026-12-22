@@ -56,7 +56,7 @@ function expected(world: InvariantWorld, from: string, to: string) {
   const sums = new Map<string, number>();
   let total = 0;
   for (const { userId, projectId, type, timeInterval } of entries) {
-    const day = dayOf(Date.parse(timeInterval.start), world.timeZone);
+    const day = dayOf(Date.parse(timeInterval.start), world.setting.timeZone);
     if (!timeInterval.end || (type ?? "REGULAR") !== "REGULAR") continue;
     if (day < from || day > to) continue;
     const time = Date.parse(timeInterval.end) - Date.parse(timeInterval.start);
@@ -109,7 +109,7 @@ export const invariants = defineInvariants({
       description:
         "For any range of days, in the time zone of the person who looks, the lines of the people and the projects and the total are the finished working time that starts in the range.",
       async check(world) {
-        const today = dayOf(world.now(), world.timeZone);
+        const today = dayOf(world.now(), world.setting.timeZone);
         const shift = (days: number) =>
           new Date(Date.parse(today) + days * DAY).toISOString().slice(0, 10);
         const from = shift(world.random.pick([-6, -1, 0])!);

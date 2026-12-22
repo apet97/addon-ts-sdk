@@ -42,7 +42,7 @@ const create = (world: InvariantWorld) =>
   act(world, "/actions/create", {
     name: "Payroll",
     days: DAYS,
-    timeZone: world.timeZone,
+    timeZone: world.setting.timeZone,
   });
 
 const fetchFile = (world: InvariantWorld, url: string) =>
@@ -67,9 +67,9 @@ function expected(world: InvariantWorld) {
   };
   // The calendar day of an instant in the zone of the export, worked out here and not by the add-on.
   const dayOf = (instant: number) =>
-    new Intl.DateTimeFormat("en-CA", { timeZone: world.timeZone }).format(
-      instant,
-    );
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: world.setting.timeZone,
+    }).format(instant);
   const today = dayOf(world.now());
   const first = new Date(Date.parse(today) - DAYS * DAY)
     .toISOString()
