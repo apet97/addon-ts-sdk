@@ -149,4 +149,4 @@ After you register all routes, call `finalizeClockifyAddon(addon)` before you pa
 
 ## Boundary
 
-`ClockifyAddonClient` covers Marketplace-specific token exchange, structured settings and generic authenticated requests. This SDK has no entity-specific REST clients, database drivers, queues, hosting or business workflows.
+`ClockifyAddonClient` covers Marketplace-specific token exchange, structured settings and generic authenticated requests. It has no methods for projects, time entries and other entities. An add-on made with [`defineAddon`](api-reference.md#defining-and-running-an-add-on) calls those through `ctx.clockify`, the Clockify SDK, and has SQL storage and durable jobs. The package has no hosting and no business workflows.

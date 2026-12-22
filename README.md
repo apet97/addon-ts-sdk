@@ -77,7 +77,7 @@ Clockify request
 Measured add-on token facts: a call outside the manifest's scopes answers 401, the component (iframe) token lives
 30 minutes, and a reinstall issues a new token with a new `addonId`. See [token validation](addon-sdk/docs/token-validation.md#measured-claims).
 
-Entity-specific Clockify REST APIs are not in this package. [Product surface](docs/maintainers/product-surface.md) gives the exact boundary.
+The package has no entity client of its own: `ctx.clockify` is the Clockify SDK, limited to the operations that a handler declares. [Product surface](docs/maintainers/product-surface.md) gives the exact boundary.
 
 ## Packages and runtimes
 
