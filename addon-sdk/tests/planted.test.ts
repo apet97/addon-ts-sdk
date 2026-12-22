@@ -426,6 +426,25 @@ describe("the list of helpers that get a bug", () => {
     expect(found).toEqual([{ id: "bo" }]);
   });
 
+  it("changes a sum over all people only when one of them has no entries", async () => {
+    const { helper } = await runtimeWith({ helper: "timeEntriesIn", bug: "user" });
+    const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+    const sum = async (hours: Readonly<Record<string, number>>) => {
+      const real = async function* (_client: unknown, _window: unknown, options: unknown) {
+        for (const userId of (options as { userIds: string[] }).userIds)
+          if (hours[userId]) yield { userId, hours: hours[userId] };
+      };
+      const read = helper("timeEntriesIn", real) as typeof real;
+      let all = 0;
+      for await (const entry of read({}, window, { userIds: ["ana", "bo"] })) all += entry.hours;
+      return all;
+    };
+    // The two only change places, so the report says to save entries for one of them.
+    expect(await sum({ ana: 1, bo: 2 })).toBe(3);
+    expect(await sum({ ana: 1 })).toBe(2);
+    expect(await sum({ bo: 2 })).toBe(4);
+  });
+
   it("plants each bug that it lists for these helpers", () => {
     const tried = answered.map(([name, bug]) => `${name} ${bug}`);
     const before = ["dayWindow", "timeEntriesIn", "listAll", "userNames"];
