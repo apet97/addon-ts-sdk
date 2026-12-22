@@ -37,11 +37,13 @@ async function fix(
       },
     },
   );
+  // The owner can delete the entry at any time, also between the read and the save, which Clockify then refuses.
+  if (deleted) return "deleted";
   switch (result.status) {
     case "applied":
       return "fixed";
     case "not-needed":
-      return deleted ? "deleted" : "already right";
+      return "already right";
     case "refused":
       return `refused: ${result.message}`;
     case "not-sent":
