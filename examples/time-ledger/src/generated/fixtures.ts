@@ -7,7 +7,30 @@ export const webhookExamples: readonly {
 }[] = [
   {
     event: "NEW_TIME_ENTRY",
-    path: "/webhooks/new-time-entry",
+    path: "/projections/entries/new-time-entry",
+    once: false,
+    payload: {
+      id: "00000000000000006974656d",
+      userId: "000000000000000075736572",
+      projectId: null,
+      task: null,
+      tags: [],
+      description: "Test",
+      timeInterval: {
+        start: "2026-01-01T00:00:00Z",
+        end: null,
+        duration: null,
+      },
+      billable: false,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+    },
+  },
+  {
+    event: "NEW_TIMER_STARTED",
+    path: "/projections/entries/new-timer-started",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -30,7 +53,7 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIMER_STOPPED",
-    path: "/webhooks/timer-stopped",
+    path: "/projections/entries/timer-stopped",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -53,30 +76,7 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_UPDATED",
-    path: "/webhooks/time-entry-updated",
-    once: false,
-    payload: {
-      id: "00000000000000006974656d",
-      userId: "000000000000000075736572",
-      projectId: null,
-      task: null,
-      tags: [],
-      description: "Test",
-      timeInterval: {
-        start: "2026-01-01T00:00:00Z",
-        end: null,
-        duration: null,
-      },
-      billable: false,
-      isLocked: false,
-      hourlyRate: null,
-      costRate: null,
-      customFieldValues: [],
-    },
-  },
-  {
-    event: "TIME_ENTRY_SPLIT",
-    path: "/webhooks/time-entry-split",
+    path: "/projections/entries/time-entry-updated",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -99,7 +99,7 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_DELETED",
-    path: "/webhooks/time-entry-deleted",
+    path: "/projections/entries/time-entry-deleted",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -122,7 +122,30 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_RESTORED",
-    path: "/webhooks/time-entry-restored",
+    path: "/projections/entries/time-entry-restored",
+    once: false,
+    payload: {
+      id: "00000000000000006974656d",
+      userId: "000000000000000075736572",
+      projectId: null,
+      task: null,
+      tags: [],
+      description: "Test",
+      timeInterval: {
+        start: "2026-01-01T00:00:00Z",
+        end: null,
+        duration: null,
+      },
+      billable: false,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+    },
+  },
+  {
+    event: "TIME_ENTRY_SPLIT",
+    path: "/projections/entries/time-entry-split",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -157,7 +180,7 @@ export const routes: readonly {
     path: "/actions/backfill",
     method: "POST",
     admin: true,
-    start: { job: "backfill", succeeded: "succeeded" },
+    start: { job: "projection.entries", succeeded: "succeeded" },
   },
 ];
-export const schedules: readonly string[] = ["reconcile"];
+export const schedules: readonly string[] = ["projection.entries"];

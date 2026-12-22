@@ -192,6 +192,12 @@ async function office(
   /** Newest first: number, project, threshold, use, time, delivery, acknowledged. */
   const alerts = () => table("Alerts, newest first");
 
+  /** Let time pass on both clocks. Clockify sends an event again that the add-on did not take, and no job runs. */
+  async function wait(ms: number) {
+    t.mock.timers.setTime(Date.now() + ms);
+    await clock.advance(ms);
+  }
+
   if (values) await configure(values);
   return {
     ...twin,
@@ -250,10 +256,10 @@ async function office(
       const index = rows.findIndex((row) => row.id === id);
       rows[index] = { ...rows[index], ...change } as never;
     },
+    wait,
     /** Let time pass on both clocks, then run the jobs that are due. */
     async pass(ms: number) {
-      t.mock.timers.setTime(Date.now() + ms);
-      await clock.advance(ms);
+      await wait(ms);
       for (const job of await app.runSchedules())
         if ("completion" in job) await job.completion;
     },
@@ -697,7 +703,7 @@ test("A repeated delivery counts once and raises no second alert, and a late del
 });
 
 test("The hourly recompute settles an entry that Clockify refused to show and a change whose event never came", async (t) => {
-  const { clock, track, remove, used, settled, pass } = await office(t);
+  const { clock, track, remove, used, settled, pass, wait } = await office(t);
   clock.inject({
     kind: "not-visible",
     resource: "timeEntries",
@@ -709,7 +715,7 @@ test("The hourly recompute settles an entry that Clockify refused to show and a 
   const id = await track(work);
   assert.equal(clock.events.at(-1)?.status, "RETRYING");
   // Clockify sends the event again a minute later. An entry that it still does not show counts as deleted.
-  await pass(60_000);
+  await wait(60_000);
   assert.equal(clock.events.at(-1)?.status, "SUCCEEDED");
   assert.equal(await used("Site"), "0.0 h (0 %)");
   clock.clearFaults();

@@ -4,10 +4,14 @@ import type { AddressInfo } from "node:net";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { redefineAddon } from "@apet97/clockify-addon-sdk/define";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
-import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
+import {
+  sql,
+  type SqlDatabase,
+  type SqlStatement,
+} from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import {
@@ -129,6 +133,28 @@ async function receiver(t: TestContext) {
   return { origin: `http://127.0.0.1:${port}`, received, state };
 }
 
+/**
+ * Answer a detailed report without the running timers. Clockify does not list them there, and the emulator has no
+ * recording of a report while a timer runs.
+ */
+function withoutTimers(clock: AddonEmulator, next: typeof fetch): typeof fetch {
+  const { entries } = clock.state as unknown as {
+    entries: Payload[];
+  };
+  return async (input, init) => {
+    const request = new Request(input, init);
+    if (!request.url.endsWith("/reports/detailed")) return next(request);
+    const held = [...entries];
+    const finished = held.filter(({ timeInterval: { end } }) => end !== null);
+    entries.splice(0, entries.length, ...finished);
+    try {
+      return await next(request);
+    } finally {
+      entries.splice(0, entries.length, ...held);
+    }
+  };
+}
+
 function withoutRates(clock: AddonEmulator): typeof fetch {
   const report = `${clock.reportsUrl}/workspaces/${clock.workspaceId}/reports/detailed`;
   return async (input, init) => {
@@ -178,12 +204,19 @@ export async function lab(
   t: TestContext,
   store: (typeof stores)[number],
   options: {
-    readonly entries?: readonly ReturnType<typeof entry>[];
+    readonly entries?: readonly Payload[];
     /**
      * Answer 403 to a detailed report with amounts, as Clockify does for a role that may not see rates. The emulator
      * records that answer only for its one-minute control report.
      */
     readonly amountsForbidden?: boolean;
+    /** Install the release whose last migration is `from`, store what it kept, and update to this version. */
+    readonly upgrade?: {
+      readonly from: number;
+      readonly stored: (site: {
+        readonly workspaceId: string;
+      }) => readonly SqlStatement[];
+    };
   } = {},
 ) {
   const { db, close } = await open(store);
@@ -208,8 +241,11 @@ export async function lab(
   t.after(() => clock.close());
   // Every request of the add-on passes here, also one of a transport: a request that the twin refuses gets a warning.
   Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
-  const answer = options.amountsForbidden ? withoutRates(clock) : clock.fetch;
   let overlap: (() => Promise<void>) | undefined;
+  const answer = withoutTimers(
+    clock,
+    options.amountsForbidden ? withoutRates(clock) : clock.fetch,
+  );
   const clockify: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     if (request.url.endsWith("/reports/detailed")) {
@@ -219,30 +255,39 @@ export async function lab(
     }
     return answer(request);
   };
-  const server = await serve(
-    store === "sqlite"
-      ? addon
-      : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-        defineAddon({ ...addon.definition, store }),
-    {
-      env: { OUTSIDE_LOCAL_ORIGIN: inbox.origin },
-      port: 0,
-      publicOrigin: manifest.baseUrl,
-      parentOrigin: "https://app.clockify.me",
-      publicKey: clock.publicKeyPem,
-      fetch: clockify,
-      db,
-      codec: tokenCodec(
-        Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
-          "base64",
-        ),
-      ),
-      schedule: "manual",
-    },
+  const codec = tokenCodec(
+    Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
   );
+  /** Start the add-on on the tables of the release whose last migration is `release`. */
+  const start = (release = Infinity): ReturnType<typeof serve> =>
+    serve(
+      redefineAddon(addon, {
+        store,
+        migrations: addon.definition.migrations?.filter(
+          ({ version }) => version <= release,
+        ),
+      }),
+      {
+        env: { OUTSIDE_LOCAL_ORIGIN: inbox.origin },
+        port: 0,
+        publicOrigin: manifest.baseUrl,
+        parentOrigin: "https://app.clockify.me",
+        publicKey: clock.publicKeyPem,
+        fetch: clockify,
+        db,
+        codec,
+        schedule: "manual",
+      },
+    );
+  let server = await start(options.upgrade?.from);
   t.after(() => server.close());
   t.after(close);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+  if (options.upgrade) {
+    await db.atomic(options.upgrade.stored(clock));
+    await server.close();
+    server = await start();
+  }
   const jobs = server.addon.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read needs no Clockify client.")),
@@ -337,20 +382,18 @@ export async function lab(
     },
     /**
      * Change an entry in Clockify and deliver its event. `late` delivers an event without the change, after Clockify
-     * has moved on, and `change` makes a change whose event never arrives. A timer stays in the emulator only while
-     * its webhook is handled, because the emulator's detailed report refuses a running entry.
+     * has moved on, and `change` makes a change whose event never arrives.
      */
     async deliver(event: string, payload: Payload) {
       apply(payload, event !== "TIME_ENTRY_DELETED");
       await send(event, payload);
-      if (payload.timeInterval.end === null) apply(payload, false);
     },
     late: send,
+    change: apply,
     /** Let something happen while the add-on waits for its next detailed report. */
     meanwhile(work: () => Promise<void>) {
       overlap = work;
     },
-    change: apply,
     /** Wait until no alert waits for its delivery job, and return the alerts, oldest first. */
     async alerts() {
       for (let poll = 0; poll < JOB_POLLS; poll++) {
@@ -365,7 +408,7 @@ export async function lab(
     tables: async () =>
       Object.fromEntries(
         await Promise.all(
-          ["config", "budgets", "entries", "thresholds", "alerts"].map(
+          ["config", "budgets", "time_entries", "thresholds", "alerts"].map(
             async (table) =>
               [
                 table,

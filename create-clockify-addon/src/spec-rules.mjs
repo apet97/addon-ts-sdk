@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { operationsOf } from "./compile.mjs";
 
 /**
  * The rules of the readiness audit that read only the spec and its manifest. `--workflow propose` checks them
@@ -8,15 +9,6 @@ import { createRequire } from "node:module";
 
 /** The manifest key that a project made without --key has until the developer sets the key from the Developer Portal. */
 export const placeholderKey = "replace-with-your-unique-addon-key";
-
-/** The operations listed in each uses array of a spec. */
-export function uses(value) {
-  if (Array.isArray(value)) return value.flatMap(uses);
-  if (value === null || typeof value !== "object") return [];
-  return Object.entries(value).flatMap(([key, item]) =>
-    key === "uses" && Array.isArray(item) ? item : uses(item),
-  );
-}
 
 /**
  * Each fact of a request that can need a higher plan than its operation: what the author writes, and the entity
@@ -106,7 +98,7 @@ export function planRule(directory, manifest, spec, chosen) {
     };
   const target = chosen ?? manifest.minimalSubscriptionPlan;
   const gaps = [];
-  for (const operation of new Set(uses(spec))) {
+  for (const operation of operationsOf(spec, directory)) {
     const missing = missingPlan(sdk, operation, target);
     if (missing)
       gaps.push(

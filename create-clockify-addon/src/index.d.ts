@@ -390,16 +390,29 @@ type Migration = {
   >;
 };
 
-type Target<R, S, J = SpecJob, M = Migration> = {
+type SpecProjection = {
+  readonly source: "timeEntries";
+  readonly fields?: readonly (
+    "projectId" | "taskId" | "billable" | "description"
+  )[];
+  readonly running: boolean;
+  readonly since?: { readonly days: number };
+  readonly changed?: Hook;
+  readonly reconciled?: Hook;
+};
+
+type Target<R, S, J = SpecJob, M = Migration, P = SpecProjection> = {
   readonly runtime: R;
   readonly store: S;
   readonly jobs?: Named<J>;
   readonly migrations?: readonly M[];
+  /** One copy of the workspace's time entries, by its table name. */
+  readonly projections?: Named<P>;
 };
 
 export type AddonSpec = Spec &
   (
-    | Target<ClockifyAddonRuntime, "memory", never, never>
+    | Target<ClockifyAddonRuntime, "memory", never, never, never>
     | Target<"node", "sqlite" | "postgres">
     | Target<"worker", "d1">
   );
@@ -632,7 +645,10 @@ export interface AddonImpact {
         readonly name: string;
         readonly uses: readonly (ImpactHandler & {
           readonly operation: string;
-          /** The file and line of the call, relative to the project. */
+          /**
+           * The file and line of the call, relative to the project. The SDK itself makes the calls that keep a
+           * projection, so they have `addon.spec.json`, which declares it.
+           */
           readonly at: string;
           /** The helper of the SDK or the kit that makes the call. */
           readonly via?: string;

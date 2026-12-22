@@ -31,16 +31,30 @@ function access({ type, route, link, descriptor }) {
   return route.admin ? "ADMINS" : "EVERYONE";
 }
 
+/** The part of the spec that has a job. The SDK names the hourly job of a projection `projection.<name>`. */
+const partOf = (job) =>
+  job.startsWith("projection.")
+    ? job.replace("projection.", "projections.")
+    : "jobs." + job;
+
 /** Each way in which a handler starts, with the people who can start it. */
 function startsOf(slot, spec, slots) {
   const own = code(slot.id);
   if (slot.type === "Webhook") return [`${own} (a Clockify event)`];
+  if (slot.type === "ProjectionChanged")
+    return [`${own} (a Clockify event of a time entry)`];
   if (slot.type === "Lifecycle") return [`${own} (a lifecycle event)`];
-  if (slot.type !== "Job") return [`${own} (${access(slot)})`];
-  const job = slot.id.slice("jobs.".length);
-  const starters = slots.filter(({ start }) => start?.job === job);
+  const reconciled = slot.type === "ProjectionReconciled";
+  if (slot.type !== "Job" && !reconciled) return [`${own} (${access(slot)})`];
+  // `reconciled` runs at the end of the projection's hourly job, whoever started it.
+  const part = reconciled ? slot.id.replace(/\.reconciled$/, "") : slot.id;
+  const starters = slots.filter(
+    ({ start }) => start && partOf(start.job) === part,
+  );
   const by = [
-    ...(spec.jobs[job].every ? ["a schedule"] : []),
+    ...(reconciled || spec.jobs[part.slice("jobs.".length)].every
+      ? ["a schedule"]
+      : []),
     ...starters.map((starter) => `${code(starter.id)}, ${access(starter)}`),
   ];
   return [`${own} (${by.join("; ") || "started by a handler"})`];
@@ -96,7 +110,7 @@ export function settingLines(settings, bound) {
   );
 }
 
-/** One line for each part of the add-on: pages, routes, webhooks, jobs, lifecycle hooks and tables. */
+/** One line for each part of the add-on: pages, routes, webhooks, jobs, projections, lifecycle hooks and tables. */
 export function addonLines(spec, { manifest, slots }, stored) {
   const slotsOf = (prefix) => slots.filter(({ id }) => id.startsWith(prefix));
   // A page's own actions and views (components.<id>.views.<view>) are routes, not pages.
@@ -127,7 +141,7 @@ export function addonLines(spec, { manifest, slots }, stored) {
       ...slotsOf("links."),
     ].map(
       (slot) =>
-        `- Route ${code(slot.id)}, ${address(slot)}, ${access(slot)}${slot.start ? `, starts ${code("jobs." + slot.start.job)}` : ""}${calls(slot.uses)}.`,
+        `- Route ${code(slot.id)}, ${address(slot)}, ${access(slot)}${slot.start ? `, starts ${code(partOf(slot.start.job))}` : ""}${calls(slot.uses)}.`,
     ),
     ...slots
       .filter((slot) => slot.calledBy)
@@ -148,6 +162,13 @@ export function addonLines(spec, { manifest, slots }, stored) {
     ...Object.entries(spec.jobs ?? {}).map(
       ([id, job]) =>
         `- Job ${code("jobs." + id)}${job.every ? `, every ${job.every}` : ", started on demand"}${job.concurrency ? `, ${job.concurrency}` : ""}${calls(job.uses)}.`,
+    ),
+    ...Object.entries(spec.projections ?? {}).map(
+      ([name, { fields = [], running, since }]) =>
+        `- Projection ${code("projections." + name)}: a copy of ${since ? `the time entries of the last ${since.days} days` : "every time entry"}, ${running ? "with running timers" : "finished entries only"}${fields.length ? `, with ${fields.map(code).join(", ")}` : ""}. The SDK keeps it with webhooks and an hourly job.`,
+    ),
+    ...slotsOf("projections.").map(
+      (slot) => `- Handler ${code(slot.id)}${calls(slot.uses)}.`,
     ),
     ...slotsOf("lifecycle.").map(
       (slot) => `- Lifecycle ${code(slot.id)}${calls(slot.uses)}.`,

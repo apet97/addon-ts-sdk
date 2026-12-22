@@ -84,6 +84,9 @@ function triggerOf(slot, plan) {
     );
     return `job, started ${starters.length ? `by ${starters.map((item) => item.id).join(", ")}` : "on demand"}`;
   }
+  const projection = id.slice(0, id.lastIndexOf("."));
+  if (type === "ProjectionChanged") return `webhook of ${projection}`;
+  if (type === "ProjectionReconciled") return `hourly job of ${projection}`;
   if (type === "Lifecycle") return "lifecycle event";
   if (type === "Link") return "link page";
   if (type === "LinkSubmit") return "form of a link page";
@@ -119,6 +122,19 @@ async function addonImpact(directory, wanted) {
     }
     for (const at of new Set(found?.dynamic)) unresolved.push({ ...place, at });
   }
+  // The SDK makes these calls to keep a projection, so no line of the project shows them.
+  for (const projection of plan.kept)
+    for (const operation of projection.uses)
+      if (wanted.has(operation))
+        uses.push({
+          handler: projection.id,
+          file: "addon.spec.json",
+          trigger: "webhooks and hourly job of the SDK",
+          operation,
+          at: "addon.spec.json",
+          via: "defineProjection",
+          may: false,
+        });
   const declared = slots.flatMap((slot) =>
     slot.type === "LinkSubmit"
       ? []

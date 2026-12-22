@@ -126,14 +126,15 @@ export const returningEvents = (hook) =>
 
 /**
  * The events that complete those of the hooks, each with the hook and the record that need it. An event that is asked
- * for can need another one in turn, unless the add-on leaves it out on purpose.
+ * for can need another one in turn, unless the add-on leaves it out on purpose. The SDK receives the events in `kept`.
  */
-function completing(hooks, keeps, left) {
+function completing(hooks, keeps, left, kept) {
   const needed = new Map();
   const followed = hooks.flatMap(([id, hook]) =>
     eventsOf(hook).map((event) => ({ event, id })),
   );
-  const has = (event) => followed.some((row) => row.event === event);
+  const has = (event) =>
+    kept.includes(event) || followed.some((row) => row.event === event);
   const need = (event, id, record) => {
     if (has(event) || needed.has(event)) return;
     needed.set(event, { id, record });
@@ -164,10 +165,12 @@ export function checkWebhookEvents(spec) {
   const left = new Set(
     hooks.flatMap(([, hook]) => Object.keys(hook.without ?? {})),
   );
-  const needed = completing(hooks, keeps, left);
+  // A projection receives every event of a time entry. The SDK refuses a webhook of the add-on on one of them.
+  const kept = spec.projections ? [...stories["time entry"], ...repeated] : [];
+  const needed = completing(hooks, keeps, left, kept);
   const wanted = new Set([
     ...needed.keys(),
-    ...completing(hooks, keeps, new Set()).keys(),
+    ...completing(hooks, keeps, new Set(), kept).keys(),
   ]);
   for (const [id, hook] of hooks)
     for (const [event, reason] of Object.entries(hook.without ?? {})) {

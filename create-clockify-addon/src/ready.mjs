@@ -142,13 +142,13 @@ async function sources(directory, prefix = "src/") {
   return found;
 }
 
-function deployment(target, files, jobs) {
+function deployment(target, files, spec) {
   const { wrangler = "", ignore = "" } = files;
   const config = [];
   if (target.store === "d1") {
     if (wrangler.includes(placeholderDatabase))
       config.push("replace the D1 database ID in wrangler.toml");
-    const advice = cronAdvice(wrangler, jobs);
+    const advice = cronAdvice(wrangler, spec);
     if (advice) config.push(advice);
     if (/^ADDON_KEY\s*=/m.test(wrangler))
       config.push("store ADDON_KEY with wrangler secret put");
@@ -455,7 +455,7 @@ export async function checkAddonReadiness(options = {}) {
   const compiled = JSON.parse(manifest);
   checks.push(
     planRule(directory, compiled, parsed, options.plan),
-    ...deployment(target, { wrangler, ignore }, parsed.jobs),
+    ...deployment(target, { wrangler, ignore }, parsed),
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
     ...outsideCheck(parsed, directory, wrangler),

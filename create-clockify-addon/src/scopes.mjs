@@ -1175,6 +1175,9 @@ export async function checkAddonScopes(options = {}) {
   const escapes = [];
   const slots = {};
   const used = new Map();
+  // The SDK makes these calls to keep a projection, so no handler of the project shows them.
+  for (const { id, uses } of plan.kept)
+    for (const operation of uses) used.set(operation, id);
   /** The places of the direct time-window calls and raw reads already reported, since handlers share code. */
   const reported = new Set();
   const groups = new Map();

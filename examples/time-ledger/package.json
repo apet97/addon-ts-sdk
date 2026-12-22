@@ -14,17 +14,14 @@
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
-        "tests/addon.e2e.test.ts": "05bcf9833a0a63d5",
+        "tests/addon.e2e.test.ts": "1ee7e0adf15dfff9",
         "tests/twin.ts": "23d47e1cbba5c0a7",
         "tests/routes.test.ts": "0ee7fb8607bc301f",
         "src/handlers/lifecycle.installed.ts": "45caa45145ce9589",
         "src/handlers/lifecycle.statusChanged.ts": "f9120e69390bd31b",
         "src/handlers/lifecycle.settingsUpdated.ts": "2a2ffce433028c71",
         "src/handlers/lifecycle.deleted.ts": "a689e4c89a219888",
-        "src/handlers/components.ledger.ts": "98381a211645ec41",
-        "src/handlers/webhooks.entries.ts": "711aa8df9b6ad729",
-        "src/handlers/jobs.reconcile.ts": "6c6cf1fcd241a946",
-        "src/handlers/jobs.backfill.ts": "267cd0849070c834"
+        "src/handlers/components.ledger.ts": "98381a211645ec41"
       },
       "scripts": {
         "dev": "0a889581c2454e2c",
@@ -77,6 +74,9 @@
           ".workflow-invariants-*/",
           ".planted-*/"
         ]
+      },
+      "kept": {
+        "tests/projections.test.ts": "96b8a787c72a5498"
       }
     }
   },

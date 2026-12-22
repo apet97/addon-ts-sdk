@@ -24,7 +24,7 @@ function receiver({ outside, variables }) {
       };
 }
 
-function node(postgres, memory, local) {
+function node(postgres, memory, local, installs) {
   const observe = memory
     ? ""
     : `const jobs = server.addon.jobs.forInstallation(
@@ -72,10 +72,30 @@ function node(postgres, memory, local) {
       function dispatch(request:Request): Promise<Response> {return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
       ${observe}`,
     constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
-    finished: !memory,
+    finished: memory
+      ? ""
+      : "await finished(String(reply.subjectId),start.succeeded);",
     scheduled: memory
       ? ""
-      : `const started = await server.addon.runSchedules();
+      : installs
+        ? `// The installed handler may have started a scheduled job. Its run ends before the job is started again.
+      const waiting = new Map(schedules.map(job=>[job,"not started"]));
+      for (let poll=0; poll<jobPolls && waiting.size; poll++) {
+        for (const outcome of await server.addon.runSchedules()) {
+          if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);
+          else if (outcome.reason==="not-due") {
+            const state = (await jobs.status(outcome.job))?.state;
+            assert.ok(state!=="failed" && state!=="interrupted",outcome.job + " " + state);
+          } else {
+            waiting.set(outcome.job,outcome.reason);
+            continue;
+          }
+          waiting.delete(outcome.job);
+        }
+        if (waiting.size) await delay(pollMs);
+      }
+      assert.deepEqual([...waiting],[]);`
+        : `const started = await server.addon.runSchedules();
       assert.deepEqual(started.map(({job,status})=>[job,status]),schedules.map(job=>[job,"started"]));
       for (const outcome of started)
         if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);`,
@@ -121,33 +141,50 @@ function worker(d1, local) {
       return new Response(response.body && await response.arrayBuffer(),{
         status:response.status,headers:Object.fromEntries(response.headers)
       });
-    };`,
+    };
+    ${
+      d1
+        ? `const db = await runtime.getD1Database("DB");
+    async function finished(subjectId:string) {
+      const subject = JSON.stringify([clock.workspaceId,clock.addonId,subjectId]);
+      let status: string | undefined;
+      for (let poll=0; poll<jobPolls && (status===undefined || status==="running"); poll++) {
+        await delay(pollMs);
+        const receipt = await db.prepare("SELECT status FROM clockify_job_receipts WHERE subject_id = ?").bind(subject).first<{status:string}>();
+        status = receipt?.status;
+      }
+      assert.equal(status,"succeeded",subjectId);
+    }`
+        : ""
+    }`,
     constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
-    finished: false,
+    finished: d1 ? "await finished(String(reply.subjectId));" : "",
     scheduled: d1
       ? `assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);
-      const db = await runtime.getD1Database("DB");
-      for (const job of schedules) {
-        const subject = JSON.stringify([clock.workspaceId,clock.addonId,job]);
-        let status: string | undefined;
-        for (let poll=0; poll<jobPolls && (status===undefined || status==="running"); poll++) {
-          await delay(pollMs);
-          const receipt = await db.prepare("SELECT status FROM clockify_job_receipts WHERE subject_id = ?").bind(subject).first<{status:string}>();
-          status = receipt?.status;
-        }
-        assert.equal(status,"succeeded",job);
-      }`
+      for (const job of schedules) await finished(job);`
       : "",
   };
 }
 
-export function e2e({ runtime, store, outside, variables }) {
+export function e2e({
+  runtime,
+  store,
+  outside,
+  variables,
+  lifecycle,
+  jobs,
+  projections,
+}) {
   const services = receiver({ outside, variables });
   const memory = store === "memory";
+  const installs =
+    lifecycle?.installed !== undefined &&
+    (projections !== undefined ||
+      Object.values(jobs ?? {}).some(({ every }) => every));
   const local =
     runtime === "worker"
       ? worker(store === "d1", services)
-      : node(store === "postgres", memory, services);
+      : node(store === "postgres", memory, services, installs);
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
@@ -203,7 +240,7 @@ export function e2e({ runtime, store, outside, variables }) {
         if (!json) await response.body?.cancel();
         if (start) {
           assert.equal(reply.status,"started",path);
-          ${local.finished ? "await finished(String(reply.subjectId),start.succeeded);" : ""}
+          ${local.finished}
         }
         if (admin) assert.equal((await clock.sendFromComponent(url,{method,body,role:"member"})).status,403,path);
       }
@@ -343,4 +380,71 @@ export function routeTests(routes) {
     // way Clockify's page does, with a signed token. Run them with npm test. A failing handler prints a
     // [clockify-addon] line with the cause.
     ${cases.join("\n\n")}`;
+}
+
+/**
+ * What checkInvariants needs to run the add-on on its own store: imports, and options that supply the token codec and
+ * a fresh database for each run. SQLite in memory is the harness's default.
+ */
+export function invariantHarness(store) {
+  if (store === "memory") return { imports: "", options: "" };
+  const database = {
+    sqlite: { imports: "", options: "" },
+    d1: {
+      imports: `import {createD1Database} from "@apet97/clockify-addon-sdk/stores/d1";
+        import {Miniflare, convertV4MiniflareOptions} from "miniflare";`,
+      options: `async database() {
+        const runtime = new Miniflare(convertV4MiniflareOptions({modules:true, script:"export default {}", d1Databases:["DB"]}));
+        return {db:createD1Database(await runtime.getD1Database("DB")), close:()=>runtime.dispose()};
+      },`,
+    },
+    postgres: {
+      imports: `import {Pool} from "pg";
+        import {createPostgresDatabase} from "@apet97/clockify-addon-sdk/stores/postgres";`,
+      options: `async database() {
+        const connectionString = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+        if (!connectionString) throw new Error("Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
+        const pool = new Pool({connectionString, connectionTimeoutMillis:5000});
+        const schema = "addon_" + crypto.randomUUID().replaceAll("-", "");
+        await pool.query("CREATE SCHEMA " + schema);
+        return {
+          db: createPostgresDatabase(pool, {schema}),
+          async close() {
+            await pool.query("DROP SCHEMA " + schema + " CASCADE");
+            await pool.end();
+          },
+        };
+      },`,
+    },
+  }[store];
+  return {
+    imports: `${database.imports}
+      import {tokenCodec} from "../src/generated/codec.js";`,
+    options: `env:{codec:tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"))},
+      ${database.options}`,
+  };
+}
+
+/** tests/projections.test.ts: the rule that checkInvariants has for each projection, after what people do with entries. */
+export function projectionTest({ store }) {
+  const { imports, options } = invariantHarness(store);
+  return `import assert from "node:assert/strict";
+    import {test} from "node:test";
+    import {checkInvariants, formatInvariantReport, timeEntryFaults, timeEntrySteps} from "@apet97/clockify-addon-sdk/testing";
+    ${imports}
+    import {addon} from "../src/generated/addon.js";
+
+    // The SDK checks that each projection equals Clockify's time entries once its hourly job has run. Add your own
+    // rules to invariants, for example that a stored total equals the rows.
+    test("the projection equals Clockify's time entries after changes, lost webhooks and failed requests", async () => {
+      const report = await checkInvariants({
+        addon,
+        ${options}
+        invariants:[],
+        steps:timeEntrySteps,
+        faults:timeEntryFaults,
+        ${store === "d1" ? "// Each run starts its own Miniflare, which takes seconds.\n        runs:5," : ""}
+      });
+      assert.ok(report.ok, formatInvariantReport(report));
+    });`;
 }

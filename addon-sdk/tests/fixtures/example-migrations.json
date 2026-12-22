@@ -1,0 +1,43 @@
+{
+  "budget-alerts": {
+    "1": "91c7d267743f2dd3",
+    "2": "85a22d8c7f5fcd92",
+    "4": "d675e86aaf2e4c3a"
+  },
+  "client-approval": {
+    "1": "c582e302adbd8d3f"
+  },
+  "csv-time-import": {
+    "1": "f085a05bd4fbce59",
+    "2": "b758ff7d590115be"
+  },
+  "long-entry-flag": {
+    "1": "94105fc03e611893"
+  },
+  "required-fields-audit": {
+    "1": "613d18f372017b38",
+    "2": "40302b0b1a66cb59"
+  },
+  "required-fields-audit-pg": {
+    "1": "613d18f372017b38",
+    "2": "40302b0b1a66cb59"
+  },
+  "retainer-pace": {
+    "1": "4363f4eee3e03ab9",
+    "2": "61184c12da2b8c58",
+    "3": "534b205f874b8023"
+  },
+  "short-entries": {
+    "1": "6c2d8bdcb6acb68c",
+    "2": "c8b258e918f45071"
+  },
+  "time-ledger": {
+    "1": "35f6fed446c1c66d",
+    "2": "a78379b58867e9f8",
+    "3": "14df1745ab71a8f8",
+    "4": "277e33e55fc25543"
+  },
+  "weekly-report": {
+    "1": "86af885976ed9190"
+  }
+}

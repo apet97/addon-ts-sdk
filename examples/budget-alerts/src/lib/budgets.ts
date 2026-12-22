@@ -114,16 +114,6 @@ export interface Period {
   readonly start: number;
 }
 
-/** One observation of a time entry: what Clockify returned for it, or its deletion. */
-export interface Observed {
-  readonly id: string;
-  readonly state: "finished" | "running" | "deleted";
-  readonly projectId: string | null;
-  readonly billable: boolean;
-  readonly startedAt: number;
-  readonly seconds: number;
-}
-
 /** A raised alert and how it is delivered. */
 export interface Alert {
   readonly id: string;
@@ -153,17 +143,6 @@ export function assertNever(value: never): never {
 export function database(db: SqlDatabase | undefined): SqlDatabase {
   if (!db) throw new Error("This add-on needs its SQL store.");
   return db;
-}
-
-/** The fields that change a total. Two observations with one version count the same. */
-export function version(entry: Observed): string {
-  return [
-    entry.state,
-    entry.projectId ?? "",
-    entry.billable ? 1 : 0,
-    entry.startedAt,
-    entry.seconds,
-  ].join("|");
 }
 
 /** Read "50, 80, 100" as whole percentages, or say why they are invalid. */
@@ -485,8 +464,9 @@ export async function saveBudgets(
   ]);
 }
 
+/** The seconds of an entry that has started. A running timer counts until now. */
 const COUNTED_SECONDS =
-  "CASE WHEN e.state = 'running' THEN (CASE WHEN ? > e.started_at THEN CAST((? - e.started_at) / 1000 AS BIGINT) ELSE 0 END) ELSE e.seconds END";
+  "CAST((COALESCE(e.ended_at, ?) - e.started_at) / 1000 AS BIGINT)";
 
 /**
  * Update a budget's use and move each threshold through its phases. A new threshold is `unseen` until the use is
@@ -495,12 +475,12 @@ const COUNTED_SECONDS =
  * when use falls below it, and a new period arms every threshold.
  *
  * The budget row holds the estimate and the schedule of its last evaluation: the time zone and the reset. Only a caller
- * that just brought the ledger to the report (`reconciled`) can change them, because the ledger lacks the entries of an
- * earlier start. When that moves the start of the period, every threshold is `unseen` again. An evaluation under another
+ * that just reconciled the entries (`reconciled`) can change them, because an entry whose webhook was lost can be missing
+ * before that. When that moves the start of the period, every threshold is `unseen` again. An evaluation under another
  * schedule, or of an earlier period, changes nothing.
  *
  * The first statement locks the workspace's settings row, so evaluations of one workspace run one after another and
- * each sees the last committed entries. A time budget sums the entries in the ledger that have started; a money budget
+ * each sees the last committed entries. A time budget sums the entries in the projection that have started; a money budget
  * takes `spent` from the report. Returns the alerts this call added.
  */
 export async function evaluate(
@@ -554,8 +534,8 @@ export async function evaluate(
   statements.push(
     budget.unit === "time"
       ? sql(
-          `UPDATE budgets SET schedule = ?, period_start = ?, used = CAST((SELECT COALESCE(SUM(${COUNTED_SECONDS}), 0) FROM entries e WHERE e.workspace_id = budgets.workspace_id AND e.project_id = budgets.project_id AND e.state <> 'deleted' AND e.started_at >= ? AND e.started_at <= ? AND (budgets.billable_only = 0 OR e.billable = 1)) AS BIGINT) WHERE ${current}`,
-          [schedule, period.start, now, now, period.start, now, ...currentKey],
+          `UPDATE budgets SET schedule = ?, period_start = ?, used = CAST((SELECT COALESCE(SUM(${COUNTED_SECONDS}), 0) FROM time_entries e WHERE e.workspace_id = budgets.workspace_id AND e.project_id = budgets.project_id AND e.gone = 0 AND e.started_at >= ? AND e.started_at <= ? AND (budgets.billable_only = 0 OR e.billable = 1)) AS BIGINT) WHERE ${current}`,
+          [schedule, period.start, now, period.start, now, ...currentKey],
         )
       : sql(
           `UPDATE budgets SET schedule = ?, period_start = ?, amounts = ?, used = ?, currency = ? WHERE ${current}`,

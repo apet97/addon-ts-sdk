@@ -137,14 +137,31 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
         path,
       );
   }
-  const started = await server.addon.runSchedules();
-  assert.deepEqual(
-    started.map(({ job, status }) => [job, status]),
-    schedules.map((job) => [job, "started"]),
-  );
-  for (const outcome of started)
-    if (outcome.status === "started")
-      assert.equal((await outcome.completion).status, "succeeded", outcome.job);
+  // The installed handler may have started a scheduled job. Its run ends before the job is started again.
+  const waiting = new Map(schedules.map((job) => [job, "not started"]));
+  for (let poll = 0; poll < jobPolls && waiting.size; poll++) {
+    for (const outcome of await server.addon.runSchedules()) {
+      if (outcome.status === "started")
+        assert.equal(
+          (await outcome.completion).status,
+          "succeeded",
+          outcome.job,
+        );
+      else if (outcome.reason === "not-due") {
+        const state = (await jobs.status(outcome.job))?.state;
+        assert.ok(
+          state !== "failed" && state !== "interrupted",
+          outcome.job + " " + state,
+        );
+      } else {
+        waiting.set(outcome.job, outcome.reason);
+        continue;
+      }
+      waiting.delete(outcome.job);
+    }
+    if (waiting.size) await delay(pollMs);
+  }
+  assert.deepEqual([...waiting], []);
   for (const { type } of manifest.lifecycle ?? []) {
     if (type === "STATUS_CHANGED")
       assert.ok(

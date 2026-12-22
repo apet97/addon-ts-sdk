@@ -7,7 +7,7 @@ export const webhookExamples: readonly {
 }[] = [
   {
     event: "NEW_TIME_ENTRY",
-    path: "/webhooks/new-time-entry",
+    path: "/projections/time_entries/new-time-entry",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -30,7 +30,7 @@ export const webhookExamples: readonly {
   },
   {
     event: "NEW_TIMER_STARTED",
-    path: "/webhooks/new-timer-started",
+    path: "/projections/time_entries/new-timer-started",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -53,7 +53,7 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIMER_STOPPED",
-    path: "/webhooks/timer-stopped",
+    path: "/projections/time_entries/timer-stopped",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -76,7 +76,7 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_UPDATED",
-    path: "/webhooks/time-entry-updated",
+    path: "/projections/time_entries/time-entry-updated",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -99,7 +99,7 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_DELETED",
-    path: "/webhooks/time-entry-deleted",
+    path: "/projections/time_entries/time-entry-deleted",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -122,7 +122,30 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_RESTORED",
-    path: "/webhooks/time-entry-restored",
+    path: "/projections/time_entries/time-entry-restored",
+    once: false,
+    payload: {
+      id: "00000000000000006974656d",
+      userId: "000000000000000075736572",
+      projectId: null,
+      task: null,
+      tags: [],
+      description: "Test",
+      timeInterval: {
+        start: "2026-01-01T00:00:00Z",
+        end: null,
+        duration: null,
+      },
+      billable: false,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+    },
+  },
+  {
+    event: "TIME_ENTRY_SPLIT",
+    path: "/projections/time_entries/time-entry-split",
     once: false,
     payload: {
       id: "00000000000000006974656d",
@@ -159,7 +182,7 @@ export const routes: readonly {
     path: "/actions/recompute",
     method: "POST",
     admin: true,
-    start: { job: "recompute", succeeded: "succeeded" },
+    start: { job: "projection.time_entries", succeeded: "succeeded" },
   },
 ];
-export const schedules: readonly string[] = ["recompute"];
+export const schedules: readonly string[] = ["projection.time_entries"];

@@ -29,3 +29,4 @@ export { outsideReceiver, type OutsideCall, type OutsideReceiver } from "./outsi
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin";
 export type { TwinEmulator } from "./emulator";
+export { timeEntryFaults, timeEntrySteps } from "./entry-steps";

@@ -9,38 +9,24 @@
   "components": { "alerts": { "type": "sidebar", "accessLevel": "ADMINS" } },
   "settings": {
     "kind": "hosted",
-    "actions": { "recompute": { "start": "recompute" } }
+    "actions": { "recompute": { "start": "projection.time_entries" } }
   },
   "actions": {
     "configure": { "accessLevel": "ADMINS" },
     "acknowledge": { "accessLevel": "ADMINS" }
   },
-  "webhooks": {
-    "entries": {
-      "events": [
-        "NEW_TIME_ENTRY",
-        "NEW_TIMER_STARTED",
-        "TIMER_STOPPED",
-        "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED"
-      ],
-      "uses": ["timeEntries.get"]
+  "projections": {
+    "time_entries": {
+      "source": "timeEntries",
+      "fields": ["projectId", "billable"],
+      "running": true,
+      "changed": {},
+      "reconciled": {
+        "uses": ["workspaces.get", "projects.list", "reports.detailed"]
+      }
     }
   },
-  "jobs": {
-    "recompute": {
-      "concurrency": "one-per-workspace",
-      "every": "hour",
-      "uses": [
-        "workspaces.get",
-        "projects.list",
-        "reports.detailed",
-        "timeEntries.listInProgress"
-      ]
-    },
-    "deliver": { "concurrency": "one-per-job" }
-  },
+  "jobs": { "deliver": { "concurrency": "one-per-job" } },
   "lifecycle": { "deleted": {} },
   "migrations": [
     {
@@ -57,6 +43,15 @@
     {
       "version": 2,
       "statements": ["ALTER TABLE budgets ADD COLUMN schedule TEXT"]
+    },
+    {
+      "version": 4,
+      "statements": [
+        "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, billable, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
+        "DROP TABLE entries",
+        "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)",
+        "UPDATE budgets SET schedule = COALESCE((SELECT c.time_zone FROM config c WHERE c.workspace_id = budgets.workspace_id), 'UTC') || '|' || reset || CASE reset WHEN 'none' THEN '' WHEN 'year' THEN '|' || reset_month || '|' || reset_day || '|' || reset_hour ELSE '|' || reset_day || '|' || reset_hour END WHERE period_start IS NOT NULL AND schedule IS NULL"
+      ]
     }
   ],
   "outside": {
@@ -89,12 +84,12 @@
     "period.entryTypes": {
       "choice": "all",
       "by": "defaulted",
-      "reason": "An entry on a project uses its budget, whatever its type. The totals come from the detailed report, whose rows name no type."
+      "reason": "An entry on a project uses its budget, whatever its type. The projection keeps the entries of every type, and a money budget takes the totals of the detailed report."
     },
     "period.rounding": {
       "choice": "exact",
       "by": "defaulted",
-      "reason": "The report is read with rounding off and the seconds of each entry are added as logged. Only the printed hours are rounded."
+      "reason": "The seconds of each entry are added as logged, and the report of a money budget is read with rounding off. Only the printed hours are rounded."
     },
     "people.viewers": {
       "choice": "recipients",
@@ -119,7 +114,7 @@
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",
-      "reason": "A delete event marks the entry deleted at once. A restore reads the entry again and it counts again, and the hourly recompute converges on the report."
+      "reason": "The delivery of a deletion takes the entry out at once. A restored entry counts again, and the hourly job makes the copy equal to Clockify's entries."
     }
   }
 }

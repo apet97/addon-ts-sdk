@@ -23,6 +23,7 @@ import {
   summarizeDecisions,
   unaskedDecisions,
 } from "./decisions.mjs";
+import { invariantHarness } from "./e2e.mjs";
 import { returningEvents } from "./events.mjs";
 import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
@@ -100,7 +101,14 @@ const invariantsTest = "tests/invariants.test.ts";
 const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
 /** Handler kinds whose generated stub does nothing useful, so the request cannot be met by it. */
-const logicSlots = new Set(["Webhook", "Job", "Action", "LinkSubmit"]);
+const logicSlots = new Set([
+  "Webhook",
+  "Job",
+  "Action",
+  "LinkSubmit",
+  "ProjectionChanged",
+  "ProjectionReconciled",
+]);
 const outputTail = 40;
 
 /** JSON with sorted keys, so two spellings of the same spec hash alike. */
@@ -386,7 +394,28 @@ function invariantOutline(text, directory) {
       container.name.text === "upgrade";
     return upgrade && key === "invariants" ? "upgrade" : key;
   };
+  const imported = new Set(
+    source.statements.flatMap((node) => {
+      if (!ts.isImportDeclaration(node)) return [];
+      const names = node.importClause?.namedBindings?.elements ?? [];
+      return node.moduleSpecifier.text === sdk + "/testing"
+        ? names.map(({ name }) => name.text)
+        : [];
+    }),
+  );
+  /** The list that a name of the SDK fills, such as timeEntrySteps, as the whole list or spread into it. */
+  const filled = (node) => {
+    const { parent } = node;
+    if (!ts.isIdentifier(node) || !imported.has(node.text)) return;
+    if (ts.isSpreadElement(parent)) return listOf(parent);
+    if (ts.isPropertyAssignment(parent) && parent.initializer === node)
+      return parent.name.text;
+  };
   source.forEachChild(function visit(node) {
+    const list = filled(node);
+    if (list === "steps")
+      outline.steps.push({ name: `every step of ${node.text}` });
+    if (list === "faults") outline.faults.push(`every fault of ${node.text}`);
     if (
       ts.isVariableStatement(node) &&
       node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
@@ -466,7 +495,7 @@ export function operationFacts(operation, { operations, behavior }) {
 /** One row per Clockify operation that the spec's handlers call. */
 function effectRows(plan, catalog) {
   const callers = new Map();
-  for (const slot of plan.slots)
+  for (const slot of [...plan.slots, ...plan.kept])
     for (const operation of slot.uses)
       callers.set(operation, [...(callers.get(operation) ?? []), slot.id]);
   return [...callers.keys()].sort().map((operation) => ({
@@ -583,6 +612,10 @@ function renderProposal(parts) {
       `Steps: ${outline.steps.map(({ name }) => name).join("; ") || "none"}.`,
       `Faults: ${outline.faults.join("; ") || "none"}.`,
       "Built in: uninstall removes the installation and every row of the add-on's tables.",
+      ...Object.keys(spec.projections ?? {}).map(
+        (name) =>
+          `Built in: ${code(name)} equals Clockify's time entries after each run of its hourly job.`,
+      ),
     ]),
     section(
       "Risks to review",
@@ -642,9 +675,10 @@ async function draft(directory) {
   const tables = storedTables(
     spec,
     peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+    plan.kept,
   );
   const asked = request.replace(/^# Request\s*/, "").trim();
-  const decisions = decisionsOf(spec, plan.slots, asked);
+  const decisions = decisionsOf(spec, plan, asked);
   // The generator rewrites addon.spec.json in its own key order and adds $schema, so the spec is hashed by content.
   const { $schema: _schema, ...content } = spec;
   /** The proposal with this list of changes, and the digest that covers both. */
@@ -997,14 +1031,13 @@ export async function approveAddon({
 }
 
 function invariantsTestSource(store) {
-  const sql = store !== "memory";
-  // The harness defaults to SQLite in memory, which a D1 add-on refuses; give it a local D1 per run.
-  const d1 = store === "d1";
+  const harness = invariantHarness(store);
   return `import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkInvariants, formatInvariantReport } from "@apet97/clockify-addon-sdk/testing";
-${d1 ? 'import { createD1Database } from "@apet97/clockify-addon-sdk/stores/d1";\nimport { Miniflare, convertV4MiniflareOptions } from "miniflare";\n' : ""}import { addon } from "../src/generated/addon.js";
-${sql ? 'import { tokenCodec } from "../src/generated/codec.js";\n' : ""}import { invariants } from "../workflow/invariants.js";
+${harness.imports}
+import { addon } from "../src/generated/addon.js";
+import { invariants } from "../workflow/invariants.js";
 
 // --workflow verify runs these invariants itself, from the approved file, so they do not run twice.
 const skip = process.env.${workflowRunsInvariants} !== undefined;
@@ -1012,7 +1045,8 @@ const skip = process.env.${workflowRunsInvariants} !== undefined;
 test("the approved invariants hold across seeded runs with faults and removal", { skip }, async () => {
   const report = await checkInvariants({
     addon,
-${sql ? '    env: { codec: tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")) },\n' : ""}${d1 ? '    async database() {\n      const runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: ["DB"] }));\n      return { db: createD1Database(await runtime.getD1Database("DB")), close: () => runtime.dispose() };\n    },\n' : ""}    ...invariants,
+    ${harness.options}
+    ...invariants,
   });
   assert.ok(report.ok, formatInvariantReport(report));
 });

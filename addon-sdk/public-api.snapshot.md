@@ -8367,6 +8367,7 @@ export { outsideReceiver, type OutsideCall, type OutsideReceiver } from "./outsi
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
+export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
 ```
 
 ### testing/requests.d.ts
@@ -8609,7 +8610,7 @@ export interface CheckInvariantsOptions {
      * before those redeliveries.
      */
     readonly invariants: readonly AddonInvariant[];
-    /** Rules checked only after `settle`, when no work is pending. */
+    /** Rules checked only after `settle` and the reconcile of each projection, when no work is pending. */
     readonly settled?: readonly AddonInvariant[];
     /** Rules checked after removal, besides the built-in removal rules. */
     readonly removed?: readonly AddonInvariant[];
@@ -8621,7 +8622,10 @@ export interface CheckInvariantsOptions {
      * or never settle, to model a lost answer or a process that dies after Clockify took a request.
      */
     transport?(request: Request, next: (request: Request) => Promise<Response>, world: InvariantWorld): Promise<Response>;
-    /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
+    /**
+     * Finish pending work, for example by running the scheduled jobs, before the settled rules. A projection needs none:
+     * its hourly job runs after this.
+     */
     settle?(world: InvariantWorld): unknown;
     /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
     readonly faults?: readonly InvariantFault[];
@@ -8996,6 +9000,24 @@ export declare function aimFaults(clock: Pick<InvariantEmulator, "inject">): voi
 export {};
 ```
 
+### testing/entry-steps.d.ts
+
+```ts
+import type { InvariantFault, InvariantStep } from "./invariants.js";
+/**
+ * What the people of a workspace do with time entries, as steps for `checkInvariants`: log an entry, start and stop a
+ * timer, change, delete and restore an entry, move one to another user, and let an hour pass with its scheduled jobs.
+ * The twin sends the webhooks of each change but the move. Use them for an add-on that keeps a copy of time entries,
+ * alone or beside its own steps.
+ */
+export declare const timeEntrySteps: readonly InvariantStep[];
+/**
+ * Faults that a copy of time entries must survive, for `checkInvariants`: a lost and a repeated delivery, a rate limit,
+ * a server error, and a list page that is short or comes twice.
+ */
+export declare const timeEntryFaults: readonly InvariantFault[];
+```
+
 ## clockify115
 
 ### clockify115/index.d.ts
@@ -9288,6 +9310,11 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+/**
+ * The installation that a write belongs to, as the source of an `INSERT … SELECT`. An uninstall that overtakes the write
+ * leaves nothing to insert. PostgreSQL holds the row, so an uninstall waits for a write that has started.
+ */
+export declare function installationSource(db: SqlDatabase, guard?: string): string;
 export declare class WebhookLeaseExpiredError extends Error {
     readonly name = "WebhookLeaseExpiredError";
 }
@@ -9436,6 +9463,11 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+/**
+ * The installation that a write belongs to, as the source of an `INSERT … SELECT`. An uninstall that overtakes the write
+ * leaves nothing to insert. PostgreSQL holds the row, so an uninstall waits for a write that has started.
+ */
+export declare function installationSource(db: SqlDatabase, guard?: string): string;
 export declare class WebhookLeaseExpiredError extends Error {
     readonly name = "WebhookLeaseExpiredError";
 }
@@ -9587,6 +9619,11 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+/**
+ * The installation that a write belongs to, as the source of an `INSERT … SELECT`. An uninstall that overtakes the write
+ * leaves nothing to insert. PostgreSQL holds the row, so an uninstall waits for a write that has started.
+ */
+export declare function installationSource(db: SqlDatabase, guard?: string): string;
 export declare class WebhookLeaseExpiredError extends Error {
     readonly name = "WebhookLeaseExpiredError";
 }
@@ -10452,7 +10489,7 @@ export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext,
 export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type QueryValue, type RouteInputs, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
-export { defineProjection, type Projection, type ProjectionChange, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
+export { defineProjection, type Projection, type ProjectionChange, type ProjectionEvent, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
 export type { ProjectedEntry, ProjectionField } from "./projection-rules.js";
 export { OUTSIDE_LOCAL_ORIGIN, OutsideAddressError, operatorVariables, variableProblems, type OutsideAddress, type OutsideDeclaration, type OutsideDeclarations, type OutsideService, type OutsideServices, type OutsideVariable, type TypedOutsideService, type VariableDeclarations, type WithOutside, type WithVariables, } from "./outside.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
@@ -10937,6 +10974,11 @@ export interface EntryDelivery extends RecordDelivery {
  * arrives. Each other failure is thrown, because it does not say that the record is gone.
  */
 export declare function currentRecord<T>(delivery: RecordDelivery, read: () => PromiseLike<T>): Promise<T | undefined>;
+/**
+ * The record as one read returns it, or undefined when Clockify no longer has it. Use it where the record is not new.
+ * Each other failure is thrown, because it does not say that the record is gone.
+ */
+export declare function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T | undefined>;
 /**
  * The time entry of a delivery as Clockify has it now: `const entry = await deliveredEntry(ctx.clockify, ctx)`. Store
  * it, not the payload, and remove what you keep for `ctx.payload.id` when it is undefined. See `currentRecord` for an
@@ -11993,16 +12035,22 @@ export {};
 
 ```ts
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import type { ClockifySchemaVersion } from "../clockify/clockify-manifest.js";
 import type { FencedAtomic } from "../jobs/fence.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Collection } from "./common.js";
+import { type EntryDelivery } from "./deliveries.js";
 import type { WebhookContext, Webhook } from "./handlers.js";
 import type { AddonJobContext, JobDefinition } from "./jobs.js";
 import type { Uses } from "./policy.js";
 import { type EntryRow, type ProjectedEntry, type ProjectionField, type ProjectionFieldValues, type ProjectionScope } from "./projection-rules.js";
 import type { Values } from "./settings.js";
-/** The deliveries that tell a time-entry projection to read one entry again. */
-export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"];
+/**
+ * The deliveries that tell a time-entry projection to read one entry again. The last two are not needed in Clockify: a
+ * split also sends TIME_ENTRY_UPDATED for its first part and NEW_TIME_ENTRY for its second, and an undone deletion also
+ * sends NEW_TIME_ENTRY with the old ID. Remove them when the pinned emulator sends those too.
+ */
+export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED", "TIME_ENTRY_SPLIT"];
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
 export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
     /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
@@ -12032,6 +12080,9 @@ export interface ProjectionReconciled {
 export interface ProjectionReader {
     readonly db: SqlDatabase | undefined;
     readonly workspaceId: string;
+}
+interface ProjectionWriter extends ProjectionReader {
+    readonly addonId: string;
 }
 type FilterValues = ProjectionFieldValues & {
     readonly userId: string;
@@ -12072,6 +12123,10 @@ export interface DeclaredProjection {
     readonly since?: {
         readonly days: number;
     };
+    /** The operations that the kit calls to keep the table. The `uses` of `changed` and `reconciled` come on top. */
+    readonly uses: readonly Uses[];
+    /** The SQL that creates the table and its indexes. The kit runs it once, before the add-on's own migrations. */
+    readonly statements: readonly string[];
     /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
     rows(ctx: ProjectionReader): Promise<EntryRow[]>;
     readonly changed?: {
@@ -12092,19 +12147,18 @@ export interface Projection<F extends ProjectionField = never> extends DeclaredP
 }
 /** Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. */
 export declare function migrateProjections(db: SqlDatabase | undefined, key: string, projections?: readonly DeclaredProjection[], now?: () => number): Promise<void>;
-interface DeliveryContext extends ProjectionReader {
-    /** The add-on's clock. It orders observations and bounds `since`. */
-    now(): number;
-    readonly clockify: {
-        readonly timeEntries: {
-            get(request: {
-                timeEntryId: string;
-            }): PromiseLike<unknown>;
-        };
+interface EntryReader {
+    readonly timeEntries: {
+        get(request: {
+            timeEntryId: string;
+        }): PromiseLike<unknown>;
     };
 }
+interface DeliveryContext extends ProjectionWriter, EntryDelivery {
+    readonly clockify: EntryReader;
+}
 type Page<Item> = PromiseLike<readonly Item[]>;
-interface ReconcileContext extends ProjectionReader {
+interface ReconcileContext extends ProjectionWriter {
     /** The add-on's clock. It orders observations and bounds `since`. */
     now(): number;
     readonly clockify: {
@@ -12113,7 +12167,7 @@ interface ReconcileContext extends ProjectionReader {
                 readonly id: string;
             }>;
         };
-        readonly timeEntries: {
+        readonly timeEntries: EntryReader["timeEntries"] & {
             listForUser(request: never): Page<unknown>;
         };
     };
@@ -12129,13 +12183,16 @@ interface ReconcileContext extends ProjectionReader {
  */
 export declare const scopeNow: (projection: DeclaredProjection, now: number) => ProjectionScope;
 /**
- * Apply one webhook delivery: learn what it says about the entry, decide against the stored row and write the
- * decision. Returns the stored row before and after.
+ * Apply one webhook delivery: read its entry as it is now, decide against the stored row and write the decision.
+ * `currentRecord` says when an entry is gone. A failure it throws fails the delivery, and Clockify sends it again.
+ * Returns the stored row before and after.
  */
-export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext, event: string, id: string): Promise<ProjectionChange<ProjectionField>>;
+export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext): Promise<ProjectionChange<ProjectionField>>;
 /**
  * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ * list arrived: a failed or partial page throws first. A list alone removes no row: an entry can move to an earlier
+ * page while the list is read, so each row that a list lacks is read by its ID first. Every write commits only while
+ * the run owns its job.
  */
 export declare function reconcileProjection(projection: DeclaredProjection, ctx: ReconcileContext): Promise<ProjectionReconciled>;
 /**
@@ -12153,7 +12210,7 @@ type AnyJob = JobDefinition<Uses, Values>;
 export declare function withProjections(projections: readonly DeclaredProjection[] | undefined, own: {
     readonly webhooks?: Collection<AnyWebhook>;
     readonly jobs?: Readonly<Record<string, AnyJob>>;
-}): {
+}, schemaVersion: ClockifySchemaVersion | undefined): {
     webhooks?: Collection<AnyWebhook>;
     jobs?: Readonly<Record<string, AnyJob>>;
 };
@@ -12217,9 +12274,12 @@ export type Observation = {
     readonly at: number;
     readonly kind: "absent";
 };
-/** What to write for one observation. */
+/** What to write for one observation. `seen` moves only the time of the stored row or tombstone, which is still right. */
 export type ProjectionWrite = {
     readonly kind: "keep";
+} | {
+    readonly kind: "seen";
+    readonly at: number;
 } | {
     readonly kind: "put";
     readonly at: number;
@@ -12233,16 +12293,12 @@ export declare function entryRow(entry: unknown, fields: readonly ProjectionFiel
 export declare function inScope(row: EntryRow, scope: ProjectionScope): boolean;
 /** Two rows parsed with the same fields hold the same values. */
 export declare function sameRow(a: EntryRow, b: EntryRow): boolean;
-/** What a webhook delivery learned: the entry it read, that the delivery reports a delete, or that Clockify refused the read. */
-export type DeliveryRead = EntryRow | "deleted" | "refused";
-/**
- * What a webhook delivery says about its entry. A refused read says nothing, so the result is undefined: Clockify
- * also refuses the read of an entry it has just created, so a refusal does not prove a delete.
- */
-export declare function observe(read: DeliveryRead, scope: ProjectionScope, at: number): Observation | undefined;
+/** What a read of one entry says about it. `row` is undefined when Clockify no longer has the entry. */
+export declare function observe(row: EntryRow | undefined, scope: ProjectionScope, at: number): Observation;
 /**
  * The one rule for every write. An observation that is older than the stored one changes nothing, so a late read
- * never replaces a newer one and a tombstone keeps a deleted entry from coming back.
+ * never replaces a newer one and a tombstone keeps a deleted entry from coming back. A newer one that finds the stored
+ * state right moves its time, so that a read between the two cannot replace it.
  */
 export declare function decide(stored: StoredEntry | undefined, seen: Observation): ProjectionWrite;
 ```

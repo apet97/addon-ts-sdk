@@ -99,7 +99,7 @@ async function proposed(request: string, spec: object) {
 
 /** The questions that a request and a spec raise. It asks the rules and writes no proposal. */
 function asks(request: string, spec: object) {
-  const states = decisionsOf(spec, compileSpec(spec).slots, request);
+  const states = decisionsOf(spec, compileSpec(spec), request);
   return open({ decisions: summarizeDecisions(states) });
 }
 
@@ -459,10 +459,11 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
         for (const id of missed) expect(rest, name).toContain(`- \`${id}\`: `);
       }
     }
-    expect(asked.size).toBe(44);
+    expect(asked.size).toBe(45);
     // Reads of time entries or reports that cover no period: all dates, one overlap, the whole budget.
     expect(alarms).toEqual([
       "t19-budget-burn: period.timeZone",
+      "t33-team-hours-board: period.timeZone",
       "Find overlapping and duplicate time entries: period.timeZone",
       "When a project reaches 100% of its budget, archive it or flag it: period.timeZone",
     ]);
@@ -581,6 +582,24 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     expect(raised("Show the hours of closed projects.", entries)).toContain(
       "records.archivedProjects",
     );
+  });
+
+  it("counts what a projection reads, stores and receives", async () => {
+    const { asked, proposal } = await proposed("Show the hours of each person.", {
+      ...viewPage([]),
+      projections: { entries: { source: "timeEntries", running: false } },
+      decisions: { "records.deletedEntries": { choice: "follow", by: "answered" } },
+    });
+    expect(asked).toEqual([
+      "period.timeZone",
+      "period.runningTimers",
+      "period.entryTypes",
+      "people.viewers",
+    ]);
+    expect(proposal).toContain(
+      "Asked because `projections.entries` follows time entries; `projections.entries` is a table of the add-on.",
+    );
+    expect(proposal).not.toContain("no webhook receives");
   });
 
   it("lists a word that no question covers, and an answer that no webhook can keep, as risks", async () => {

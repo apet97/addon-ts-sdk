@@ -8,6 +8,7 @@
     "PROJECT_READ",
     "REPORTS_READ",
     "TIME_ENTRY_READ",
+    "USER_READ",
     "WORKSPACE_READ"
   ],
   "lifecycle": [
@@ -26,12 +27,34 @@
     }
   ],
   "webhooks": [
-    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
-    { "event": "NEW_TIMER_STARTED", "path": "/webhooks/new-timer-started" },
-    { "event": "TIMER_STOPPED", "path": "/webhooks/timer-stopped" },
-    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
-    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
-    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
+    {
+      "event": "NEW_TIME_ENTRY",
+      "path": "/projections/time_entries/new-time-entry"
+    },
+    {
+      "event": "NEW_TIMER_STARTED",
+      "path": "/projections/time_entries/new-timer-started"
+    },
+    {
+      "event": "TIMER_STOPPED",
+      "path": "/projections/time_entries/timer-stopped"
+    },
+    {
+      "event": "TIME_ENTRY_UPDATED",
+      "path": "/projections/time_entries/time-entry-updated"
+    },
+    {
+      "event": "TIME_ENTRY_DELETED",
+      "path": "/projections/time_entries/time-entry-deleted"
+    },
+    {
+      "event": "TIME_ENTRY_RESTORED",
+      "path": "/projections/time_entries/time-entry-restored"
+    },
+    {
+      "event": "TIME_ENTRY_SPLIT",
+      "path": "/projections/time_entries/time-entry-split"
+    }
   ],
   "settings": "/settings",
   "description": "Raises one alert each time a project reaches a share of its time or money budget, lists it, and posts it signed to a webhook URL.",

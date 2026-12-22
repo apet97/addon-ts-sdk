@@ -4,14 +4,15 @@ import { metadata, operations } from "./operations.js";
 import { handlers, startJob } from "./handlers.js";
 
 import { assets } from "./pages.js";
+import { projections } from "./projections.js";
 import lifecycle$deleted from "../handlers/lifecycle.deleted.js";
 import actions$configure from "../handlers/actions.configure.js";
 import actions$acknowledge from "../handlers/actions.acknowledge.js";
 import components$alerts from "../handlers/components.alerts.js";
-import webhooks$entries from "../handlers/webhooks.entries.js";
 import settings from "../handlers/settings.js";
-import jobs$recompute from "../handlers/jobs.recompute.js";
 import jobs$deliver from "../handlers/jobs.deliver.js";
+import projections$time_entries$changed from "../handlers/projections.time_entries.changed.js";
+import projections$time_entries$reconciled from "../handlers/projections.time_entries.reconciled.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
@@ -31,6 +32,24 @@ export const addon = defineAddon({
       version: 2,
       statements: ["ALTER TABLE budgets ADD COLUMN schedule TEXT"],
     },
+    {
+      version: 4,
+      statements: [
+        "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, billable, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
+        "DROP TABLE entries",
+        "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)",
+        "UPDATE budgets SET schedule = COALESCE((SELECT c.time_zone FROM config c WHERE c.workspace_id = budgets.workspace_id), 'UTC') || '|' || reset || CASE reset WHEN 'none' THEN '' WHEN 'year' THEN '|' || reset_month || '|' || reset_day || '|' || reset_hour ELSE '|' || reset_day || '|' || reset_hour END WHERE period_start IS NOT NULL AND schedule IS NULL",
+      ],
+    },
+  ],
+  projections: [
+    projections.time_entries.with({
+      changed: { handler: projections$time_entries$changed },
+      reconciled: {
+        uses: operations["projections.time_entries.reconciled"],
+        handler: projections$time_entries$reconciled,
+      },
+    }),
   ],
   onDeleted: lifecycle$deleted,
   actions: {
@@ -49,32 +68,15 @@ export const addon = defineAddon({
       handler: components$alerts,
     }),
   },
-  webhooks: {
-    entries: handlers.webhook({
-      events: [
-        "NEW_TIME_ENTRY",
-        "NEW_TIMER_STARTED",
-        "TIMER_STOPPED",
-        "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED",
-      ],
-      uses: operations["webhooks.entries"],
-      handler: webhooks$entries,
-    }),
-  },
   settings: hostedSettings({
-    actions: { recompute: handlers.action({ handler: startJob("recompute") }) },
+    actions: {
+      recompute: handlers.action({
+        handler: startJob("projection.time_entries"),
+      }),
+    },
     handler: settings,
   }),
   jobs: {
-    recompute: handlers.job({
-      id: "recompute",
-      concurrency: "one-per-workspace",
-      every: "hour",
-      uses: operations["jobs.recompute"],
-      run: jobs$recompute,
-    }),
     deliver: handlers.job({
       id: "deliver",
       concurrency: "one-per-job",

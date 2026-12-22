@@ -276,7 +276,7 @@ export interface CheckInvariantsOptions {
    * before those redeliveries.
    */
   readonly invariants: readonly AddonInvariant[];
-  /** Rules checked only after `settle`, when no work is pending. */
+  /** Rules checked only after `settle` and the reconcile of each projection, when no work is pending. */
   readonly settled?: readonly AddonInvariant[];
   /** Rules checked after removal, besides the built-in removal rules. */
   readonly removed?: readonly AddonInvariant[];
@@ -292,7 +292,10 @@ export interface CheckInvariantsOptions {
     next: (request: Request) => Promise<Response>,
     world: InvariantWorld,
   ): Promise<Response>;
-  /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
+  /**
+   * Finish pending work, for example by running the scheduled jobs, before the settled rules. A projection needs none:
+   * its hourly job runs after this.
+   */
   settle?(world: InvariantWorld): unknown;
   /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
   readonly faults?: readonly InvariantFault[];
@@ -972,8 +975,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         trace.push("settle");
         await options.settle(world);
       }
-      await settled([...options.invariants, ...(options.settled ?? [])], "settled");
-      // Each projection the add-on declares gets its rule, with no rule or settle of the add-on's own.
+      // Each projection the add-on declares gets its rule, with no rule or settle of the add-on's own. It comes before
+      // the settled rules: those read a table that is right, or the failure names the table.
       const projections = options.addon.definition.projections ?? [];
       if (projections.length) {
         doing = { phase: "settled", what: "the check of the projections" };
@@ -985,6 +988,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             projectionDifference(world, projection),
           );
       }
+      await settled([...options.invariants, ...(options.settled ?? [])], "settled");
       // Open each page once more when a job reported its progress, so that a page that shows it asks for it.
       if (events.some((event) => event.type === "job-progress" && event.askedBy === undefined)) {
         doing = { phase: "settled", what: "a last look at each page" };

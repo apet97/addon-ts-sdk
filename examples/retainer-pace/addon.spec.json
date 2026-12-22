@@ -15,24 +15,22 @@
       "uses": ["workspaces.get"]
     }
   },
-  "webhooks": {
-    "entries": {
-      "events": [
-        "NEW_TIME_ENTRY",
-        "NEW_TIMER_STARTED",
-        "TIMER_STOPPED",
-        "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED"
-      ],
-      "mode": "reconcile",
-      "uses": ["timeEntries.get", "projects.get"]
+  "projections": {
+    "time_entries": {
+      "source": "timeEntries",
+      "fields": ["projectId"],
+      "running": true,
+      "since": { "days": 184 },
+      "changed": { "uses": ["projects.get"] },
+      "reconciled": {
+        "uses": ["workspaces.get", "projects.list", "reports.detailed"]
+      }
     }
   },
   "settings": {
     "kind": "hosted",
     "uses": ["users.getCurrentUser"],
-    "actions": { "reconcile": { "start": "reconcile" } }
+    "actions": { "reconcile": { "start": "projection.time_entries" } }
   },
   "actions": {
     "save": {
@@ -40,17 +38,6 @@
       "uses": ["projects.get", "clients.get"]
     },
     "remove": { "accessLevel": "ADMINS" }
-  },
-  "jobs": {
-    "reconcile": {
-      "concurrency": "one-per-workspace",
-      "every": "hour",
-      "uses": [
-        "workspaces.get",
-        "reports.detailed",
-        "timeEntries.listInProgress"
-      ]
-    }
   },
   "lifecycle": { "deleted": {} },
   "migrations": [
@@ -69,6 +56,14 @@
       "statements": [
         "ALTER TABLE project_clients ADD COLUMN observed_at BIGINT NOT NULL DEFAULT 0"
       ]
+    },
+    {
+      "version": 3,
+      "statements": [
+        "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
+        "DROP TABLE entries",
+        "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)"
+      ]
     }
   ],
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
@@ -86,17 +81,17 @@
     "period.runningTimers": {
       "choice": "counted",
       "by": "defaulted",
-      "reason": "Running timers come from the in-progress list and count until now, as the README states."
+      "reason": "The projection keeps a running timer as an entry without an end. It counts until now, as the README states."
     },
     "period.entryTypes": {
       "choice": "all",
       "by": "defaulted",
-      "reason": "An entry on a project of the client uses the retainer, whatever its type. The totals come from the detailed report, whose rows name no type."
+      "reason": "An entry on a project of the client uses the retainer, whatever its type. The projection keeps the entries of every type."
     },
     "period.rounding": {
       "choice": "clockify",
       "by": "defaulted",
-      "reason": "The report is read with rounding off. The add-on then rounds each finished entry itself with the workspace rule, when rounding in reports is on. A running timer counts unrounded."
+      "reason": "The add-on rounds each finished entry itself with the workspace rule, when rounding in reports is on. A running timer counts unrounded."
     },
     "people.viewers": {
       "choice": "everyone",
@@ -116,12 +111,12 @@
     "records.archivedProjects": {
       "choice": "included",
       "by": "defaulted",
-      "reason": "No request filters on archived. Entries of an archived project count as long as the report and the webhooks return them."
+      "reason": "No request filters on archived. The projection keeps the entries of every project, and the list of projects that gives the clients has the archived ones too."
     },
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",
-      "reason": "A delete event marks the entry deleted at once. A restore reads the entry again and it counts again, and the hourly reconciliation converges on the report."
+      "reason": "The delivery of a deletion takes the entry out at once. A restored entry counts again, and the hourly reconciliation makes the copy equal to Clockify's entries."
     }
   }
 }

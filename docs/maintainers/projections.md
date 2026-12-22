@@ -7,8 +7,9 @@ computes its own values from it.
 Status: the kit part is built. `addon-sdk/src/define/projection-rules.ts` holds the pure rules and
 `addon-sdk/src/define/projections.ts` holds the storage, the webhook application, the reconcile and the read API.
 `addon-sdk/tests/projections.test.ts` tests them. The invariant is built in `addon-sdk/src/testing/projections.ts`,
-and `addon-sdk/tests/projection-invariant.test.ts` tests it. The creator and the three examples come next:
-[what the design implies for them](#what-changes-next) is at the end.
+and `addon-sdk/tests/projection-invariant.test.ts` tests it. The creator part is built too:
+[The creator](#the-creator) says what it does, and `addon-sdk/tests/creator-projections.test.ts` tests it. The examples
+`time-ledger`, `retainer-pace` and `budget-alerts` use it: [what they lost](#duplication-this-removed).
 
 ## The declaration
 
@@ -48,7 +49,7 @@ const rows = await entries.rows(ctx, { startedFrom, startedBefore, where: { proj
 
 | Part | Meaning |
 | --- | --- |
-| `name` | The projection name and the table name. Lower-case letters, digits and `_`. |
+| `name` | The projection name and the table name. Lower-case letters, digits and `_`. A word that SQLite or PostgreSQL reserves, such as `order`, is refused. |
 | `source` | `"timeEntries"`. It is the only source in the first version. |
 | `fields` | Columns to keep besides the fixed ones: `projectId`, `taskId`, `billable`, `description`. |
 | `running` | `true` keeps a running timer as a row without an end. `false` keeps finished entries only. |
@@ -61,13 +62,18 @@ its `id` (`spec/model/resources/timeEntry.json`, `identity`).
 
 The declaration adds these parts to the add-on. The add-on declares none of them.
 
-- Six webhook subscriptions, one path each (`/projections/<name>/<event>`): `NEW_TIME_ENTRY`, `NEW_TIMER_STARTED`,
-  `TIMER_STOPPED`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_DELETED`, `TIME_ENTRY_RESTORED`. They use `timeEntries.get`.
+- Seven webhook subscriptions, one path each (`/projections/<name>/<event>`): `NEW_TIME_ENTRY`, `NEW_TIMER_STARTED`,
+  `TIMER_STOPPED`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_DELETED`, `TIME_ENTRY_RESTORED`, `TIME_ENTRY_SPLIT`. They use
+  `timeEntries.get`. Clockify needs neither of the last two: a split also sends `TIME_ENTRY_UPDATED` for its first part
+  and `NEW_TIME_ENTRY` for its second, and an undone deletion also sends `NEW_TIME_ENTRY` with the old ID. The pinned
+  emulator does not send those yet. A manifest schema before 1.5 has no restore and no split event, so an add-on on it
+  gets five.
 - One job, `projection.<name>`, that runs each hour for each installation. It uses `users.list` and
-  `timeEntries.listForUser`. `ctx.jobs.start(entries.job)` starts it by hand.
+  `timeEntries.listForUser`, and `timeEntries.get` for a row that no list has. `ctx.jobs.start(entries.job)` starts it
+  by hand.
 - One table and its migration.
 
-An add-on with a projection does not subscribe to these six events itself: `defineAddon` refuses that. It reacts in
+An add-on with a projection does not subscribe to these events itself: `defineAddon` refuses that. It reacts in
 `changed`. `defineAddon` takes one projection in this version. Each call of `with` adds to the handlers of the one
 before.
 
@@ -92,6 +98,9 @@ Two indexes follow: `(workspace_id, user_id)` and `(workspace_id, started_at)`.
 
 - The kit runs the migration at startup, before the add-on's own migrations, in the namespace
   `addon:<key>:projection:<name>`. An add-on migration can add an index to the table.
+- An add-on's migration can copy the rows of an older table of its own into it, with `observed_at` of the old row or 0.
+  `user_id` can be `''` when the old table did not keep the user. The next reconcile sets it. When no user's list has
+  the entry, it reads the entry by its ID and deletes the row only when Clockify does not find it.
 - The table has `workspace_id`, so uninstall deletes its rows as it does for every add-on table.
 - `entries.rows(ctx, filter)` never returns a tombstone. Add-on SQL on the table must say `gone = 0`. The examples
   say `state <> 'deleted'` today, so this is not a new duty.
@@ -110,38 +119,45 @@ again after about 1, 11 and 31 minutes, so an old delivery can arrive after a ne
 
 | Input | The kit does | Observation |
 | --- | --- | --- |
-| Webhook payload of `TIME_ENTRY_DELETED` | Takes `id`. It does not read the entry. | Absent. `at` is the clock when the delivery is handled. |
-| Webhook payload of another event | Takes `id`. Reads the entry with `timeEntries.get`. | See the next three rows. |
+| Webhook payload | Takes `id`. Reads the entry with `timeEntries.get` inside `currentRecord`. | See the next rows. |
 | Fetched entity | Parses it. | Present, with the row. Absent when the entry is out of scope. |
-| Fetch refused, and a later attempt cannot pass | Nothing. | None: nothing is written. The next reconcile decides. |
-| Fetch failed, and a later attempt can pass (a 429, a 5xx, no answer) | Fails the delivery. | None. Clockify sends the delivery again. |
-| List row of a complete list | Parses it. | Present. A stored row that the list does not have: absent. |
+| The fetch answers "not found", and `currentRecord` says that the entry is gone | Marks the entry deleted. | Absent. |
+| The fetch answers "not found" about an entry that may be new | Fails the delivery. | None. Clockify sends the delivery again. |
+| The fetch fails for any other reason, such as a 401, a 429, a 5xx or no answer | Fails the delivery. | None. Clockify sends the delivery again. |
+| List row of a complete list | Parses it. | Present. |
+| Stored row that a complete list does not have | Reads the entry by its ID. | Absent when Clockify does not find it, else present. |
 
-A delete is the one event that the kit takes from the payload. No recording shows what Clockify answers for the read
-of a deleted entry, and the twin refuses that read (HTTP 501, `emulator_unknown`, `testkit/emulator.mjs`). A delete
-also needs no field of the record.
+`currentRecord` in `addon-sdk/src/define/deliveries.ts` decides when a record is gone, for a projection as for every
+other webhook handler. The projection has no rule of its own. "Not found" is a 404, or a 400 whose message says that the
+record does not belong to the workspace. The 400 is the recorded answer for a deleted entry: Clockify gave it to all 100
+reads after a deletion, the first one at once (`spec/evidence/recordings/lag-entries*.json`). Every other refusal says
+nothing about the entry.
 
 One pure function decides each write (`decide` in `projection-rules.ts`):
 
 1. An observation older than the stored one changes nothing.
-2. A present observation that equals the stored row changes nothing.
+2. An observation that finds the stored row or tombstone right changes only its `observed_at`.
 3. Another present observation replaces the row, or a tombstone.
 4. An absent observation turns a row into a tombstone. With nothing stored, it stores a tombstone.
 
 The shell writes the decision with a compare-and-set on the stored `observed_at` and `gone`. When another writer was
-faster, a delivery reads the table and decides again, at most three times. A reconcile leaves that row to the next
-run.
+faster, a delivery reads the table and decides again, at most three times. A reconcile leaves that row to the next run.
+A row is added only while the add-on is installed, so a delivery that an uninstall overtakes leaves nothing behind. A
+reconcile does not write the new `observed_at` of rule 2, because that is one write for each entry and hour. So a
+delivery whose read started before the list and ends after it can still store an older value until the next run.
 
-- **Reordering.** Every delivery but a delete reads the entry as it is now. The order of those deliveries does not
-  matter. A delete has no read to order it by: see [Delete and restore](#delete-and-restore).
-- **Repeats.** The same delivery twice gives the same read. Rule 2 makes the second one write nothing.
-- **Two reads at the same time.** The one that started later wins (rule 1). Two reads that overlap can still be
-  stored in the wrong order, because Clockify gives nothing better than the add-on's clock. Of two reads in the same
-  millisecond, the one written last wins. The next reconcile repairs both. Processes with different clocks widen
-  this window.
+- **Reordering.** The deliveries about one entry run one after another, and each reads the entry as it is now. So their
+  order does not matter.
+- **Repeats.** The same delivery twice gives the same read. Rule 2 keeps the row.
+- **Two reads at the same time.** A reconcile can list an entry while a delivery reads it. The read that started later
+  wins (rule 1). Two reads that overlap can still be stored in the wrong order, because Clockify gives nothing better
+  than the add-on's clock. Of two reads in the same millisecond, the one written last wins. The next reconcile repairs
+  both. Processes with different clocks widen this window.
 - **"Not found" on a new entry.** A read just after a create can answer "not found" (17 of about 6,600 reads,
-  `docs/api-behavior.md`, lag after a write). So a refused read proves nothing. The kit writes nothing, and the next
-  reconcile adds the entry.
+  `docs/api-behavior.md`, lag after a write). So `currentRecord` reads the entry up to five times, with 3.75 seconds of
+  waits in all: Clockify waits about 8 seconds for the answer. When `NEW_TIME_ENTRY` or `NEW_TIMER_STARTED` still finds
+  nothing, the delivery fails and Clockify sends it again. An entry that is missing 15 seconds after its delivery arrived
+  first is gone. For every other event the entry is gone after the five reads, and for a delete after one.
 
 The examples use two more rules that this design drops. Their `version()` text is rule 2. Their 15-minute "a webhook
 row wins over a report row" window exists because they reconcile from a report. The kit reconciles from the entry
@@ -153,11 +169,8 @@ list, so `observed_at` alone orders a webhook and a list row.
   before the delete has an older `at`, so it cannot bring the entry back (rule 1). So does a delivery whose read
   started before the delete.
 - A restore is a present observation that is newer than the tombstone. It replaces it (rule 3).
-- A late delivery for a deleted entry reads the entry. Clockify refuses the read, so nothing is written.
-- A late `TIME_ENTRY_DELETED` for a restored entry stores a tombstone, because a delete carries nothing to order it
-  by. The row is absent until the next reconcile, which lists the entry and stores it again. This is the one case
-  where a delivery makes the table wrong. It needs a delete that Clockify sends again after the user restored the
-  entry.
+- A late delivery for a deleted entry reads the entry. Clockify does not find it, so the tombstone stays (rule 2).
+- A late `TIME_ENTRY_DELETED` for a restored entry reads the entry too, and finds it. The row stays.
 - Each complete reconcile deletes the tombstones that are older than its start.
 - A tombstone of an entry that the table never held has no user and no start. A listed entry of any user replaces
   it.
@@ -170,22 +183,27 @@ end. The entry list returns a running timer, so the reconcile needs no `timeEntr
 
 ## The reconcile job
 
-For each user of `users.list` (every status):
+For each user of `users.list` with status `ALL`, which names deactivated people too. Their entries answer by list and by
+ID like those of the others (measured):
 
 1. Take `at`. List the user's entries from the start of the window with `COMPLETE_LIST`. A failed page, a partial
    page, a repeated page and a list past 200,000 rows throw. The window bound is 14 hours wider than `since`, because
    Clockify reads it in the installing user's time zone.
-2. Only after the whole list arrived: decide each listed entry and each stored row of that user, and write the
-   changes in transactions that check the job's ownership (`fencedAtomic`).
+2. Only after the whole list arrived: decide each listed entry against its stored row, also when the row is stored for
+   another user or for none, and write the changes in transactions that check the job's ownership (`fencedAtomic`).
+3. Read each stored row of that user that the list does not have by its ID. Remove it when Clockify does not find the
+   entry. Else store what Clockify has: the entry moved to another user, or to a page that the list had already read.
 
-After every user: delete the tombstones that are older than the start of the run, and the rows that started before
-the window. Then run `reconciled`.
+After every user: read the rows without a user in the same way. Then delete the tombstones that are older than the start
+of the run, and the rows that started before the window. Then run `reconciled`.
 
+- **Many missing entries.** One run reads at most 1,000 entries by ID. When more rows are in no list, the run keeps
+  them, ends as failed and names their number, and the next run reads the next 1,000.
 - **A failed or short page** ends the run as failed. The rows of that user are not changed, nothing is deleted for
   later users, and no tombstone is pruned. Earlier users keep their changes: each came from a complete list.
 - **The first run is the backfill.** It starts at the first schedule tick after `INSTALLED`.
 - **Cost:** one request for each 200 users, and for each user one request for each 200 entries in the window, each
-  hour. Without `since` this is the whole history each hour.
+  hour. Without `since` this is the whole history each hour. Each row that a list does not have costs one request more.
 - A rerun starts at the first user. It writes only rows that differ.
 
 ## What the add-on still writes
@@ -200,22 +218,22 @@ the window. Then run `reconciled`.
 ## The invariant every projection gets
 
 `checkInvariants` adds one rule for each declared projection, with no test code in the add-on. Its name is
-`INVARIANT_PROJECTION`. After the steps, the add-on's own `settle` and the add-on's own settled rules, the harness
-makes the world quiet: it drops the faults that are still queued and runs the schedules until each projection job
-succeeds. Then it compares `rows()` with the twin's entries: no row that the twin does not have, no row with another
-value, no missing entry of the window. The harness computes the expected row from the twin's record with its own
-code, not with the kit's parser. It does not compare an entry of a user who left the workspace.
+`INVARIANT_PROJECTION`. After the steps and the add-on's own `settle`, the harness makes the world quiet: it drops the
+faults that are still queued and runs the schedules until each projection job succeeds. Then it compares `rows()` with
+the twin's entries: no row that the twin does not have, no row with another value, no missing entry of the window. The
+harness computes the expected row from the twin's record with its own code, not with the kit's parser. It does not
+compare an entry of a user who left the workspace. The add-on's own settled rules come after this, so they read a table
+that is right.
 
 The test of the rule uses an add-on that only declares a projection. A switch in the test plants two bugs in `decide`
 (deletes dropped, an old version wins). The rule catches both, and the kit without a planted bug passes.
 
-**A limit that the rule showed.** The twin's `partial-page` fault returns a short page with `Last-Page: false` and
+**Why a list alone removes nothing.** The twin's `partial-page` fault returns a short page with `Last-Page: false` and
 loses the rows after it. Clockify also sends short middle pages that lose nothing, so no check of a page can tell
-the two apart (`docs/api-behavior.md`, "Page integrity"). A reconcile that gets such a list marks the lost entries as
-deleted. The next reconcile stores them again. A row that moves to an earlier page during the walk, because another
-entry was deleted, has the same effect. So "never delete from an incomplete list" holds for each failure that the
-list reports, and not for one that it cannot see. This is why the harness drops queued faults before the last
-reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
+the two apart (`docs/api-behavior.md`, "Page integrity"). An entry that moves to an earlier page during the walk,
+because another entry was deleted, is on no page either. The read by ID keeps the rows that the table already holds. It cannot
+show an entry that the table never held: the next reconcile adds that one. This is why the harness drops queued faults
+before the last reconcile.
 
 ## Out of scope for the first version
 
@@ -226,12 +244,9 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | Reconcile from the detailed report | It needs a second parser and the 15-minute rule. It would cost fewer requests. |
 | Amounts for each entry | A role can hide rates. Report totals are the authority. |
 | `tagIds` and custom fields | They need a second table. No example reads them. |
-| A change of `fields` after release | The creator must write `ALTER TABLE` as an add-on migration. The next reconcile fills it. |
+| A change of `fields` after release | Give the projection a new name. The next reconcile fills its table, and an add-on migration drops the old one with `DROP TABLE IF EXISTS`. An `ALTER TABLE` in an add-on migration fails on a new database, where the kit has already made the table with the new column. |
 | A resumable reconcile | A rerun writes only differences, so only list requests repeat. |
-| Entries of a user who left the workspace | `users.list` does not name the user, so no list can confirm the rows. They stay as last seen. Not measured. |
-| `TIME_ENTRY_SPLIT` | Not needed. A split also sends `TIME_ENTRY_UPDATED` for the first part and `NEW_TIME_ENTRY` for the second. |
-| A second proof before a reconcile deletes | A stored entry that a list does not have could be read again (`timeEntries.getMultipleTimeEntries` leaves unknown IDs out), or deleted only after two lists agree. Neither is measured for an add-on token. |
-| A read that confirms a delete delivery | No recording shows the read of a deleted entry, and the twin refuses it. |
+| Entries of a person who was removed from the workspace | Not measured: whether `users.list` still names that person. When it does not, no list has the entries. Stored rows stay as last seen, and a migrated row stays while its read by ID finds the entry. A new installation never gets these entries. |
 
 ## The examples, case by case
 
@@ -241,8 +256,8 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | Delete: keep a tombstone | retainer-pace, budget-alerts | Declaration. |
 | Delete: remove the row | time-ledger | Declaration. `rows()` hides the tombstone. |
 | Restore | all three | Declaration. |
-| A delete delivery that comes again after the restore | budget-alerts and time-ledger read the entry first; retainer-pace does not handle it | Not handled by the delivery: a delete carries nothing to order it by. The next reconcile stores the entry again. |
-| Repeated delivery (`mode: reconcile`) | retainer-pace, budget-alerts | Declaration. The read makes a repeat harmless. |
+| A delete delivery that comes again after the restore | all three | Declaration. The delivery reads the entry and keeps it. |
+| Repeated delivery (`mode: reconcile`) | all three | Declaration. The read makes a repeat harmless. |
 | Old delivery after a new one | all three | Declaration. |
 | Webhook row against reconcile row (15-minute window) | retainer-pace, budget-alerts | Declaration: `observed_at`. The window goes. |
 | Running timer as a row | retainer-pace, budget-alerts | Declaration: `running: true`. |
@@ -252,7 +267,7 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | Prune old entries | retainer-pace (`KEEP_ENTRIES_MS`) | Declaration: `since`. |
 | Prune before the budget period | budget-alerts | Add-on code: it filters by `started_at`. A budget that never resets needs no `since`. |
 | Keep only budgeted or retained projects | budget-alerts, retainer-pace | Add-on code: a filter. The table holds more rows than today. |
-| Entries by client | retainer-pace | Add-on code: it keeps `project_clients` in `changed` (from `payload.project`) and filters. |
+| Entries by client | retainer-pace | Add-on code: it keeps `project_clients` in `changed` (from `projects.get`) and filters. |
 | Hours used, pace, rounding | retainer-pace | Add-on code on `rows()`. |
 | Thresholds and alerts after a change | budget-alerts | Add-on code in `changed`, with `before.projectId` and `after.projectId`. |
 | Money spent, hidden or mixed amounts | retainer-pace, budget-alerts | Not handled. Add-on code in `reconciled` keeps the report totals request. |
@@ -261,53 +276,44 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | Shortest entry to keep (a setting) | time-ledger | Add-on code: a filter in the query. The table keeps short entries. |
 | `minutes` column | time-ledger | Add-on code: computed in the query. |
 | Backfill that an admin starts, with progress | time-ledger | Declaration: the job reports progress for each user. |
-| Backfill that resumes at the last user | time-ledger | Not handled: see "A resumable reconcile". |
+| Backfill that resumes at the last user | time-ledger | Not handled: see "A resumable reconcile". `csv-time-import` shows a job that resumes. |
 | A user's entries with no time window | time-ledger | Declaration: no `since`. |
 
-## Duplication this removes
+## Duplication this removed
 
-Measured at commit `411c935`; the three examples have not changed since.
+Handwritten source lines (`src` without `src/generated`), measured with `git diff --numstat` when each example moved:
 
-| File | Lines | What |
-| --- | --- | --- |
-| `retainer-pace/src/handlers/jobs.reconcile.ts` | 36-49, 153-210, 220-238, 278-283 (97) | Page options, truth map and ledger diff, running timers, prune |
-| `retainer-pace/src/handlers/webhooks.entries.ts` | 6-58 (53) | `OBSERVE`, `observe`, the upsert |
-| `retainer-pace/src/lib/retainers.ts` | 71-87 (17) | `Observed`, `version()` |
-| `budget-alerts/src/handlers/jobs.recompute.ts` | 38-49, 164-214, 233-252, 282-288, 292-295 (94) | The same four blocks |
-| `budget-alerts/src/handlers/webhooks.entries.ts` | 15-79 (65) | `OBSERVE`, `observe`, the read before and the upsert |
-| `budget-alerts/src/lib/budgets.ts` | 115-123, 157-165 (18) | `Observed`, `version()` |
-| `time-ledger/src/lib/sync.ts` | 1-68 (68) | The user and entry walks |
-| `time-ledger/src/lib/ledger.ts` | 37-49, 86-159 (87) | `finished`, `record`, `remove`, `replaceUser` |
-| `time-ledger/src/handlers/` | `jobs.reconcile.ts` (19), `jobs.backfill.ts` (34), `webhooks.entries.ts` (14) | The three handlers |
+| Example | Lines removed | Lines added | What went |
+| --- | --- | --- | --- |
+| `retainer-pace` | 433 | 179 | The webhook, the ledger diff against the report, running timers, the prune, `Observed`, `version()` |
+| `budget-alerts` | 427 | 180 | The same blocks |
+| `time-ledger` | 293 | 15 | The webhook, the user and entry walks, both jobs, `record`, `remove`, `replaceUser` |
 
-That is 532 lines: 167 in retainer-pace, 177 in budget-alerts and 188 in time-ledger without its backfill job (222 with
-it). The entry walk of the report (`report()` at `jobs.reconcile.ts:91-110`, `finished()` at `jobs.recompute.ts:93-123`)
-also goes, but its totals request stays, so it is not counted.
+That is 1,153 lines removed and 374 added. The tests that read the old tables went too: the kit's rule in
+`checkInvariants` proves the copy for every add-on.
 
-Two shared blocks stay, because they are not about the copy: the currency mapping with `reportAmounts`
-(`jobs.reconcile.ts:54-67`, `jobs.recompute.ts:143-152`) and `localDay` (`periods.ts:101-108`, `budgets.ts:185-192`).
+Two shared blocks stay, because they are not about the copy: the currency mapping with `reportAmounts` in both
+`projections.time_entries.reconciled.ts` files, and `localDay` in `periods.ts` and `budgets.ts`.
 
-## What changes next
+An installed add-on keeps its data. A migration of each example copies the old table into the projection and drops it.
+The old tables of `retainer-pace` and `budget-alerts` had no user, and the one of `time-ledger` had no start time. The
+next reconcile adds what is missing. The test of each example upgrades a database that the first release filled, and
+compares the page or the totals before and after the next reconcile.
 
-Creator:
+## The creator
 
-1. `addon.spec.schema.json`: the `projections` block above, and `store` must be an SQL store.
-2. Generate `src/generated/projections.ts` (one `defineProjection` for each name) and pass them to `defineAddon`.
-3. Generate `src/handlers/projections.<name>.changed.ts` and `.reconciled.ts` when the block declares them, with their
-   context types.
-4. Refuse a spec that declares a projection and a webhook on one of the six events.
-5. Scopes: the kit's handlers are not in the project's source, so the creator's walk over the handlers does not see
-   `timeEntries.get`, `users.list` and `timeEntries.listForUser`. The creator adds them for a declared projection, so
-   that the manifest requests `TIME_ENTRY_READ` and `USER_READ` and `--ready` does not report them as unused.
-6. The generated test runs `checkInvariants`, so each projection gets its rule.
-7. The skill and `llms.txt`: one recipe, "keep a copy of time entries".
+The `projections` block of `addon.spec.json` is the whole declaration. From it the creator:
 
-Examples:
-
-1. retainer-pace: replace `entries`, its webhook and the ledger part of `reconcile` with a projection
-   (`projectId`, `running`, `since` of 2 x `MAX_PERIOD_DAYS`). Keep `project_clients` in `changed` and the report
-   totals in `reconciled`. `uses` loses `timeEntries.listInProgress` and gains `users.list` and
-   `timeEntries.listForUser`.
-2. budget-alerts: the same, with `billable`. `evaluate` reads `ended_at` and `gone` in place of `seconds` and `state`.
-3. time-ledger: a projection with `running: false` and no `since`. Totals become a query. Decide whether the
-   example still shows a resumable job: the projection does not need one.
+1. Refuses the `memory` store, a second projection, an own webhook on one of these events, and a migration that
+   creates a table with the projection's name.
+2. Writes `src/generated/projections.ts`, which handlers import to read the copy, and passes the projection to
+   `defineAddon` in `src/generated/addon.ts`. The kit makes the table, the webhooks and the job at run time, so the
+   project holds no migration or webhook for them.
+3. Writes `src/handlers/projections.<name>.changed.ts` and `.reconciled.ts` when the block declares them, with their
+   context and input types.
+4. Computes the scopes from the projection's `uses`, the operations that the kit itself calls. The walk over the
+   handlers counts them as called, so `--check` and `--ready` do not report `TIME_ENTRY_READ` and `USER_READ` as unused.
+5. Writes `tests/projections.test.ts`. It runs `checkInvariants` with `timeEntrySteps` and `timeEntryFaults`, so the
+   projection's rule runs without a line of test code.
+6. Lists the projection, its handlers, its table and what starts its job in the workflow's proposal. The questions of a
+   request, `--impact` and the advice about schedules count a projection as well.
