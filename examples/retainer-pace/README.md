@@ -33,6 +33,9 @@ period, and of the previous period when unused hours carry over. It adds missed 
 removes those that the report no longer lists. It keeps what a webhook changed in the last 15 minutes, the client of a
 project included, because the report can lag behind a change. Running timers come from `timeEntries.listInProgress` and count until now.
 
+**Plan.** BASIC is the lowest plan of the add-on. A retainer period can last 92 days, and Clockify's documentation gives
+a report over more than 31 days from BASIC on. This was not measured on a FREE workspace.
+
 ## What the numbers mean
 
 - An entry counts whole in the period in which it starts, in the retainer's time zone, also when it ends in the next one.
