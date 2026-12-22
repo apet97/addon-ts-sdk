@@ -365,6 +365,8 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** The add-on sends data to an outside service that it does not read. */
+  readonly sends?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
