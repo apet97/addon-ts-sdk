@@ -408,7 +408,7 @@ The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. 
 - `period.entryTypes` with the `types` of `timeEntriesIn`. For `work`, code that reads the rows of a detailed report must look at their `type`.
 - `period.rounding` and `records.archivedProjects` with `rounding` and `archived` of a report request.
 
-It judges what the code writes out, and not a value that the code gets later. It cannot check the other answers, so write an invariant for each one that changes a result.
+It judges what the code writes out, and not a value that the code gets later. It cannot check the other answers, so write an invariant for each one that changes a result. Its steps need the record that tells the answers apart: an entry that still runs for `period.runningTimers`, an archived project for `records.archivedProjects`. `propose` prints each answer that no rule and no step tries, with the record that is missing. `npm run ready` warns while no test has it either.
 
 ## 4. Propose, then stop for approval
 

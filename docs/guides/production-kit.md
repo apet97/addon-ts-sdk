@@ -77,9 +77,9 @@ The limit counts every isolate and process of the add-on together, so on D1 and 
 budget is shared through the database by default (`requestBudget: { shared }`). Before each call,
 one atomic upsert on the `clockify_addon_request_budget` row of the workspace reserves the next
 slot, at least 1001/`perSecond` ms after the previous one from any isolate or process, so
-together they stay at `perSecond`. Each Clockify call costs one database write more, and the
-servers' clocks must agree to within a few milliseconds: a server that is more than a second behind
-does not wait for the slots of the others. On SQLite and the memory store the budget is per process:
+together they stay at `perSecond`. The database's clock counts, so the servers' clocks need not
+agree. Each Clockify call costs one database query, and in a job the same query checks that the run
+still owns its job. On SQLite and the memory store the budget is per process:
 set `shared: true` when several processes use one SQLite file, and give each memory-store process a
 share of `perSecond`. The pause after a 429 stays per process. Uninstall deletes the workspace's row
 with its other rows.

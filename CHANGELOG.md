@@ -582,9 +582,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   150 ms, a page for 300 users got no answer within the 30 seconds that Clockify waits. Now it takes 9 seconds. The order
   of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
   left out of the total without a word.
-- The request budget that processes share through the database counts on the add-on's clock, the `now` given to
-  `instantiate`, as the rest of the kit does. A process whose clock is more than a second behind the others, or was set
-  back, no longer waits for their slots. Before, all its requests waited until its clock had caught up.
+- A job on D1 costs far fewer queries, because Cloudflare ends a run after 1,000. One query now reserves the slot of a
+  request to Clockify and checks that the run still owns its job: 300 people's entries need fewer than 340 queries, not
+  918. The check comes after the wait in line, so a run that loses its job while a request waits no longer sends it.
+  `ctx.fencedAtomic` and `ctx.progress` cost one query each instead of two, and `ctx.sleep` checks the job every ten
+  seconds and at the end instead of four times a second.
+- A stopped job leaves no row unknown that it never sent. `processRow` marks a row sent before the write, and the write
+  can still wait in line when the process stops or the run loses its job. Now that mark is taken back, and the next run
+  sends the row. Before, an import showed such rows as unknown for ever. `JobFenceError.notSent` says that the write did
+  not leave the add-on, and the Clockify SDK's `runWrite` answers it as `refused` with `not-sent`.
+- The request budget that processes share through the database counts on the database's clock. So the clocks of the
+  servers need not agree, and no request waits for ever because the clock of its process, or of a test, stands still.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
@@ -1061,7 +1069,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   such as the Slack Web API: accepted, refused, or blocked by a wrong token or address. When nobody can read the answer,
   the message is `unknown` and is not sent again by itself. Without the function, each 2xx answer counts as delivered.
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer was lost. The
-  proposal asks it when the request names another service and the spec has a job, and the generated `addon.ts` carries it.
+  proposal asks it when the spec has a job, and either a service in `outside` gets data or the request names another
+  service. The generated `addon.ts` carries the answer.
 - `variables` in the spec declares an operator variable that belongs to no outside service. A handler reads it on
   `ctx.variables`.
 - `ctx.secrets` in every handler and job keeps the secrets that a person types in the add-on or that the add-on makes,
@@ -1181,6 +1190,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   that the changes are unknown. A record from before this version has none.
 - `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
+- The proposal lists as a risk each recorded answer that no rule and no step of the invariants tries, with the record
+  that is missing, such as an entry that still runs. `proposeAddon` returns them as `untested`, `--workflow propose`
+  prints them, and the readiness check `decisions.tested` warns while no test of the project has the record either.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
   spec contradict each other.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
