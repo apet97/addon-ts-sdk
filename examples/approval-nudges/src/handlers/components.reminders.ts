@@ -3,14 +3,15 @@ import { form, html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
-import { weekdayOf } from "../lib/days.js";
+import { isOver, weekdayOf } from "../lib/days.js";
 import { slackFields, switchFields } from "../lib/forms.js";
-import { makePlan, PROFILES, type Plan } from "../lib/plan.js";
+import { makePlan, PROFILES, UNREAD, type Plan } from "../lib/plan.js";
 import { ask, TOKEN } from "../lib/slack.js";
 import { database, readReminders, type Reminder } from "../lib/store.js";
 
 /** The job runs every five minutes. After this time without a run, Cloudflare does not start it. */
 const LATE_MS = 15 * 60_000;
+const TOO_LATE = " 12:00 came before the next try.";
 
 const instant = (at: number) =>
   `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
@@ -34,13 +35,18 @@ function noReminder(
   { mornings }: Plan,
   reminders: readonly Reminder[],
   names: ReadonlyMap<string, string>,
+  now: number,
 ) {
-  const rows = mornings.flatMap(({ day, userId, reason }) => {
+  const rows = mornings.flatMap(({ day, userId, end, reason }) => {
     const reminder = reminders.find(
       (one) => one.day === day && one.userId === userId,
     );
-    const why = reminder ? reminder.reason : reason;
-    return why ? [{ day, userId, name: names.get(userId) ?? userId, why }] : [];
+    const over = isOver(end, now);
+    let why = reminder ? reminder.reason : reason;
+    if (over && reminder?.outcome === "waiting") why += TOO_LATE;
+    // Of a morning before the add-on or the person came, nobody has to know a profile.
+    if (over && why === UNREAD) why = undefined;
+    return why ? [{ day, userId, name: names.get(userId)!, why }] : [];
   });
   return table({
     caption: "No reminder this week",
@@ -68,7 +74,7 @@ const handler: ComponentHandler<"components.reminders"> = async (ctx) => {
   ]);
   const reminders = await readReminders(database(ctx.db), ctx);
   const people = new Map(
-    plan.people.map(({ id }) => [id, names.get(id) ?? id] as const),
+    plan.people.map(({ id, email }) => [id, names.get(id) ?? email] as const),
   );
   const notes = [
     approvalNote(plan),
@@ -99,7 +105,7 @@ const handler: ComponentHandler<"components.reminders"> = async (ctx) => {
         week: ${sent(plan.monday)} on Monday, ${sent(plan.wednesday)} on
         Wednesday.
       </p>
-      ${noReminder(plan, reminders, people)}
+      ${noReminder(plan, reminders, people, ctx.now())}
       <h2>Single people</h2>
       ${form({
         id: "switch",

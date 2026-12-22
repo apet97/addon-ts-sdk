@@ -8,8 +8,14 @@
   {
     "bug": "half a day off counts as a whole one",
     "file": "src/lib/absence.ts",
-    "from": "timeOffPeriod?.halfDay ? 0.5 : 1",
-    "to": "1"
+    "from": "if (halfDay || timeUnit === \"HOURS\")",
+    "to": "if (timeUnit === \"HOURS\")"
+  },
+  {
+    "bug": "the same hours off in two requests count twice",
+    "file": "src/lib/absence.ts",
+    "from": "to - Math.max(from, until)",
+    "to": "to - from"
   },
   {
     "bug": "a holiday for single people counts for nobody",
@@ -58,6 +64,12 @@
     "file": "src/lib/due.ts",
     "from": "[...pending, ...approved]",
     "to": "[...pending, ...approved.slice(0, 0)]"
+  },
+  {
+    "bug": "after a morning without a run, the tab names nobody",
+    "file": "src/lib/due.ts",
+    "from": "!isOver(end, lookedAt)",
+    "to": "!isOver(end, now)"
   },
   {
     "bug": "the admins hear nothing when each manager is away",

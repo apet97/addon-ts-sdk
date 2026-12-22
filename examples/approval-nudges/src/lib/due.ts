@@ -10,7 +10,7 @@ import { UNREAD, type Morning, type Plan } from "./plan.js";
 
 type Clockify = Context["jobs.remind"]["clockify"];
 
-/** A reminder for a morning that is open now. */
+/** A reminder for one morning. */
 export interface Due extends Morning {
   readonly text: string;
 }
@@ -65,16 +65,22 @@ async function approvers(
   }
 }
 
-/** The reminders that are due now. One that did not go out before 12:00 never comes later. */
+/**
+ * The reminders of each morning that has begun and was not over when the job looked last. After a pause of the job, some
+ * of them come too late to go out, and the tab names these people. `unread` are the mornings of people whose profile
+ * nobody has read yet, so that the tab can name them too.
+ */
 export async function dueReminders(
   clockify: Clockify,
   plan: Plan,
-  now: number,
-): Promise<{ due: Due[]; failure?: unknown }> {
-  const open = plan.mornings.filter(
-    ({ start, end, reason }) => !reason && start <= now && !isOver(end, now),
+  { lookedAt, now }: { readonly lookedAt: number; readonly now: number },
+): Promise<{ due: Due[]; unread: Morning[]; failure?: unknown }> {
+  const begun = plan.mornings.filter(
+    ({ start, end }) => start <= now && !isOver(end, lookedAt),
   );
-  if (!open.length) return { due: [] };
+  const unread = begun.filter(({ reason }) => reason === UNREAD);
+  const open = begun.filter(({ reason }) => !reason);
+  if (!open.length) return { due: [], unread };
   // A timesheet that somebody approves between the two reads is in both lists. The other order would lose it.
   const pending = await readTimesheets(clockify.approvals, "PENDING");
   const weeks = open.flatMap(({ week }) =>
@@ -104,5 +110,5 @@ export async function dueReminders(
     const text = `Your timesheet for ${week.from} to ${week.through} is not submitted yet. Please submit it in Clockify.`;
     return [{ ...morning, text }];
   });
-  return { due, failure };
+  return { due, unread, failure };
 }

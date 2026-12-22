@@ -141,14 +141,14 @@ export async function makePlan(ctx: Reader, profiles: number): Promise<Plan> {
     ),
   );
   const mornings = turns.map((turn): Morning => {
-    const { day, person, end } = turn;
+    const { day, person } = turn;
     const profile = fresh.get(person.id) ?? known.get(person.id)?.profile;
     const without = (reason?: string) => ({ ...turn, week: undefined, reason });
     if (person.switchedOff) return without("Switched off by an admin");
     if (!isTimeZone(person.timeZone))
       return without(`Unknown time zone: ${person.timeZone}`);
     if (profile?.refused) return without("Clockify refused the profile");
-    if (!profile) return without(isOver(end, now) ? undefined : UNREAD);
+    if (!profile) return without(UNREAD);
     const schedule = scheduleOf(person, profile, rules);
     const off = (on: string) => dayOff(on, schedule, absences);
     const today = off(day);

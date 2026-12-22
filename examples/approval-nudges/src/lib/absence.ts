@@ -4,8 +4,6 @@ import type { ClockifyApi } from "@apet97/clockify115-sdk/requests";
 import { weekdayOf, type Weekday } from "./days.js";
 
 const NOON = 12;
-/** Thirds of a day add up to a little less than one. */
-const WHOLE_DAY = 0.999;
 
 type Holiday = ClockifyApi.HolidayDto;
 type TimeOff = ClockifyApi.TimeOffRequestFullV1Dto;
@@ -29,33 +27,50 @@ export interface Schedule {
   readonly capacity: number;
 }
 
-/** Which part of a person's working day a request takes. */
-function share(
-  { timeUnit, timeOffPeriod }: TimeOff,
+/** The hours that a request takes on a day, in milliseconds since midnight on the person's clock. */
+function hoursOn(
   day: string,
-  person: Schedule,
-): number {
-  const { timeZone, capacity } = person;
-  const start = Date.parse(timeOffPeriod?.period?.start ?? "");
-  const end = Date.parse(timeOffPeriod?.period?.end ?? "");
+  timeZone: string,
+  { timeUnit, timeOffPeriod }: TimeOff,
+): (readonly [from: number, to: number])[] {
+  const { period, halfDay, halfDayHours } = timeOffPeriod ?? {};
+  const hours = halfDay ? halfDayHours : period;
+  const start = Date.parse(hours?.start ?? "");
+  const end = Date.parse(hours?.end ?? "");
   // Without both instants nobody knows what the request takes.
-  if (!(start <= end)) return 0;
-  if (timeUnit === "HOURS") {
-    // Hours over several days are the same hours on each of them.
+  if (!(start <= end)) return [];
+  if (halfDay || timeUnit === "HOURS") {
+    // Over several days these are the same hours on each of them.
     const first = dayIn(start, timeZone);
     const last = dayIn(end, timeZone);
-    if (day < first || last < day) return 0;
     const clock = (at: number, on: string) =>
       at - Date.parse(startOfDayIn(on, timeZone));
-    return capacity
-      ? Math.max(0, clock(end, last) - clock(start, first)) / capacity
-      : 1;
+    return first <= day && day <= last
+      ? [[clock(start, first), clock(end, last)]]
+      : [];
   }
-  // Days run from midnight to 23:59:59 in the zone that the person had then. After a move to another zone, noon still
-  // lies in the right day.
+  // Whole days run from midnight to 23:59:59 in the zone that the person had then. After a move to another zone, noon
+  // still lies in the right day.
   const noon = Date.parse(clockHourIn(day, NOON, timeZone));
-  if (noon < start || end < noon) return 0;
-  return timeOffPeriod?.halfDay ? 0.5 : 1;
+  return start <= noon && noon <= end ? [[0, Infinity]] : [];
+}
+
+/** Whether approved requests take a person's whole working day. */
+function isOff(
+  requests: readonly TimeOff[],
+  day: string,
+  { timeZone, capacity }: Schedule,
+): boolean {
+  const hours = requests
+    .flatMap((request) => hoursOn(day, timeZone, request))
+    .sort(([a], [b]) => a - b);
+  let [off, until] = [0, 0];
+  // Clockify takes a second request for the same hours. They count once.
+  for (const [from, to] of hours) {
+    off += Math.max(0, to - Math.max(from, until));
+    until = Math.max(until, to);
+  }
+  return hours.length > 0 && off >= capacity;
 }
 
 /** The same date in another year. Clockify counts a yearly 29 February on 28 February when the year has none. */
@@ -83,11 +98,7 @@ export function dayOff(
   person: Schedule,
   { timeOff, holidays, groups }: Absences,
 ): string | undefined {
-  const taken = (timeOff.get(person.id) ?? []).reduce(
-    (sum, request) => sum + share(request, day, person),
-    0,
-  );
-  if (taken >= WHOLE_DAY) return "Time off";
+  if (isOff(timeOff.get(person.id) ?? [], day, person)) return "Time off";
   const holiday = holidays.find(
     (one) =>
       covers(one, day) &&

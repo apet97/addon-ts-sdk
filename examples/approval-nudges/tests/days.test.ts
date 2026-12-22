@@ -60,16 +60,18 @@ test("a morning is 9:00 to 12:00 on the person's clock, and the week begins with
   const last = Date.parse("2026-12-20T09:59:59Z");
   assert.equal(reminderDays(last).monday, "2026-12-14");
   assert.equal(reminderDays(last + 1000).monday, "2026-12-21");
-  assert.equal(isUnderWay("2026-12-21", last), false);
-  assert.equal(isUnderWay("2026-12-21", last + 1000), true);
-  assert.equal(
-    isUnderWay("2026-12-21", Date.parse("2026-12-21T23:59:59Z")),
-    true,
-  );
-  assert.equal(
-    isUnderWay("2026-12-21", Date.parse("2026-12-22T00:00:00Z")),
-    false,
-  );
+  assert.equal(isUnderWay("2026-12-21", last, last), false);
+  assert.equal(isUnderWay("2026-12-21", last, last + 1000), true);
+  // The day counts until the job has looked once after the last morning on earth.
+  const later = Date.parse("2026-12-22T06:00:00Z");
+  for (const [lookedAt, expected] of [
+    ["2026-12-21T23:59:59Z", true],
+    ["2026-12-22T00:00:00Z", false],
+  ] as const)
+    assert.equal(
+      isUnderWay("2026-12-21", Date.parse(lookedAt), later),
+      expected,
+    );
 });
 
 const ANA: Schedule = {
@@ -112,25 +114,39 @@ const why = (
 test("a day off is a whole working day of approved time off", () => {
   const MONDAY = "2026-12-21";
   const [start, end] = ["2026-12-20T23:00:00Z", "2026-12-21T22:59:59Z"];
-  const half = request(start, end, { halfDay: true });
+  // The period of a half day is the whole day, and Clockify names the hours beside it.
+  const half = (from: string, to: string) =>
+    request(start, end, {
+      halfDay: true,
+      halfDayHours: {
+        start: `${MONDAY}T${from}:00Z`,
+        end: `${MONDAY}T${to}:00Z`,
+      },
+    });
+  const morning = half("08:00", "12:00");
+  const afternoon = half("12:00", "16:00");
   // 9:00 to 13:00 on two days: Clockify keeps the first and the last hour of the whole booking.
   const hours = request("2026-12-21T08:00:00Z", "2026-12-22T12:00:00Z", {
     timeUnit: "HOURS",
   });
+  const onMonday = (from: string, to: string) =>
+    request(`${MONDAY}T${from}:00Z`, `${MONDAY}T${to}:00Z`, {
+      timeUnit: "HOURS",
+    });
   for (const [expected, ...timeOff] of [
     [undefined],
     ["Time off", request(start, end)],
-    [undefined, half],
-    ["Time off", half, half],
+    [undefined, morning],
+    ["Time off", morning, afternoon],
     [undefined, hours],
-    ["Time off", hours, half],
-    [
-      "Time off",
-      hours,
-      request("2026-12-21T12:00:00Z", "2026-12-21T16:00:00Z", {
-        timeUnit: "HOURS",
-      }),
-    ],
+    ["Time off", hours, afternoon],
+    ["Time off", hours, onMonday("12:00", "16:00")],
+    // The same time in two requests is no more time off.
+    [undefined, morning, morning],
+    [undefined, hours, hours],
+    [undefined, hours, morning],
+    [undefined, onMonday("10:00", "14:00"), hours],
+    ["Time off", onMonday("10:00", "14:00"), hours, onMonday("14:00", "16:00")],
     [undefined, request("2026-12-21T23:00:00Z", "2026-12-22T22:59:59Z")],
     // A record that cannot be read is no day off, and it does not stop the plan of the others.
     [undefined, request(start, "")],

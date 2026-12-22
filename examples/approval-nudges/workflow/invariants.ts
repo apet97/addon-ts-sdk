@@ -20,6 +20,8 @@ const WEEKDAYS = [
   "FRIDAY",
   "SATURDAY",
 ];
+/** Everybody works from 9:00 to 17:00. */
+const HOURS_OF_WORK = 8;
 const ANA = "0000000000000000000000c1";
 const IVAN = "0000000000000000000000c2";
 const LEA = "0000000000000000000000c3";
@@ -55,6 +57,7 @@ interface TimeOff {
   readonly timeOffPeriod: {
     readonly period: { readonly start: string; readonly end: string };
     readonly halfDay?: boolean;
+    readonly halfDayHours?: { readonly start: string; readonly end: string };
   };
 }
 interface Holiday {
@@ -108,6 +111,8 @@ interface Run {
   refused: boolean;
   /** The Monday of the week in which nothing changes, at the end of a run. */
   quiet: string | undefined;
+  /** 9:00 of the one morning of that week in which the job stands still. */
+  still: number | undefined;
 }
 const runs = new WeakMap<object, Run>();
 function run(world: InvariantWorld): Run {
@@ -126,6 +131,7 @@ function run(world: InvariantWorld): Run {
         saved: undefined,
         refused: false,
         quiet: undefined,
+        still: undefined,
       }),
     );
   return state;
@@ -211,16 +217,21 @@ const inMorning = (day: string, time: string) =>
 function freeDay(world: InvariantWorld, { id, settings }: User, day: string) {
   const dayOf = (at: string) =>
     wall(Date.parse(at), settings.timeZone).slice(0, 10);
-  let off = 0;
+  const off = new Set<number>();
   for (const request of records(world).timeOffRequests) {
-    const { period, halfDay } = request.timeOffPeriod;
+    const { period, halfDay, halfDayHours } = request.timeOffPeriod;
     if (request.userId !== id || request.status.statusType !== "APPROVED")
       continue;
     if (day < dayOf(period.start) || dayOf(period.end) < day) continue;
-    // Hours are two of the eight on each day of the request. Two halves are a whole day.
-    off += request.timeUnit === "HOURS" ? 0.25 : halfDay ? 0.5 : 1;
+    if (!halfDay && request.timeUnit === "DAYS") return "time off";
+    // Over several days these are the same hours on each of them.
+    const { start, end } = halfDay ? halfDayHours! : period;
+    const [from, until] = [start, end].map((at) =>
+      Number(wall(Date.parse(at), settings.timeZone).slice(11, 13)),
+    ) as [number, number];
+    for (let at = from; at < until; at++) off.add(at);
   }
-  if (off >= 1) return "time off";
+  if (off.size >= HOURS_OF_WORK) return "time off";
   const holiday = records(world).holidays.some(
     ({ datePeriod, everyoneIncludingNew, userIds }) =>
       (everyoneIncludingNew || userIds.includes(id)) &&
@@ -371,6 +382,16 @@ async function connect(world: InvariantWorld) {
   state.refused = false;
 }
 
+/** The people who can get a reminder now, with the day that it is for them. */
+const inTheirMorning = (world: InvariantWorld) =>
+  readable(world).flatMap((user) => {
+    const [day = "", time = ""] = wall(
+      world.now(),
+      user.settings.timeZone,
+    ).split(" ");
+    return inMorning(day, time) ? [{ user, day }] : [];
+  });
+
 /** Switch the reminders of one person off or on, as an admin does in the tab. */
 async function turn(
   world: InvariantWorld,
@@ -394,15 +415,9 @@ async function turn(
 async function runAt(world: InvariantWorld, at: number) {
   if (at > world.now()) await world.advance(at - world.now());
   const state = run(world);
-  for (const user of readable(world)) {
-    const [day = "", time = ""] = wall(
-      world.now(),
-      user.settings.timeZone,
-    ).split(" ");
-    if (!inMorning(day, time)) continue;
+  for (const { user, day } of inTheirMorning(world))
     if (reason(world, user, day)) state.off++;
     else if (!busy(world, user, day)) state.idle++;
-  }
   for (const outcome of await world.app.runSchedules())
     if (outcome.status === "started") await outcome.completion;
 }
@@ -470,22 +485,20 @@ function someDays(world: InvariantWorld, user: User): [string, string] {
   ])!;
 }
 
-/** Time off for whole days, for the first half of a day, or for the same two hours on each day. */
-type Part = "days" | "half" | "hours";
+/** The hours of a request for time off on each of its days. A request for whole days has none. */
+type Hours = "09-11" | "09-13" | "13-17" | undefined;
 
-/** The first and the last instant of a request for time off. */
+/** The first and the last instant of some days, or of some hours on them. */
 function periodOf(
-  part: Part,
+  hours: Hours,
   [from, through]: readonly [string, string],
   timeZone: string,
 ) {
-  const [start, end] =
-    part === "hours"
-      ? (["09:00:00", "11:00:00"] as const)
-      : (["00:00:00", "23:59:59"] as const);
+  const [start = "00:00:00", end = "23:59:59"] =
+    hours?.split("-").map((hour) => `${hour}:00:00`) ?? [];
   return {
     start: iso(instant(from, start, timeZone)),
-    end: iso(instant(part === "half" ? from : through, end, timeZone)),
+    end: iso(instant(through, end, timeZone)),
   };
 }
 
@@ -493,18 +506,20 @@ function periodOf(
 function book(
   world: InvariantWorld,
   { id: userId, name: userName, settings: { timeZone } }: User,
-  part: Part,
+  hours: Hours,
   days: readonly [string, string],
   statusType: string,
 ) {
   const { timeOffRequests } = records(world);
+  // A half of the day has its hours beside the period of the whole day.
+  const half = /13/.test(hours ?? "") && world.random.chance(0.5);
   const id = `${timeOffRequests.length}`.padStart(24, "d");
   timeOffRequests.push({
     id,
     workspaceId: world.workspaceId,
     policyId: "000000000000000000000f01",
     policyName: "Mock Vacation",
-    timeUnit: part === "hours" ? "HOURS" : "DAYS",
+    timeUnit: hours && !half ? "HOURS" : "DAYS",
     userId,
     userName,
     requesterUserId: userId,
@@ -516,13 +531,19 @@ function book(
     note: "",
     status: { statusType },
     timeOffPeriod: {
-      period: periodOf(part, days, timeZone),
-      halfDay: part === "half",
-      halfDayPeriod: part === "half" ? "FIRST_HALF" : "NOT_DEFINED",
-      halfDayHours: null,
+      period: periodOf(half ? undefined : hours, days, timeZone),
+      halfDay: half,
+      halfDayPeriod: !half
+        ? "NOT_DEFINED"
+        : hours === "09-13"
+          ? "FIRST_HALF"
+          : "SECOND_HALF",
+      halfDayHours: half ? periodOf(hours, days, timeZone) : null,
     },
   } as TimeOff);
-  world.note(`${userName} books ${part} ${days.join(" to ")}: ${statusType}`);
+  world.note(
+    `${userName} books ${half ? "half " : ""}${hours ?? "days"} ${days.join(" to ")}: ${statusType}`,
+  );
   return id;
 }
 
@@ -579,6 +600,52 @@ const wrongMessage =
     return state.wrong.find((found) => found.rule === rule)?.message;
   };
 
+/** The first row of the tab that is wrong or missing. */
+async function wrongRow(world: InvariantWorld): Promise<string | undefined> {
+  const { rows } = await tab(world);
+  const names = labels(world);
+  const known = new Set(names.values());
+  const stranger = rows.find(([, name = ""]) => !known.has(name));
+  if (stranger) return `The tab names ${stranger[1]}.`;
+  const { posts } = run(world);
+  // Every channel that the add-on wrote to, also when Slack was down and gave no useful answer.
+  const tried = new Set(
+    world.outside.calls
+      .filter(({ path }) => path === "/api/chat.postMessage")
+      .map(({ body }) => (JSON.parse(body) as { channel: string }).channel),
+  );
+  // It is already Monday in the first time zone when the add-on turns to the next week.
+  const monday = mondayOf(wall(world.now(), "Etc/GMT-14").slice(0, 10));
+  for (const day of [monday, plus(monday, 2)])
+    for (const user of active(world)) {
+      const zone = user.id === NIA ? "Etc/GMT+12" : user.settings.timeZone;
+      if (instant(day, "12:00:00", zone) <= world.now()) continue;
+      // A day off that begins after the message changes nothing about this message.
+      if (posts.some((post) => post.userId === user.id && post.day === day))
+        continue;
+      const listed = rows.find(
+        ([on, name]) => on?.includes(day) && name === names.get(user.id),
+      )?.[2];
+      // Slack perhaps has this message, so the tab goes on saying that, whatever changes later.
+      if (
+        listed?.startsWith("Perhaps not sent to Slack") &&
+        tried.has(`U${user.id}`)
+      )
+        continue;
+      const approves = isAdmin(user) || (user.roles ?? []).length > 0;
+      const why =
+        day === monday || approves ? reason(world, user, day) : undefined;
+      world.compared(Number(Boolean(why)), "a person without a reminder");
+      // Without such a reason the table can still say what went wrong with Slack.
+      if (
+        why
+          ? !listed?.toLowerCase().includes(why)
+          : listed && !listed.includes("Slack")
+      )
+        return `${user.name} on ${day}: the reason is ${why}, but the tab shows ${listed}.`;
+    }
+}
+
 export const invariants = defineInvariants({
   invariants: [
     {
@@ -626,53 +693,11 @@ export const invariants = defineInvariants({
       description:
         "For the Monday and the Wednesday of this week, until the morning is over: exactly the people whom the rules above leave out, each with the reason. On Wednesday only the people with a role that can approve timesheets. A deactivated person is not in the tab.",
       async check(world) {
-        const { rows } = await tab(world);
-        const names = labels(world);
-        const known = new Set(names.values());
-        const stranger = rows.find(([, name = ""]) => !known.has(name));
-        if (stranger) return `The tab names ${stranger[1]}.`;
-        const { posts } = run(world);
-        // Every channel that the add-on wrote to, also when Slack was down and gave no useful answer.
-        const tried = new Set(
-          world.outside.calls
-            .filter(({ path }) => path === "/api/chat.postMessage")
-            .map(
-              ({ body }) => (JSON.parse(body) as { channel: string }).channel,
-            ),
-        );
-        // It is already Monday in the first time zone when the add-on turns to the next week.
-        const monday = mondayOf(wall(world.now(), "Etc/GMT-14").slice(0, 10));
-        for (const day of [monday, plus(monday, 2)])
-          for (const user of active(world)) {
-            const zone =
-              user.id === NIA ? "Etc/GMT+12" : user.settings.timeZone;
-            if (instant(day, "12:00:00", zone) <= world.now()) continue;
-            // A day off that begins after the message changes nothing about this message.
-            if (
-              posts.some((post) => post.userId === user.id && post.day === day)
-            )
-              continue;
-            const listed = rows.find(
-              ([on, name]) => on?.includes(day) && name === names.get(user.id),
-            )?.[2];
-            // Slack perhaps has this message, so the tab goes on saying that, whatever changes later.
-            if (
-              listed?.startsWith("Perhaps not sent to Slack") &&
-              tried.has(`U${user.id}`)
-            )
-              continue;
-            const approves = isAdmin(user) || (user.roles ?? []).length > 0;
-            const why =
-              day === monday || approves ? reason(world, user, day) : undefined;
-            world.compared(Number(Boolean(why)), "a person without a reminder");
-            // Without such a reason the table can still say what went wrong with Slack.
-            if (
-              why
-                ? !listed?.toLowerCase().includes(why)
-                : listed && !listed.includes("Slack")
-            )
-              return `${user.name} on ${day}: the reason is ${why}, but the tab shows ${listed}.`;
-          }
+        // One opening reads 20 profiles. So in a big workspace the list is right after some of them.
+        for (let left = Math.ceil(active(world).length / 20); ; left--) {
+          const wrong = await wrongRow(world);
+          if (!wrong || left <= 1) return wrong;
+        }
       },
     },
     {
@@ -694,9 +719,11 @@ export const invariants = defineInvariants({
     {
       name: "everybody who has something to do gets the reminder",
       description:
-        "In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it. A short fault of Slack costs nobody the reminder.",
-      check(world) {
-        const { quiet, posts } = run(world);
+        "In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it. A short fault of Slack costs nobody the reminder. When the job stands still for a whole morning, nobody gets a message for it later, and the tab names these people.",
+      async check(world) {
+        const { quiet, still, posts } = run(world);
+        const { rows } = await tab(world);
+        const names = labels(world);
         for (const day of [quiet!, plus(quiet!, 2)])
           for (const user of readable(world)) {
             const due = !reason(world, user, day) && busy(world, user, day);
@@ -705,8 +732,22 @@ export const invariants = defineInvariants({
               (post) =>
                 post.kept && post.userId === user.id && post.day === day,
             ).length;
-            if (got !== Number(due))
-              return `${user.name} got ${got} messages on ${weekday(day)} ${day}, not ${Number(due)}.`;
+            const missed =
+              still === instant(day, "09:00:00", user.settings.timeZone);
+            const wanted = Number(due && !missed);
+            if (got !== wanted)
+              return `${user.name} got ${got} messages on ${weekday(day)} ${day}, not ${wanted}.`;
+            if (
+              due &&
+              missed &&
+              !rows.some(
+                ([on, name, why]) =>
+                  on?.includes(day) &&
+                  name === names.get(user.id) &&
+                  why?.includes("12:00"),
+              )
+            )
+              return `The job stood still in the morning of ${day}, and the tab does not say that ${user.name} got no message.`;
           }
       },
     },
@@ -729,9 +770,6 @@ export const invariants = defineInvariants({
     // Slack does not take the first message of this week. The next run sends it again.
     state.troubles.splice(0, state.troubles.length, "service_unavailable");
     await connect(world);
-    const zones = [
-      ...new Set(readable(world).map(({ settings }) => settings.timeZone)),
-    ];
     // A Monday that starts nowhere before now, so nothing of its mornings has happened yet.
     state.quiet = plus(
       mondayOf(wall(world.now(), "Etc/GMT-14").slice(0, 10)),
@@ -752,7 +790,7 @@ export const invariants = defineInvariants({
       [lea, monday],
     ])!;
     if (chance(0.5)) await addHoliday(world, [off, off], away);
-    else book(world, away, "days", [off, off], "APPROVED");
+    else book(world, away, undefined, [off, off], "APPROVED");
     if (chance(0.7)) {
       const [one, other] = pick([
         [ivan, lea],
@@ -761,22 +799,33 @@ export const invariants = defineInvariants({
       submit(world, one, state.quiet, "TIMESHEET", "PENDING");
       submit(world, other, state.quiet, "TIMESHEET", "APPROVED");
     }
-    const { posts } = state;
-    for (const day of [monday, wednesday])
-      for (const start of zones
-        .map((zone) => instant(day, "09:00:00", zone))
-        .sort((a, b) => a - b)) {
+    /** Whether somebody still waits for a reminder in this morning. */
+    const waits = () =>
+      inTheirMorning(world).some(
+        ({ user, day }) =>
+          !reason(world, user, day) &&
+          busy(world, user, day) &&
+          !state.posts.some(
+            (post) => post.kept && post.userId === user.id && post.day === day,
+          ),
+      );
+    for (const day of [monday, wednesday]) {
+      const starts = readable(world)
+        .filter(({ roles }) => day === monday || roles?.length)
+        .map(({ settings }) => instant(day, "09:00:00", settings.timeZone));
+      for (const start of [...new Set(starts)].sort((a, b) => a - b)) {
         // As in a real morning, a run comes every five minutes. In a big workspace one run takes only some people.
-        let [at, before] = [start, -1];
-        for (
-          ;
-          before < posts.length && at < start + 3 * HOUR;
-          at += 5 * MINUTE
-        ) {
-          before = posts.length;
-          await runAt(world, at);
+        let at = start;
+        if (day === monday && start === Math.min(...starts) && chance(0.4)) {
+          state.still = start;
+          at += 3 * HOUR;
         }
+        do {
+          await runAt(world, at);
+          at += 5 * MINUTE;
+        } while (at < start + 3 * HOUR && waits());
       }
+    }
   },
   steps: [
     {
@@ -797,14 +846,16 @@ export const invariants = defineInvariants({
       weight: 3,
       async run(world) {
         const user = somebody(world);
-        const part = world.random.pick<Part>([
-          "days",
-          "days",
-          "half",
-          "hours",
-        ])!;
+        const hours = world.random.pick<Hours>([
+          undefined,
+          undefined,
+          undefined,
+          "09-11",
+          "09-13",
+          "13-17",
+        ]);
         const days = someDays(world, user);
-        const requestId = book(world, user, part, days, "PENDING");
+        const requestId = book(world, user, hours, days, "PENDING");
         if (world.random.chance(0.8))
           await act(world, "timeOff.changeTimeOffRequestStatus", {
             requestId,
@@ -820,18 +871,18 @@ export const invariants = defineInvariants({
         );
         if (!request) return;
         world.note(`changes ${request.id}`);
-        if (world.random.chance(0.5))
+        const { timeUnit, timeOffPeriod } = request;
+        // The twin moves the period of a request, but not the hours of a half day.
+        if (timeOffPeriod.halfDay || world.random.chance(0.5))
           return act(world, "timeOff.changeTimeOffRequestStatus", {
             requestId: request.id,
             status: "REJECTED",
           });
         const user = active(world).find(({ id }) => id === request.userId)!;
-        const { timeUnit, timeOffPeriod } = request;
-        const part = timeOffPeriod.halfDay ? "half" : "days";
         await act(world, "timeOff.update", {
           requestId: request.id,
           period: periodOf(
-            timeUnit === "HOURS" ? "hours" : part,
+            timeUnit === "HOURS" ? "13-17" : undefined,
             someDays(world, user),
             user.settings.timeZone,
           ),

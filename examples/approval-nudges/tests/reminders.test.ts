@@ -18,6 +18,7 @@ const MORNING = [
 ];
 const WEDNESDAY = "2026-12-23T09:00:00Z";
 const TO_APPROVE = "Timesheets wait for your approval in Clockify.";
+const TOO_LATE = "12:00 came before the next try.";
 const NO_MANAGER =
   "Timesheets wait for approval in Clockify, and no manager gets a reminder about them today.";
 const people = (count: number) =>
@@ -488,6 +489,43 @@ test("nobody gets a reminder for a week off, or after 12:00", async (t) => {
   );
   assert.equal(
     reasons["Monday 2026-12-21 Person 2"],
-    "Not sent to Slack. Slack answered account_inactive.",
+    "Not sent to Slack. Slack answered account_inactive. " + TOO_LATE,
   );
+});
+
+test("when the job stands still for a whole morning, the tab names everybody who got no reminder", async (t) => {
+  const submitted = timesheet(1, id(2), "2026-12-14", "2026-12-20");
+  const { runs, slack, tab, clock } = await startOffice(t, {
+    seed: {
+      users: [manager(1, id(2)), ...people(4).slice(1)],
+      approvals: [submitted],
+      timeOffRequests: [timeOff(1, id(3), "2026-12-21")],
+    },
+    // Nobody can read this profile, so nobody knows whether Person 4 has something to do.
+    transport: async (request, next) =>
+      request.url.endsWith(`/member-profile/${id(4)}`)
+        ? new Response(null, { status: 503 })
+        : next(request),
+  });
+  await runs("2026-12-21T08:55:00Z", "2026-12-21T12:05:00Z");
+  const nothing = "Not sent to Slack. " + TOO_LATE;
+  const monday = {
+    "Monday 2026-12-21 Mock User": nothing,
+    "Monday 2026-12-21 Person 1": nothing,
+    "Monday 2026-12-21 Person 3": "Time off",
+    "Monday 2026-12-21 Person 4": nothing,
+  };
+  assert.deepEqual((await tab()).reasons, monday);
+  // From now on the morning is settled. This timesheet was there in time, so nobody was to be reminded of it.
+  clock.state.approvals.length = 0;
+  await runs("2026-12-21T12:10:00Z");
+  assert.deepEqual((await tab()).reasons, monday);
+  // The next pause lasts until Thursday.
+  clock.state.approvals.push(submitted as never);
+  await runs("2026-12-23T08:55:00Z", "2026-12-24T07:00:00Z");
+  assert.deepEqual((await tab()).reasons, {
+    ...monday,
+    "Wednesday 2026-12-23 Person 1": nothing,
+  });
+  assert.deepEqual(slack.messages, []);
 });

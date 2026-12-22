@@ -137,8 +137,9 @@ export const switchPerson = (
 ];
 
 /**
- * Keep a waiting row for each reminder that is due now, drop those that are not due any more, and give the turns in
- * the order to send: first those that nobody tried yet, so one that fails each time holds up no other.
+ * Keep a waiting row for each of these mornings, drop the rows of open mornings that are not among them any more, and
+ * give the turns that are not too late in the order to send: first those that nobody tried yet, so one that fails each
+ * time holds up no other.
  */
 export const queueStatements = (
   at: Installation,
