@@ -113,6 +113,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   readiness check `updates.kept` find the same loss at run time, whatever the code looks like: they compare each record
   before and after an update of the add-on. Migration: build the body with the helper that the message names, such as
   `projectUpdate.body(current, …)`, or give the reason in a `// partial-update: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_FIRST_PAGE` for a direct call that reads the first page of a list when no code
+  asks for the next one. Clockify's rows do not say that there are more, so such an add-on missed every row after the
+  first 50. Migration: read the list with `listAll`, ask for the next pages, or give the reason in a
+  `// first-page: <reason>` comment above the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
@@ -282,6 +286,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
   reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can
   call.
+- `lists.complete` of `--ready` also names each list of `uses` that the run never called, and a detailed report of which
+  the add-on saw only one page. It skips an add-on that uses no list with pages. Before, all of these passed. Clockify's
+  recordings say which lists have pages: the holidays come all at once.
 - `fillWorkspace` gives every second record values in the fields that Clockify resets when an update leaves them out, such
   as the note of a client. Without them a run could not show the loss.
 - The handler stubs of the four PATCHes that replace a list or a group of fields, such as `projects.updateMemberships`,

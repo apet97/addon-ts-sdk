@@ -72,7 +72,7 @@ it(
       edit(
         at("src/lib/clockify.ts"),
         "readUsers(clockify: UserClient): Promise<DestUser[]> {\n",
-        "readUsers(clockify: UserClient): Promise<DestUser[]> {\n  await (clockify as any).tags.list({});\n",
+        'readUsers(clockify: UserClient): Promise<DestUser[]> {\n  await (clockify as any).tags.list({ "page-size": 1 });\n',
       ),
     );
     const report = await check(directory);

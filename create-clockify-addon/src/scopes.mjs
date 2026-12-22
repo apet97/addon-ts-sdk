@@ -14,6 +14,7 @@ import {
 import { compilerHost } from "./compiler-host.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { deliveryFindings } from "./delivery-check.mjs";
+import { pageChecks } from "./first-pages.mjs";
 import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
@@ -905,6 +906,7 @@ function analyse(ts, directory, catalog, library = false) {
     time && valueReader({ ts, checker, sourcesOf, callsTo: time.callsTo });
   const updates =
     time && updateChecks({ ts, checker, replacing, packageOf, values });
+  const lists = time && pageChecks({ ts, checker, directory, values });
   /**
    * What the code reached from a node does. With `repeated`, only what runs each time that the root function runs: a
    * variable from outside the function got its value once, before.
@@ -948,6 +950,7 @@ function analyse(ts, directory, catalog, library = false) {
         for (const finding of [
           time.unnamedCall(operation),
           updates.partialUpdate(operation, node),
+          lists.firstPage(operation, node),
         ])
           note(finding, node);
       if (!Object.hasOwn(windows, operation)) return;
@@ -1220,8 +1223,9 @@ export async function analyseAddon(directory) {
  * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), a
  * send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that
  * never looks for the answer that another timer ended (`// other-stopped: <reason>`), a start of a job whose answer
- * nobody reads although an open run can refuse it (`// start-unread: <reason>`), and an update that resets what its body
- * leaves out (`// partial-update: <reason>`). The result lists the accepted ones as escapes.
+ * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
+ * leaves out (`// partial-update: <reason>`), and a list of which the code reads only the first page
+ * (`// first-page: <reason>`). The result lists the accepted ones as escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */

@@ -14,7 +14,7 @@ const base = {
 } as const;
 const uses = ["users.list"];
 const daily = { concurrency: "one-per-workspace", every: "day", uses };
-const readUsers = "await ctx.clockify.users.list({});";
+const readUsers = 'await ctx.clockify.users.list({ "page-size": 1 });';
 const job = (name: string, body: string) => [
   `src/handlers/jobs.${name}.ts`,
   handlerFile("Job", `jobs.${name}`, body),

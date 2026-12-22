@@ -575,6 +575,7 @@ export interface ScopeFinding {
     | "E_DECISION_CONTRADICTED"
     | "E_STALE_RESEND"
     | "E_PARTIAL_UPDATE"
+    | "E_FIRST_PAGE"
     | "E_HOURS_FRACTION"
     | "E_RECORD_UNNAMED"
     | "E_OTHER_STOPPED"
@@ -641,12 +642,14 @@ export interface ScopeReport {
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
    * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each sum
    * or difference with the start of a day under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
-   * `// raw-send: <reason>`, and each update under `// partial-update: <reason>`.
+   * `// raw-send: <reason>`, each update under `// partial-update: <reason>`, and each list call under
+   * `// first-page: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
       | "E_RAW_TIME_WINDOW"
       | "E_PARTIAL_UPDATE"
+      | "E_FIRST_PAGE"
       | "E_RAW_CLOCK"
       | "E_HOURS_FRACTION"
       | "E_ROUNDED_AMOUNT"
@@ -685,7 +688,8 @@ export interface ScopeReport {
  * An update that a resend helper sends again with an old body, or after another Clockify call that ran since the last
  * read of the record, is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
- * An update whose body leaves out a field that Clockify then resets is the finding E_PARTIAL_UPDATE.
+ * An update whose body leaves out a field that Clockify then resets is the finding E_PARTIAL_UPDATE, and a direct call
+ * that reads the first page of a list, when no code asks for the next one, E_FIRST_PAGE.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.

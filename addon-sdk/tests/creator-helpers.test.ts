@@ -149,13 +149,14 @@ describe("the kit's helper-operations.json", () => {
 });
 
 describe("a direct call of an operation whose time window Clockify reads on the caller's clock", () => {
+  /** Each request asks for one row, because another check reports a list that is read to its first page. */
   const direct = (request: string, above = "", call = "await ctx.clockify") =>
     handler(
       define(),
       `${above}  const entries = ${call}.timeEntries.listForUser(${request});
   for (const entry of entries) hours += entryHours(entry);`,
     );
-  const window = "{ userId: ctx.userId, start: week.start, end: week.end }";
+  const window = '{ userId: ctx.userId, start: week.start, end: week.end, "page-size": 1 }';
   /** The file and line of the direct call in a handler. */
   const place = (source: string) =>
     `src/handlers/${view}.ts:${source.split("\n").findIndex((line) => line.includes(".listForUser(")) + 1}`;
@@ -198,7 +199,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
   it(
     "accepts a call whose request is an object literal without start, end and spread",
     async () => {
-      const directory = await addon([entryList], direct('{ userId: ctx.userId, "page-size": 50 }'));
+      const directory = await addon([entryList], direct('{ userId: ctx.userId, "page-size": 1 }'));
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(await findings(directory)).toEqual([]);
@@ -222,9 +223,9 @@ describe("a direct call of an operation whose time window Clockify reads on the 
     hours += entryHours(entry);`,
         ),
         // A second argument holds request options, not the request.
-        direct("{ userId: ctx.userId }, { timeoutInSeconds: 5 }"),
+        direct('{ userId: ctx.userId, "page-size": 1 }, { timeoutInSeconds: 5 }'),
         // A spread adds the keys of its type, and this type has neither start nor end.
-        direct("{ ...page, userId: ctx.userId }", '  const page = { page: 1, "page-size": 50 };\n'),
+        direct("{ ...page, userId: ctx.userId }", '  const page = { page: 1, "page-size": 1 };\n'),
       ]) {
         const directory = await addon([entryList], source);
         const result = verify(directory);
@@ -244,7 +245,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           `  const entries = await listAll(ctx.clockify.timeEntries.listForUser, { userId: ctx.userId, start: week.start, end: week.end });
   for (const entry of entries) hours += entryHours(entry);`,
         ),
-        direct("{ userId: ctx.userId, ...week }"),
+        direct('{ userId: ctx.userId, "page-size": 1, ...week }'),
       ]) {
         const report = await checkAddonScopes({ directory: await addon([entryList], source) });
         expect(report.findings.map(({ code }) => code)).toEqual(["E_RAW_TIME_WINDOW"]);
@@ -258,9 +259,9 @@ describe("a direct call of an operation whose time window Clockify reads on the 
     "rejects a call when the request does not show what it sends",
     async () => {
       for (const source of [
-        direct("{ userId: ctx.userId, ...(week as object) }"),
-        direct("request", "  const request = { userId: ctx.userId };\n"),
-        direct('{ userId: ctx.userId, ["start"]: week.start }'),
+        direct('{ userId: ctx.userId, "page-size": 1, ...(week as object) }'),
+        direct("request", '  const request = { userId: ctx.userId, "page-size": 1 };\n'),
+        direct('{ userId: ctx.userId, "page-size": 1, ["start"]: week.start }'),
       ]) {
         const report = await checkAddonScopes({ directory: await addon([entryList], source) });
         expect(report.findings.map(({ code, at }) => [code, at])).toEqual([
@@ -272,7 +273,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
       const named = await checkAddonScopes({
         directory: await addon(
           [entryList],
-          direct("{ ...{ userId: ctx.userId }, start: week.start, end: week.end }"),
+          direct('{ ...{ userId: ctx.userId }, start: week.start, end: week.end, "page-size": 1 }'),
         ),
       });
       expect(named.findings.map(({ code }) => code)).toEqual(["E_RAW_TIME_WINDOW"]);
@@ -570,7 +571,7 @@ const handler: ViewHandler<"${view}"> = async (ctx) => {
   const report = await ctx.clockify.reports.detailed({
     dateRangeStart: "2026-11-02T00:00:00.000Z",
     dateRangeEnd: "2026-11-08T23:59:59.999Z",
-    detailedFilter: detailedFilter({ page: 1 }),
+    detailedFilter: detailedFilter({ page: 1, pageSize: 1 }),
   });
   let total = 0;
   for (const row of detailedEntries(report)) {

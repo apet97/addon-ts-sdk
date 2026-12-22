@@ -50,7 +50,8 @@ it(
       webhooks: "pass",
       "jobs.schedules": "pass",
       "jobs.work": "pass",
-      "lists.complete": "pass",
+      // The add-on uses no list with pages.
+      "lists.complete": "skip",
       // The add-on updates no record.
       "updates.kept": "skip",
       "input.wrong": "pass",
