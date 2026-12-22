@@ -16,12 +16,7 @@ const handler: LinkHandler<"links.feed"> = async (ctx) => {
   const saved = await ctx.storage.get<FeedDefinition>(FEEDS, ctx.subject);
   if (!saved) return answer(404, "text/plain", "This export was removed.");
   const feed = saved.value;
-  if (
-    !(await ownerHasAccess(
-      (request) => ctx.clockify.users.list(request),
-      feed.owner,
-    ))
-  )
+  if (!(await ownerHasAccess(ctx.clockify, feed.owner)))
     return answer(
       403,
       "text/plain",
