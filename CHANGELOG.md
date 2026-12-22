@@ -152,21 +152,32 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   redeliveries sets `immediate: true` on `AddonInvariant`; it is also checked straight after each
   step. Before, every rule ran straight after the step. Needs the paired testkit's `dueAt` on
   `events`.
-- `checkInvariants` now chooses, from each run's seed, the time zone of the user who installs the
-  add-on and the time at which the twin's clock starts. Clockify reads the `start` and `end` of a
-  time-entry list (`timeEntries.listForUser`) as wall-clock time in the caller's time zone, and an
-  add-on's installation token calls as the installing user (measured on 2026-12-21), so an add-on
-  that sends a window as UTC instants is right only when that user is in UTC, which every run
-  assumed until now. Consecutive seeds take UTC, America/New_York, America/Los_Angeles,
-  Europe/Belgrade, Asia/Kolkata and Pacific/Chatham in turn; the clock starts within three hours of
-  a Monday 00:00 UTC or of a daylight-saving change of that zone in 2026 (before, always
-  2026-12-16T12:00:00Z). A suite that passed may now fail: read entries of a window with
-  `timeEntriesIn`, which is right in every zone, and give the suite entries near the ends of the
-  windows it checks, or the rule cannot see the difference. `InvariantWorld` gains `timeZone` for
-  a rule whose expected value depends on it. `InvariantFailure` gains `timeZone` and `startedAt`, and
-  `formatInvariantReport` prints both beside the seed; the seed alone still replays the run.
-  `emulator: { timeZone, now }` pins either one. The add-on's own clock (`env.now`) stays the real
-  time, as before.
+- `checkInvariants` now chooses the whole world of a run from its seed (`InvariantSetting`), where every
+  run was the workspace owner in UTC on ENTERPRISE in USD with weeks from Monday:
+  - the time zone of the user who installs the add-on and the time at which the twin's clock starts.
+    Clockify reads the `start` and `end` of a time-entry list (`timeEntries.listForUser`) as
+    wall-clock time in the caller's time zone, and an add-on's installation token calls as the
+    installing user (measured on 2026-12-21). Consecutive seeds take UTC, America/New_York,
+    America/Los_Angeles, Europe/Belgrade, Asia/Kolkata and Pacific/Chatham in turn; the clock starts
+    within three hours of a Monday 00:00 UTC or of a daylight-saving change of that zone in 2026;
+  - the role of the installing user, `owner` or `admin`;
+  - the plan, FREE to ENTERPRISE and TRIAL, at or above the manifest's `minimalSubscriptionPlan`;
+  - the currency (USD, EUR or JPY), the first day of the week, and the time zone of the add-on's own
+    process (`TZ`).
+
+  A suite that passed may now fail: read entries of a window with `timeEntriesIn`, take the currency,
+  the week start and the zone from Clockify, and say so on the page when the plan or the role refuses
+  a value. `world.setting` holds the world of the run, and `setting: { plan: "PRO" }` holds a part of
+  it at one value. An `emulator` function gets it as its second argument.
+
+- When a rule fails, `checkInvariants` runs the seed again in simpler worlds.
+  `InvariantFailure.setting` is the simplest world that still fails, `needs` names the parts that the
+  failure needs, and the report says both. The seed alone still replays the failure. With `upgrade`,
+  the upgrade is now a second run of the first seed, so that a replay finds it too.
+- A request of the add-on that the twin refuses with HTTP 501 no longer passes in silence.
+  `InvariantReport.refusals` lists each one, and `checkInvariants` writes one line
+  `warning E_TWIN_REFUSAL <operation> …`: the offline result says nothing about that operation.
+  `refusalLog` (`@apet97/clockify-addon-sdk/testing`) does the same for a test's own twin.
 - `checkInvariants` aims each twin fault at the add-on's own requests (those that send
   `X-Addon-Token`) unless the fault sets `caller`, and so does `world.clock.inject` inside a run.
   Before, an injected fault such as `clockify-429` took the next matching request from any caller,

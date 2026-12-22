@@ -8363,6 +8363,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 export * from "./requests.js";
 export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
+export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
 ```
 
 ### testing/requests.d.ts
@@ -8396,6 +8397,7 @@ import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
 import type { AddonInstance } from "../define/instance.js";
 import type { AddonEvent } from "../define/observe.js";
 import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
+import { type TwinRefusal } from "./refusals.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
@@ -8693,8 +8695,14 @@ export interface InvariantFailure {
     readonly phase: InvariantPhase;
     /** Replay with `seed` and `runs: 1`. */
     readonly seed: number;
-    /** The world of the failing run. */
+    /**
+     * The simplest world in which the same rule still fails with this seed: each part that the failure does not need
+     * has its plainest value (the owner in UTC, ENTERPRISE, USD, weeks from Monday, a Wednesday noon, a process in UTC).
+     * `message`, `step` and `trace` belong to the run in this world. The replay finds it again.
+     */
     readonly setting: InvariantSetting;
+    /** The parts of the world that the failure needs: with that part at its plainest value, the same rule held. */
+    readonly needs: readonly (keyof InvariantSetting)[];
     /** The step index within the run, from 0, when a step was the last thing that happened. */
     readonly step?: number;
     readonly message: string;
@@ -8709,6 +8717,11 @@ export interface InvariantReport {
     readonly checks: number;
     /** The first failing run's first violation, if any. Property runs stop at the first counterexample. */
     readonly failures: readonly InvariantFailure[];
+    /**
+     * Each distinct request of the add-on that the twin refused with HTTP 501, across all runs. `ok` can be true with
+     * refusals: the rules then held, but they prove nothing about these operations.
+     */
+    readonly refusals: readonly TwinRefusal[];
 }
 /** Built-in rules, also reported by name. */
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
@@ -8728,10 +8741,17 @@ export declare function migrationTables(migrations?: readonly SqlMigration[]): s
  * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
  * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also
  * checked before that.
- * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
+ * With `upgrade`, the first seed also gets a run that installs the earlier release, stores its data and upgrades before
+ * the steps.
+ * The first failure ends the runs. Its seed then runs again in simpler worlds, and the report gives the simplest one
+ * that still fails.
+ * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning.
  */
 export declare function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport>;
-/** Readable text for a report: each violation, the seed that replays it with the run's world in words, and its trace. */
+/**
+ * Readable text for a report: each violation, the seed that replays it, the simplest world that still fails in words,
+ * and its trace. Then each operation that the twin refused.
+ */
 export declare function formatInvariantReport(report: InvariantReport): string;
 /** Throw with the formatted report unless every invariant held. */
 export declare function assertInvariants(report: InvariantReport): void;
@@ -8760,6 +8780,40 @@ export declare function reconcileProjections(world: InvariantWorld, projections:
  * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
  */
 export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
+```
+
+### testing/refusals.d.ts
+
+```ts
+/**
+ * A request of the add-on that the Clockify twin refused with HTTP 501, because no recording and no rule says what
+ * Clockify answers. An add-on that uses the operation was not tested there, whatever its tests say.
+ */
+export interface TwinRefusal {
+    /** The operation ID, such as `timeEntries.listForUser`, or null when the request matched no operation. */
+    readonly operation: string | null;
+    readonly method: string;
+    /** The request's path with `{id}` for each ID. */
+    readonly path: string;
+    /** The twin's own explanation. */
+    readonly reason: string;
+}
+/** The distinct refusals of a test: one entry for each operation and parameter that decided it. */
+export interface RefusalLog {
+    readonly refusals: readonly TwinRefusal[];
+    /**
+     * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
+     * log is added and written as a warning.
+     */
+    watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch;
+}
+/** Collect the requests of an add-on that the twin refuses. */
+export declare function refusalLog(): RefusalLog;
+/**
+ * One line that starts with `warning E_TWIN_REFUSAL`. `create-clockify-addon` finds it in the output of a project's
+ * tests: `npm run verify` shows it, and `--ready` and `--workflow verify` fail.
+ */
+export declare function formatRefusal({ operation, method, path, reason }: TwinRefusal): string;
 ```
 
 ## clockify115

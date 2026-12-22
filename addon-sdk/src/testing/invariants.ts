@@ -3,6 +3,7 @@ import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
+import { formatRefusal, refusalLog, type TwinRefusal } from "./refusals";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
@@ -43,6 +44,17 @@ const CURRENCIES = ["USD", "EUR", "JPY"];
 const WEEK_STARTS = ["MONDAY", "SUNDAY", "SATURDAY"] as const;
 /** Zones behind UTC, ahead of it with a clock change, and ahead by a part of an hour. */
 const PROCESS_ZONES = ["UTC", "America/Los_Angeles", "Europe/Belgrade", "Asia/Kolkata"];
+/** Where a mistake that needs nothing special of the world still shows. A failure is reported as near to it as it can be. */
+const PLAINEST: InvariantSetting = {
+  timeZone: "UTC",
+  // A Wednesday noon, far from a day, week or clock change.
+  now: "2026-12-16T12:00:00.000Z",
+  role: "owner",
+  plan: "ENTERPRISE",
+  currency: "USD",
+  weekStart: "MONDAY",
+  processTimeZone: "UTC",
+};
 const TESTKIT = "@apet97/clockify115-testkit/addon";
 // The default database is Node-only. It loads through the package's own Node subpath, by name,
 // so the portable `testing` entry never reaches node:sqlite or node:fs.
@@ -352,8 +364,14 @@ export interface InvariantFailure {
   readonly phase: InvariantPhase;
   /** Replay with `seed` and `runs: 1`. */
   readonly seed: number;
-  /** The world of the failing run. */
+  /**
+   * The simplest world in which the same rule still fails with this seed: each part that the failure does not need
+   * has its plainest value (the owner in UTC, ENTERPRISE, USD, weeks from Monday, a Wednesday noon, a process in UTC).
+   * `message`, `step` and `trace` belong to the run in this world. The replay finds it again.
+   */
   readonly setting: InvariantSetting;
+  /** The parts of the world that the failure needs: with that part at its plainest value, the same rule held. */
+  readonly needs: readonly (keyof InvariantSetting)[];
   /** The step index within the run, from 0, when a step was the last thing that happened. */
   readonly step?: number;
   readonly message: string;
@@ -369,12 +387,19 @@ export interface InvariantReport {
   readonly checks: number;
   /** The first failing run's first violation, if any. Property runs stop at the first counterexample. */
   readonly failures: readonly InvariantFailure[];
+  /**
+   * Each distinct request of the add-on that the twin refused with HTTP 501, across all runs. `ok` can be true with
+   * refusals: the rules then held, but they prove nothing about these operations.
+   */
+  readonly refusals: readonly TwinRefusal[];
 }
 
 /** Built-in rules, also reported by name. */
 export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+/** The name a report gives to a run that ended with an error instead of a broken rule. */
+const RUN_COMPLETES = "the run completes";
 
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(
@@ -550,7 +575,11 @@ function unrecorded(clock: InvariantEmulator): string[] {
  * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
  * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also
  * checked before that.
- * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
+ * With `upgrade`, the first seed also gets a run that installs the earlier release, stores its data and upgrades before
+ * the steps.
+ * The first failure ends the runs. Its seed then runs again in simpler worlds, and the report gives the simplest one
+ * that still fails.
+ * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning.
  */
 export async function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport> {
   const emulate = await loadEmulator();
@@ -565,10 +594,16 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
   let checks = 0;
-  const failures: InvariantFailure[] = [];
+  const log = refusalLog();
 
-  for (let run = 0; run < runs && !failures.length; run++) {
-    const seed = first + run;
+  /** One run of a seed in one world. Returns the first violation. */
+  const attempt = async (
+    seed: number,
+    drawn: InvariantSetting,
+    upgrade: InvariantUpgrade | undefined,
+    watch: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch,
+  ): Promise<InvariantFailure | undefined> => {
+    let failure: InvariantFailure | undefined;
     const random = seededRandom(seed);
     const trace: string[] = [];
     const errors: string[] = [];
@@ -576,7 +611,6 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const storage = await open();
     let app: AddonInstance | undefined;
     const inbound = { lose: 0, repeat: 0 };
-    const drawn = { ...setting(seed, minimalPlan), ...options.setting };
     const { weekStart, processTimeZone, ...twin } = drawn;
     const clock = emulate({
       manifest,
@@ -627,11 +661,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const began = Date.now();
     let later = 0;
     const now = options.env?.now ?? (() => clock.now() + later + (Date.now() - began));
+    const twinFetch = watch(clock.fetch);
     const transport = options.transport;
     const outbound: typeof globalThis.fetch = transport
-      ? (input, init) =>
-          transport(new Request(input, init), (request) => clock.fetch(request), world)
-      : clock.fetch;
+      ? (input, init) => transport(new Request(input, init), (request) => twinFetch(request), world)
+      : twinFetch;
     const observe = options.env?.observe;
     const start = (addon: CompiledAddon) =>
       addon.instantiate({
@@ -727,15 +761,16 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     ];
     const fail = (invariant: string, phase: InvariantPhase, message: string): never => {
       trace.push(`violated: ${invariant}`);
-      failures.push({
+      failure = {
         invariant,
         phase,
         seed,
         setting: held,
+        needs: [],
         step,
         message,
         trace: failureTrace(),
-      });
+      };
       throw new Violation(message);
     };
     const verify = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
@@ -820,11 +855,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
 
     try {
-      if (options.upgrade && run === 0) {
-        app = await start(earlier(options.addon, options.upgrade.from));
-        trace.push(`install release with migrations up to ${options.upgrade.from}`);
+      if (upgrade) {
+        app = await start(earlier(options.addon, upgrade.from));
+        trace.push(`install release with migrations up to ${upgrade.from}`);
         await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
-        await options.upgrade.before?.(world);
+        await upgrade.before?.(world);
         await app.shutdown();
         app = await start(options.addon);
         trace.push("upgrade");
@@ -834,7 +869,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             ? undefined
             : "The upgraded add-on lost the installation.",
         );
-        await settled([...(options.upgrade.invariants ?? []), ...options.invariants], "upgrade");
+        await settled([...(upgrade.invariants ?? []), ...options.invariants], "upgrade");
       } else {
         app = await start(options.addon);
         trace.push("install");
@@ -902,48 +937,132 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       await verify(options.removed ?? [], "uninstall");
     } catch (error) {
       if (!(error instanceof Violation))
-        failures.push({
-          invariant: "the run completes",
+        failure = {
+          invariant: RUN_COMPLETES,
           phase: step === undefined ? "install" : "step",
           seed,
           setting: held,
+          needs: [],
           step,
           message: text(error),
           trace: failureTrace(`error: ${text(error)}`),
-        });
+        };
     } finally {
       await app?.shutdown();
       await clock.close();
       await storage.close?.();
       zone.leave();
     }
+    return failure;
+  };
+
+  /** The same seed in simpler worlds: all parts plain at once, then each part by itself. */
+  const simplest = async (
+    found: InvariantFailure,
+    drawn: InvariantSetting,
+    upgrade: InvariantUpgrade | undefined,
+  ): Promise<InvariantFailure> => {
+    const parts = (Object.keys(PLAINEST) as (keyof InvariantSetting)[]).filter(
+      (part) => options.setting?.[part] === undefined && drawn[part] !== PLAINEST[part],
+    );
+    const passes = checks;
+    const again = async (world: InvariantSetting) => {
+      const failure = await attempt(found.seed, world, upgrade, (fetch) => fetch);
+      return failure?.invariant === found.invariant &&
+        // Another error in a simpler world is another failure.
+        (found.invariant !== RUN_COMPLETES || failure.message === found.message)
+        ? failure
+        : undefined;
+    };
+    const plain = (some: readonly (keyof InvariantSetting)[]) =>
+      Object.fromEntries(some.map((part) => [part, PLAINEST[part]]));
+    let failure = found;
+    let world = drawn;
+    const needs: (keyof InvariantSetting)[] = [];
+    const all = parts.length ? await again({ ...drawn, ...plain(parts) }) : undefined;
+    if (all) failure = all;
+    else if (parts.length === 1) needs.push(...parts);
+    else
+      for (const part of parts) {
+        const simpler = { ...world, ...plain([part]) };
+        const still = await again(simpler);
+        if (still) [failure, world] = [still, simpler];
+        else needs.push(part);
+      }
+    checks = passes;
+    return { ...failure, needs };
+  };
+
+  const report = (failures: readonly InvariantFailure[]): InvariantReport => ({
+    ok: !failures.length,
+    seed: first,
+    runs,
+    checks,
+    failures,
+    refusals: log.refusals,
+  });
+  for (let run = 0; run < runs; run++) {
+    const seed = first + run;
+    const drawn = { ...setting(seed, minimalPlan), ...options.setting };
+    // The upgrade is a second run of the first seed, so a replay of a later seed finds its failure before it upgrades.
+    for (const upgrade of run === 0 && options.upgrade
+      ? [undefined, options.upgrade]
+      : [undefined]) {
+      const found = await attempt(seed, drawn, upgrade, log.watch);
+      if (found) return report([await simplest(found, drawn, upgrade)]);
+    }
   }
-  return { ok: !failures.length, seed: first, runs, checks, failures };
+  return report([]);
 }
+
+/** The words for a part of the world in a sentence. */
+const PART_WORDS: Record<keyof InvariantSetting, string> = {
+  timeZone: "the installing user's time zone",
+  now: "the start of Clockify's clock",
+  role: "the installing user's role",
+  plan: "the plan",
+  currency: "the currency",
+  weekStart: "the week start",
+  processTimeZone: "the time zone of the add-on's process",
+};
 
 /** The world of a run as a sentence. */
 function worldInWords(world: InvariantSetting): string {
   return (
-    `In that run the installing user is ${world.role === "owner" ? "the owner" : `an ${world.role}`}, in the time zone ` +
+    `The installing user is ${world.role === "owner" ? "the owner" : `an ${world.role}`}, in the time zone ` +
     `${world.timeZone}, whose week starts on ${world.weekStart}; the workspace is on the ${world.plan} plan and ` +
     `its currency is ${world.currency}; Clockify's clock starts at ${world.now}; and the add-on's process is in ` +
     `the time zone ${world.processTimeZone}.`
   );
 }
 
-/** Readable text for a report: each violation, the seed that replays it with the run's world in words, and its trace. */
+/**
+ * Readable text for a report: each violation, the seed that replays it, the simplest world that still fails in words,
+ * and its trace. Then each operation that the twin refused.
+ */
 export function formatInvariantReport(report: InvariantReport): string {
-  if (report.ok) return `All invariants held: ${report.checks} checks in ${report.runs} runs.`;
-  return report.failures
+  return [
+    report.ok
+      ? `All invariants held: ${report.checks} checks in ${report.runs} runs.`
+      : violations(report),
+    ...report.refusals.map(formatRefusal),
+  ].join("\n");
+}
+
+const violations = (report: InvariantReport) =>
+  report.failures
     .map(
       (failure) =>
         `Invariant "${failure.invariant}" failed in ${failure.phase}` +
         (failure.step === undefined ? "" : ` after step ${failure.step}`) +
-        `: ${failure.message}\nReplay with seed ${failure.seed} and runs 1. ${worldInWords(failure.setting)}\n` +
+        `: ${failure.message}\nReplay with seed ${failure.seed} and runs 1. The simplest world that still fails: ` +
+        `${worldInWords(failure.setting)} ` +
+        (failure.needs.length
+          ? `The failure needs ${failure.needs.map((part) => PART_WORDS[part]).join(" and ")}.\n`
+          : "The failure needs no special part of the world.\n") +
         `Trace:\n  ${failure.trace.join("\n  ")}`,
     )
     .join("\n\n");
-}
 
 /** Throw with the formatted report unless every invariant held. */
 export function assertInvariants(report: InvariantReport): void {

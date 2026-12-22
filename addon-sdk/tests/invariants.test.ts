@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   dayWindow,
   defineAddon,
@@ -451,6 +451,87 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(report.failures[0]?.trace).toContain(
       `twin has no recording for timeEntries.update (PUT /workspaces/000000000000000000000001/time-entries/${ENTRY})`,
     );
+  });
+
+  it("lists each operation the twin refused, although every rule holds, and warns once for each", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // As above: a time with a part of a second is outside every recorded update.
+    const body = { start: "2026-01-05T08:00:00.5Z", end: "2026-01-05T09:00:00.5Z" };
+    try {
+      // The add-on swallows the refusal, so no rule notices that the twin never answered.
+      const careless = defineAddon({
+        ...base,
+        actions: (action) => ({
+          peek: action({
+            uses: ["timeEntries.update"],
+            async handler(ctx) {
+              await ctx.clockify.timeEntries
+                .update({ timeEntryId: ENTRY, body })
+                .catch(() => undefined);
+              return json({ ok: true });
+            },
+          }),
+        }),
+      });
+      const suite = defineInvariants({
+        invariants: [
+          {
+            name: "the page answers",
+            check: async (world) => (await world.action("/actions/peek")).ok,
+          },
+        ],
+        steps: [{ name: "a minute passes", run: (world) => world.advance(60_000) }],
+        emulator: { decisions: "recorded" },
+        runs: 2,
+        length: 1,
+      });
+      const report = await checkInvariants({ addon: careless, ...suite });
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+      expect(report.refusals).toEqual([
+        {
+          operation: "timeEntries.update",
+          method: "PUT",
+          path: expect.stringMatching(/\/workspaces\/\{id\}\/time-entries\/\{id\}$/),
+          reason: expect.stringMatching(/./),
+        },
+      ]);
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(
+        /^warning E_TWIN_REFUSAL timeEntries\.update \(PUT .*\): the offline result cannot be trusted for this operation/,
+      );
+      expect(formatInvariantReport(report)).toContain(lines[0]);
+
+      // A request that a step sends as a person is not the add-on's.
+      warn.mockClear();
+      const person = await checkInvariants({
+        addon,
+        invariants: [],
+        steps: [
+          {
+            name: "the owner sends an update the twin does not know",
+            async run(world) {
+              const { status } = await world.userFetch()(
+                `${world.clock.url}/workspaces/${world.workspaceId}/time-entries/${ENTRY}`,
+                {
+                  method: "PUT",
+                  headers: { "x-api-key": "local", "content-type": "application/json" },
+                  body: JSON.stringify(body),
+                },
+              );
+              expect(status).toBe(501);
+            },
+          },
+        ],
+        emulator: { decisions: "recorded" },
+        runs: 1,
+        length: 1,
+      });
+      expect(person.refusals).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   /**
@@ -1027,9 +1108,107 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
+  /** What a report shows for each part of the world that a failure does not need. */
+  const PLAINEST: Setting = {
+    timeZone: "UTC",
+    now: "2026-12-16T12:00:00.000Z",
+    role: "owner",
+    plan: "ENTERPRISE",
+    currency: "USD",
+    weekStart: "MONDAY",
+    processTimeZone: "UTC",
+  };
+  /** A suite whose one rule holds unless the world matches, whatever the steps did. */
+  const failsIn = (matches: (setting: Setting) => boolean, message = () => "It matches.") =>
+    defineInvariants({
+      invariants: [
+        {
+          name: "the world does not match",
+          check: ({ setting }) => (matches(setting) ? message() : undefined),
+        },
+      ],
+      steps: [{ name: "nothing happens", run() {} }],
+      length: 1,
+    });
+
+  it("reports the simplest world that still fails, and each part of the world that the failure needs", async () => {
+    // A mistake that needs two parts together.
+    const both = await checkInvariants({
+      addon,
+      ...failsIn(({ role, plan }) => role === "admin" && ["FREE", "BASIC"].includes(plan)),
+      runs: 60,
+    });
+    const [failure] = both.failures;
+    expect(failure!.needs).toEqual(["role", "plan"]);
+    expect(failure!.setting).toEqual({
+      ...PLAINEST,
+      role: "admin",
+      plan: expect.stringMatching(/^(FREE|BASIC)$/),
+    });
+    expect(formatInvariantReport(both)).toContain(
+      "The failure needs the installing user's role and the plan.",
+    );
+
+    // A mistake that shows in every world.
+    const always = await checkInvariants({ addon, ...failsIn(() => true) });
+    expect(always.failures[0]).toMatchObject({ seed: 1, setting: PLAINEST, needs: [] });
+    expect(formatInvariantReport(always)).toContain(
+      "The failure needs no special part of the world.",
+    );
+
+    // A part that the suite holds stays, and is not a finding.
+    const held = await checkInvariants({
+      addon,
+      ...failsIn(() => true),
+      setting: { plan: "FREE" },
+    });
+    expect(held.failures[0]).toMatchObject({ setting: { ...PLAINEST, plan: "FREE" }, needs: [] });
+  });
+
+  it("does not take another error in a simpler world for the same failure", async () => {
+    const report = await checkInvariants({
+      addon,
+      invariants: [],
+      steps: [
+        {
+          name: "the page opens",
+          run({ setting: { role, now } }) {
+            if (role === "admin") throw new Error("The admin's page broke.");
+            if (now === PLAINEST.now) throw new Error("The owner's page broke.");
+          },
+        },
+      ],
+      length: 1,
+    });
+    expect(report.failures[0]).toMatchObject({
+      message: "The admin's page broke.",
+      setting: { ...PLAINEST, role: "admin" },
+      needs: ["role"],
+    });
+  });
+
+  it("replays a failure after the upgrade run from its seed alone", async () => {
+    const migrations = [
+      { version: 1, statements: ["CREATE TABLE old (workspace_id TEXT NOT NULL)"] },
+      { version: 2, statements: ["CREATE TABLE new (workspace_id TEXT NOT NULL)"] },
+    ];
+    const target = defineAddon({ ...base, store: "sqlite", migrations });
+    const suite = {
+      addon: target,
+      ...failsIn(({ currency }) => currency === "JPY"),
+      upgrade: { from: 1 },
+    };
+    const report = await checkInvariants(suite);
+    const [failure] = report.failures;
+    // A later seed than the first, which is the only one that gets the upgrade.
+    expect(failure!.seed).toBeGreaterThan(1);
+    const replayed = await checkInvariants({ ...suite, seed: failure!.seed, runs: 1 });
+    expect(replayed.failures).toEqual(report.failures);
+  });
+
   /** The one value that shows each planted mistake, the words the report uses for it, and a value that hides it. */
   const PLANTED: Record<Dimension, { shows: string; words: string; hides: string }> = {
-    role: { shows: "admin", words: "the installing user is an admin", hides: "owner" },
+    role: { shows: "admin", words: "The installing user is an admin", hides: "owner" },
     plan: { shows: "TRIAL", words: "the workspace is on the TRIAL plan", hides: "PRO" },
     currency: { shows: "JPY", words: "its currency is JPY", hides: "EUR" },
     weekStart: { shows: "SUNDAY", words: "whose week starts on SUNDAY", hides: "SATURDAY" },
@@ -1046,9 +1225,12 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
       expect(report.ok).toBe(false);
       const [failure] = report.failures;
       expect(failure!.invariant).toBe(RULES[dimension].name);
-      expect(failure!.setting[dimension]).toBe(shows);
+      // The report gives the simplest world that still fails: only the part that shows the mistake is special.
+      expect(failure!.setting).toEqual({ ...PLAINEST, [dimension]: shows });
+      expect(failure!.needs).toEqual([dimension]);
       const text = formatInvariantReport(report);
       expect(text).toContain(`Replay with seed ${failure!.seed} and runs 1.`);
+      expect(text).toContain("The simplest world that still fails:");
       expect(text).toContain(words);
       // The whole world is in the report, not only the dimension that failed.
       const setting: Setting = failure!.setting;

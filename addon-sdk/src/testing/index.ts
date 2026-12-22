@@ -24,3 +24,4 @@ export {
   type InvariantWorld,
 } from "./invariants";
 export { INVARIANT_PROJECTION } from "./projections";
+export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals";
