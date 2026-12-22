@@ -107,6 +107,11 @@ const records = {
     needs: "an entry that somebody deletes and restores",
     named: /DELETE|[Dd]elet|[Rr]estor|timeEntrySteps/,
   },
+  "delivery.freeDays": {
+    needs: "a person who works on other days than Monday to Friday",
+    except: ["any-day"],
+    named: /\bworkingDays\b/,
+  },
   "delivery.lostAnswer": {
     needs: "a message whose answer is lost",
     named: /"(?:drop|no-answer|broken-body)"|(?<!webhook-)\blost\b/,

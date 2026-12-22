@@ -128,6 +128,12 @@ describe("the answers that nothing tries", { timeout: 300_000 }, () => {
     ["settings.zero", "value", `random.pick([2, 0])`, `new Date(2026, 0, 1)`],
     ["records.archivedProjects", "active-only", `{ archived: true }`, `{ name: "Website" }`],
     ["records.deletedEntries", "keep", `send("DELETE", path)`, `send("PUT", path)`],
+    [
+      "delivery.freeDays",
+      "working-days",
+      `{ id, workingDays: ["MONDAY"] }`,
+      `{ id, weekStart: "MONDAY" }`,
+    ],
     ["delivery.lostAnswer", "leave", `answerNext("no-answer")`, `{ kind: "webhook-lost" }`],
   ])("knows a test of %s (%s)", async (id, choice, tries, does) => {
     expect(await check(id, choice, tries)).toMatchObject({

@@ -336,6 +336,25 @@ const cases: readonly (readonly [
     ],
   ],
   [
+    "delivery.freeDays",
+    [
+      [
+        "Remind everybody who has not logged time today.",
+        { ...job(["users.list"]), ...sends },
+        '`jobs.check` runs on a schedule; the add-on sends data to `outside.mail`; no handler calls `memberProfiles.get`; the request says "Remind".',
+      ],
+    ],
+    [
+      [
+        "Remind everybody who has not logged time today.",
+        { ...job(["users.list", "memberProfiles.get"]), ...sends },
+      ],
+      // Nothing runs at a time of its own, or nobody gets a message.
+      ["Remind everybody who has not logged time.", page({})],
+      ["Send the hours of each day to payroll.", { ...job(["users.list"]), ...sends }],
+    ],
+  ],
+  [
     "delivery.lostAnswer",
     [
       // The request has no word for a message.

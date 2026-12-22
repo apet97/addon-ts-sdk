@@ -252,7 +252,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `checkInvariants` adds records, steps and faults of its own to every suite. They follow from the
   operations, events, jobs and settings of the add-on.
   - Records: two people and two projects with one name, a person who left, a team manager, a running timer,
-    a break, entries over midnight and over the end of a week, an archived project with time. One more run
+    a person who works only from Monday to Wednesday (when the add-on reads `memberProfiles.get`, or a scheduled job
+    sends messages), a break, entries over midnight and over the end of a week, an archived project with time. One more run
     has 300 people, 5,000 entries, 500 of them alike, and more than one page of each list that the add-on reads.
   - Steps: a person logs, stops, splits, deletes and restores, duplicates, clears and moves an entry; a
     rate goes to 0; a project loses its client, its task and its members; a new member joins; an admin saves the
@@ -283,6 +284,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   CSV file of `scheduled-export`. Migration: where a rule, a test or a reader of such a file compares the label
   with the name of the project, expect the client beside a shared name, or compare the ID. The page of the shape
   `team-report` does the same for the projects that it shows.
+- The proposal asks `delivery.freeDays` when the request speaks of reminders, a scheduled job sends messages and no
+  handler reads on which days a person works. A person who works part time then gets a reminder on a free day.
+  Migration: read `workingDays` with `memberProfiles.get`, or answer `any-day` with a reason.
 - The kit keeps its own values in `clockify_addon_data` under names with a slash, such as `kit/secrets` and `kit/setup`.
   `ctx.storage` refuses such a name, so an add-on cannot overwrite them.
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.

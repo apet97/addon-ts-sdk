@@ -131,6 +131,12 @@ const sharedValues = [
   "clients.update",
   "users.updateUserCustomFieldValue",
 ];
+/** Operations that tell on which days a person works, or how many hours on each day. */
+const workingDayReads = [
+  "memberProfiles.get",
+  "scheduling.getUsersCapacityFiltered",
+  "scheduling.getUserCapacity",
+];
 /** Operations that make a record which can be there already. */
 const recordCreates = [
   "timeEntries.create",
@@ -766,6 +772,34 @@ export const decisionPoints = Object.freeze([
     ],
   },
   {
+    id: "delivery.freeDays",
+    group: "delivery",
+    question:
+      "Does a reminder also go to a person who does not work on that day, such as somebody who works part time?",
+    raisedBy: [
+      { scheduled: true, sends: true, unread: workingDayReads, words: true },
+    ],
+    commonWords: true,
+    words: /\b(?:remind(?:s|ed|ers?|ing)?|nudg(?:e|es|ed|ing))\b/gi,
+    scene:
+      "Lea works from Monday to Wednesday. On Thursday the add-on reminds everybody who has not logged time.",
+    options: [
+      {
+        id: "working-days",
+        label:
+          "No. A handler reads the `workingDays` of each person with `memberProfiles.get`, and nobody hears from the add-on on a free day.",
+        example: "Lea gets no message on Thursday.",
+      },
+      {
+        id: "any-day",
+        label:
+          "Yes, or no such person exists. The reason says why a free day does not matter.",
+        example: "Lea gets the message on Thursday, although she is off.",
+        needsReason: true,
+      },
+    ],
+  },
+  {
     id: "limits.carryOver",
     group: "limits",
     question:
@@ -1381,6 +1415,10 @@ const conditions = {
     Object.entries(spec.outside ?? {})
       .filter(([, { sends, reads }]) => sends?.length && !reads?.length)
       .map(([id]) => `the add-on sends data to ${quoted("outside." + id)}`),
+  unread: (operations, { slots }) =>
+    calls(slots, operations).length
+      ? []
+      : [`no handler calls ${quoted(operations[0])}`],
   saves: (_, { spec, slots }) => [
     ...(spec.settings ? ["the add-on has settings"] : []),
     ...slots
@@ -1639,6 +1677,11 @@ export function decisionRisks(states, spec) {
       found.push(
         `T${said(hints).slice(1)}, but no part of the spec raises ${quoted(point.id)} (${point.question}). If the add-on does this with its own stored records, record the answer in ${quoted("decisions")}.`,
       );
+  const free = states.find(({ point }) => point.id === "delivery.freeDays");
+  if (free?.required && free.entry?.choice === "working-days")
+    found.push(
+      `${quoted("delivery.freeDays")} is ${quoted("working-days")}, but no handler calls ${quoted(workingDayReads[0])}. The add-on then cannot know who works part time, and reminds them on a free day.`,
+    );
   const deleted = states.find(
     ({ point }) => point.id === "records.deletedEntries",
   );

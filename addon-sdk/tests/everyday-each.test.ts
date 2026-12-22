@@ -1008,6 +1008,78 @@ const answered = (list: "timeOffRequests" | "approvals") => ({
   faultRate: 1,
 });
 
+const WORKWEEK = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"];
+const weekdayOf = (day: string) =>
+  new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" })
+    .format(new Date(day))
+    .toUpperCase();
+/** An add-on that reminds everybody once on each day on which they work. */
+const reminder = (days: "Monday to Friday" | "the person's own days") =>
+  defineAddon({
+    ...base,
+    key: "reminder",
+    outside: { chat: { ...outside.chat, sends: ["the ID of each person"] } },
+    delivery: { lostAnswer: "send-again" },
+    jobs: {
+      remind: job({
+        every: "hour",
+        concurrency: "one-per-workspace",
+        uses: [
+          "users.list",
+          ...(days === "Monday to Friday" ? [] : (["memberProfiles.get"] as const)),
+        ],
+        async run(ctx) {
+          const { deliver } = ctx as unknown as WithOutside<AddonJobContext, typeof outside>;
+          const day = new Date(ctx.now()).toISOString().slice(0, 10);
+          const people = await listAll(ctx.clockify.users.list, {
+            status: "ACTIVE",
+            "include-roles": false,
+          });
+          await forEachRecord(people, async ({ id }) => {
+            const own =
+              days === "Monday to Friday"
+                ? WORKWEEK
+                : (await ctx.clockify.memberProfiles.get({ userId: id })).workingDays;
+            if (!(own ?? WORKWEEK).includes(weekdayOf(day))) return;
+            await deliver("chat", { id: `${day}-${id}`, to: "reminders", body: { day, id } });
+          });
+        },
+      }),
+    },
+  } as never) as CompiledAddon;
+const reminded = {
+  invariants: [
+    {
+      name: "nobody is reminded on a free day",
+      check(world: InvariantWorld) {
+        const own = new Map(
+          recordsOf<{ id: string; workingDays?: string[] }>(world, "memberProfiles").map(
+            ({ id, workingDays }) => [id, workingDays],
+          ),
+        );
+        world.compared(world.outside.calls.length, "a reminder");
+        for (const { body } of world.outside.calls) {
+          const { day, id } = JSON.parse(body) as { day: string; id: string };
+          if (!(own.get(id) ?? WORKWEEK).includes(weekdayOf(day)))
+            return `${id} was reminded on ${day}, a ${weekdayOf(day)}.`;
+        }
+        return undefined;
+      },
+    },
+  ],
+  steps: [
+    {
+      name: "a day passes",
+      async run(world: InvariantWorld) {
+        await world.clock.advance(DAY);
+        await settle(world);
+      },
+    },
+  ],
+  settle,
+  length: 5,
+};
+
 const limits = managedSettings({
   tabs: {
     limits: tab({
@@ -1229,6 +1301,13 @@ const CASES: readonly Case[] = [
     wrong: monthly("the newest month"),
     right: monthly("each month"),
     suite: judged,
+  },
+  {
+    bug: "reminds a person who works part time on a free day",
+    world: [RECORDS],
+    wrong: reminder("Monday to Friday"),
+    right: reminder("the person's own days"),
+    suite: reminded,
   },
   {
     bug: "counts a running timer as work",
@@ -1471,6 +1550,74 @@ describe("each default by itself", { timeout: 120_000 }, () => {
     const report = await checkInvariants({ addon: right, ...only });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     if (name !== RECORDS) expect({ ...report.steps, ...report.faults }[name]).toBeGreaterThan(0);
+  });
+
+  it("has nobody who works part time when the add-on plans work, and says why", async () => {
+    const planner = defineAddon({
+      ...base,
+      key: "planner",
+      jobs: {
+        plan: job({
+          every: "hour",
+          concurrency: "one-per-workspace",
+          uses: [
+            "users.list",
+            "projects.list",
+            "memberProfiles.get",
+            "scheduling.list",
+            "scheduling.createRecurring",
+          ],
+          async run(ctx) {
+            const day = new Date(ctx.now()).toISOString().slice(0, 10);
+            const period = { start: `${day}T00:00:00Z`, end: `${day}T23:59:59Z` };
+            const [project] = await listAll(ctx.clockify.projects.list, {});
+            const people = await listAll(ctx.clockify.users.list, {
+              status: "ACTIVE",
+              "include-roles": false,
+            });
+            await forEachRecord(people, async ({ id }) => {
+              const { workingDays } = await ctx.clockify.memberProfiles.get({ userId: id });
+              if (!(workingDays ?? WORKWEEK).includes(weekdayOf(day))) return;
+              await ctx.clockify.scheduling.createRecurring({
+                body: { ...period, userId: id, projectId: project!.id, hoursPerDay: 1 },
+              });
+            });
+          },
+        }),
+      },
+    } as never) as CompiledAddon;
+    const report = await checkInvariants({
+      addon: planner,
+      // The cheaper plans have no scheduling, and everybody works on a Tuesday.
+      setting: { plan: "ENTERPRISE", now: "2026-12-15T09:00:00.000Z" },
+      invariants: [],
+      settled: [
+        {
+          name: "each Everyday Person has a plan",
+          check(world) {
+            const planned = new Set(
+              recordsOf<{ userId: string }>(world, "assignments").map(({ userId }) => userId),
+            );
+            const people = recordsOf<{ id: string; name: string }>(world, "users").filter(
+              ({ name }) => name === "Everyday Person",
+            );
+            world.compared(people.length, "a person");
+            const without = people.find(({ id }) => !planned.has(id));
+            return without && `no plan for ${without.id}`;
+          },
+        },
+      ],
+      steps: [anHour],
+      settle,
+      length: 2,
+      runs: 3,
+      ...worldWith(RECORDS),
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.leftOut).toContainEqual({
+      name: "a person who works part time",
+      reason: expect.stringContaining("counts the working days"),
+    });
   });
 
   it("logs entries that are exactly as long as a number in the settings", async () => {

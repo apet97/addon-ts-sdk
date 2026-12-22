@@ -15,7 +15,7 @@ To hold a part at one value, set `setting: { plan: "PRO" }`. To pin the zone or 
 
 The harness adds to every suite what people, Clockify and the network do. It takes only what fits the operations, events, jobs and settings of the add-on:
 
-- Records: {{defaultRecords}}. They hold two people and two projects with one name, a person who left, a running timer, a break, entries over midnight and over the end of a week, and an archived project with time. The big one has 300 people and 5,000 entries, 500 of them alike.
+- Records: {{defaultRecords}}. They hold two people and two projects with one name, a person who left, a running timer, a break, entries over midnight and over the end of a week, and an archived project with time. When the add-on reads `memberProfiles.get`, or a scheduled job sends messages, one of them works only from Monday to Wednesday: `clock.state.memberProfiles` says so. This person is missing when the add-on also calls an operation that counts working days, such as `scheduling.createRecurring` or `timeOff.submit`, and `report.leftOut` says why. The big one has 300 people and 5,000 entries, 500 of them alike.
 - Steps and faults: {{defaultSteps}}.
 
 Each run has three default steps in its second half, every second one with a default fault. They change only records that the harness made. So a step of yours picks from its own records: `world.everyday(id)` tells which records the harness made. It lets a person from `world.people()` act, because `clock.state.users` also holds a person who left. A rule reads the state of Clockify, whoever changed it.

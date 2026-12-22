@@ -173,6 +173,23 @@ const LEADS = {
     { id: TIMEKEEPER, name: "Everyday Timekeeper" },
   ],
 };
+/** The emulator answers these for a person who works from Monday to Friday only, because each recording has such a person. */
+const COUNT_WORKING_DAYS = new Set([
+  "holidays.create",
+  "holidays.update",
+  "scheduling.changeRecurringPeriod",
+  "scheduling.copy",
+  "scheduling.createRecurring",
+  "scheduling.updateRecurring",
+  "timeOff.changeTimeOffRequestStatus",
+  "timeOff.submit",
+  "timeOff.submitForUser",
+]);
+const countsWorkingDays = ({ operations }: Declared) =>
+  operations.some((operation) => COUNT_WORKING_DAYS.has(operation));
+/** Whether it matters to the add-on on which days a person works: it reads them, or a job sends messages on a schedule. */
+const meetsFreeDays = ({ operations, scheduled, messages }: Declared) =>
+  operations.includes("memberProfiles.get") || (scheduled && messages);
 /** Whether a job sends messages, and the add-on hears of a decision on a request of this kind. */
 const hears = ({ messages, events }: Declared, event: string) => messages && events.includes(event);
 export const hearsOfTimeOff = (facts: Declared) => hears(facts, "TIME_OFF_REQUEST_APPROVED");
@@ -180,15 +197,25 @@ export const hearsOfTimesheets = (facts: Declared) =>
   hears(facts, "APPROVAL_REQUEST_STATUS_UPDATED");
 const readsAttendance = ({ operations }: Declared) => operations.includes("reports.attendance");
 /** The ordinary records that this add-on does without. */
-export const missingRecords = (facts: Declared) =>
-  readsAttendance(facts)
+export const missingRecords = (facts: Declared) => [
+  ...(readsAttendance(facts)
     ? [
         {
           name: "the record of a running timer",
           reason: "the emulator has no recorded attendance report of a day that contains one",
         },
       ]
-    : [];
+    : []),
+  ...(meetsFreeDays(facts) && countsWorkingDays(facts)
+    ? [
+        {
+          name: "a person who works part time",
+          reason:
+            "the emulator has no recording that counts the working days of such a person, and the add-on calls an operation that counts them",
+        },
+      ]
+    : []),
+];
 
 /** The records that a real workspace has before the add-on is installed. */
 export function ordinaryRecords(
@@ -210,6 +237,10 @@ export function ordinaryRecords(
       person(MANAGER, "Everyday Manager", WITHOUT_MANAGERS.includes(plan) ? [] : [LEADS]),
       person(TIMEKEEPER, "Everyday Timekeeper"),
     ],
+    ...(meetsFreeDays(facts) &&
+      !countsWorkingDays(facts) && {
+        memberProfiles: [{ id: OTHER_NAMESAKE, workingDays: ["MONDAY", "TUESDAY", "WEDNESDAY"] }],
+      }),
     // Somebody waits for an answer about this week and the next one.
     ...(hearsOfTimeOff(facts) && {
       timeOffRequests: [
