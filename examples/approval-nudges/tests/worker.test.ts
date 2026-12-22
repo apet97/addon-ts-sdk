@@ -186,8 +186,8 @@ test("on Monday 300 people get one message each before 12:00, and no run passes 
     now: "2026-12-20T10:00:00Z",
     seed: { users: PEOPLE },
   });
-  // It is Monday in the first time zone. The runs read the profiles, 20 in each.
-  await runs("2026-12-20T10:00:00Z", 16);
+  // It is Monday in the first time zone, and the run reads 20 profiles. Each run of the morning reads 20 more.
+  await runs("2026-12-20T10:00:00Z", 1);
   await runs("2026-12-21T09:00:00Z", 16);
   // The emulated workspace has two people of its own.
   const everybody = PEOPLE.length + 2;
@@ -208,6 +208,6 @@ test("on Wednesday 300 open timesheets fit, also when Clockify names each person
       ),
     },
   });
-  await runs("2026-12-23T09:00:00Z", 2);
-  assert.ok(slack.messages.length > 0);
+  await runs("2026-12-23T09:00:00Z", 1);
+  assert.equal(slack.messages.length, 1);
 });

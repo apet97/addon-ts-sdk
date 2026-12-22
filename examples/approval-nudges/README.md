@@ -70,13 +70,13 @@ The message to a person names the week, and the one to a manager names nobody. S
 One run reads at most 20 profiles and sends at most 20 messages, so a morning has room for 720 messages.
 
 Cloudflare stops a run that makes more than 1,000 D1 queries or 10,000 subrequests on the paid plan.
-[`tests/worker.test.ts`](tests/worker.test.ts) counts both in a workspace with 300 people:
+[`tests/worker.test.ts`](tests/worker.test.ts) counts both in a workspace with 300 people. Rounded up to tens:
 
 | Run                                                     | D1 queries | Subrequests |
 | ------------------------------------------------------- | ---------- | ----------- |
-| It reads 20 profiles                                    | 46         | 71          |
-| It also sends 20 messages on Monday                     | 168        | 235         |
-| It finds the managers of 300 open timesheets, Wednesday | 334        | 648         |
+| It reads 20 profiles                                    | 50         | 80          |
+| It also sends 20 messages on Monday                     | 150        | 220         |
+| It finds the managers of 300 open timesheets, Wednesday | 340        | 650         |
 
 The free plan allows 50 queries, which is not enough. One cron run does the job of every workspace that installed this
 Worker, so all of them share these limits.
