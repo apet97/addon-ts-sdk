@@ -1,3 +1,4 @@
+import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import { describe, expect, it, vi } from "vitest";
 import {
   defineAddon,
@@ -82,7 +83,10 @@ const nobodyActs = () => Promise.resolve(undefined);
 const hearing = (addon: CompiledAddon, heard: () => void = () => undefined) =>
   redefineAddon(addon, {
     webhooks: {
-      entries: webhook({ events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"], handler: heard }),
+      entries: webhook<WebhookEventName>({
+        events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+        handler: heard,
+      }),
     },
   });
 /** A person changes an entry during the first message of each run. */
