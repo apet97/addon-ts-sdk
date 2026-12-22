@@ -1532,7 +1532,7 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
     if (wrangler.includes(placeholderD1)) {
       const name = /^database_name\s*=\s*"([^"]+)"/m.exec(wrangler)?.[1];
       blockers.push(
-        `wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create ${name ?? "<name>"} and write the ID that it prints there, or run npm run deploy, which does both.`,
+        `wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create ${name ?? "<name>"} and write the ID that it prints there. This is the database for the preview.`,
       );
     }
     // The Worker serves its manifest only with an https PUBLIC_BASE_URL, which is the preview URL.
