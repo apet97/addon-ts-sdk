@@ -51,7 +51,11 @@ export type Reconciliation =
 
 /** A saved retainer and its last reconciliation. */
 export interface Saved extends Retainer {
-  readonly target: Target & { readonly name: string };
+  readonly target: Target & {
+    readonly name: string;
+    /** The name and kind for a page, with the ID when another retainer has the same ones. */
+    readonly label: string;
+  };
   readonly budgetSeconds: number;
   readonly amount: Money | undefined;
   readonly reconciliation: Reconciliation;
@@ -143,20 +147,26 @@ export async function retainers(
 ): Promise<Saved[]> {
   const rows = await db.run(
     sql(
-      "SELECT r.target_kind, r.target_id, r.target_name, r.budget_seconds, r.amount_minor, r.currency, r.period_kind, r.period_days, r.start_day, r.time_zone, r.rollover, c.reconciled_at, c.corrected, c.amounts, c.amount_minor AS reported_minor, c.currency AS reported_currency FROM retainers r LEFT JOIN reconciliations c ON c.workspace_id = r.workspace_id AND c.target_kind = r.target_kind AND c.target_id = r.target_id WHERE r.workspace_id = ? ORDER BY r.target_name, r.target_id",
+      "SELECT r.target_kind, r.target_id, r.target_name, r.budget_seconds, r.amount_minor, r.currency, r.period_kind, r.period_days, r.start_day, r.time_zone, r.rollover, c.reconciled_at, c.corrected, c.amounts, c.amount_minor AS reported_minor, c.currency AS reported_currency, COUNT(*) OVER (PARTITION BY r.target_kind, r.target_name) AS same_name FROM retainers r LEFT JOIN reconciliations c ON c.workspace_id = r.workspace_id AND c.target_kind = r.target_kind AND c.target_id = r.target_id WHERE r.workspace_id = ? ORDER BY r.target_name, r.target_id",
       [workspaceId],
     ),
   );
   return rows.map((row) => {
     const currency = sqlOptionalText(row.currency, "currency");
+    const kind =
+      sqlText(row.target_kind, "target_kind") === "client"
+        ? "client"
+        : "project";
+    const id = sqlText(row.target_id, "target_id");
+    const name = sqlText(row.target_name, "target_name");
+    const label = `${name} (${kind})`;
     return {
       target: {
-        kind:
-          sqlText(row.target_kind, "target_kind") === "client"
-            ? "client"
-            : "project",
-        id: sqlText(row.target_id, "target_id"),
-        name: sqlText(row.target_name, "target_name"),
+        kind,
+        id,
+        name,
+        label:
+          sqlInt(row.same_name, "same_name") > 1 ? `${label}, ID ${id}` : label,
       },
       budgetSeconds: sqlInt(row.budget_seconds, "budget_seconds"),
       amount: currency
@@ -246,7 +256,7 @@ export function summaryColumns(detailed: boolean): Column<Summary>[] {
   const columns: Column<Summary>[] = [
     {
       label: "Retainer",
-      value: ({ retainer: { target } }) => `${target.name} (${target.kind})`,
+      value: ({ retainer: { target } }) => target.label,
       rowHeader: true,
     },
     {
@@ -301,10 +311,9 @@ export function summaryColumns(detailed: boolean): Column<Summary>[] {
 export const retainerColumns: readonly Column<Saved>[] = [
   {
     label: "Retainer",
-    value: ({ target }) => `${target.name} (${target.kind})`,
+    value: ({ target }) => target.label,
     rowHeader: true,
   },
-  { label: "ID", value: ({ target }) => target.id },
   { label: "Hours", value: ({ budgetSeconds }) => hours(budgetSeconds) },
   {
     label: "Period",

@@ -22,6 +22,10 @@ add-on already has stay.
 The copy holds the entries of the last 184 days: two of the longest periods, so that a carry has its previous period.
 Running timers count until now.
 
+**Names.** An admin enters the name of a project or client. An archived one counts when no active one has the name. When
+two have the same name, the form asks for the ID, and the pages show the ID beside the names of both retainers. A
+retainer keeps the name of its last save, also after a change of the name in Clockify.
+
 **Clients.** A client retainer needs the client of each project. After each delivery for an entry, the add-on reads the
 project of the entry with `projects.get` and stores the client that Clockify returns, with the time the read started. An
 older read changes nothing. When Clockify refuses this read, the stored client stays. When Clockify fails, the webhook

@@ -763,6 +763,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists, and an older read or list does not replace a newer one. Overlapping or late deliveries no longer take
   hours out of a client's total or add them to a client that the project left. Migration 2 adds the time of the read to
   `project_clients`.
+- The forms of the `retainer-pace` example take the name of a project or client. Its pages show an ID only where two
+  retainers have the same name. The `workspace-doctor` example names an entry by its description and times, without its ID.
 - The CSV time import names a row whose duration is too long for a date, such as a time stamp in the duration column.
   Before, the preview failed with a server error.
 - The budget-alerts example counts an edit back to an earlier value and a second deletion of a restored entry. It reads
