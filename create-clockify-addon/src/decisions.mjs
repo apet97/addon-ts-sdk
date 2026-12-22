@@ -4,9 +4,10 @@ import { settingFields } from "./setting-advice.mjs";
 /**
  * The decision points of a request: questions with more than one valid reading, which no test of the
  * add-on can answer. A point applies when one of its `raisedBy` rules holds. Every condition of a rule
- * reads the spec, except `words`, which needs a word of the point in the request. A word can so raise a
- * question, and no word answers or removes one. A rule that lacks only the word puts the point in the
- * proposal's list of questions that were not asked. A point without `words` depends on the spec alone.
+ * reads the spec, except `words`, which needs a word of the point in the request, and `platform`, which
+ * compares the products that the request names with the spec. A word can so raise a question, and no word
+ * answers or removes one. A rule that lacks only the word puts the point in the proposal's list of
+ * questions that were not asked. A point without `words` depends on the spec, or on the spec and a product.
  */
 
 /** Operations that read records of a period, so the period's bounds need a time zone. */
@@ -118,10 +119,69 @@ const roleWords =
 const moneyWords =
   /\b(?:costs?|revenue|margins?|mark-?ups?|wages?|salar(?:y|ies)|(?:invoice|labou?r) values?|owe[sd]?|profit(?:s|able|ability)?|amounts?(?! of (?:time|hours))|budgets?|(?:hourly|daily|day|billable|billing|cost|pay|labou?r|overtime|exchange|default|new|old|our|their|(?:client|project|task|user|member|person|employee|contractor)(?:'s)?) rates?(?![- ]limit)|pric(?:e|es|ing)|fees?|money|how much (?:(?:we|was|is|has been|had been) )?spent|earn(?:ed|ings)|currenc(?:y|ies)|USD|EUR|GBP|dollars?|euros?)\b|[$€£]/gi;
 
+/**
+ * The products behind the runtimes and stores of a spec, and whether a spec uses each. The table is closed: it has the
+ * values that `runtime` and `store` can take, and a request in any language spells these names the same.
+ */
+const products = [
+  {
+    name: "Cloudflare",
+    spelled: /\bcloudflare\b/i,
+    used: ({ runtime }) => runtime === "worker",
+  },
+  {
+    name: "Node.js",
+    spelled: /\bnode\.?js\b/i,
+    used: ({ runtime }) => runtime === "node",
+  },
+  {
+    name: "PostgreSQL",
+    spelled: /\bpostgres(?:ql)?\b/i,
+    used: ({ store }) => store === "postgres",
+  },
+  // D1 is a SQLite database.
+  {
+    name: "SQLite",
+    spelled: /\bsqlite\b/i,
+    used: ({ store }) => store === "sqlite" || store === "d1",
+  },
+];
+
 const peopleScene =
   'The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).';
 
 export const decisionPoints = Object.freeze([
+  {
+    id: "hosting.platform",
+    group: "hosting",
+    question: "Where does the add-on run, and where does it keep its data?",
+    raisedBy: [{ platform: true }],
+    scene:
+      "Olga owns the workspace and installs the add-on. Her company has a Cloudflare account and no server of its own.",
+    options: [
+      {
+        id: "worker-d1",
+        label:
+          "On Cloudflare Workers, with a D1 database: `runtime` `worker` and `store` `d1`.",
+        example:
+          "The add-on runs in the company's Cloudflare account. Nobody looks after a server.",
+      },
+      {
+        id: "node-sqlite",
+        label:
+          "On one server with Node.js and a SQLite file: `runtime` `node` and `store` `sqlite`.",
+        example:
+          "Olga's company needs a server that is always on, and backups of its disk.",
+      },
+      {
+        id: "node-postgres",
+        label:
+          "On servers with Node.js and a PostgreSQL database: `runtime` `node` and `store` `postgres`.",
+        example:
+          "Olga's company needs a server and a PostgreSQL database. A second server can share the work.",
+      },
+    ],
+  },
   {
     id: "period.timeZone",
     group: "periods",
@@ -691,6 +751,18 @@ export function checkDecisions(decisions) {
   }
 }
 
+/** Refuse a runtime and a store that the recorded answer to `hosting.platform` does not name. */
+export function checkPlatform({ runtime, store, decisions }) {
+  const choice = decisions?.["hosting.platform"]?.choice;
+  if (!choice || choice === `${runtime}-${store}`) return;
+  const [wantedRuntime, wantedStore] = choice.split("-");
+  refuse(
+    "E_DECISION_CONTRADICTED",
+    "$.decisions.hosting.platform",
+    `The answer is ${quoted(choice)}, and the spec has the runtime ${quoted(runtime)} with the store ${quoted(store)}. Set ${quoted("runtime")} to ${quoted(wantedRuntime)} and ${quoted("store")} to ${quoted(wantedStore)}, or correct the answer.`,
+  );
+}
+
 const calls = (slots, operations) =>
   operations.flatMap((operation) => {
     const callers = slots
@@ -719,6 +791,16 @@ const inputs = (slots, accepts) =>
  * empty list means that the condition does not hold. `words` is not here: it reads the request.
  */
 const conditions = {
+  platform: (_, { spec, request }) => {
+    const named = products.filter(
+      ({ spelled, used }) => spelled.test(request) && !used(spec),
+    );
+    return named.length
+      ? [
+          `the request names ${list(named.map(({ name }) => name))}, and the spec has the runtime ${quoted(spec.runtime)} with the store ${quoted(spec.store)}`,
+        ]
+      : [];
+  },
   // A projection lists people only to read the entries of each, as a webhook does to find the one of its event.
   uses: (operations, { slots, kept }, { outsideWebhooks }) =>
     calls(
@@ -803,7 +885,7 @@ function hintsIn(point, request) {
  */
 export function decisionsOf(spec, { slots, kept }, request = "") {
   return decisionPoints.map((point) => {
-    const { raised, withWord } = reasons(point, { spec, slots, kept });
+    const { raised, withWord } = reasons(point, { spec, slots, kept, request });
     const hints = hintsIn(point, request);
     const lacksWord =
       withWord.length > 0 ||

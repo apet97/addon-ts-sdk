@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { checkDecisions } from "./decisions.mjs";
+import { checkDecisions, checkPlatform } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { createdTables } from "./stored-tables.mjs";
@@ -618,7 +618,7 @@ function callSheet(names, directory) {
               `body: ${operation.replacedBy}.body(current, { ...changes })`,
             )
             .join(", ")} })`,
-          "  A PUT replaces the whole record: read it first (current) and build the body with",
+          "  A PUT replaces the whole record: read it directly before, after every other call (current), and build the body with",
           `  ${operation.replacedBy} from "${client}/updates", so the fields you do not change keep their values.`,
           `  The body alone, ${call.slice(name.length + 1, -1)}, sends only what you list.`,
         ]
@@ -681,6 +681,7 @@ export function compileSpec(
       `${runtime} + ${store}`,
       "The runtime cannot open this store.",
     );
+  checkPlatform(spec);
   if (store === "memory" && spec.projections)
     refuse(
       "E_JOBS_MEMORY",

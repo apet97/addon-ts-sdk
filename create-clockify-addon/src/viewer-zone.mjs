@@ -9,6 +9,10 @@ export const decisionAdvice = {
   "period.entryTypes": {
     work: `Read working time with timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] }) from ${sdk}/define. A filter after a read of every type is not needed then.`,
   },
+  "period.runningTimers": {
+    counted:
+      "Count a timer from its start to ctx.now(). timeEntriesIn gives it with running: true, as an entry without an end. timeEntries.listInProgress lists each timer that runs now, for an add-on that reads reports. A projection keeps it with running: true. Where the code must leave out timers in one place, pass running: true there too and skip the entries without an end.",
+  },
 };
 
 /**
