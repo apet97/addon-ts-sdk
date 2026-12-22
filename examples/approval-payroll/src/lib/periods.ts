@@ -74,10 +74,13 @@ export interface Period {
   readonly export?: ExportState;
   /** Export attempts so far, across preparations. Each attempt has its own job subject and send. */
   readonly attempts: number;
-  /** Set when time changed after a send was attempted. The export is not sent again. */
+  /**
+   * Set when time changed after a send was attempted. The export is not sent again. digests holds the digest that
+   * was last read for each person whose time changed, "" for no time left.
+   */
   readonly changedAfterExport?: {
     readonly at: number;
-    readonly digest: string;
+    readonly digests: Readonly<Record<string, string>>;
   };
   readonly history: readonly Transition[];
 }
@@ -154,33 +157,67 @@ export async function update(
   return "Another change to this period happened at the same time. Try again.";
 }
 
-/** Record that the time behind a period no longer matches what it holds. */
+/** The digest of each person's time as the add-on last saw it: the lines, then what changed after the export. */
+function lastSeen(period: Period): Map<string, string> {
+  return new Map([
+    ...period.lines.map(({ userId, digest }) => [userId, digest] as const),
+    ...Object.entries(period.changedAfterExport?.digests ?? {}),
+  ]);
+}
+
+/** The digest of each person's time in a full read of a period, "" for a person who has no time left in it. */
+export function digestsOf(
+  period: Period,
+  lines: readonly Line[],
+): Map<string, string> {
+  return new Map([
+    ...[...lastSeen(period).keys()].map((userId) => [userId, ""] as const),
+    ...lines.map(({ userId, digest }) => [userId, digest] as const),
+  ]);
+}
+
+/**
+ * Record that people's time no longer matches what the period holds. digests is what Clockify answered for them, and
+ * before is the period from before that read. When the time that differs was prepared or seen again in between, the
+ * read can be the older of the two: superseded.
+ */
 export function flagChange(
   period: Period,
-  digest: string,
+  before: Period,
+  digests: ReadonlyMap<string, string>,
   at: number,
-): Period | string {
+): Period | "unchanged" | "superseded" {
   if (period.stage === "preparing" || period.stage === "changed")
     return "unchanged";
-  if (sendAttempted(period)) {
-    if (
-      digest === period.digest ||
-      digest === period.changedAfterExport?.digest
-    )
-      return "unchanged";
+  const seen = lastSeen(period);
+  const changed = [...digests].filter(
+    ([userId, digest]) => digest !== (seen.get(userId) ?? ""),
+  );
+  if (!changed.length) return "unchanged";
+  const known = lastSeen(before);
+  if (
+    period.preparation !== before.preparation ||
+    changed.some(([userId]) => seen.get(userId) !== known.get(userId))
+  )
+    return "superseded";
+  if (sendAttempted(period))
     return {
       ...period,
-      changedAfterExport: { at, digest },
+      changedAfterExport: {
+        at,
+        digests: {
+          ...period.changedAfterExport?.digests,
+          ...Object.fromEntries(changed),
+        },
+      },
       history: [
         ...period.history,
-        { event: "changed-after-export", by: SYSTEM, at, digest },
+        { event: "changed-after-export", by: SYSTEM, at },
       ],
     };
-  }
-  if (digest === period.digest) return "unchanged";
   return {
     ...period,
     stage: "changed",
-    history: [...period.history, { event: "changed", by: SYSTEM, at, digest }],
+    history: [...period.history, { event: "changed", by: SYSTEM, at }],
   };
 }

@@ -22,9 +22,9 @@
   ],
   "webhooks": [
     { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIMER_STOPPED", "path": "/webhooks/timer-stopped" },
     { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
-    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
-    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
+    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" }
   ],
   "settings": "/settings",
   "description": "Takes each weekly pay period through approval by a manager and confirmation by payroll, flags any change to approved time, and exports each confirmed period once to a payroll system.",
