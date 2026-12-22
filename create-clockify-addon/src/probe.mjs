@@ -545,8 +545,8 @@ export async function main(load, output, again) {
           message: "The add-on reported no errors.",
         },
   );
-  // The twin writes a line for each kind of request that the emulator refused the add-on.
-  const refusals = logs.lines.filter((line) => line.includes("E_TWIN_REFUSAL"));
+  // The twin writes a line for each kind of request that the emulator did not answer.
+  const refusals = logs.lines.filter((line) => line.includes("E_TWIN_"));
   const messages = {
     now,
     senders: jobs.senders(),

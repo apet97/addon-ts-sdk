@@ -55,8 +55,7 @@ import {
   blocked,
   checkAddonReadiness,
   checkEnvironment,
-  refusalLines,
-  refusalMessage,
+  twinAnswers,
 } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
@@ -1214,7 +1213,7 @@ async function approvedInvariants(directory, state) {
     return {
       id: "invariants",
       ok: result.code === 0,
-      refusals: refusalLines(result.output),
+      output: result.output,
       message:
         result.code === 0
           ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal and ${state.current.outline.faults.length ? "faults" : "no fault, because the file declares none"}.`
@@ -1255,7 +1254,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
   });
   // npm scripts run project code, so read the approval again before trusting the files it covers.
   const after = await approvalState(target);
-  const { refusals = [], ...rules } =
+  const { output: ruled, ...rules } =
     after.approved && after.current.digest === state.current.digest
       ? await approvedInvariants(target, after)
       : {
@@ -1264,7 +1263,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
           message: `The approved files changed during verification (${after.changed?.join(", ") || "digest"}).`,
         };
   checks.push(rules);
-  const refused = new Set([...refusalLines(verify.output), ...refusals]);
+  const outputs = [verify.output, ruled];
   const sandbox = offline ?? process.platform === "darwin";
   try {
     const report = await runLocalHost({ directory: target, offline: sandbox });
@@ -1276,8 +1275,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
         : `The local host found a problem. ${report.failures.join(" ")}`,
       report,
     });
-    for (const line of (report.refusals ?? []).flatMap(refusalLines))
-      refused.add(line);
+    outputs.push(...(report.refusals ?? []));
   } catch (error) {
     checks.push({
       id: "host",
@@ -1286,13 +1284,8 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
     });
   }
   // A rule that holds on a refused request proves nothing: the add-on never met Clockify's answer.
-  checks.push({
-    id: "twin",
-    ok: !refused.size,
-    message: refused.size
-      ? refusalMessage([...refused])
-      : "The Clockify emulator had a measured answer for each request of the add-on.",
-  });
+  const { status, message } = twinAnswers(outputs.join("\n"));
+  checks.push({ id: "twin", ok: status !== "fail", message });
   if (code !== (await codeDigest(target)))
     checks.push({
       id: "code",

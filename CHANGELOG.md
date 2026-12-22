@@ -462,6 +462,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   caught the error passed both. `checkAddonReadiness({ invariants: false })` leaves the invariants out.
   The local host's report and `state()` list the refused requests in `refusals`. The runtime checks now
   run the twin with `decisions: "model"`, as `checkInvariants` does.
+- `twin.refusals` warns when the `transport` of the project's tests answers a write of the add-on itself. The emulator
+  never got such a write, but the check said that it had "a measured answer for each request". `startTwin` and
+  `checkInvariants` write one line `warning E_TWIN_STAND_IN <operation>` for each such operation.
 - `checkInvariants` aims each twin fault at the add-on's own requests (those that send
   `X-Addon-Token`) unless the fault sets `caller`, and so does `world.clock.inject` inside a run.
   Before, an injected fault such as `clockify-429` took the next matching request from any caller,

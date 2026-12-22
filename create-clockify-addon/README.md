@@ -546,6 +546,8 @@ that a tool can read. The checks are:
   add-on. When it answers 501, the offline result says nothing about that
   operation, so compare it with a real workspace. A request that depends on an
   example value of the checks does not count here: `routes.success` warns about it.
+  A warning names each write that a `transport` of the project's own tests
+  answered with a success in place of the emulator.
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
   production dependencies. A machine that does not reach the npm registry skips
   it, because that says nothing about the add-on. Run it elsewhere before you

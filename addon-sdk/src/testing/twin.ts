@@ -165,7 +165,8 @@ export async function openTwin<E extends TwinEmulator>(
   });
   aimFaults(clock);
   // Watch at the emulator itself, so that a transport hides no refusal of the add-on.
-  Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
+  const log = refusalLog();
+  Object.assign(clock, { fetch: log.watch(clock.fetch) });
   const updates = watchUpdates(clock);
   const time = await virtualTime(clock);
   runOn(time, clock, EMULATOR_CALLS);
@@ -185,7 +186,8 @@ export async function openTwin<E extends TwinEmulator>(
     await outside.close();
     await opened?.close?.();
   };
-  const { env, transport } = options;
+  const { env } = options;
+  const transport = options.transport && log.standIns(options.transport);
   try {
     app = await time.run(() =>
       options.addon.instantiate({

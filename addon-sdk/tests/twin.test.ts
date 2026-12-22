@@ -389,6 +389,35 @@ describe("openTwin", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("names a write that the test answers itself, and no request that the emulator got or that failed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const answers = [
+      () => Response.json({ code: 403, message: "Forbidden" }, { status: 403 }),
+      () => Response.json({ id: "moved" }),
+      () => Response.json({ id: "moved again" }),
+    ];
+    const twin = await twinOf({
+      emulator: { now: NOW },
+      transport: async (request, next) => {
+        if (request.method === "PUT") return answers.shift()!();
+        return request.url.endsWith("/tags") ? Response.json([]) : next(request);
+      },
+    });
+    await twin.runSchedules();
+    const move = async () => (await twin.call("/actions/move", { method: "POST" })).status;
+    expect(await move()).not.toBe(200);
+    expect(warn).not.toHaveBeenCalled();
+    expect([await move(), await move()]).toEqual([200, 200]);
+    expect(warn.mock.calls).toEqual([
+      [
+        expect.stringMatching(
+          /^warning E_TWIN_STAND_IN timeEntries\.update \(PUT \S+\/workspaces\/\{id\}\/time-entries\/\{id\}\): the project's own transport answered this write with HTTP 200, and the Clockify twin never got it\. Nothing here shows what Clockify does with it\.$/,
+        ),
+      ],
+    ]);
+  });
+
   it("refuses an option that it does not know", async () => {
     await expect(twinOf({ emulator: { nwo: NOW } })).rejects.toThrow(
       /startTwin has no option "nwo"\. Use .*now.*, transport, env\.$/,

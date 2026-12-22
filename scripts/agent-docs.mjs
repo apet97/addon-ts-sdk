@@ -1441,7 +1441,7 @@ return {
         "- `outside`: stands in for the add-on's [outside services](outside-service.md). `outside.calls` lists what the add-on sent, and a test replaces `outside.answer`. Each variable has an example value; the option `env: { variables }` sets another one.",
         "- `clock`: the emulator, with `clock.state` and the calls of `emulateAddon` below.",
         "",
-        '`startTwin(t, options)` takes the options of `emulateAddon`, such as `now`, `timeZone`, `role`, `seed` or `decisions`, and `transport(request, next)`, which stands between the add-on and Clockify: count the requests, change an answer, or never call `next`. An option that it does not know is an error. The defaults are those of `checkInvariants`: `decisions` is `"model"`, a fault hits the add-on\'s own requests, and one clock serves the add-on and the emulator.',
+        '`startTwin(t, options)` takes the options of `emulateAddon`, such as `now`, `timeZone`, `role`, `seed` or `decisions`, and `transport(request, next)`, which stands between the add-on and Clockify: count the requests, change an answer, or never call `next`. A write that it answers itself never comes to the emulator, so `npm run ready` names that write in `twin.refusals`. An option that it does not know is an error. The defaults are those of `checkInvariants`: `decisions` is `"model"`, a fault hits the add-on\'s own requests, and one clock serves the add-on and the emulator.',
         "",
         "On every runtime the add-on runs in Node here. For a Worker, `tests/addon.e2e.test.ts` runs it in workerd, and `npm run verify` refuses a global of Node that Workers do not have, such as `Buffer` (`E_WORKER_GLOBAL`).",
         "",

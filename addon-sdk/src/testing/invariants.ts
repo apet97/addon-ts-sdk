@@ -11,7 +11,7 @@ import { progressReads } from "./job-progress";
 import { failingServices, watchMessages, type FirstMessage } from "./messages";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
-import { formatRefusal, refusalLog, type TwinRefusal } from "./refusals";
+import { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals";
 import { watchUpdates } from "./updates";
 import { databaseOn, virtualTime } from "./virtual-time";
 
@@ -655,12 +655,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     ...(typeof manifest.settings === "string" ? [manifest.settings] : []),
   ];
 
-  /** One run of a seed in one world, up to the first violation. With `refused`, it ends with that job's run. */
+  /**
+   * One run of a seed in one world, up to the first violation. `into` gets what the twin did not answer. With `refused`,
+   * the run ends with that job's run.
+   */
   const attempt = async (
     seed: number,
     drawn: InvariantSetting,
     upgrade: InvariantUpgrade | undefined,
-    watch: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch,
+    into?: RefusalLog,
     refused?: FirstMessage,
   ) => {
     let failure: InvariantFailure | undefined;
@@ -698,7 +701,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     });
     aimFaults(clock);
     // Watch at the twin itself, so that a transport that calls the twin past `next` hides no refusal of the add-on.
-    Object.assign(clock, { fetch: watch(clock.fetch) });
+    if (into) Object.assign(clock, { fetch: into.watch(clock.fetch) });
     const updates = watchUpdates(clock);
     const reasons = emulatorRefusals(clock);
     // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
@@ -741,7 +744,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     // Set while the harness itself opens the pages: neither a fault nor the suite's transport stands in between.
     let direct = false;
     const now = options.env?.now ?? (() => time.addonNow() + later);
-    const transport = options.transport;
+    const transport = options.transport && (into?.standIns(options.transport) ?? options.transport);
     const outbound: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       const response = await (transport && !direct
@@ -1126,16 +1129,16 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     seed: number,
     drawn: InvariantSetting,
     upgrade: InvariantUpgrade | undefined,
-    watch: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch,
+    into?: RefusalLog,
   ): Promise<InvariantFailure | undefined> => {
-    const { failure, jobs } = await attempt(seed, drawn, upgrade, watch);
+    const { failure, jobs } = await attempt(seed, drawn, upgrade, into);
     if (failure) return failure;
     for (const { job, service, several, first } of jobs.senders()) {
       const sender = senders.get(`${job} ${service}`) ?? { several, wentOn: false };
       senders.set(`${job} ${service}`, sender);
       sender.several ||= several;
       if (!first || sender.wentOn) continue;
-      const again = await attempt(seed, drawn, upgrade, (fetch) => fetch, first);
+      const again = await attempt(seed, drawn, upgrade, undefined, first);
       if (again.failure) return again.failure;
       if (again.jobs.over) checks++;
       sender.wentOn = again.jobs.over;
@@ -1154,7 +1157,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     );
     const passes = checks;
     const again = async (world: InvariantSetting) => {
-      const failure = await violation(found.seed, world, upgrade, (fetch) => fetch);
+      const failure = await violation(found.seed, world, upgrade);
       return failure?.invariant === found.invariant &&
         // Another error in a simpler world is another failure.
         (found.invariant !== RUN_COMPLETES || endedWith(failure) === endedWith(found))
@@ -1195,7 +1198,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     for (const upgrade of run === 0 && options.upgrade
       ? [undefined, options.upgrade]
       : [undefined]) {
-      const found = await violation(seed, drawn, upgrade, log.watch);
+      const found = await violation(seed, drawn, upgrade, log);
       if (found) return report([await simplest(found, drawn, upgrade)]);
     }
   }
