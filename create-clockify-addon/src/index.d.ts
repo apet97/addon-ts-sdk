@@ -38,6 +38,7 @@ export type AddonSpecErrorCode =
   | "E_UNUSED_HANDLER"
   | "E_GENERATED_DRIFT"
   | "E_SPEC_PEER"
+  | "E_SHAPE"
   | "E_SPEC_TARGET"
   | "E_IMPACT"
   | "E_WORKFLOW"
@@ -78,15 +79,30 @@ type Route = Hook & {
   readonly path?: string;
   readonly accessLevel?: "EVERYONE" | "ADMINS";
 };
+type InputKind =
+  "string" | "date" | "number" | "integer" | "boolean" | "string[]";
+/** The fields that a caller sends, by name, with the kind of each. A `?` marks one that can be missing. */
+type Inputs = Named<InputKind | `${InputKind}?`>;
 type Pages = {
   readonly actions?: Named<
     Route & {
+      readonly query?: Inputs;
+      readonly body?: Inputs;
       readonly start?: string;
       /** Who calls the action when no page of the add-on does. The proposal shows it. */
       readonly calledBy?: string;
+      /** Why every member may change what belongs to another person with the action. The proposal shows it. */
+      readonly forOthers?: string;
     }
   >;
-  readonly views?: Named<Route>;
+  readonly views?: Named<Route & { readonly query?: Inputs }>;
+};
+/** A page that anyone with its address can open, without a Clockify token. */
+type Link = Hook & {
+  readonly title?: string;
+  readonly path?: string;
+  readonly submit?: boolean;
+  readonly feed?: boolean;
 };
 type Component = Route &
   Pages & {
@@ -213,7 +229,8 @@ type Setting = Readonly<
   } & (
     | { type: "NUMBER"; value: number; fractions?: boolean }
     | { type: "CHECKBOX"; value: boolean }
-    | { type: "TXT" | "LINK" | "USER_DROPDOWN_SINGLE"; value: string }
+    | { type: "TXT" | "LINK"; value?: string }
+    | { type: "USER_DROPDOWN_SINGLE"; value: string }
     | { type: "USER_DROPDOWN_MULTIPLE"; value: List<string> }
     | { type: "DROPDOWN_SINGLE"; value: string; allowedValues: List<string> }
     | {
@@ -247,10 +264,15 @@ interface Spec extends Pages {
   readonly minimalSubscriptionPlan?: CreateClockifyAddonOptions["plan"];
   readonly description?: string;
   readonly iconPath?: string;
+  /** An SVG file in the project. The add-on serves it at `iconPath`. */
+  readonly icon?: string;
+  readonly links?: Named<Link>;
   readonly scopes?: readonly string[];
   readonly acceptUnverifiedOperations?: readonly string[];
   /** The answers to the questions that the request leaves open, by decision ID. See `decisionPoints`. */
   readonly decisions?: Readonly<Record<string, SpecDecision>>;
+  /** The questions of this add-on that are not among the decisions, by ID. */
+  readonly questions?: Named<SpecQuestion>;
   /** Each service outside Clockify that the add-on talks to, by ID. */
   readonly outside?: Named<OutsideService>;
   /** The variables that the operator sets for the add-on itself, by name. */
@@ -297,11 +319,14 @@ export interface OperatorVariable {
   readonly description: string;
 }
 
-/** One recorded answer. A default is the author's choice, not the requester's, and needs a reason. */
+/**
+ * One recorded answer. A default is the author's choice, not the requester's, and needs a reason. With `open` nobody
+ * decided yet, and `choice` is what the code does now.
+ */
 export type SpecDecision =
   | {
       readonly choice: string;
-      readonly by: "answered";
+      readonly by: "answered" | "open";
       readonly reason?: string;
     }
   | {
@@ -309,6 +334,12 @@ export type SpecDecision =
       readonly by: "defaulted";
       readonly reason: string;
     };
+
+/** A question of the add-on's own, with what each answer means by option ID, and where its answer stands. */
+export type SpecQuestion = SpecDecision & {
+  readonly question: string;
+  readonly options: Readonly<Record<string, string>>;
+};
 
 /**
  * When a decision point applies: every condition holds. All of them read the spec except `words`, which
@@ -381,12 +412,12 @@ export interface DecisionReport {
   readonly question: string;
   /** The spec or the request raises the question. */
   readonly required: boolean;
-  /** The question is raised and `decisions` has no entry for it. */
+  /** The question is raised and has no entry, or its entry is `open`. */
   readonly open: boolean;
   /** The parts of the spec that raise the question. Empty when only the request does. */
   readonly triggers: readonly string[];
   readonly choice?: string;
-  readonly by?: "answered" | "defaulted";
+  readonly by?: "answered" | "defaulted" | "open";
   readonly reason?: string;
 }
 
@@ -478,6 +509,41 @@ export interface GenerateReport extends AddonSpecReport {
 export function generateFromSpec(
   options?: GenerateFromSpecOptions,
 ): Promise<GenerateReport>;
+/** The kinds of add-ons that a project can start from. */
+export type ShapeName =
+  | "team-report"
+  | "threshold-alert"
+  | "bulk-fix"
+  | "import"
+  | "scheduled-export";
+
+/** A shape, with when to take it and when not. */
+export interface ShapeRow {
+  readonly name: ShapeName;
+  readonly take: string;
+  readonly leave: string;
+}
+
+/**
+ * Create a working add-on from a shape in a new directory. Its spec names each question that a request must answer
+ * with `by: "open"`. With `request`, it also writes workflow/request.md.
+ */
+export function createFromShape(
+  options: Omit<GenerateFromSpecOptions, "spec" | "directory"> & {
+    readonly directory: string;
+    readonly shape: ShapeName;
+    readonly key?: string;
+    readonly name?: string;
+    readonly request?: string;
+  },
+): Promise<
+  GenerateReport & {
+    readonly shape: ShapeName;
+    /** The IDs of the open decisions and questions. */
+    readonly open: readonly string[];
+  }
+>;
+
 export function checkGeneratedAddon(
   options?: AddonSpecOptions,
 ): Promise<AddonSpecReport>;
@@ -1133,7 +1199,12 @@ export function startAddonRequest(options: {
   readonly request: string;
   readonly key?: string;
   readonly name?: string;
-}): Promise<{ readonly directory: string; readonly files: readonly string[] }>;
+}): Promise<{
+  readonly directory: string;
+  readonly files: readonly string[];
+  /** The shapes to choose from. Take the one that fits the request, or none. */
+  readonly shapes: readonly ShapeRow[];
+}>;
 
 /** One Clockify operation in the plan of API effects, with the behaviour model's claims and their evidence labels. */
 export interface WorkflowEffect {

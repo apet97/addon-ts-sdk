@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { approvalFinding } from "./approval.mjs";
 import { cronAdvice } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
@@ -76,6 +77,7 @@ const invariantsTest = "tests/invariants.test.ts";
 /** The published Marketplace guidance that each check enforces. A local budget is marked as local. */
 export const readinessGuidance = {
   spec: manifestDocs,
+  approval: "local check: the approval covers the request, spec and invariants",
   scopes:
     publishing +
     "#data-protection (least privilege) and " +
@@ -106,6 +108,7 @@ export const readinessGuidance = {
   "tests.routes": "local check: a written test checks each view and action",
   "routes.success": "local check: each view and action answers with success",
   "pages.buttons": "local check: a button sends all that its action needs",
+  "actions.access": publishing + "#authentication-authorization",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
@@ -436,6 +439,13 @@ export async function checkAddonReadiness(options = {}) {
     checks.push({ id: "spec", status: "fail", message: error.message });
   }
   if (checks[0].status === "pass") checks.push(...(await scopes(directory)));
+  const stale = await approvalFinding(directory);
+  if (stale)
+    checks.push({
+      id: "approval",
+      status: "fail",
+      message: `${stale.code} ${stale.message}`,
+    });
   const read = (name) =>
     readFile(join(directory, name), "utf8").catch(() => "");
   const [spec, manifest, pkg, wrangler, ignore] = await Promise.all(

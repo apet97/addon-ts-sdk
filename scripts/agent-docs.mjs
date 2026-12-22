@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { format } from "prettier";
 import ts from "typescript";
 import schema from "../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
+import { shapeRows, shapes } from "../create-clockify-addon/src/shapes.mjs";
 import { compileSpec } from "../create-clockify-addon/src/compile.mjs";
 import { project, skillFiles } from "../create-clockify-addon/src/project.mjs";
 import { generateFromSpec } from "../create-clockify-addon/src/spec.mjs";
@@ -822,6 +823,15 @@ export function loadTypes(projects) {
             fail(`${name} has no kind.`),
         )
         .types.map((item) => item.value),
+    /** The kinds of a union type whose member has no such option. */
+    kindsWithout: (file, name, option) =>
+      type(file, name)
+        .types.filter((member) => !checker.getPropertyOfType(member, option))
+        .map(
+          (member) =>
+            checker.getTypeOfSymbol(checker.getPropertyOfType(member, "kind"))
+              .value,
+        ),
     variablesRead,
   };
 }
@@ -857,6 +867,8 @@ const sections = [
   ["Outside service", schema.definitions.outside],
   ["Operator variable", schema.definitions.variable],
   ["Migration", schema.definitions.migration],
+  ["Decision", schema.definitions.decision],
+  ["Question", schema.definitions.question],
 ];
 const anchor = (title) => title.toLowerCase().replaceAll(" ", "-");
 const linked = {
@@ -876,6 +888,8 @@ const linked = {
   migration: "Migration",
   outside: "Outside service",
   variable: "Operator variable",
+  decision: "Decision",
+  question: "Question",
 };
 const named = {
   name: "text",
@@ -896,7 +910,7 @@ function typeOf(node) {
   if (node.anyOf) return node.anyOf.map(typeOf).join(" or ");
   if (node.type === "array") return "list of " + typeOf(node.items);
   if (node.patternProperties)
-    return "map of ID to " + typeOf(Object.values(node.patternProperties)[0]);
+    return `map of ${node.propertyNames ? "event" : "ID"} to ${typeOf(Object.values(node.patternProperties)[0])}`;
   if (node.type === "object") {
     const section = sections.find(([, value]) => value === node);
     if (section) return `[object](#${anchor(section[0])})`;
@@ -1012,6 +1026,11 @@ function references(types, scripts, projects) {
       fail(`Describe failure reports without onError in ${type}.`);
   const emulator = types.members(testkit + "index.d.mts", "AddonEmulator");
   const faults = types.kinds(testkit + "emulator.d.mts", "EmulatorFault");
+  const unaimed = types.kindsWithout(
+    testkit + "emulator.d.mts",
+    "EmulatorFault",
+    "operation",
+  );
   return {
     "spec.md": specReference(),
     "webhook-handler.md": recipe("Add a webhook handler", [
@@ -1116,7 +1135,7 @@ function references(types, scripts, projects) {
       json("rules"),
       stub("rules", "components.rules"),
       stub("rules", "components.rules.actions.save"),
-      "`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. It also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`), and a field without `required: true` that the `body` of the action declares without `?` (`E_FIELD_EMPTY`).",
+      "`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. `npm run ready` calls each action as a plain member with the ID of another person's record, and refuses one that changes such a record (`actions.access`). Clockify checks the calls of `ctx.clockify` in an action, but not what a job does or what you write into your own tables: compare the person with `ctx.userId`, use `isAdmin(ctx)`, or set `accessLevel` to `ADMINS`. When every member may do it, say why in `forOthers` of the action. `verify` also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`), and a field without `required: true` that the `body` of the action declares without `?` (`E_FIELD_EMPTY`).",
       `The handler type is \`ComponentHandler<"components.<id>">\`. An action handler has the type \`ActionHandler<"components.<id>.actions.<action>">\` and gets the same context. It returns \`{ ok: true }\` or \`{ message }\`.\n\n${members(context("ComponentContext"))}`,
       [
         "Let the SDK check the request instead of parsing it in the handler:",
@@ -1144,7 +1163,8 @@ function references(types, scripts, projects) {
         "| `localPeriod(day, { timeZone, period, weekStart })` | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the first day's start and of the next day's start. A week starts on `weekStart` (default `MONDAY`), so a date on that day starts its own week. |",
         "| `dayIn(instant, timeZone)` | The local day of an instant, such as today: `dayIn(ctx.now(), timeZone)`. |",
         "| `parseTime(text, timeZone)` | The instant of a date and time that a person or a file wrote, such as `2026-12-05 09:00`, as `{ time, skipped }`. |",
-        "| `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each time entry of the user that starts in the period, or of every user without `userId`. It needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`. |",
+        "| `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each time entry of the user that starts in the period, or of every user without `userId`: 300 users take about 8 seconds. It needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`, which adds those that started in the period. An entry that began earlier is not among them, also when it ended in the period. |",
+        "| `listAll(ctx.clockify.timeEntries.listInProgress)` | Every timer that runs now, for all users at once, also one that started weeks ago. |",
         "| `clockHourIn(day, hour, timeZone)` | The instant when a clock in the zone shows `hour` on `day`: 9 is 09:00 and 9.5 is 09:30. |",
         "| `viewerCalendar(ctx.clockify, ctx.claims)` | The viewer's `{ timeZone, weekStart, assumed }`. It needs `users.getCurrentUser` in `uses`. |",
         "| `hoursToMilliseconds(hours)` | A limit in hours as whole milliseconds, to compare with `entryMilliseconds(entry)`. |",
@@ -1241,7 +1261,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
 // Run the job, then read twin.outside.calls: method, path, headers and body of each call.`,
       ),
     ]),
-    "import-in-step.md": recipe("Import from outside and keep in step", [
+    "import-in-step.md": recipe("Import from outside, keep in step, and undo", [
       "Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).",
       "Give each event an `occurrence`. It must stay the same in every read of the source, also after the event moves:",
       [
@@ -1266,8 +1286,20 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "| An event has two pieces on one day | It throws. The occurrence lacks the original start. |",
       ].join("\n"),
       json("sync"),
-      "The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read there. Before each send of a change or a delete, it reads the entry again (`read` of `writeOnce`). Before each create, it stores a row, so a run that stopped after a create finds its own entry again. An equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.",
+      "The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read there. The list of the days does not show an entry that a person moved to a later day, so the job reads each stored entry that the list lacks by its ID. It counts as deleted only when Clockify does not find it. Before each send of a change or a delete, the job reads the entry again (`read` of `writeOnce`). Before each create, it stores a row, so a run that stopped after a create finds its own entry again. An equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.",
       stub("sync", "jobs.sync"),
+      "## Undo the import",
+      "An add-on undoes only its own change. The stored pieces say which entries it made, and `written` says what it wrote. An undo is therefore the same plan with an empty source, for all days that have a stored piece:",
+      [
+        "| The entry now | The undo |",
+        "| --- | --- |",
+        "| It is as the add-on wrote it | `remove`: delete the entry, then its row. |",
+        "| A person changed it, or moved it to any other day | `left`, by `changed`. The entry stays with all its fields. Name it on the page, so that a person can delete it. |",
+        "| A person deleted it | `left`, by `deleted`. Nothing to do. |",
+        "| No stored piece has it | The add-on did not make it. Do not touch it, also when it looks equal. |",
+      ].join("\n"),
+      "Do not delete by description, tag or time: a person can have an equal entry. Do not undo from a list that the page sends: read the stored pieces.",
+      "Run the undo in the job that imports. A second job could delete while the import still creates. In the job above, an action for admins stores `undone: true` with the calendar and starts the job. Keep the rows in `left`. When a person takes the import up again without `undone`, the job then creates the removed entries again, and leaves alone what the person changed or deleted.",
       "Test these cases:",
       [
         "- a second run, which changes nothing",
@@ -1277,6 +1309,8 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "- an entry that a person changed, and then a move of its event",
         "- an entry that a person deleted, and then a move of its event",
         "- an equal entry that a person made first",
+        "- an undo with an entry that a person changed, one that a person moved outside the days of the import, one that a person deleted and one that a person made",
+        "- an undo of a past day, and the import after an undo",
       ].join("\n"),
     ]),
     "people.md": recipe("Find people: who works here, who left, who manages", [
@@ -1286,14 +1320,16 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         '| Who works here now? | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })` |',
         "| Whose time counts? | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window, { types })` reads them without `userId`. |",
         "| What is the person called? | `userNames(ctx.clockify)`, people who left included. |",
+        '| Who is the owner or an admin? | `isWorkspaceAdmin(user)` for a person of `users.list` with `"include-roles": true`. The list calls the owner `WORKSPACE_OWN`. For the person who uses the page, `isAdmin(ctx)`. |',
         "| Who manages this project? | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`. |",
-        "| Who manages this person? | `teamManagers(ctx.clockify, userId)`. |",
+        "| Who manages this person? | `teamManagers(ctx.clockify)`, then `await managersOf(userId)`. |",
         '| Is the viewer a team manager? | The roles of `ctx.userId` in `users.list` with `"include-roles": true`. The token does not say it. |',
       ].join("\n"),
       "Do not use `userNames` as the list of employees: a reminder to people without entries then also goes to people who left. Do not use the list of active people for a total: it misses the hours of a person who left in the middle of the month. The answer to `people.inactiveUsers` in `decisions` tells which list the request means.",
       "Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows.",
-      'Clockify documents that the user list omits limited and deleted accounts, also with `status: "ALL"`. No list names the `userId` in an entry of such a person. Show it with `names.get(id) ?? id`, and do not drop the row. To read the entries of such a person, give the ID in `userIds` to `timeEntriesIn`.',
+      'Clockify documents that the user list omits limited and deleted accounts, also with `status: "ALL"`. `listAll(ctx.clockify.users.list, { "account-statuses": "LIMITED" })` asks for the limited ones; no recording has such an account. No list has the deleted ones: Clockify refuses that status (measured). Show an unknown `userId` with `names.get(id) ?? id`, and do not drop the row. To read the entries of such a person, give the ID in `userIds` to `timeEntriesIn`.',
       "## The manager of a project or of a person",
+      "`projectManagers` and `teamManagers` read the list of people once: two requests for 300 people. Call the helper once, before a loop, and then `managersOf` for each project or person.",
       json("managers"),
       stub("managers", "webhooks.timers"),
       "`people` is never empty. For a project or person without an active manager, it holds the owner and the admins, and `standIn` is true. Say this in the message. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when no active manager exists.",
@@ -1424,7 +1460,7 @@ assert.equal(entry.description, "General work");`,
       'For a view or an action, call it as the page\'s script does: `clock.sendFromComponent("/api/report?from=2026-11-01")` for a GET, or with `{ method: "POST", body }`, and read the JSON reply.',
       `\`emulateAddon({ manifest, role, handler, now })\` returns the emulator.\n\n${members(emulator, "It has")}`,
       "The emulator has its own clock. It starts at `now`, an ISO date or a timestamp with an offset. Without `now`, it starts at a fixed instant, not at the current time. Only `advance(ms)` moves it. Seeded time entries, approval requests and time-off requests are relative to the UTC day of `now`. For example, the seeded time entries are on the day before. Under `startTwin`, `checkInvariants` and the local host, `ctx.now()` is the emulator clock. In the end-to-end test it is the real clock. When you start the add-on yourself, pass `now: () => clock.now()` to it: `ctx.sleep` then fails and says so, because nothing moves that clock while it waits, and the emulator refuses the 51st request in one second of its clock until you advance it. Prefer `startTwin`. Calculate the expected dates from `now`. Do not compare seeded data with a fixed date.",
-      `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}. By default, a fault takes the next matching request from any caller. Set \`caller: "addon"\` to hit only the add-on's own requests, which send \`X-Addon-Token\`. Set \`caller: "user"\` to hit only a person's requests. Then the simulated users of a test never get a fault meant for the add-on. \`checkInvariants\` aims its faults at the add-on unless a fault sets \`caller\`.`,
+      `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}. By default, a fault takes the next matching request from any caller. Set \`caller: "addon"\` to hit only the add-on's own requests, which send \`X-Addon-Token\`. Set \`caller: "user"\` to hit only a person's requests. Then the simulated users of a test never get a fault meant for the add-on. Set \`operation\` to hit only requests of one Clockify operation, by its name in \`uses\`, such as \`operation: "timeEntries.update"\`. Without it, a fault for a write can hit another request than the one that the test means. The kinds ${list(unaimed)} do not take \`operation\`. \`checkInvariants\` aims its faults at the add-on unless a fault sets \`caller\`.`,
       "To check business rules, declare invariants with `defineInvariants` from `@apet97/clockify-addon-sdk/testing`. Pass them to `checkInvariants({ addon, invariants, steps, faults, upgrade })`. It runs seeded random steps against the emulator, with faults, an upgrade from an earlier migration with stored data, and removal. It reports the first broken invariant and the seed that replays it. Each run's seed also chooses the installing user's time zone (UTC, America/New_York, America/Los_Angeles, Europe/Belgrade, Asia/Kolkata or Pacific/Chatham) and starts the twin's clock near a Monday 00:00 UTC or a daylight-saving change of that zone, so a time window sent as UTC instants fails on some seeds. The seed chooses the rest of the world too: the installing user's role (owner or admin), the plan (at or above `minimalSubscriptionPlan`), the currency (USD, EUR or JPY), the first day of the user's week and of the workspace's week, and the time zone of the add-on's process. A rule reads them from `world.setting`. On a plan that refuses a value, the add-on must say so and must not show a wrong number. The failure names the simplest world that still fails and the parts it needs. Set `setting: { plan: \"PRO\" }` to hold a part at one value. Set `emulator: { timeZone, now }` in `defineInvariants` to pin the zone or the clock, or give a function `(seed, drawn) => options` to date the seeded records around `drawn.now`. A handler's `ctx.now()` is the twin's clock: it starts where the seed says, `world.runSchedules()` moves it an hour and `world.advance(ms)` moves it further. A rule reads the same clock from `world.now()`. A pause of the add-on moves that clock too and takes no real time. A misspelled option of the suite, a rule, a step or a call is an error.",
       "| Step or hook | Does |\n| --- | --- |\n| `world.action(path, body, { user })` | Acts as another person, with the role from the workspace. |\n| `world.restart` | Restarts or crashes the process. |\n| `world.advance` | Lets time pass. |\n| `setup` | Prepares each run. |\n| `transport` | Stands between the add-on and Clockify. |\n| `removed` | Checks what removal leaves. |",
       "The harness checks the rules after the world settles. After each step, it lets virtual time pass until the twin made every webhook redelivery that it scheduled. Clockify sends a refused delivery again. The twin default follows the measured gaps: 60 s, 11 min and 31 min after a refused attempt. Clockify keeps redelivering for up to 24 hours after the first attempt and then stops (owner-stated, not measured); how often it redelivers inside that window is unknown, so the twin repeats the 31-minute gap as its own choice. So a webhook handler can throw on a 429 and rely on the redelivery. A queued 429 fault whose `retryAfter` has passed is dropped before the redelivery, because a rate limit does not last half a minute. A sustained fault, such as `server-error`, is not dropped. A handler that answers 2xx and drops the work still breaks the rules. The trace names each delivery that the twin gave up on. The harness also fails when a handler asks `jobs.progress` only for IDs that no job reported. It opens each page at the end of a run. When a page shows progress only while a job runs, open it in a step at that time. Set `immediate: true` on a rule that must also hold directly after a step, before any redelivery. The SDK repository has a complete example: `examples/time-ledger/tests/invariants.ts`.",
@@ -1496,7 +1532,7 @@ assert.equal(entry.description, "General work");`,
       [
         "| Step | Command | Done when |",
         "| --- | --- | --- |",
-        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. |',
+        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. You read the list of shapes that it prints, and started from the one that fits, or without one. |',
         "| propose | `create-clockify-addon <dir> --workflow propose` | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. After an approval it also lists what changed since then. |",
         '| approve | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed. |',
         "| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install` | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist. |",
@@ -1579,6 +1615,14 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 The recipes are in the installed creator package, in \`${recipesPath}\`. Read only the recipe for the current task.
 
+## Start from a shape
+
+Five kinds of add-ons have a working start. \`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes the spec, the handlers, the page, the invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no row fits the request, start with the workflow below.
+
+${shapeTable}
+
+The spec holds each question that a request must answer with \`"by": "open"\`, its options and what the code does now. Ask the requester. Change the code where the answer differs, then set \`by\` to \`answered\`. The approval is refused while a question is open.
+
 ## Workflow
 
 For a plain-language request that a person must approve, follow \`request-workflow.md\`. It adds to the steps below a reviewed proposal (spec, invariants and plan of API effects), an approval, verification in the twin and the local host, the audit and a preview bundle. \`create-clockify-addon <dir> --workflow run\` reports where it stopped.
@@ -1611,6 +1655,15 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 `;
 }
 
+const creatorReadme = "create-clockify-addon/README.md";
+/** The one table of the shapes, for the skill and the creator's README. */
+const shapeTable = [
+  "| Shape | Take it for | Do not take it |",
+  "| --- | --- | --- |",
+  ...shapeRows.map(
+    ({ name, take, leave }) => `| \`${name}\` | ${take} | ${leave} |`,
+  ),
+].join("\n");
 const verifySkill = ".claude/skills/verify-clockify-addon-invariants/SKILL.md";
 const verifySkillCopy =
   ".agents/skills/verify-clockify-addon-invariants/SKILL.md";
@@ -1656,7 +1709,7 @@ const llmsReference = [
   ],
   [
     "Creator reference",
-    "create-clockify-addon/README.md",
+    creatorReadme,
     "every command, spec field, readiness check and refusal code",
   ],
   [
@@ -1820,7 +1873,7 @@ export async function renderLlms(
     "- Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id",
     "  <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall",
     "  revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every",
-    "  `INSTALLED` and never key data by `addonId` ([token facts](" +
+    "  `INSTALLED` and never key data by `addonId` alone ([token facts](" +
       raw +
       "addon-sdk/docs/token-validation.md)).",
     "- Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,",
@@ -1848,6 +1901,14 @@ export function recipeProjects() {
   return projects;
 }
 
+/** The creator's README with the rows of the shapes in its table. */
+function readmeWithShapes() {
+  const readme = readFileSync(join(repository, creatorReadme), "utf8");
+  const table = /^\| Shape .*?(?=\n\n)/ms;
+  if (!table.test(readme)) fail(`${creatorReadme} has no table of the shapes.`);
+  return readme.replace(table, () => shapeTable);
+}
+
 /** Render the skill, its references, the repository copies of the skill and llms.txt. */
 export async function renderAgentDocs() {
   const projects = recipeProjects();
@@ -1862,9 +1923,18 @@ export async function renderAgentDocs() {
     ),
   };
   for (const copy of skillFiles) files[copy] = files[`${skill}/SKILL.md`];
+  files[creatorReadme] = readmeWithShapes();
   for (const [name, text] of Object.entries(files))
     files[name] = await format(text, { filepath: name });
   files["llms.txt"] = await renderLlms(files);
+  // A shape has copies of the files that it shares with an example.
+  for (const { name, shared } of shapes)
+    for (const [dir, copies] of Object.entries(shared))
+      for (const file of copies)
+        files[`create-clockify-addon/shapes/${name}/${file}`] = readFileSync(
+          join(repository, "examples", dir, file),
+          "utf8",
+        );
   // The verification skill is hand-written in .claude/skills; .agents/skills holds a generated copy.
   files[verifySkillCopy] = readFileSync(join(repository, verifySkill), "utf8");
   return files;

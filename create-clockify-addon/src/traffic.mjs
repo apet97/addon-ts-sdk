@@ -68,12 +68,13 @@ function rowsOf(answer) {
 
 /**
  * Watch what the add-on sends to the emulator. `transport` stands between the two, as in `openTwin`. `during(label, act)`
- * runs `act` and returns the calls that it made, also after it answered. `job(name, act)` does so for one run of a job,
- * whose calls are its own. `jobs` lists these runs. `withOutage` makes every call fail. `counts("refusals")` and
- * `counts("time")` are false during `withoutRefusals` and `withoutTime`: what the emulator cannot answer, or the time
- * that the add-on takes, then says nothing about the add-on. `openLists()` names the lists of which the add-on read a
- * page and not the next one, and `shortLists()` the operations that never had a second page. `requests()` is the
- * emulator's log, and `isPaged` tells whether an operation takes a page.
+ * runs `act` and returns the calls that it made, also after it answered. Each call names its operation, the text of its
+ * request, whether it succeeded, and the person `by` whose rights Clockify judged it. `job(name, act)` does so for one
+ * run of a job, whose calls are its own. `jobs` lists these runs. `withOutage` makes every call fail.
+ * `counts("refusals")` and `counts("time")` are false during `withoutRefusals` and `withoutTime`: what the emulator
+ * cannot answer, or the time that the add-on takes, then says nothing about the add-on. `openLists()` names the lists of
+ * which the add-on read a page and not the next one, and `shortLists()` the operations that never had a second page.
+ * `requests()` is the emulator's log, and `isPaged` tells whether an operation takes a page.
  */
 export function watchTraffic(requests, isPaged) {
   const lists = new Map();
@@ -134,7 +135,13 @@ export function watchTraffic(requests, isPaged) {
     );
     const operation = logged?.action ?? "unknown";
     const unanswered = logged?.refusal?.reason;
-    note({ operation, ...(unanswered && { unanswered }) });
+    note({
+      operation,
+      ok: response.ok,
+      by: logged?.userId,
+      request: request.url + text,
+      ...(unanswered && { unanswered }),
+    });
     if (response.ok)
       await follow(request, text, response, operation, run?.label);
     return response;

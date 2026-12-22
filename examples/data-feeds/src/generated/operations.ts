@@ -15,6 +15,6 @@ export const operations = {
   "actions.create": [],
   "actions.rotate": [],
   "actions.revoke": [],
-  "components.feeds": ["users.getCurrentUser"],
+  "components.feeds": ["users.getCurrentUser", "users.list"],
   "links.feed": ["users.list", "reports.summary"],
 } as const;

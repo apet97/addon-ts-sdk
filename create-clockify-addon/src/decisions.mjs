@@ -760,6 +760,17 @@ export function checkPlatform({ runtime, store, decisions }) {
   );
 }
 
+/** Refuse a question of the add-on's own whose choice is not one of its options. */
+export function checkQuestions(questions) {
+  for (const [id, { options, choice }] of Object.entries(questions ?? {}))
+    if (!Object.hasOwn(options, choice))
+      refuse(
+        "E_SPEC_SCHEMA",
+        `$.questions.${id}.choice`,
+        `Expected one of ${Object.keys(options).join(", ")}.`,
+      );
+}
+
 const calls = (slots, operations) =>
   operations.flatMap((operation) => {
     const callers = slots
@@ -893,9 +904,11 @@ function hintsIn(point, request) {
  * Where each decision stands for a compiled spec and its request. A point is `required` when one of its rules holds,
  * and `open` when it is required and the spec's `decisions` block has no entry for it. It is `unasked` when
  * only the word in the request is missing: the spec has the part for it, or a rule needs nothing but the word.
+ * An entry with `by: "open"` says what the code does while nobody has decided, so it is `open` too. The questions
+ * of the add-on's own follow the decisions.
  */
 export function decisionsOf(spec, { slots, kept }, request = "") {
-  return decisionPoints.map((point) => {
+  const known = decisionPoints.map((point) => {
     const { raised, withWord } = reasons(point, { spec, slots, kept, request });
     const hints = hintsIn(point, request);
     const lacksWord =
@@ -911,10 +924,29 @@ export function decisionsOf(spec, { slots, kept }, request = "") {
       hints,
       required,
       ...(entry && { entry }),
-      open: required && !entry,
+      open: entry ? entry.by === "open" : required,
       unasked: !required && !entry && lacksWord && !point.checkedInCode,
     };
   });
+  const own = Object.entries(spec.questions ?? {}).map(
+    ([id, { question, options, ...entry }]) => ({
+      point: {
+        id: `questions.${id}`,
+        question,
+        options: Object.entries(options).map(([option, label]) => ({
+          id: option,
+          label,
+        })),
+      },
+      triggers: ["the spec asks it"],
+      hints: [],
+      required: true,
+      entry,
+      open: entry.by === "open",
+      unasked: false,
+    }),
+  );
+  return [...known, ...own];
 }
 
 /** The asked and the recorded decisions as plain data, for a report. */
@@ -949,8 +981,13 @@ export const unaskedDecisions = (states) =>
     .filter(({ unasked }) => unasked)
     .map(({ point: { id, question } }) => ({ id, question }));
 
-/** The lines to add to `decisions` in addon.spec.json to answer one point. */
+/** The lines to write in addon.spec.json to answer one point. */
 export function decisionEdit({ id, options, suggestion }) {
+  if (id.startsWith("questions."))
+    return [
+      `In ${id}, set "choice" to the answer and "by" to "answered". Change the code when the answer is another option.`,
+      `When you choose for the requester, set "by" to "defaulted" and write a "reason".`,
+    ];
   const choices = `<${options.map((option) => option.id).join(" | ")}>`;
   return [
     `When the requester answered: ${entryLine(id, choices, "answered")}`,
@@ -966,17 +1003,21 @@ export function decisionEdit({ id, options, suggestion }) {
   ];
 }
 
+/** An option as the reader sees it: its meaning, with an example for a known point. */
+const meaning = ({ label, example }) => [label, example].join(" ").trim();
+
 /** One open question as plain text: why it is asked, the example, each option and the spec edit. */
 export function describeOpenDecision(state) {
-  const { point } = state;
+  const { point, entry } = state;
   return [
     `${point.id}: ${point.question}`,
     `  ${why(state)}`,
-    `  Example: ${point.scene}`,
-    ...point.options.map(
-      (option) => `  - ${option.id}: ${option.label} ${option.example}`,
-    ),
-    `  Add one of these to "decisions" in addon.spec.json:`,
+    ...(entry ? [`  The code follows ${entry.choice} now.`] : []),
+    ...(point.scene ? [`  Example: ${point.scene}`] : []),
+    ...point.options.map((option) => `  - ${option.id}: ${meaning(option)}`),
+    point.scene
+      ? `  Write one of these in "decisions" in addon.spec.json:`
+      : "  In addon.spec.json:",
     ...decisionEdit(point).map((line) => `    ${line}`),
   ].join("\n");
 }
@@ -999,24 +1040,27 @@ export function renderDecisions(states) {
       why(state),
       "",
       open
-        ? "**OPEN: no answer yet.** The approval is refused until `decisions` has one."
+        ? `**OPEN: no answer yet.** ${entry ? `The code follows ${quoted(entry.choice)} now${entry.reason ? `: ${entry.reason}` : "."} The approval is refused until a person decides.` : "The approval is refused until `decisions` has one."}`
         : entry.by === "answered"
           ? `**Answer: ${quoted(entry.choice)}, given by the requester.**${entry.reason ? ` ${entry.reason}` : ""}`
           : `**Answer: ${quoted(entry.choice)}, a default that the requester did not give.** Reason: ${entry.reason}`,
       "",
-      `Example: ${point.scene}`,
-      "",
+      ...(point.scene ? [`Example: ${point.scene}`, ""] : []),
       ...point.options.map(
         (option) =>
-          `- ${quoted(option.id)}${entry?.choice === option.id ? " (chosen)" : ""}: ${option.label} ${option.example}`,
+          `- ${quoted(option.id)}${entry?.choice === option.id ? (open ? " (the code now)" : " (chosen)") : ""}: ${meaning(option)}`,
       ),
     );
     if (open)
       lines.push(
         "",
-        "To answer, add one of these to `decisions`:",
-        "",
-        ...decisionEdit(point).map((line) => `- ${quoted(line)}`),
+        ...(point.scene
+          ? [
+              "To answer, write one of these in `decisions`:",
+              "",
+              ...decisionEdit(point).map((line) => `- ${quoted(line)}`),
+            ]
+          : decisionEdit(point).map((line) => `- ${line}`)),
       );
   }
   if (unasked.length)

@@ -1,4 +1,4 @@
-# Import from outside and keep in step
+# Import from outside, keep in step, and undo
 
 Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).
 
@@ -49,11 +49,11 @@ For each piece, store the occurrence, the day, the entry ID and a fingerprint of
 }
 ```
 
-The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read there. Before each send of a change or a delete, it reads the entry again (`read` of `writeOnce`). Before each create, it stores a row, so a run that stopped after a create finds its own entry again. An equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.
+The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read there. The list of the days does not show an entry that a person moved to a later day, so the job reads each stored entry that the list lacks by its ID. It counts as deleted only when Clockify does not find it. Before each send of a change or a delete, the job reads the entry again (`read` of `writeOnce`). Before each create, it stores a row, so a run that stopped after a create finds its own entry again. An equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.
 
 ```ts
-import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
 import {
+  currentRecord,
   dayWindow,
   planImport,
   timeEntriesIn,
@@ -78,6 +78,8 @@ interface Calendar {
   userId: string;
   timeZone: string;
   occurrences: Occurrence[];
+  /** An admin undid the import. The job then takes back its own entries, and creates none until this is gone. */
+  undone?: boolean;
 }
 interface Entry {
   start: string;
@@ -89,6 +91,19 @@ const DAY_MS = 86_400_000;
 const DAYS_AHEAD = 13;
 const fingerprint = ({ start, end, description }: Entry) =>
   JSON.stringify([Date.parse(start), Date.parse(end), description]);
+
+/** What this job compares. A running timer has no end, so it is never equal to an entry that the job wrote. */
+const contentOf = ({
+  timeInterval: { start, end },
+  description,
+}: {
+  timeInterval: { start?: string | null; end?: string | null };
+  description?: string | null;
+}): Entry => ({
+  start: start ?? "",
+  end: end ?? "",
+  description: description ?? "",
+});
 
 /** Clockify keeps whole seconds. A fraction would look like a change by the person in the next run. */
 const wholeSecond = (instant: string) =>
@@ -117,24 +132,37 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   const calendar = (await ctx.storage.get<Calendar>("source", "calendar"))
     ?.value;
   if (!calendar) return { status: "no calendar" };
-  const { userId, timeZone } = calendar;
-  const from = dayIn(ctx.now(), timeZone);
-  const to = dayIn(ctx.now() + DAYS_AHEAD * DAY_MS, timeZone);
+  const { userId, timeZone, undone } = calendar;
+  const [rows = []] = await ctx.fencedAtomic([
+    sql(
+      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ? ORDER BY piece_day",
+      [ctx.workspaceId],
+    ),
+  ]);
+  const today = dayIn(ctx.now(), timeZone);
+  let from = today;
+  let to = dayIn(ctx.now() + DAYS_AHEAD * DAY_MS, timeZone);
+  if (undone) {
+    // An undo covers every day that has a stored piece, the past ones too.
+    from = sqlText(rows.at(0)?.piece_day ?? today, "piece_day");
+    to = sqlText(rows.at(-1)?.piece_day ?? today, "piece_day");
+  }
 
   const current = new Map<string, Entry>();
   const window = dayWindow(from, to, timeZone);
   for await (const entry of timeEntriesIn(ctx.clockify, window, {
     userId,
     types: "all",
-  })) {
-    const { start, end } = entry.timeInterval;
-    if (start && end)
-      current.set(entry.id, {
-        start,
-        end,
-        description: entry.description ?? "",
-      });
-  }
+  }))
+    current.set(entry.id, contentOf(entry));
+  /**
+   * The entry as Clockify has it now, or undefined when Clockify does not find it. currentRecord reads it as after a
+   * deletion: once, and any other failure is thrown.
+   */
+  const find = (entryId: string) =>
+    currentRecord({ event: "TIME_ENTRY_DELETED" }, () =>
+      ctx.clockify.timeEntries.get({ timeEntryId: entryId }),
+    );
   /** Store a piece. Without an entry ID it says that this job is about to create the entry. */
   const save = (
     piece: { occurrence: string; day: string; entry: Entry },
@@ -160,12 +188,6 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
       ),
     ]);
 
-  const [rows = []] = await ctx.fencedAtomic([
-    sql(
-      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ?",
-      [ctx.workspaceId],
-    ),
-  ]);
   const linked = new Set(rows.map((row) => row.entry_id));
   /** An entry with this content that no stored piece has. */
   const equalTo = (text: string) =>
@@ -192,10 +214,19 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
       stored.push({ ...piece, entryId });
     } else await forget(piece);
   }
+  // The list lacks an entry that a person moved to a day outside it, or whose timer runs again. Only an entry that
+  // Clockify does not find was deleted.
+  for (const { day, entryId } of stored) {
+    if (day < from || day > to || current.has(entryId)) continue;
+    const entry = await find(entryId);
+    if (entry) current.set(entryId, contentOf(entry));
+  }
   const plan = planImport({
     window: { from, to },
-    // Every day of each event, also the days before the window: they show whether an event moved.
-    source: calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
+    // Every day of each event, also the days before the window: they show whether an event moved. An undo wants none.
+    source: undone
+      ? []
+      : calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
     stored,
     current,
     fingerprint,
@@ -203,19 +234,10 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
 
   /** The entry as it is right before a write, or undefined when it is no longer what this job read. */
   const unchanged = async (entryId: string) => {
-    const now = await ctx.clockify.timeEntries
-      .get({ timeEntryId: entryId })
-      .catch(async (error: unknown) => {
-        if (await isClockifyNotFound(error)) return undefined;
-        throw error;
-      });
-    const { start, end } = now?.timeInterval ?? {};
+    const now = await find(entryId);
     const read = current.get(entryId);
-    if (!now || !read || !start || !end) return undefined;
-    const same =
-      fingerprint({ start, end, description: now.description ?? "" }) ===
-      fingerprint(read);
-    return same ? now : undefined;
+    if (!now || !read) return undefined;
+    return fingerprint(contentOf(now)) === fingerprint(read) ? now : undefined;
   };
 
   let created = 0;
@@ -270,6 +292,7 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     updated: plan.update.length,
     removed: plan.remove.length,
     left: plan.left.length,
+    deleted: plan.left.filter(({ by }) => by === "deleted").length,
     held: plan.held.length,
     theirs,
     unresolved,
@@ -277,6 +300,21 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
 };
 export default handler;
 ```
+
+## Undo the import
+
+An add-on undoes only its own change. The stored pieces say which entries it made, and `written` says what it wrote. An undo is therefore the same plan with an empty source, for all days that have a stored piece:
+
+| The entry now                                     | The undo                                                                                                        |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| It is as the add-on wrote it                      | `remove`: delete the entry, then its row.                                                                       |
+| A person changed it, or moved it to any other day | `left`, by `changed`. The entry stays with all its fields. Name it on the page, so that a person can delete it. |
+| A person deleted it                               | `left`, by `deleted`. Nothing to do.                                                                            |
+| No stored piece has it                            | The add-on did not make it. Do not touch it, also when it looks equal.                                          |
+
+Do not delete by description, tag or time: a person can have an equal entry. Do not undo from a list that the page sends: read the stored pieces.
+
+Run the undo in the job that imports. A second job could delete while the import still creates. In the job above, an action for admins stores `undone: true` with the calendar and starts the job. Keep the rows in `left`. When a person takes the import up again without `undone`, the job then creates the removed entries again, and leaves alone what the person changed or deleted.
 
 Test these cases:
 
@@ -287,3 +325,5 @@ Test these cases:
 - an entry that a person changed, and then a move of its event
 - an entry that a person deleted, and then a move of its event
 - an equal entry that a person made first
+- an undo with an entry that a person changed, one that a person moved outside the days of the import, one that a person deleted and one that a person made
+- an undo of a past day, and the import after an undo

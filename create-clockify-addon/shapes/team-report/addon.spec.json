@@ -1,0 +1,81 @@
+{
+  "specVersion": 2,
+  "key": "team-report",
+  "name": "Team report",
+  "description": "Adds up the hours of each person and each project for a range of days.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "report": {
+      "type": "sidebar",
+      "label": "Team report",
+      "accessLevel": "ADMINS",
+      "uses": [
+        "users.getCurrentUser",
+        "users.list",
+        "projects.list",
+        "timeEntries.listForUser"
+      ]
+    }
+  },
+  "decisions": {
+    "period.timeZone": {
+      "choice": "viewer",
+      "by": "open",
+      "reason": "The days are calendar days of the person who opens the page, and the page names the zone."
+    },
+    "period.weekStart": {
+      "choice": "profile",
+      "by": "open",
+      "reason": "The page opens on the current week of the viewer's Clockify profile."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "open",
+      "reason": "timeEntriesIn leaves out a timer that still runs."
+    },
+    "period.entryTypes": {
+      "choice": "work",
+      "by": "open",
+      "reason": "Breaks, holidays and time off are not in the hours."
+    },
+    "period.rounding": {
+      "choice": "exact",
+      "by": "open",
+      "reason": "The page adds milliseconds and rounds only the figures that it prints."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "open",
+      "reason": "The page has accessLevel ADMINS."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "open",
+      "reason": "Each person with time in the range has a line."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "open",
+      "reason": "The time of a person who left stays in the total."
+    },
+    "records.archivedProjects": {
+      "choice": "included",
+      "by": "open",
+      "reason": "The time on an archived project stays in the total."
+    }
+  },
+  "questions": {
+    "overnight": {
+      "question": "To which day belongs an entry that ends after midnight?",
+      "options": {
+        "start": "The whole entry counts on the day on which it starts.",
+        "split": "The part before midnight counts on the first day and the rest on the next one."
+      },
+      "choice": "start",
+      "by": "open",
+      "reason": "The page counts each entry that starts in the range, as a whole."
+    }
+  }
+}

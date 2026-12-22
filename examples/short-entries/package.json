@@ -8,7 +8,7 @@
     "name": "short-entries",
     "generated": {
       "files": {
-        "tsconfig.json": "cab4864c108cec9a",
+        "tsconfig.json": "606c1a47db404104",
         "eslint.config.mjs": "996ee390d2f08ab1",
         "AGENTS.md": "89f05a2d81942af5",
         "CLAUDE.md": "336cc4fbf19beaad",
@@ -28,7 +28,7 @@
         "ready": "715a39834beadba2",
         "studio": "f8f616e33b77ce81",
         "regenerate": "409214ca8d5c4fa1",
-        "lint": "b18c256e745fa757",
+        "lint": "e3965645164e0899",
         "format": "f68b51ec231eb214",
         "format:check": "8544894d5c040153",
         "test": "e399159c2bdba62d",
@@ -85,7 +85,7 @@
     "ready": "create-clockify-addon --ready",
     "studio": "create-clockify-addon --studio",
     "regenerate": "create-clockify-addon --regenerate",
-    "lint": "eslint src tests --max-warnings=0",
+    "lint": "eslint src tests workflow --max-warnings=0",
     "format:check": "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
     "test": "node --import tsx --test tests/*.test.ts",
     "verify:fast": "npm run typecheck && npm run spec:check",

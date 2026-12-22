@@ -149,6 +149,12 @@ export function addonLines(spec, { manifest, slots }, stored) {
         (slot) =>
           `- No page calls ${code(slot.id)}. Its caller: ${slot.calledBy}`,
       ),
+    ...slots
+      .filter((slot) => slot.forOthers)
+      .map(
+        (slot) =>
+          `- With ${code(slot.id)} every member can change what belongs to another person, and Clockify does not check it: ${slot.forOthers}`,
+      ),
     ...Object.entries(spec.webhooks ?? {}).map(
       ([id, hook]) =>
         `- Webhook ${code("webhooks." + id)} on ${[hook.events].flat().join(", ")}, mode ${hook.mode ?? "reconcile"}${calls(hook.uses)}.`,

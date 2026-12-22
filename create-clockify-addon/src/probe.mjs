@@ -432,6 +432,7 @@ export async function main(load, output) {
         directory,
         fixtures,
         exampleDeliveries,
+        isWrite: (operation) => findOperation(operation)?.effect !== "read",
         sendRoute: (path, { raw: body, ...options }) => {
           const [route] = path.split("?");
           if (body !== undefined) raw = { path: route, body };

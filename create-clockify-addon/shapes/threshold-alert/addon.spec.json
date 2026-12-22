@@ -1,0 +1,197 @@
+{
+  "specVersion": 2,
+  "key": "threshold-alert",
+  "name": "Threshold alert",
+  "description": "Sends one message when the hours of a project reach a share of its limit for the month.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "alerts": {
+      "type": "sidebar",
+      "label": "Alerts",
+      "accessLevel": "ADMINS",
+      "uses": ["users.getCurrentUser", "projects.list"],
+      "actions": {
+        "limit": {
+          "accessLevel": "ADMINS",
+          "body": {
+            "project": "string",
+            "hours": "number"
+          },
+          "uses": ["projects.list"]
+        },
+        "configure": {
+          "accessLevel": "ADMINS",
+          "body": {
+            "percents": "string",
+            "destination": "string?",
+            "timeZone": "string"
+          }
+        }
+      }
+    }
+  },
+  "jobs": {
+    "check": {
+      "concurrency": "one-per-workspace",
+      "every": "hour",
+      "uses": ["users.list", "projects.list", "timeEntries.listForUser"]
+    },
+    "deliver": {
+      "concurrency": "one-per-job"
+    }
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, percent INTEGER NOT NULL, period TEXT NOT NULL, used_ms BIGINT NOT NULL, limit_ms BIGINT NOT NULL, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, project_id, period, percent))"
+      ]
+    }
+  ],
+  "outside": {
+    "alerts": {
+      "address": {
+        "typedBy": "ADMINS"
+      },
+      "sends": [
+        "the name and ID of a project that reached a share of its limit",
+        "its limit and its hours in the month"
+      ],
+      "variables": {
+        "ALERT_SIGNING_SECRET": {
+          "type": "secret",
+          "description": "Signs each message, so that the receiver can check who sent it."
+        }
+      }
+    }
+  },
+  "decisions": {
+    "period.timeZone": {
+      "choice": "workspace",
+      "by": "open",
+      "reason": "An admin sets one zone in the add-on. The month starts there."
+    },
+    "period.weekStart": {
+      "choice": "no-weeks",
+      "by": "open",
+      "reason": "The limit is for a month."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "open",
+      "reason": "A timer counts after it stops."
+    },
+    "period.entryTypes": {
+      "choice": "work",
+      "by": "open",
+      "reason": "Breaks, holidays and time off do not use the limit."
+    },
+    "people.viewers": {
+      "choice": "recipients",
+      "by": "open",
+      "reason": "Only admins open the page. The address that an admin types gets each message."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "open",
+      "reason": "The time of every person on the project counts."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "open",
+      "reason": "The time of a person who left still uses the limit."
+    },
+    "records.archivedProjects": {
+      "choice": "included",
+      "by": "open",
+      "reason": "An archived project keeps its limit until an admin sets it to 0."
+    }
+  },
+  "questions": {
+    "subject": {
+      "question": "What has a limit, and for which period?",
+      "options": {
+        "project-month": "A project, in hours for a calendar month.",
+        "person-week": "A person, in hours for a week.",
+        "other": "Another total or another period. Change src/lib/usage.ts."
+      },
+      "choice": "project-month",
+      "by": "open",
+      "reason": "src/lib/usage.ts adds up the hours of each project in the month."
+    },
+    "jump": {
+      "question": "What does one large entry send that passes several thresholds at once?",
+      "options": {
+        "each": "One message for each threshold.",
+        "highest": "One message, for the highest threshold."
+      },
+      "choice": "each",
+      "by": "open",
+      "reason": "Each threshold has its own message."
+    },
+    "already": {
+      "question": "What happens when the total is over a threshold when an admin sets the limit?",
+      "options": {
+        "send": "The next check sends the message.",
+        "silent": "Nothing. Only a later crossing sends one."
+      },
+      "choice": "send",
+      "by": "open",
+      "reason": "The check does not know how long the total was over."
+    },
+    "again": {
+      "question": "The total falls below a threshold and reaches it again in the same month. Is there a second message?",
+      "options": {
+        "no": "No. Each threshold sends one message in a month.",
+        "yes": "Yes, one for each crossing."
+      },
+      "choice": "no",
+      "by": "open",
+      "reason": "The table keeps one alert for each project, month and threshold."
+    },
+    "when": {
+      "question": "How soon must the message come?",
+      "options": {
+        "hourly": "Within an hour. The add-on checks on a schedule.",
+        "at-once": "When the entry is saved. The add-on also needs webhooks."
+      },
+      "choice": "hourly",
+      "by": "open",
+      "reason": "The job runs each hour."
+    },
+    "channel": {
+      "question": "Who gets the message?",
+      "options": {
+        "webhook": "A web address that an admin types. It gets signed JSON.",
+        "chat": "A Slack or Microsoft Teams channel, as text for people.",
+        "mail": "People, by mail through a mail service."
+      },
+      "choice": "webhook",
+      "by": "open",
+      "reason": "src/lib/alerts.ts has the content."
+    },
+    "late": {
+      "question": "How long does time count that somebody saves for a month that has ended?",
+      "options": {
+        "week": "For 7 days. A message for the ended month still goes out, and it names the month.",
+        "none": "Not at all. Time that is saved after the last check of a month sends nothing.",
+        "other": "For another number of days, at most 28. Change LATE_DAYS in src/lib/usage.ts."
+      },
+      "choice": "week",
+      "by": "open",
+      "reason": "In the first 7 days of a month the check also reads the month before. It compares that month again when it has more time than at the last check."
+    },
+    "overnight": {
+      "question": "To which month belongs an entry that starts on the last day of a month and ends after midnight?",
+      "options": {
+        "start": "The whole entry counts in the month in which it starts.",
+        "split": "The part before midnight counts in the first month and the rest in the next one."
+      },
+      "choice": "start",
+      "by": "open",
+      "reason": "src/lib/usage.ts adds up each entry that starts in the month, as a whole."
+    }
+  }
+}
