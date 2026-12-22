@@ -365,29 +365,243 @@ export const invariants = defineInvariants({
     expect(changes).toHaveLength(10);
   });
 
-  it("names a new, a changed and a dropped decision", () => {
-    const side = (decisions: object) => ({
+  describe("names each kind of change, alone", () => {
+    const side = (part: object = {}) => ({
       request: "same",
-      spec: { decisions },
-      effects: [],
-      handlers: [],
-      outline: { items: [], rest: "" },
+      spec: {},
+      effects: [] as object[],
+      handlers: [] as string[],
+      invariants: "",
+      outline: { items: [] as object[], rest: "" },
+      ...part,
     });
-    expect(
-      reviewChanges(
-        side({
-          "period.timeZone": { choice: "viewer", by: "answered" },
-          "people.managers": { choice: "admins", by: "answered" },
-        }),
-        side({
-          "period.timeZone": { choice: "fixed", by: "answered" },
-          "period.weekStart": { choice: "monday", by: "answered" },
-        }),
-      ),
-    ).toEqual([
-      'New decision `period.weekStart`. `{"choice":"monday","by":"answered"}`',
-      "Dropped decision `people.managers`",
-      "Changed decision `period.timeZone`: `choice` was `viewer` and is now `fixed`",
-    ]);
+    const effect = (over: object = {}) => ({
+      operation: "tags.list",
+      request: "GET /tags",
+      effect: "read",
+      write: false,
+      scope: "TAG_READ",
+      callers: ["webhooks.a"],
+      ...over,
+    });
+    /** Another operation with the same scope, so that the row is about the operation alone. */
+    const kept = effect({ operation: "tags.get" });
+    const items = (...found: object[]) => ({
+      invariants: JSON.stringify(found),
+      outline: { items: found, rest: "" },
+    });
+    const item = (list: string, name = "one", code = "x") => ({ list, name, code });
+    const spec = (part: object) => ({ spec: part });
+    const states = ["idle", "running", "succeeded", "failed", "interrupted"];
+    const migrate = (id: string, dropped: string) =>
+      `Migration needed: job \`${id}\` drops ${dropped}. A stored run in a dropped state or kind makes each read of it throw, so a new migration must move these rows of \`clockify_job_subjects\` first.`;
+    const newVersion =
+      "The SDK applies a version once, so an installed database keeps what the approved version made. Put the change in a new version.";
+    const labels = [
+      ["invariants", "invariant"],
+      ["settled", "invariant when no work is pending"],
+      ["upgrade", "invariant after an upgrade"],
+      ["steps", "step"],
+      ["faults", "fault"],
+    ] as const;
+
+    it.each<[string, object, object, string[]]>([
+      ["request", { request: "other" }, {}, ["Changed request. Read it below"]],
+      [
+        "new scope",
+        { effects: [] },
+        { effects: [effect()] },
+        [
+          "New scope `TAG_READ`. `tags.list` needs it",
+          "New operation `tags.list`. It reads (read, `GET /tags`) for `webhooks.a`",
+        ],
+      ],
+      [
+        "dropped scope",
+        { effects: [effect()] },
+        { effects: [] },
+        ["Dropped scope `TAG_READ`", "Dropped operation `tags.list`"],
+      ],
+      [
+        "new operation that writes, behind an approved scope",
+        { effects: [kept] },
+        { effects: [kept, effect({ write: true, effect: "create" })] },
+        ["New operation `tags.list`. It writes (create, `GET /tags`) for `webhooks.a`"],
+      ],
+      [
+        "dropped operation",
+        { effects: [kept, effect()] },
+        { effects: [kept] },
+        ["Dropped operation `tags.list`"],
+      ],
+      [
+        "changed callers",
+        { effects: [effect({ callers: ["webhooks.a", "jobs.b"] })] },
+        { effects: [effect({ callers: ["webhooks.a", "jobs.c"] })] },
+        ["Changed operation `tags.list`: `callers` adds `jobs.c` and drops `jobs.b`"],
+      ],
+      [
+        "changed scope of an operation",
+        { effects: [effect()] },
+        { effects: [effect({ scope: "TAG_WRITE" })] },
+        [
+          "New scope `TAG_WRITE`. `tags.list` needs it",
+          "Dropped scope `TAG_READ`",
+          "Changed operation `tags.list`: `scope` was `TAG_READ` and is now `TAG_WRITE`",
+        ],
+      ],
+      [
+        "new webhook",
+        {},
+        spec({ webhooks: { a: { events: "NEW_TAG", mode: "once" } } }),
+        ["New webhook `a`. Events `NEW_TAG`, mode once"],
+      ],
+      [
+        "dropped webhook",
+        spec({ webhooks: { a: { events: ["NEW_TAG"] } } }),
+        {},
+        ["Dropped webhook `a`"],
+      ],
+      [
+        "changed webhook",
+        spec({ webhooks: { a: { events: ["NEW_TAG"] } } }),
+        spec({ webhooks: { a: { events: ["NEW_TASK"], mode: "once" } } }),
+        [
+          "Changed webhook `a`: `events` adds `NEW_TASK` and drops `NEW_TAG`; `mode` was `reconcile` and is now `once`",
+        ],
+      ],
+      ["new handler", {}, { handlers: ["jobs.a"] }, ["New handler `src/handlers/jobs.a.ts`"]],
+      [
+        "dropped handler",
+        { handlers: ["jobs.a"] },
+        {},
+        ["Dropped handler `src/handlers/jobs.a.ts`"],
+      ],
+      ["new job", {}, spec({ jobs: { a: {} } }), ["New job `a`. It starts on demand"]],
+      [
+        "new job with a schedule",
+        {},
+        spec({ jobs: { a: { every: "day", uses: ["tags.list"] } } }),
+        ['New job `a`. `{"every":"day"}`'],
+      ],
+      ["dropped job", spec({ jobs: { a: {} } }), {}, ["Dropped job `a`"]],
+      [
+        "changed job",
+        spec({ jobs: { a: { every: "day" } } }),
+        spec({ jobs: { a: { every: "hour" } } }),
+        ["Changed job `a`: `every` was `day` and is now `hour`"],
+      ],
+      [
+        "new job state",
+        spec({ jobs: { a: {} } }),
+        spec({ jobs: { a: { states: [...states, "paused"] } } }),
+        ["Changed job `a`: `states` adds `paused`"],
+      ],
+      [
+        "dropped job state",
+        spec({ jobs: { a: { states: [...states, "paused"] } } }),
+        spec({ jobs: { a: {} } }),
+        ["Changed job `a`: `states` drops `paused`", migrate("a", "`paused`")],
+      ],
+      [
+        "dropped job kind",
+        spec({ jobs: { a: { kinds: { run: 1, retry: 1 } } } }),
+        spec({ jobs: { a: { kinds: { run: 1 } } } }),
+        ["Changed job `a`: `kinds.retry` is gone. It was `1`", migrate("a", "`retry`")],
+      ],
+      [
+        "new migration",
+        {},
+        spec({ migrations: [{ version: 1, statements: ["A", "B"] }] }),
+        ["New migration `1`. Each installed database runs it once: `A`, `B`"],
+      ],
+      [
+        "dropped migration",
+        spec({ migrations: [{ version: 1, statements: ["A"] }] }),
+        {},
+        ["Dropped migration `1`"],
+      ],
+      [
+        "changed migration",
+        spec({ migrations: [{ version: 1, statements: ["A"] }] }),
+        spec({ migrations: [{ version: 1, statements: ["B"] }] }),
+        [`Changed migration \`1\`: \`statements\` adds \`B\` and drops \`A\`. ${newVersion}`],
+      ],
+      [
+        "another store",
+        spec({ store: "sqlite" }),
+        spec({ store: "postgres" }),
+        [
+          "Migration needed: the store was `sqlite` and is now `postgres`. The SDK copies no data between stores.",
+          "Changed spec: `store` was `sqlite` and is now `postgres`",
+        ],
+      ],
+      ...labels.flatMap<[string, object, object, string[]]>(([list, label]) => [
+        [`new ${label}`, {}, items(item(list)), [`New ${label} "one"`]],
+        [`dropped ${label}`, items(item(list)), {}, [`Dropped ${label} "one"`]],
+        [
+          `changed ${label}`,
+          items(item(list)),
+          items(item(list, "one", "y")),
+          [`Changed ${label} "one": its code changed`],
+        ],
+        [
+          `order of each ${label}`,
+          items(item(list), item(list, "two")),
+          items(item(list, "two"), item(list)),
+          [`Changed order of each ${label}: "two", "one"`],
+        ],
+      ]),
+      [
+        "invariants code outside the named items",
+        { invariants: "a", outline: { items: [], rest: "a" } },
+        { invariants: "b", outline: { items: [], rest: "b" } },
+        [
+          "Changed code or comments in `workflow/invariants.ts` outside the named invariants, steps and faults. Read the file",
+        ],
+      ],
+      [
+        "new decision",
+        {},
+        spec({ decisions: { zone: { choice: "viewer" } } }),
+        ['New decision `zone`. `{"choice":"viewer"}`'],
+      ],
+      [
+        "dropped decision",
+        spec({ decisions: { zone: { choice: "viewer" } } }),
+        {},
+        ["Dropped decision `zone`"],
+      ],
+      [
+        "changed decision",
+        spec({ decisions: { zone: { choice: "viewer" } } }),
+        spec({ decisions: { zone: { choice: "fixed" } } }),
+        ["Changed decision `zone`: `choice` was `viewer` and is now `fixed`"],
+      ],
+      [
+        "another field of the spec",
+        spec({ icon: "a.svg", name: "One" }),
+        spec({ name: "Two", iconPath: "/b.svg" }),
+        [
+          "Changed spec: `icon` is gone. It was `a.svg`",
+          "Changed spec: `iconPath` is new: `/b.svg`",
+          "Changed spec: `name` was `One` and is now `Two`",
+        ],
+      ],
+      [
+        "only the spelling of the spec",
+        spec({ webhooks: { a: { events: "NEW_TAG" } } }),
+        spec({ webhooks: { a: { events: ["NEW_TAG"] } } }),
+        ["Changed only the order or the layout in `addon.spec.json`. Read the file"],
+      ],
+      [
+        "only what the tool says",
+        {},
+        {},
+        ["Changed only what the tool says about the same files. Review the whole proposal"],
+      ],
+    ])("%s", (_name, before, after, expected) => {
+      expect(reviewChanges(side(before), side(after))).toEqual(expected);
+    });
   });
 });
