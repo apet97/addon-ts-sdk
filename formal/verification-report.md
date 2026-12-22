@@ -70,30 +70,9 @@ In the exit-2 run, twelve groups passed. The `tla` group reported `error`, becau
 
 ## Limits
 
-At a load near 36, `ClockifyJobsLease1` took longer than 30 s. A machine loaded far beyond that can still reach the 180 s guard. The `tla` group then reports `error` with no violated invariant: run the suite again on a quieter machine. The limits of the [earlier receipt](#limits-and-delivery-checks) and the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) still apply. The skill's coverage table lists the unreleased rules that no formal property checks, with their regression tests.
+At a load near 36, `ClockifyJobsLease1` took longer than 30 s. A machine loaded far beyond that can still reach the 180 s guard. The `tla` group then reports `error` with no violated invariant: run the suite again on a quieter machine. The limits of the [first six groups](#limits-of-the-first-six-groups) and the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) still apply. The skill's coverage table lists the unreleased rules that no formal property checks, with their regression tests.
 
-## Earlier six-group receipt
-
-**All six groups passed. All 114 properties passed.** The timed `npm run verify:formal` run exited 0 in **1.58 s wall time** (1,323 ms inside the runner). Each of 35 independent scratch breaks produced a named failing property and exit 1. The pre-update lease error was verification drift. The bounded checks found no product bug.
-
-### Revision and scope
-
-The previous baseline commit was `500e45ca8da46f1b644b4b4ec5fd82eb0cad8d3f`. All six checks are reconciled and synced to commit `239b97421900f08a111d88b11df9ce4b732eaeab`. The SHA-256 fingerprint of all tracked and untracked, nonignored files in `addon-sdk/src` at that commit is `5bafc300dfa999e65b63934b24ca87dc047c4405fc3bdbc94d29b561cf674404` (command in the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md)). The [ancestor JSON](baseline-500e45c.json) records an earlier run with 41 passing and 34 failing properties.
-
-### Before and after
-
-The first command, `npm run verify:formal -- --json`, ran after the product changes and before any verifier edit. It exited **2 in 588 ms**: the lease group reported `completedTtlMs must be a positive safe integer.` for the old 0.00001 ms fixture and never reached the two fractional-deadline assertions. All 73 properties that it reported passed.
-
-| Group        | Before                                        | After                                         | Outcome and search bounds                                                                                                                            |
-| ------------ | --------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Storage      | 11 pass                                       | 17 pass                                       | **Updated.** 1,120 generation histories plus independent snapshot, identity, codec and lookup probes.                                                |
-| Leases       | 11 pass, then error                           | 23 pass                                       | **Updated.** 98,304 five-action histories, 18 FIFO cases, six mixed-expiry orders. Wrapper schedules increased from 480 to 960.                      |
-| Client       | 15 pass                                       | 26 pass                                       | **Updated.** 1,008 transport cases. Eight SDK body-read schedules plus targeted construction, backoff and replay checks.                             |
-| Auth         | 7 pass                                        | 11 pass                                       | **Updated.** 264 signed cases, three startup configurations, two policy/envelope schedules and a concurrent PEM import failure/retry.                |
-| Registration | 25 pass                                       | 32 pass                                       | **Updated.** Four descriptor writers, two verified writers, two Marketplace limits, a health binding, three misses and two middleware schedules.     |
-| TLC          | 4 pass, 8,191 generated / 840 distinct states | 5 pass, 8,253 generated / 860 distinct states | **Updated.** Two workers, one key, one attempt per worker, time 0–3, lease 1 and completion TTL 2. Iterative deepening can vary the generated count. |
-
-### What the updated checks cover
+## What the first six groups check
 
 - **[Storage](storage.mjs)**: the [installation store](../addon-sdk/src/clockify/clockify-installation-store.ts) snapshots nested inputs before codec awaits, checks both row IDs before decode and passes context through rotation. The check reloads an intact row through the same observed codec, then changes only `installedAt` or `backendUrl` (also removes it). Both credentials use the new v2 key. An independent Web Crypto fixture reproduces the older four-part v1 wire format without AAD and uses the fallback key on both fields. A caller edit and removal must not change the original webhook. Key checks cover AES lengths 128, 192 and 256, the two usages and a wrong algorithm. Five local, absolute, root and nonmatching path pairs cross three identities for base-path stripping and row selection ([lifecycle normalization](../addon-sdk/src/clockify/clockify-lifecycle.ts)).
 - **[Leases](leases.mjs)**: the [implementation](../addon-sdk/src/clockify/clockify-webhook-idempotency.ts) requires a positive safe-integer millisecond duration and a representably later deadline, at the constructor, claim, wrapper and completion (`assertDuration`, [tests](../addon-sdk/tests/webhook-idempotency.test.ts)). The check rejects 0.00001, 0, −1, 1.5, NaN, infinity and an unsafe integer, keeps ownership, and checks 1 ms deadlines at epoch 1700000000000 with expiry at the next millisecond. Boolean `claim` and `claimState` run against one history oracle. Executed work returns `{status: "completed", value}`, a duplicate has `status: "duplicate"` with reason `in_progress` or `completed`, and a 503 reports whether release succeeded. Probes cover claim-only store fallback, generated owners across expiry, shared mutable options at finalization and mixed heap deadlines.
@@ -102,7 +81,7 @@ The first command, `npm run verify:formal -- --json`, ran after the product chan
 - **[Registration](registration.mjs)**: the [router](../addon-sdk/src/shared/addon.ts) indexes allowed methods at registration and removes them on rollback, and [Clockify](../addon-sdk/src/clockify/clockify-addon.ts) restores state on append failure. A replacement over a manual binding and an append to a frozen manifest array are refused. A throwing array append exercises rollback after binding, then retry and identical redeclaration. The 21st webhook and second sidebar fail with the Marketplace issue path and keyword ([rules](../addon-sdk/src/clockify/clockify-manifest-validation.ts)).
 - **TLC** ([model](ClockifyWebhookIdempotency.tla), [configuration](ClockifyWebhookIdempotency.cfg), [runner](tla.mjs)): one `ClaimState` action captures the store result, and `ClaimResult` compares it with an independent expectation. The runner verifies the v1.7.4 jar SHA-256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`. TLC 2.19 ran on OpenJDK 21.0.10 with one search worker and depth 20.
 
-### Lease state chart
+## Lease state chart
 
 | State observed on claim       | Result      | Next state                            |
 | ----------------------------- | ----------- | ------------------------------------- |
@@ -112,9 +91,9 @@ The first command, `npm run verify:formal -- --json`, ran after the product chan
 
 A live owner's successful completion starts retention. Release clears only its own live attempt. A stale worker can finish its callback after a successor acquires the key: the wrapper then observes lost ownership, and its cleanup keeps the successor. TLC explores these transitions without requiring callbacks to finish.
 
-### Scratch-break evidence
+## Scratch-break evidence
 
-Each break ran alone in a disposable copy of the source, with a passing control, and its cited assertion changed to fail with exit 1. The restored copy reproduced every group result, property, observation count and distinct-state count, and its source and model files matched the workspace byte for byte.
+The breaks ran at commit `239b97421900f08a111d88b11df9ce4b732eaeab`. Each one ran alone in a disposable copy of the source, with a passing control, and its cited assertion changed to fail with exit 1. The restored copy reproduced every group result, property, observation count and distinct-state count, and its source and model files matched the workspace byte for byte.
 
 | Group            | Deliberate breaks caught and observations                                                                                                                                                                                                                                                                                                                                                                        |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -127,7 +106,7 @@ Each break ran alone in a disposable copy of the source, with a passing control,
 
 One preliminary v1-removal run stopped early, because a key-length control also used the legacy wire format. The control now supplies v2 context, and the final run failed at the independent legacy-read assertion with exit 1.
 
-### Limits and delivery checks
+## Limits of the first six groups
 
 | Area           | Remaining non-coverage                                                                                                                                                                                                                                                                                            |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -136,5 +115,3 @@ One preliminary v1-removal run stopped early, because a key-length control also 
 | Client         | Injected fetch, timers and synthetic method/body pairs. The suite does not cover every HTTP-date spelling, reset header, timer leak, SDK error-body size boundary or real transport. Generic successful response streams are caller-owned.                                                                        |
 | Auth           | Synthetic RSA fixtures and a bounded PEM schedule. Cache growth, all JWT claim profiles, all header encodings, component/lifecycle policies and cryptographic timing guarantees remain outside this check.                                                                                                        |
 | Registration   | Registration fixtures use schema 1.4. Other schema versions, arbitrary proxies, every role/lifecycle/health outcome, structured-settings limits and application middleware effects remain outside the proof.                                                                                                      |
-
-The four skill commands passed, including the documentation gate for this report and both skill copies. Direct ESLint with zero warnings and direct Prettier checks passed for every verifier module and the runner. `npm run ci:verify` passed at commit `239b97421900f08a111d88b11df9ce4b732eaeab` (51/51 test files and 792/792 tests). The gate covers coverage thresholds, lint, format, build, public API snapshot, `verify:dist`, package lint and consumer, all four packed Node, Worker and `workerd` scaffolds, 0 vulnerabilities in `audit:prod` and `audit:all`. `npm run verify:schema-live` and `workers-compat` (`npm ci`, `npm test`, `npm run bundle`, `npm audit`) also passed.
