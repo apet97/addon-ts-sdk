@@ -16,6 +16,7 @@ import {
   startAddonRequest,
   verifyAddon,
 } from "create-clockify-addon";
+import { madeOnce } from "./made-once";
 
 const repository = resolve(import.meta.dirname, "../..");
 const modules = join(repository, "node_modules");
@@ -103,6 +104,10 @@ function approveAtTerminal(directory: string, answer?: string) {
 async function approvedExample(prefix: string) {
   const directory = await mkdtemp(join(tmpdir(), prefix));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await approvedShortEntries(directory);
+  return directory;
+}
+const approvedShortEntries = madeOnce(async (directory) => {
   await cp(join(repository, "examples/short-entries"), directory, {
     recursive: true,
     filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
@@ -112,8 +117,7 @@ async function approvedExample(prefix: string) {
   await proposeAddon({ directory });
   const approval = await approveAtTerminal(directory);
   expect(approval.code, approval.output).toBe(0);
-  return directory;
-}
+});
 
 /**
  * The examples whose new proposal waits for the owner's approval. Remove the entry when the owner has approved it:
@@ -573,6 +577,11 @@ Object.defineProperty(invariants, "steps", {
       const directory = await approvedExample("workflow-killed-");
       const left = async () =>
         (await readdir(directory)).filter((name) => name.startsWith(".workflow-invariants-"));
+      // The workflow runs the approved invariants after the project's own verify script, whatever that says.
+      const file = join(directory, "package.json");
+      const pkg = JSON.parse(await readFile(file, "utf8"));
+      pkg.scripts.verify = "true";
+      await writeFile(file, JSON.stringify(pkg));
 
       const child = spawn(
         process.execPath,

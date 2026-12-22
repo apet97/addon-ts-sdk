@@ -12,6 +12,7 @@ import {
 } from "create-clockify-addon";
 import { reviewChanges } from "../../create-clockify-addon/src/spec-diff.mjs";
 import { sealOf } from "../../create-clockify-addon/src/workflow.mjs";
+import { madeOnce } from "./made-once";
 
 const repository = resolve(import.meta.dirname, "../..");
 const creatorBin = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
@@ -46,17 +47,20 @@ async function folder() {
   };
 }
 
-/** A copy of the short-entries example with an approval of its own. */
-async function shortEntries() {
-  const project = await folder();
+/** The short-entries example with an approval of its own. */
+const approvedShortEntries = madeOnce(async (directory) => {
   for (const name of ["workflow", "addon.spec.json"])
-    await cp(join(repository, "examples/short-entries", name), project.at(name), {
+    await cp(join(repository, "examples/short-entries", name), join(directory, name), {
       recursive: true,
     });
   // The example's own approval may be older than its files. Then the proposal lists changes, and these tests need none.
-  await rm(project.at("workflow/approval.json"));
-  await proposeAddon({ directory: project.directory });
-  await project.approve();
+  await rm(join(directory, "workflow/approval.json"));
+  await proposeAddon({ directory });
+  await approveAddon({ directory, by: "Reviewer", unattended: true });
+});
+async function shortEntries() {
+  const project = await folder();
+  await approvedShortEntries(project.directory);
   return project;
 }
 
@@ -214,6 +218,12 @@ export const invariants = defineInvariants({
   ],
 });
 `;
+    const approvedSuite = madeOnce(async (directory) => {
+      await approvedShortEntries(directory);
+      await writeFile(join(directory, "workflow/invariants.ts"), invariants(suite));
+      await proposeAddon({ directory });
+      await approveAddon({ directory, by: "Reviewer", unattended: true });
+    });
     const outside =
       "- Changed code or comments in `workflow/invariants.ts` outside the named invariants, steps and faults. Read the file.";
     const deletes = '{ name: "a user deletes", run: () => undefined },';
@@ -261,10 +271,8 @@ export const invariants = defineInvariants({
         ["- Changed only the order or the layout in `workflow/invariants.ts`. Read the file."],
       ],
     ])("%s", async (_name, change, expected) => {
-      const { directory, at, edit, editSpec, approve, listed } = await shortEntries();
-      await writeFile(at("workflow/invariants.ts"), invariants(suite));
-      await proposeAddon({ directory });
-      await approve();
+      const { directory, edit, editSpec, listed } = await folder();
+      await approvedSuite(directory);
       await edit("workflow/invariants.ts", change);
       await editSpec((spec) => (spec.name = "Other"));
       await proposeAddon({ directory });
