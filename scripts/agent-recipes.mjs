@@ -65,7 +65,20 @@ export const recordSpecs = {
         uses: ["timeEntries.get", "users.list", "users.findUserTeamManagers"],
       },
     },
-    minimalSubscriptionPlan: "STANDARD",
+  },
+  team: {
+    components: {
+      team: {
+        type: "sidebar",
+        views: {
+          people: {
+            path: "/api/team",
+            accessLevel: "EVERYONE",
+            uses: ["users.list"],
+          },
+        },
+      },
+    },
   },
 };
 
@@ -417,6 +430,30 @@ const handler: WebhookHandler<"webhooks.timers"> = async (ctx) => {
     // The owner and the admins got it, because nobody manages this project or person. Say so in the message.
     standIn,
   });
+};
+export default handler;
+`,
+  },
+  team: {
+    "src/handlers/components.team.views.people.ts": `import {
+  HttpError,
+  isAdmin,
+  json,
+  listAll,
+} from "@apet97/clockify-addon-sdk/define";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"components.team.views.people"> = async (ctx) => {
+  const users = await listAll(ctx.clockify.users.list, {
+    status: "ACTIVE",
+    "include-roles": true,
+  });
+  if (isAdmin(ctx))
+    return json({ people: users.map(({ id, name }) => ({ id, name })) });
+  const viewer = users.find(({ id }) => id === ctx.userId);
+  const team = viewer?.roles?.find(({ role }) => role === "TEAM_MANAGER");
+  if (!team) throw new HttpError(403, "This list is for team managers.");
+  return json({ people: team.entities });
 };
 export default handler;
 `,

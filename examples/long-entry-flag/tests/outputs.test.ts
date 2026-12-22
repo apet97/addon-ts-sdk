@@ -375,7 +375,7 @@ test("a flag that also flips billable fails the write check", () =>
     checkWrites,
   ));
 test("a flag that drops the entry's other tags fails the write check", () =>
-  planted(HOOK, "? [...tags, known!]", "? [known!]", checkWrites));
+  planted(HOOK, "[...tags, tag]", "[tag]", checkWrites));
 test("a flag that clears the description fails the write check", () =>
   planted(
     HOOK,
@@ -384,12 +384,7 @@ test("a flag that clears the description fails the write check", () =>
     checkWrites,
   ));
 test("a flag that leaves the long-entry tag on a short entry fails the write check", () =>
-  planted(
-    HOOK,
-    ": tags.filter((id) => id !== known);",
-    ": tags;",
-    checkWrites,
-  ));
+  planted(HOOK, ": tags.filter((id) => id !== tag),", ": tags,", checkWrites));
 test("a flag that moves the entry off its project fails the write check", () =>
   planted(
     HOOK,

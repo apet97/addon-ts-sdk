@@ -574,10 +574,13 @@ const handler: JobHandler<"jobs.overdue"> = async (ctx) => {
       userId,
       timeInterval: { start: timeInterval.start },
     };
-    const { status } = await stopTimer(ctx.clockify, timer, { end });
-    // "not-running" needs nothing. For "other-stopped", tell the person: the timer that they had just started ended.
-    // The next run looks again at a timer that is still running after any other status.
-    results.push({ id, status });
+    const stopped = await stopTimer(ctx.clockify, timer, { end });
+    // The person had just started another timer, and Clockify ended that one. Keep a note that their page shows, so
+    // that they start it again.
+    if (stopped.status === "other-stopped")
+      await ctx.storage.put("endedTimers", userId, { at: ctx.now() });
+    // "not-running" needs nothing. The next run looks again at a timer that still runs after any other status.
+    results.push({ id, status: stopped.status });
   }
   return { results };
 };
@@ -1119,7 +1122,7 @@ function references(types, scripts, projects) {
         '- A Clockify call that fails because the record does not exist answers 404 `{ "error": … }` by itself. Clockify answers an unknown or malformed ID with HTTP 400 code 501, such as `Project doesn\'t belong to Workspace`, and only rarely 404; the SDK treats both as not found. So `await ctx.clockify.projects.get({ projectId })` needs no `try`. To answer with your own message, catch and test `await isClockifyNotFound(error)` from `@apet97/clockify-addon-sdk/clockify115`. It also knows a malformed ID, which the SDK does not send. The error has `statusCode`, not `status`.',
         "- An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record you read with the helper the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`.",
         "- A request without a token answers 401. A request with a token but from another origin, or without the page's same-origin headers (`Origin` on a POST, `Sec-Fetch-Site: same-origin` on a GET), answers 403. A plain `curl` with a token therefore gets 403: test the route as `offline-test.md` shows, which sends what the page sends.",
-        '- `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again.',
+        '- `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again. It is `OWNER`, `ADMIN` or `REGULAR_USER`: `people.md` shows a view for team managers.',
         '- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId, types: ["REGULAR"] })` yields each finished entry of working time that starts in the window (`timeEntries.listForUser` in `uses`), for every user when `userId` is left out (then `users.list` in `uses` too). Build the window with `ctx.days(from, to, timeZone)` or `dayWindow(from, to, timeZone)`. Read entries this way, not with a direct `ctx.clockify.timeEntries.listForUser` call that sends `start` and `end`: `npm run verify` rejects that call (`local-time.md` says why). `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.',
       ].join("\n"),
       stub("page", "components.panel"),
@@ -1158,7 +1161,7 @@ function references(types, scripts, projects) {
       "`restBefore` is the rest between the end of one shift and the start of the next. `longestPause` tells a pause from a rest. Choose it well below the rest that the rule asks for, so that a short rest does not pass as a long pause. Read the entries of one person, from some days before the first day that you show: the read finds an entry by its start.",
       stub("local", "components.week.views.rest"),
       "## Stop a timer",
-      "`timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`.",
+      "`timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. The race can still end the other timer: the answer is then `other-stopped`, with that timer in `stopped.entry`. Tell the person. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`, and code that never looks for `other-stopped` with `E_OTHER_STOPPED`.",
       stub("local", "jobs.overdue"),
       "## What the check rejects",
       "Do not send a period's own `start` and `end` to `timeEntries.listForUser`: Clockify reads those bounds as wall-clock time in the caller's time zone (for an add-on's own token, the user who installed it), so the rows it returns are shifted by that zone's offset. `timeEntriesIn` asks for 14 hours more on each side and keeps the entries that start in the period. Do not build days with `new Date(day)`, `getDay()` or `setHours()`, which use the server's zone, and do not assume a week starts on Monday or a day lasts 24 hours. An entry belongs to the day its start falls on.",
@@ -1277,7 +1280,8 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "| Whose time counts? | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window, { types })` reads them without `userId`. |",
         "| What is the person called? | `userNames(ctx.clockify)`, people who left included. |",
         "| Who manages this project? | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`. |",
-        "| Who manages this person? | `teamManagers(ctx.clockify, userId)`. It needs the STANDARD plan. |",
+        "| Who manages this person? | `teamManagers(ctx.clockify, userId)`. |",
+        '| Is the viewer a team manager? | The roles of `ctx.userId` in `users.list` with `"include-roles": true`. The token does not say it. |',
       ].join("\n"),
       "Do not use `userNames` as the list of employees: a reminder to people without entries then also goes to people who left. Do not use the list of active people for a total: it misses the hours of a person who left in the middle of the month. The answer to `people.inactiveUsers` in `decisions` tells which list the request means.",
       "Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows.",
@@ -1286,7 +1290,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
       json("managers"),
       stub("managers", "webhooks.timers"),
       "`people` is never empty. For a project or person without an active manager, it holds the owner and the admins, and `standIn` is true. Say this in the message. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when no active manager exists.",
-      "`projectManagers` reads the projects in `entities` of the role. Clockify gives the people of a team manager in this form (measured). No recording shows a project manager, so check one in a developer workspace first. The helper throws when a project manager comes without this list.",
+      "`projectManagers` reads the projects in `entities` of the role. Clockify gives the people of a team manager in this form (measured). No recording shows the projects of a project manager, so check one in a developer workspace first. The helper throws when a project manager comes without this list.",
       "The emulator starts without a manager. In a test, give people their roles before the add-on reads them:",
       block(
         "ts",
@@ -1300,6 +1304,11 @@ Object.assign(other!, {
 });`,
       ),
       "Test a project with two managers, a project without a manager and a project whose manager is deactivated.",
+      "## A view for team managers",
+      '`ctx.claims.workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER`. The token of a team manager says `REGULAR_USER`, like the token of a plain member (measured). So give the view or action `accessLevel: "EVERYONE"` and ask Clockify for the roles of the viewer. `entities` names the people of the team. The owner and the admins see everyone here:',
+      json("team"),
+      stub("team", "components.team.views.people"),
+      'In a test, call it as a person: `call("/api/team", { user: userId })`. The emulator signs the role that this person has.',
     ]),
     "background-job.md": recipe("Add a background job with recovery", [
       "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the run is interrupted when its lease expires, and the job can start again. A start refused while that lease lasts tries once more right after it expires. Jobs need a SQL store. See the [job fields](spec.md#job).",

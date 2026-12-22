@@ -505,7 +505,7 @@ function parameters(schema, skip = []) {
 const helperExamples = {
   stopTimer: [
     "const stopped = await stopTimer(ctx.clockify, entry, { end: ctx.now() });",
-    `stopTimer comes from "${sdk}/define". It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce.`,
+    `stopTimer comes from "${sdk}/define". It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
   ],
   viewerCalendar: [
     "const { timeZone, weekStart, assumed } = await viewerCalendar(ctx.clockify, ctx.claims);",

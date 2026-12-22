@@ -1,6 +1,7 @@
 import type { ClockifyCryptoKey, ClockifyPrivateKeyInput } from "../clockify/clockify-crypto-key";
 import type { ClockifyInstalledLifecyclePayload } from "../clockify/clockify-lifecycle";
 import { ClockifyHeaders, ClockifyQueryParams } from "../clockify/clockify-request-wire";
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser";
 import type { AddonRequest } from "../shared/request";
 
 export interface ClockifyTestKeys {
@@ -79,7 +80,7 @@ export function buildInstalledPayload(
 export async function signTestToken(
   privateKey: ClockifyPrivateKeyInput,
   addonKey: string,
-  claims: Record<string, unknown> = {},
+  claims: Pick<ClockifyAddonClaims, "workspaceRole"> & Record<string, unknown> = {},
   expiresIn: string | { readonly includeExpiration?: boolean; readonly expiresIn?: string } = "30m",
   options: boolean | { readonly includeExpiration?: boolean } = true,
 ) {
