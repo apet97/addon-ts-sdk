@@ -189,7 +189,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   compared: `world.compared(long.length, "an entry longer than the threshold")`. The report names the
   record that was missing (`InvariantReport.unproved`, and `ok` is false), and counts the records of each
   rule (`compared`). `--workflow propose` refuses a rule that never says it with
-  `E_INVARIANTS_NOT_COMPARED`. Migration: add the call to the check of each rule.
+  `E_INVARIANTS_NOT_COMPARED`. It follows the names of a rule to their code in the file, so a helper can make the
+  call. Migration: add the call to the check of each rule.
 - `checkInvariants` adds records, steps and faults of its own to every suite. They follow from the
   operations, events, jobs and settings of the add-on.
   - Records: two people and two projects with one name, a person who left, a team manager, a running timer,
@@ -204,7 +205,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
     process stops in the middle of a job, and an outside service refuses a message, is down, asks to wait or loses
     its answer.
 
-  Each run has three of these steps, every second one with a fault. Migration: let a step choose a person
+  Each run has three of these steps, every second one with a fault. `defaults` of the suite weighs one or leaves it
+  out with a reason. The proposal shows each reason to the person who approves, and refuses a reason or a weight that
+  it cannot read in the suite itself. Migration: let a step choose a person
   from `world.people()`, because the workspace also has a person who left, and an entry that
   `world.everyday(id)` does not claim.
 

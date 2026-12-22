@@ -812,7 +812,7 @@ function changesSince(approval, { reviewed, hashes, outline, directory }) {
  * Everything that a later step would refuse and that shows without generated code, as one list. A change to the
  * spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
  */
-async function findingsOf(directory, { spec, plan }) {
+async function findingsOf(directory, { spec, plan, outline }) {
   const rules = [
     planRule(directory, plan.manifest, spec),
     storageRule(spec.store),
@@ -825,7 +825,12 @@ async function findingsOf(directory, { spec, plan }) {
         code: "E_NOT_READY",
         message: `${id}: ${message}`,
       })),
-    ...(await invariantFindings(typescriptFor(directory), directory, plan)),
+    ...(await invariantFindings(
+      typescriptFor(directory),
+      directory,
+      plan,
+      outline.defaults,
+    )),
   ];
 }
 

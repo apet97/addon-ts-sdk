@@ -204,12 +204,12 @@ describe("what changed since the approval", { timeout: 120_000 }, () => {
   describe("names a changed invariants file beside another change", () => {
     const invariants = (
       body: string,
-    ) => `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+    ) => `import { defineInvariants, type InvariantWorld } from "@apet97/clockify-addon-sdk/testing";
 ${body}`;
     const suite = `export const LIMITS = [1, 5];
 export const TITLE = "a b";
 /** Comment one. */
-const first = { name: "from a variable", check: (world) => world.compared(1, "a record") };
+const first = { name: "from a variable", check: (world: InvariantWorld) => world.compared(1, "a record") };
 export const invariants = defineInvariants({
   invariants: [first, { name: "the total is right", description: "Zero is fine.", check: (world) => world.compared(1, "a record") }],
   steps: [
@@ -234,7 +234,10 @@ export const invariants = defineInvariants({
       [
         "an item outside the list",
         (text) =>
-          text.replace('variable", check: (world) => world', 'variable", check: (world) => !world'),
+          text.replace(
+            "(world: InvariantWorld) => world.compared(1",
+            "(world: InvariantWorld) => world.compared(2",
+          ),
         [outside],
       ],
       [
@@ -336,10 +339,7 @@ export const invariants = defineInvariants({
       text
         .replace('"a total"', '"another total"')
         .replace("no total is negative", "a total exists")
-        .replace(
-          '{ name: "the calendar is gone", check: (world) => world.compared(1, "a calendar") },',
-          "",
-        )
+        .replace(/\{\s*name: "the calendar is gone",[^}]*\},/, "")
         .replace(
           '{ kind: "clockify-429" }',
           '{ kind: "clockify-429" }, { kind: "webhook-repeat" }',
