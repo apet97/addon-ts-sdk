@@ -105,10 +105,12 @@ export const readinessGuidance = {
   "components.access": checklist + "#testing-on-multiple-environments",
   "tests.routes": "local check: a written test checks each view and action",
   "routes.success": "local check: each view and action answers with success",
-  "pages.buttons": "local check: a button sends all that its action needs",
+  "pages.buttons":
+    "local check: the forms and buttons of the pages work, and the pages still open after them",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
+  "work.seen": "local check: the run saw a write or a job do its work",
   "lists.complete": "local check: lists are read to their last page",
   "input.wrong": "local check: wrong input gets an answer below 500",
   "pages.outage": "local check: pages answer while Clockify fails",

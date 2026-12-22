@@ -47,6 +47,7 @@ it(
       webhooks: "pass",
       "jobs.schedules": "pass",
       "jobs.work": "pass",
+      "work.seen": "pass",
       "lists.complete": "pass",
       "input.wrong": "pass",
       // The page lets Clockify's error through, and the kit answers with a page that says what happened.

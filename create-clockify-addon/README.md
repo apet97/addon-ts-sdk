@@ -381,18 +381,28 @@ that a tool can read. The checks are:
   address outside it gets an empty 200 answer, and a service in `outside` gets
   `{}`. A run that fails after such a request is a warning that names it.
 - `scopes` also fails with `E_HANDLER_STUB` for each handler that nobody wrote.
-- `tests.routes` and `routes.success`: each view and action gets example values.
-  A route that answers HTTP 500 to them fails. A route that refuses them, whose
+- `tests.routes` and `routes.success`: the check uses the pages as a person does.
+  It fills in each form of a page and sends it to its action. A field keeps what
+  the page shows. An empty one gets an option of its list, a number within `min`,
+  `max` and `step`, a date, a time or an address in the format of its type, or what
+  its label and its hint ask for. When the action refuses a field in `errors`, the
+  check corrects it by what the message says, such as "Enter a month as YYYY-MM."
+  Then the jobs run, and the check presses the buttons that the pages show now. A
+  view or an action that no page shows gets example values. A route that answers
+  HTTP 500 to any of this fails. A route that refuses it all, whose
   test in `tests/routes.test.ts` is still the generated one, and that no other
   test calls, fails too: nothing shows that it works. A test calls a route when it
   has the whole path, with a value for each parameter, and the method, as in
   `twin.call("/api/imports/" + id + "/undo", { method: "POST" })`. With a test of
   your own a refusal is a warning. A route whose path got no ID of a record is a
   warning until a test calls it.
-- `pages.buttons`: a generated button sends the empty JSON object `{}`. An action
-  that has a button and answers HTTP 400 to that, because it needs fields, fails.
-  Declare the fields under `body` of the action, so that it gets no button, and
-  draw a form with that action.
+- `pages.buttons`: it names the forms that the check filled in and the buttons that
+  it pressed. A page that opens in a new workspace and breaks after somebody used
+  one of them fails, and so does a form that sends to a path that is no action. A
+  button that the kit adds sends the empty JSON object `{}`. An action
+  that has such a button and answers HTTP 400 to that, because it needs fields,
+  fails too. Declare the fields under `body` of the action, so that it gets no
+  button, and draw a form with that action.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
@@ -403,6 +413,8 @@ that a tool can read. The checks are:
   per workspace take turns. A job that never started, that called none of its
   `uses`, or that failed after a webhook or an action is a warning. A job that
   fails after an action with `start` fails the check.
+- `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
+  job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page
   and not the next one, and each list that has one page or less in the emulator.
 - `input.wrong`: no page, view or action answers HTTP 500 to a missing field, a
