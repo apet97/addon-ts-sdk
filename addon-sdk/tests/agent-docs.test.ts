@@ -14,6 +14,8 @@ import { project } from "../../create-clockify-addon/src/project.mjs";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import {
+  agentDocProblems,
+  checkRecipeNames,
   loadTypes,
   renderAgentDocs,
   renderLlms,
@@ -37,11 +39,40 @@ it("keeps the skill, its recipes and its copies equal to a fresh render", () => 
       ".agents/skills/build-clockify-addon/SKILL.md",
     ]),
   );
-  expect(staleAgentDocs(files)).toEqual([]);
+  expect(agentDocProblems(files)).toEqual([]);
+});
+
+it("fails the check when a page is longer than the shell of an agent shows", () => {
+  for (const [name, limit] of [
+    [`${skill}/SKILL.md`, 8_000],
+    [`${skill}/references/spec.md`, 10_000],
+  ] as const) {
+    const problems = (text: string) => agentDocProblems({ ...files, [name]: text });
+    const stale = `${name}: stale agent doc. Run npm run docs:agents.`;
+    expect(problems("x".repeat(limit))).toEqual([stale]);
+    // The limit counts bytes: "é" has two.
+    expect(problems("é".repeat(limit / 2) + "x")).toEqual([
+      stale,
+      expect.stringContaining(
+        `${name}: ${limit + 1} bytes, and the limit is ${limit}. An agent's shell cuts an answer above about 12,000 characters`,
+      ),
+    ]);
+  }
+});
+
+it("refuses a page that names a missing recipe, and a recipe that no page names", () => {
+  const start = `${skill}/SKILL.md`;
+  expect(() => checkRecipeNames(files)).not.toThrow();
+  expect(() =>
+    checkRecipeNames({ ...files, [start]: files[start] + "Read `no-such-page.md`.\n" }),
+  ).toThrow("SKILL.md names the missing no-such-page.md.");
+  expect(() =>
+    checkRecipeNames({ ...files, [`${skill}/references/lonely.md`]: "# Lonely\n" }),
+  ).toThrow("No page says when to read lonely.md.");
 });
 
 it("says how a fault hits one operation, and which kinds of the emulator cannot", () => {
-  const recipe = files[`${skill}/references/offline-test.md`];
+  const recipe = files[`${skill}/references/emulator.md`];
   expect(recipe).toContain("Set `operation` to hit only requests of one Clockify operation");
   expect(recipe).toContain("The kinds `not-visible`, `stale-rates` do not take `operation`.");
 });
