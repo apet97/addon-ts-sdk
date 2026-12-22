@@ -14,8 +14,11 @@ export const rootScripts = (
 export function ciSteps(script: string): string[] {
   const body = rootScripts[script];
   if (body === undefined) throw new Error(`package.json has no script ${script}.`);
-  return body.split(" && ").flatMap((command) => {
-    const part = /^npm run (ci:\S+)$/.exec(command)?.[1];
-    return part === undefined ? [command] : ciSteps(part);
-  });
+  return body.split(" && ").flatMap(expand);
+}
+
+/** The commands that one command stands for: those of its `ci:` script, or the command itself. */
+export function expand(command: string): string[] {
+  const part = /^npm run (ci:\S+)$/.exec(command)?.[1];
+  return part === undefined ? [command] : ciSteps(part);
 }
