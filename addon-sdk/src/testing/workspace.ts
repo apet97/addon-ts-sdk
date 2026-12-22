@@ -203,7 +203,8 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
     const week = 7 * 24 * HOUR;
     const person = { userId: colleague.id, userName: colleague.name };
     table(state, "approvals").push(
-      ...rows(LONG_LIST, (i) => ({
+      // Without a status the list holds only the pending requests, so both states get more than one page.
+      ...rows(2 * LONG_LIST, (i) => ({
         id: id("c6", i),
         workspaceId,
         dateRange: {
