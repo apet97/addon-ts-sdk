@@ -188,9 +188,11 @@ export const invariants = defineInvariants({
   },
   /** Keep what the add-on sends to make an entry. */
   async transport(request, next, world) {
-    if (request.method === "POST" && request.url.endsWith("/time-entries"))
-      done(world).sent.push(await request.clone().json());
-    return next(request);
+    if (request.method !== "POST" || !request.url.endsWith("/time-entries"))
+      return next(request);
+    const body = await request.text();
+    done(world).sent.push(JSON.parse(body));
+    return next(new Request(request, { body }));
   },
   // The add-on looks for a lost entry for some seconds, so one run is enough.
   settle: (world) => (world.seed === 1 ? startWithLostAnswer : start)(world),
