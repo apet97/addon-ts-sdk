@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
+import { ciSteps } from "./ci-steps.js";
 
 const packageRoot = process.cwd();
 const repoRoot = resolve(packageRoot, "..");
@@ -43,7 +44,7 @@ describe("live schema verification script", () => {
     expect(rootPackageJson.scripts["verify:schema-live"]).toBe(
       "npm run verify:schema-live -w @apet97/clockify-addon-sdk",
     );
-    expect(rootPackageJson.scripts["ci:verify"]).not.toContain("verify:schema-live");
+    expect(ciSteps("ci:verify")).not.toContain("npm run verify:schema-live");
   });
 
   it("has a scheduled/manual GitHub workflow outside deterministic CI, plus a non-blocking PR check", () => {
