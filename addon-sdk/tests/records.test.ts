@@ -165,6 +165,8 @@ describe("the entry of a delivery", () => {
       await refusal(503, {}),
       new Error("The add-on's own mistake"),
       await refusal(401, { code: 1000, message: "Full authentication is required" }),
+      // The emulator has no recorded answer, which says nothing about the record.
+      await refusal(501, { code: "emulator_unknown", message: "No recorded answer" }),
     ])
       for (const event of ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"])
         await expect(read(() => Promise.reject(error), event)).rejects.toBe(error);
