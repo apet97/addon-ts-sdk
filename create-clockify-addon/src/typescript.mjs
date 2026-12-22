@@ -1,6 +1,7 @@
 import { actionsScript, pageStyle } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { webhookExample } from "./webhook-example.mjs";
+import { webhookStub } from "./webhook-records.mjs";
 
 const define = "@apet97/clockify-addon-sdk/define";
 const blocks = "@apet97/clockify-addon-sdk/ui/blocks";
@@ -153,6 +154,10 @@ function stub({ id, type, descriptor, uses }, calls) {
     extra = `import {html} from "@apet97/clockify-addon-sdk/ui/blocks";`;
     body = "(ctx) => html`<p>${ctx.subject}</p>`";
   } else if (jsonReplies.includes(type)) body = "() => ({ok:true})";
+  else if (type === "Webhook") {
+    const read = webhookStub(descriptor, uses);
+    if (read) ({ imports: extra, body } = read);
+  }
   return `import type {${signature}} from "../generated/handlers.js";
     ${extra}
     ${callComment(uses, calls)}const handler: ${signature}<${quote(id)}> = ${body};

@@ -44,6 +44,7 @@
       "mode": "reconcile",
       "uses": [
         "timeEntries.get",
+        "timeEntries.listForUser",
         "timeEntries.update",
         "tags.list",
         "tags.create"

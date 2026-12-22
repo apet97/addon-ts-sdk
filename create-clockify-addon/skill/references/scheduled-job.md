@@ -46,8 +46,12 @@ import type { JobHandler } from "../generated/handlers.js";
 
 // ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
 //   ctx.clockify.users.list({ "include-roles", email?, "project-id"?, status?, "account-statuses"?, name?, "sort-column"?, "sort-order"?, … })
+//     Helper: const managersOf = await projectManagers(ctx.clockify); const { people, standIn } = managersOf(projectId);
+//     projectManagers comes from "@apet97/clockify-addon-sdk/define". It gives who manages a project. The owner and the admins stand in for a project without a manager.
+//     Helper: const { people, standIn } = await teamManagers(ctx.clockify, userId);
+//     teamManagers comes from "@apet97/clockify-addon-sdk/define". It gives who manages a person, and needs users.findUserTeamManagers and users.list in uses.
 //     Helper: const names = await userNames(ctx.clockify);
-//     userNames comes from "@apet97/clockify-addon-sdk/define". It gives a Map from user ID to name and reads every page.
+//     userNames comes from "@apet97/clockify-addon-sdk/define". It gives a Map from user ID to a name that no other person has. People who left are in it, because their entries still count. For the people who work here now, use listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false }).
 const handler: JobHandler<"jobs.digest"> = () => undefined;
 export default handler;
 ```

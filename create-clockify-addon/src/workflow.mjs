@@ -28,6 +28,7 @@ import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
 import { generateFromSpec } from "./spec.mjs";
+import { recordRisks } from "./webhook-records.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -404,7 +405,7 @@ function tablesOf(spec) {
 }
 
 function risks(spec, effects, outline, decisions) {
-  const found = decisionRisks(decisions, spec);
+  const found = [...decisionRisks(decisions, spec), ...recordRisks(spec)];
   for (const row of effects) {
     if (row.write && row.repeat !== "safe")
       found.push(

@@ -334,6 +334,44 @@ test("an entry that a split makes short is no longer flagged", async (t) => {
   assert.equal((await at.page()).empty, true);
 });
 
+test("both parts of a split are judged by their own length, although Clockify names one", async (t) => {
+  const { apollo, ...at } = await office(t);
+  const split = async (start: string, cut: string, end: string) => {
+    const id = await at.anaSaves({
+      ...apollo,
+      description: "Two jobs",
+      start,
+      end,
+    });
+    const { record } = await at.clock.act("timeEntries.split", {
+      timeEntryId: id,
+      at: cut,
+    });
+    await at.clock.advance(0);
+    return (record as { id: string }[]).map((part) => part.id);
+  };
+  // 11 h and 2 h: the second part starts with the tag of the whole entry and loses it.
+  const [long, rest] = await split(
+    "2026-11-02T00:00:00Z",
+    "2026-11-02T11:00:00Z",
+    "2026-11-02T13:00:00Z",
+  );
+  assert.deepEqual(await at.tags(long!), ["long-entry"]);
+  assert.deepEqual(await at.tags(rest!), []);
+  // 2 h and 11 h: only the second part is long, and the page lists it.
+  const [first, later] = await split(
+    "2026-11-03T00:00:00Z",
+    "2026-11-03T02:00:00Z",
+    "2026-11-03T13:00:00Z",
+  );
+  assert.deepEqual(await at.tags(first!), []);
+  assert.deepEqual(await at.tags(later!), ["long-entry"]);
+  assert.deepEqual(
+    (await at.page()).rows.map((row) => row!.split(" · ")[1]).sort(),
+    ["2026-11-02 00:00 UTC", "2026-11-03 02:00 UTC"],
+  );
+});
+
 test("a repeated or late webhook changes nothing: the entry as it is now decides", async (t) => {
   const { ana, apollo, borealis, ...at } = await office(t);
   /** What Clockify sent for the last such event, to send it again. */

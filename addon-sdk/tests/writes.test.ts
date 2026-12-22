@@ -176,7 +176,7 @@ describe("entry helpers", () => {
     await expect(userNames({ users: { list } })).resolves.toEqual(
       new Map([
         ["u1", "Ann"],
-        ["u2", ""],
+        ["u2", "u2"],
       ]),
     );
     expect(list.mock.calls[0]?.[0]).toMatchObject({ status: "ALL" });

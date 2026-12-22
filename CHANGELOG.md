@@ -458,6 +458,27 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `deliveredEntries(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entries of a
+  delivery as Clockify has them now: `undefined` for an entry that is gone, and both parts of a split,
+  although `TIME_ENTRY_SPLIT` names one. `currentRecord(read)` does the first for any record. The
+  webhook stub of a new add-on starts with the one that fits its events and `uses`.
+- `create-clockify-addon` refuses a webhook with `TIME_ENTRY_SPLIT` and `timeEntries.get` that has no
+  way to find the second entry (`E_SPLIT_SECOND_ENTRY`), and the message names the operation to add.
+  The proposal names a webhook that follows time entries without a scheduled job that reads them again,
+  because a bulk edit can send no event.
+- `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify, userId)` from `/define` find who
+  manages a project or a person. The owner and the admins stand in when nobody does, and `standIn`
+  says so. The recipe `people.md` shows both.
+- `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
+  follows a source outside it, such as a calendar. The recipe `import-in-step.md` has a complete job.
+- The recipe `link-page.md` says when to use a page link and when a feed link, and shows an action that
+  renews a page link.
+- The error for a dropdown of people without a start value says that Clockify starts it with the person
+  who installs the add-on, and names the hosted settings page as the way to start with nobody.
+- `userNames` adds the email address to a name that two people share, and gives the email address for a
+  person without a name. Before, both people had the same label and a person without a name had "".
+- The generated end-to-end test and `tests/twin.ts` run the emulator with `decisions: "model"`, as
+  `checkInvariants` does, so that it also answers operations such as `users.findUserTeamManagers`.
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,
   amount, currency, archived projects and deleted entries. Each question has an example and what each

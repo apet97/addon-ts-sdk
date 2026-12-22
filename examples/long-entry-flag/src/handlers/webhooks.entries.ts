@@ -1,7 +1,4 @@
-import {
-  clockifyErrorDetail,
-  isClockifyApiError,
-} from "@apet97/clockify115-sdk/errors";
+import { deliveredEntries } from "@apet97/clockify-addon-sdk/define";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
@@ -9,13 +6,6 @@ import type { WebhookHandler } from "../generated/handlers.js";
 import { TAG, database, forget, isLong, remember } from "../lib/flags.js";
 
 type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
-
-/** Clockify answers 400 "doesn't belong to Workspace" for an entry ID it does not have, as for a deleted entry. */
-const missing = (error: unknown) =>
-  isClockifyApiError(error) &&
-  (error.statusCode === 404 ||
-    (error.statusCode === 400 &&
-      clockifyErrorDetail(error).includes("doesn't belong to Workspace")));
 
 /** The ID of the workspace's long-entry tag, created when it does not exist yet. */
 async function tagId(ctx: Context, deadline: number): Promise<string> {
@@ -45,45 +35,46 @@ async function tagId(ctx: Context, deadline: number): Promise<string> {
   return again;
 }
 
-/**
- * Read the entry as it is now. A finished entry longer than the threshold carries the long-entry tag and is listed;
- * any other entry does not carry it and is not listed. A repeated or late delivery finds nothing to change.
- */
-const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
-  // The add-on's attempt limit (addon.deadline) bounds every resend after Clockify's own 429.
-  // raw-clock: the Clockify SDK compares this deadline with the real clock
-  const deadline = Date.now() + policy.addon.deadline;
+type Entry = Awaited<ReturnType<Context["clockify"]["timeEntries"]["get"]>>;
+
+/** A finished entry longer than the threshold carries the long-entry tag and is listed. Any other entry is neither. */
+async function flag(ctx: Context, id: string, entry: Entry, deadline: number) {
   const db = database(ctx.db);
-  if (ctx.event === "TIME_ENTRY_DELETED")
-    return forget(db, ctx.workspaceId, ctx.payload.id);
-  let entry;
-  try {
-    entry = await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id });
-  } catch (error) {
-    if (missing(error)) return forget(db, ctx.workspaceId, ctx.payload.id);
-    throw error;
-  }
-  const long = isLong(entry, ctx.settings.thresholdHours);
+  const long = isLong({ ...entry, id }, ctx.settings.thresholdHours);
   const tags = entry.tagIds ?? [];
   const known = long || tags.length ? await tagId(ctx, deadline) : undefined;
   const tagged = known !== undefined && tags.includes(known);
+  let flagged = entry;
   if (long !== tagged) {
     const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
     const update = {
-      timeEntryId: entry.id!,
+      timeEntryId: id,
       body: timeEntryUpdate.body(entry, { tagIds }),
     };
-    entry = await resendRefusedWrite(
+    flagged = await resendRefusedWrite(
       () => ctx.clockify.timeEntries.update(update),
       { deadline },
     );
   }
   if (long)
     await remember(db, ctx.workspaceId, {
-      ...entry,
-      id: entry.id!,
-      userId: entry.userId!,
+      ...flagged,
+      id,
+      userId: flagged.userId!,
     });
-  else await forget(db, ctx.workspaceId, ctx.payload.id);
+  else await forget(db, ctx.workspaceId, id);
+}
+
+/**
+ * Read each entry of the delivery as it is now, for a split both parts: the second part starts with the tags of the
+ * first, and no event names it. A repeated or late delivery finds nothing to change.
+ */
+const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
+  // The add-on's attempt limit (addon.deadline) bounds every resend after Clockify's own 429.
+  // raw-clock: the Clockify SDK compares this deadline with the real clock
+  const deadline = Date.now() + policy.addon.deadline;
+  for (const { id, entry } of await deliveredEntries(ctx.clockify, ctx))
+    if (entry) await flag(ctx, id, entry, deadline);
+    else await forget(database(ctx.db), ctx.workspaceId, id);
 };
 export default handler;

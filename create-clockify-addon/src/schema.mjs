@@ -1,3 +1,4 @@
+import { peopleDropdownAdvice } from "./setting-advice.mjs";
 import schema from "../addon.spec.schema.json" with { type: "json" };
 
 export class AddonSpecError extends Error {
@@ -150,5 +151,8 @@ function issue(rule, value, path) {
 
 export function validateSpec(spec) {
   const error = issue(schema, spec, "$");
-  if (error) throw error;
+  if (!error) return;
+  const advice = peopleDropdownAdvice(spec, error.item);
+  if (advice) refuse(error.code, error.item, advice);
+  throw error;
 }

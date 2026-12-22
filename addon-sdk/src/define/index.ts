@@ -37,6 +37,20 @@ export {
   type EntryOptions,
 } from "./reports";
 export { billableAmount, isAdmin, userNames } from "./helpers";
+export { projectManagers, teamManagers, type Managers, type Person } from "./people";
+export {
+  currentRecord,
+  deliveredEntries,
+  type DeliveredEntry,
+  type EntryDelivery,
+} from "./deliveries";
+export {
+  planImport,
+  type ImportPiece,
+  type ImportPlan,
+  type ImportPlanInput,
+  type ImportedPiece,
+} from "./import-plan";
 export { writeOnce, type WriteOnceOptions, type WriteOnceResult } from "./writes";
 export type { AddonPlan, CompileOptions } from "./compile";
 export type { RuntimeEnv } from "./context";

@@ -19,8 +19,9 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 - It does not check entries that were saved before it was installed.
 - A new threshold does not check existing entries again. It decides for each entry when it is next saved. Until then, the
   entry keeps the flag it has, and the page says so.
-- When someone splits an entry, the add-on checks the entry that Clockify names in the event. No recording shows whether
-  Clockify also reports the new part, so the add-on may check that part only when it is next saved.
+- When someone splits an entry, the add-on checks both parts, each by its own length. Clockify's event names one of them.
+  The add-on finds the other in the person's entries: it ends where the named part starts, or starts where it ends. No
+  recording shows a split, so the emulator's version of it is what the tests check.
 - The page names people by their Clockify user ID.
 
 ## Tests

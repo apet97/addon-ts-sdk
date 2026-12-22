@@ -1,4 +1,5 @@
 import { isClockifyAdminRole } from "../clockify/clockify-request-wire";
+import { distinctNames } from "./people";
 import { entryHours, listAll } from "./reports";
 
 type Billable = {
@@ -20,22 +21,27 @@ export function billableAmount(entry: Billable, hours = entryHours(entry)): numb
 }
 
 /**
- * A map from user ID to name for every user in the workspace, inactive ones too (`users.list` in `uses`). Look up a
- * missing user as you need it, such as `names.get(id) ?? ""`.
+ * A map from user ID to name (`users.list` in `uses`), to label records. People who left are in it, because their
+ * entries still count, so it is not a list of who works here now: for that, read `users.list` with `status: "ACTIVE"`.
+ * Two people with the same name get their email address added, so that a table never merges them. Label a person whom
+ * Clockify does not list with `names.get(id) ?? id`.
  */
 export async function userNames(clockify: {
   readonly users: {
-    list(request: never): PromiseLike<readonly { id: string; name?: string | null }[]>;
+    list(
+      request: never,
+    ): PromiseLike<readonly { id: string; name?: string | null; email?: string | null }[]>;
   };
 }): Promise<Map<string, string>> {
-  const users = await listAll(
-    clockify.users.list as (request: {
-      status: string;
-      "include-roles": boolean;
-    }) => PromiseLike<readonly { id: string; name?: string | null }[]>,
-    { status: "ALL", "include-roles": false },
+  return distinctNames(
+    await listAll(
+      clockify.users.list as (request: {
+        status: string;
+        "include-roles": boolean;
+      }) => PromiseLike<readonly { id: string; name?: string | null; email?: string | null }[]>,
+      { status: "ALL", "include-roles": false },
+    ),
   );
-  return new Map(users.map((user) => [user.id, user.name ?? ""]));
 }
 
 /** Whether the viewer is a workspace owner or admin, from the verified token: `isAdmin(ctx)` in a page or view. */

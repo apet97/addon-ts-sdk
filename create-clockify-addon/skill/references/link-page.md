@@ -9,8 +9,15 @@ Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which re
   "links": {
     "decide": {
       "title": "Decision",
-      "uses": ["workspaces.get"],
       "submit": true
+    }
+  },
+  "actions": {
+    "renew": {
+      "accessLevel": "ADMINS",
+      "body": {
+        "client": "string"
+      }
     }
   }
 }
@@ -42,10 +49,6 @@ The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.
 ```ts
 import type { LinkHandler } from "../generated/handlers.js";
 import { html } from "@apet97/clockify-addon-sdk/ui/blocks";
-// ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
-//   ctx.clockify.workspaces.get()
-//     Helper: const currency = await workspaceCurrency(ctx.clockify);
-//     workspaceCurrency comes from "@apet97/clockify-addon-sdk/define". It gives the default currency code, such as "USD". Clockify amounts are in its minor units.
 const handler: LinkHandler<"links.decide"> = (ctx) =>
   html`<p>${ctx.subject}</p>`;
 export default handler;
@@ -54,10 +57,41 @@ export default handler;
 ```ts
 import type { LinkSubmitHandler } from "../generated/handlers.js";
 
-// ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
-//   ctx.clockify.workspaces.get()
-//     Helper: const currency = await workspaceCurrency(ctx.clockify);
-//     workspaceCurrency comes from "@apet97/clockify-addon-sdk/define". It gives the default currency code, such as "USD". Clockify amounts are in its minor units.
 const handler: LinkSubmitHandler<"links.decide.submit"> = () => ({ ok: true });
 export default handler;
 ```
+
+## A page for a client who comes back
+
+| The request                                   | Take                             | Why                                                                                    |
+| --------------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------- |
+| A client decides or looks once                | A page link                      | It ends by itself, so a forwarded link does not stay open.                             |
+| A client opens their page again and again     | A page link that an admin renews | The credential stays in the fragment, which no server log holds. Each link still ends. |
+| A tool such as Excel reads data on a schedule | A `feed` link                    | It has no end, and a tool cannot ask for a new link.                                   |
+
+Do not take a feed link for a person only because it never ends. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script and no `submit`.
+
+A page link ends after 30 days at the latest, and an open page cannot make it longer. The add-on renews it by making a new link for the same subject, before or after the old one ends. The old link works until its own end. Name the subject after the client, not after the link, so that the new link opens the same data. This action makes the link and stores its end:
+
+```ts
+import { MAX_LINK_EXPIRY_SECONDS } from "@apet97/clockify-addon-sdk/define";
+import type { ActionHandler } from "../generated/handlers.js";
+
+const handler: ActionHandler<"actions.renew"> = async (ctx) => {
+  // The same subject opens the same page, so the client keeps their page under the new link.
+  const subject = ctx.body.client;
+  const url = await ctx.links.url("decide", {
+    subject,
+    expiresIn: MAX_LINK_EXPIRY_SECONDS,
+  });
+  const endsAt = ctx.now() + MAX_LINK_EXPIRY_SECONDS * 1000;
+  // Keep the end, not the link: the link is a credential. The page can then show which links end soon.
+  await ctx.storage.put("links", subject, { endsAt });
+  return {
+    message: `Send this link to the client. It works until ${new Date(endsAt).toISOString().slice(0, 10)}: ${url}`,
+  };
+};
+export default handler;
+```
+
+List the stored ends on the admin page, so that a person sees which link to send next. An add-on that can send messages does it alone: a job with `every: "day"` makes and sends the next link a few days before `endsAt`.
