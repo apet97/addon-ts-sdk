@@ -73,12 +73,13 @@ describe("bugs in the add-on's own code", () => {
     const text = `
       export const inside = (at: number, from: number, to: number) => at >= from && at < to;
       export const hours = (start: number, end: number) => (end - start) / 3_600_000;
+      export const total = (seconds: number, more: number, rest: number) => seconds + more + rest;
     `;
     const sites = codeSites(ts, "src/a.ts", text);
     const runtime =
       "data:text/javascript," +
       encodeURIComponent(`export const seen = {};
-        const run = { "<": (a, b) => a < b, ">=": (a, b) => a >= b, "-": (a, b) => a - b };
+        const run = { "<": (a, b) => a < b, ">=": (a, b) => a >= b, "-": (a, b) => a - b, "+": (a, b) => a + b };
         export const either = (id, a, op, b) => { seen[id] = [a, op, b]; return run[op](a, b); };
         export const zero = (id, value) => { seen[id] = [value]; return value; };`);
     const { outputText } = ts.transpileModule(probeSites(text, sites, runtime), {
@@ -89,6 +90,7 @@ describe("bugs in the add-on's own code", () => {
     )) as {
       inside(at: number, from: number, to: number): boolean;
       hours(start: number, end: number): number;
+      total(seconds: number, more: number, rest: number): number;
     };
     expect([probed.inside(5, 5, 7), probed.inside(7, 5, 7), probed.inside(4, 5, 7)]).toEqual([
       true,
@@ -96,10 +98,14 @@ describe("bugs in the add-on's own code", () => {
       false,
     ]);
     expect(probed.hours(0, 7_200_000)).toBe(2);
+    expect(probed.total(60, 30, 0)).toBe(90);
     const { seen } = (await import(/* @vite-ignore */ runtime)) as {
       seen: Record<string, unknown[]>;
     };
-    expect(Object.values(seen)).toEqual([[4, ">=", 5], [7, "<", 7], [7_200_000, "-", 0], [2]]);
+    // Both sums of the last line begin at the same column, and each is a place of its own.
+    expect(Object.values(seen).toSorted()).toEqual(
+      [[4, ">=", 5], [7, "<", 7], [7_200_000, "-", 0], [2], [60, "+", 30], [90, "+", 0]].toSorted(),
+    );
   });
 
   it("tries at most the given number of places and takes them from every file", () => {
@@ -846,6 +852,18 @@ test("two", () => {
     const noticed = { ...report, ok: true, missed: [] };
     expect(plantedCheck(noticed).ok).toBe(true);
     expect(plantedVerdict(plantedLines(noticed).join("\n"))?.ok).toBe(true);
+  });
+
+  it("does not try a sum whose last part is always 0, also when the sum inside it is tested", async () => {
+    const directory = await project({
+      "src/a.ts":
+        "export const total = (seconds: number, more: number, rest: number) => seconds + more + rest;\n",
+      "tests/a.test.ts": testFile(`import { total } from "../src/a.js";
+test("adds", () => assert.equal(total(60, 30, 0), 90));`),
+    });
+    const report = await checkPlantedBugs({ directory });
+    expect([report.tried, report.noticed]).toEqual([1, 1]);
+    expect(report.untested).toEqual([{ place: "src/a.ts:1", code: "seconds + more + rest" }]);
   });
 
   it.each([
