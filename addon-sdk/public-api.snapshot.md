@@ -9244,7 +9244,8 @@ export interface OutsideReceiver extends AsyncDisposable {
     /**
      * How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200
      * with the example in `answers` of the service, or with `{"ok":true}`, which is also what the Slack Web API says about
-     * a message that it took.
+     * a message that it took. In `checkInvariants` a default fault can answer a call in its place, and then this function
+     * does not get the call. `calls` has every one.
      */
     answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
     /** Close the server and every connection that still waits. */
