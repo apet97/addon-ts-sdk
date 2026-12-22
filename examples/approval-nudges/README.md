@@ -131,3 +131,5 @@ To remove the add-on, uninstall it in Clockify, which deletes everything that it
   and warns when no test notices it.
 - [`tests/addon.e2e.test.ts`](tests/addon.e2e.test.ts), which the creator writes, installs the built Worker in workerd,
   sends each event and removes it.
+
+The Slack of these tests is a stand-in. The add-on has not run with a real Slack, or in a real workspace.
