@@ -353,6 +353,19 @@ test("an entry outside the days of the undo is deleted only when Clockify does n
   assert.deepEqual(entries(), ["far 11-20T09:00 11-20T10:00"]);
 });
 
+test("an entry whose create lost its answer in the last run of a day is still the add-on's own on the next day", async (t) => {
+  const { clock, entries, follow, run } = await office(t);
+  const late = event("late", "2026-11-02T22:00:00Z", "2026-11-02T23:00:00Z");
+  for (let hour = 0; hour < 15; hour++) await follow();
+  // 23:20 on 2 November. The next run is at 00:25.
+  clock.inject({ kind: "disconnect-after-write", operation: "timeEntries.createForUser", remaining: 1 });
+  assert.equal((await follow(late)).unresolved, 1);
+  assert.deepEqual(entries(), ["late 11-02T22:00 11-02T23:00"]);
+  await follow(late);
+  assert.equal((await run({ occurrences: [late], undone: true })).removed, 1);
+  assert.deepEqual(entries(), []);
+});
+
 test("a source time with milliseconds is not a change by the person", async (t) => {
   const { entries, follow } = await office(t);
   const exact = event("mtg", "2026-11-03T09:00:00.500Z", "2026-11-03T10:00:00.700Z");

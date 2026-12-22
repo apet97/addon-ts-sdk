@@ -45,7 +45,7 @@ for (const [bug, file, original, replacement, ...expected] of [
   [
     "calls each entry fixed",
     "handlers/jobs.fix.ts",
-    'return last.deleted ? "deleted" : "already right";',
+    'return deleted ? "deleted" : "already right";',
     'return "fixed";',
     outcome,
   ],

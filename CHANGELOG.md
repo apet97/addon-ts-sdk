@@ -541,7 +541,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
   left out of the total without a word.
 - The request budget that processes share through the database counts on the add-on's clock, the `now` given to
-  `instantiate`, as the rest of the kit does.
+  `instantiate`, as the rest of the kit does. A process whose clock is more than a second behind the others, or was set
+  back, no longer waits for their slots. Before, all its requests waited until its clock had caught up.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
@@ -1057,7 +1058,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   any record. Both read again when Clockify does not show a new record yet. When a `NEW_` event still
   finds nothing, they throw, so that Clockify sends the delivery again. When a later attempt, 15 seconds
   after the first or more, finds nothing either, they give `undefined`: somebody deleted the new record.
-  The webhook stub of a new add-on starts with the one that fits its events and `uses`.
+  The webhook stub of a new add-on starts with the one that fits its events and `uses`. `recordOrGone(read)`
+  is the read for a job: once, and `undefined` when Clockify no longer has the record.
 - The proposal names a webhook that follows time entries without a scheduled job that reads them again,
   because a bulk edit can send no event.
 - `isClockifyNotFound(error)` from `/clockify115` says whether a call failed because Clockify has no such

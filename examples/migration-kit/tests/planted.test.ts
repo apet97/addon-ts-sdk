@@ -85,6 +85,15 @@ test("planted bug: Harvest days that start at 09:00 UTC in any zone break the so
   await broke(planted.addon, INVARIANTS.source);
 });
 
+test("planted bug: an import that leaves the member's rate as it is breaks the source invariant", async () => {
+  await using planted = await plantedAddon(
+    "lib/engine.ts",
+    "segment.billableCents > 0 ? segment.billableCents : null,",
+    "null,",
+  );
+  await broke(planted.addon, INVARIANTS.source);
+});
+
 test("planted bug: a page that asks for the progress under the migration's ID breaks the kit's progress rule", async () => {
   await using planted = await plantedAddon(
     "handlers/components.migrate.ts",

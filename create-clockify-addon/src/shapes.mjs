@@ -31,7 +31,7 @@ export const shapes = Object.freeze([
     leave:
       "Not for a page that only shows the total, or for a reminder at a fixed time.",
     shared: {
-      "budget-alerts": ["icon.svg", "src/lib/jobs.ts"],
+      "budget-alerts": ["icon.svg"],
       "data-feeds": ["src/lib/stored.ts", "tests/planted.ts"],
     },
   },

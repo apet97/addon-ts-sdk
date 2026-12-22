@@ -1,40 +1,50 @@
 import {
   entryMilliseconds,
   timeEntriesIn,
-  type TimeWindow,
 } from "@apet97/clockify-addon-sdk/define";
-import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
+import {
+  dayIn,
+  localPeriod,
+  type LocalPeriod,
+} from "@apet97/clockify115-sdk/dates";
 import type { Context } from "../generated/context.js";
 
 const DAY_MS = 86_400_000;
-/** How long after its end a month still counts time that somebody saves late. At most 28 days. */
-export const LATE_DAYS = 7;
+/** How many months before this one still count time that somebody saves late. */
+const LATE_MONTHS = 1;
 
-/** The months that a check reads: the one that runs and, in its first days, the one before. */
-export function monthsAt(now: number, timeZone: string) {
-  const today = dayIn(now, timeZone);
-  const late = new Date(Date.parse(today) - LATE_DAYS * DAY_MS);
-  const monthOf = (day: string) =>
-    localPeriod(day, { timeZone, period: "month" });
-  const month = monthOf(today);
-  const before = monthOf(late.toISOString().slice(0, 10));
-  return before.from === month.from ? [month] : [before, month];
+/** The months that a check reads, oldest first. */
+export function monthsAt(now: number, timeZone: string): LocalPeriod[] {
+  const months: LocalPeriod[] = [];
+  let day = dayIn(now, timeZone);
+  while (months.length <= LATE_MONTHS) {
+    const month = localPeriod(day, { timeZone, period: "month" });
+    months.unshift(month);
+    day = dayIn(Date.parse(month.from) - DAY_MS, "UTC");
+  }
+  return months;
 }
 
-/** The working time of each project in a window, in milliseconds, by project ID. */
+/**
+ * The working time of each project in each of the months, in milliseconds, by month and project ID. An entry counts in
+ * the month in which it starts. One read covers all months.
+ */
 export async function usage(
   clockify: Context["jobs.check"]["clockify"],
-  window: TimeWindow,
+  months: readonly LocalPeriod[],
 ): Promise<ReadonlyMap<string, number>> {
+  const { start, timeZone } = months[0]!;
+  const { end } = months.at(-1)!;
   const used = new Map<string, number>();
-  for await (const entry of timeEntriesIn(clockify, window, {
-    types: ["REGULAR"],
-  }))
-    if (entry.projectId)
-      used.set(
-        entry.projectId,
-        (used.get(entry.projectId) ?? 0) + entryMilliseconds(entry),
-      );
+  for await (const entry of timeEntriesIn(
+    clockify,
+    { start, end },
+    { types: ["REGULAR"] },
+  )) {
+    const month = dayIn(entry.timeInterval.start, timeZone).slice(0, 7);
+    const key = `${month} ${entry.projectId}`;
+    used.set(key, (used.get(key) ?? 0) + entryMilliseconds(entry));
+  }
   return used;
 }
 
