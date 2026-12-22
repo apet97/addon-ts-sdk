@@ -1333,7 +1333,7 @@ function references(types, scripts, projects) {
         "- For a report, use `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })`.",
       ].join("\n"),
       "## Days",
-      "`ctx.days(from, to)` gives `{ start, end }` instants for the calendar days `from` through `to` in the zone of the viewer's token (`ctx.timeZone`). The token of a workspace owner names no zone, and then both are UTC. For the days of the viewer, write `const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims)` and `ctx.days(from, to, timeZone)`, with `users.getCurrentUser` in `uses`. For a fixed zone, pass its name, such as `\"UTC\"`. `npm run spec:check` refuses `ctx.days(from, to)` when `period.timeZone` in the spec has an answer. A bad day or a reversed range answers 400.",
+      '`ctx.days(from, to)` gives `{ start, end }` instants for the calendar days `from` through `to` in the zone of the viewer\'s token (`ctx.timeZone`). The token of a workspace owner names no zone, and then both are UTC. For the days of the viewer, write `const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims)` and `ctx.days(from, to, timeZone)`, with `users.getCurrentUser` in `uses`. For a fixed zone, pass its name, such as `"UTC"`. `npm run spec:check` refuses `ctx.days(from, to)` when `period.timeZone` in the spec has an answer. A bad day or a reversed range answers 400.',
     ]),
     "local-time.md": recipe("Read time in the user's day, week or month", [
       "Use this for a total or a list of a day, a week or a month. Clockify shows each user their days in their own time zone and starts their week on the day in their profile. Use the same days. Other days count the evening before or miss the last hours.",

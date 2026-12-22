@@ -173,7 +173,14 @@ When a change must reach the open run, count the changes in `ctx.storage`. The r
 
 While writes stay `unresolved`, work in bounded passes: list the records, send each missing change with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update that is missing is safe to send again. Before a create, search for its marker.
 
-Outside jobs, webhook and link handlers send each request once. Page, action and view handlers use the token of the viewer: a read (GET or HEAD) that gets a 429 waits and is sent again, at most twice. The transport never sends a write again.
+## Outside a job
+
+Somebody waits for the answer: a person 25 s for a page, view, action or link, and Clockify 7 s for a webhook or a lifecycle call. The kit starts no wait that ends later:
+
+- a read (GET or HEAD) that gets a 429 is sent again after the pause, at most twice, only when there is time, and never in a webhook, which Clockify sends again
+- `writeOnce` returns `rate-limited`, `not-sent` or `unresolved` at once
+
+In a page or an action, throw `result.error`: the kit answers how much is saved and when to try again.
 
 The SDK keeps a lease on each run. If the process stops, the run is interrupted when its lease expires, and the job can start again. A start that the lease refuses runs once more right after it expires.
 

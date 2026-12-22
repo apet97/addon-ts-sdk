@@ -77,7 +77,7 @@ export default handler;
 
 ## Whose day it is
 
-- In a page, view or action, use the zone and week start of the viewer: `viewerCalendar`. `ctx.timeZone` and `ctx.days(from, to)` hold the zone of the viewer's token, and UTC when the token names none. The one recorded token, of a workspace owner, names none. `npm run spec:check` refuses both when the spec records `viewer` for `period.timeZone`. `viewerCalendar` then asks the profile, also for the week start, because no token has it.
+- In a page, view or action, use `viewerCalendar`. It gives the zone of the viewer's token, or else of the profile, and the week start of the profile, because no token has it. `ctx.timeZone` and `ctx.days(from, to)` hold only the zone of the token, and UTC when the token names none. The one recorded token, of a workspace owner, names none. So `npm run spec:check` refuses both when the spec records `viewer` for `period.timeZone`.
 - When Clockify does not give the profile, `viewerCalendar` throws: a page asks the person to try again, and an action writes nothing. A page that must show something passes `{ assumeUtc: true }` as the third argument. Then UTC and Monday apply and `assumed` is true. Say so on the page, and never write from such a calendar.
 - Show the time zone beside the figures. When the request names a zone, use it.
 - A job or webhook handler has no viewer. Read the `settings` of the user from `users.list`.
