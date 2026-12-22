@@ -402,7 +402,7 @@ function hourlyOf(entry: ListedEntry): number | undefined {
  * Read back every row the migration wrote and compare it with the source: person, times, project, billable state,
  * description and, where Clockify shows it, the hourly rate. A refused row counts in the expected total and fails the
  * check, because Clockify does not have its time. An entry deleted in Clockify is reported missing and its row is
- * released, so the next import writes it again. A check that compared nothing while rows were held back does not pass.
+ * released, so the next import writes it again. A check with rows held back does not pass: Clockify lacks their time.
  */
 export async function reconcile(
   runtime: EngineRuntime,
@@ -509,7 +509,7 @@ export async function reconcile(
   return {
     status:
       issueCount === 0 &&
-      (compared > 0 || plan.changedSinceImport === 0) &&
+      plan.changedSinceImport === 0 &&
       expected.seconds === actual.seconds &&
       expected.billableCents === actual.billableCents
         ? "passed"

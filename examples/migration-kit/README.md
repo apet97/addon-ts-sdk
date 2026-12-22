@@ -12,14 +12,14 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
   counts the others as `skipped`, and the page names the first 200 of them with the reason, except the rows that an
   earlier import wrote unchanged.
 - It writes one of several rows with the same person, project, note, start and end, also when their IDs, rates or
-  billable states differ: after a lost answer it could not tell their entries apart. Give each row its own note to import
-  all of them.
+  billable states differ or an earlier import wrote one of them: after a lost answer it could not tell their entries
+  apart. Give each row its own note to import all of them.
 - It does not write a CSV file in which two different rows have the same `id`: the read refuses the file. An ID also
   counts once across all CSV files with the same name of the list. A file under another name is another source, so its
   rows are written even when an earlier import wrote them under the first name.
 - It does not change an entry an earlier import wrote. A row that changed in the source since then is counted in the
-  preview (`changedSinceImport`) and left as it is. The final check names the number of these rows, and does not pass
-  when it compared nothing because of them.
+  preview (`changedSinceImport`) and left as it is. The final check names the number of these rows and does not
+  pass, so the migration closes as `PARTIAL`.
 - It does not hide a row Clockify refused. The row counts in the expected total, so the final check fails and the
   migration closes as `PARTIAL`. Remove the cause, then press Preview and Start: each start sends these rows again, and so
   does a later import of the same source.

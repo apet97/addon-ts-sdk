@@ -21,8 +21,9 @@ Lists finished time entries that miss a project, task, tag or description when t
   misses a required project.
 - It does not check required custom fields.
 - When a person splits an entry, the new part is not listed until it changes or a backfill runs.
-- When Clockify does not return a new or edited entry yet, the add-on uses the delivery for an entry that it does not
-  know, and keeps what it has for an entry that it knows. The next change of the entry or a backfill corrects this.
+- When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it
+  does not know, and keeps what it has for an entry that it knows. So a restored entry can stay off the list. The next
+  change of the entry or a backfill corrects this.
 - When entries are deleted while a backfill reads the lists, the backfill can miss an entry that it did not know before.
   Run it again.
 - An entry older than 30 days is checked only when it changes.

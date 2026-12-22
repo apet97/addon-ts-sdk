@@ -81,24 +81,27 @@ function entry(
 /**
  * The add-on's way to the emulator. The emulator has no recording of an add-on's read of an entry deleted through its API
  * and answers 501. Clockify answers 400, as for an entry it never had (the Clockify SDK's api-behavior.md, "Deleted
- * entry"). `during` runs while the answer to a request is on its way.
+ * entry"). `during` runs while the answer to a request is on its way, and can give another answer.
  */
+const notFound = () =>
+  Response.json(
+    { code: 501, message: "Time entry doesn't belong to Workspace" },
+    { status: 400 },
+  );
 const clockifyFetch =
   (during?: (request: Request) => unknown) =>
   (clock: Pick<Twin["clock"], "fetch">): typeof fetch =>
   async (input, init) => {
     const request = new Request(input, init);
     const response = await clock.fetch(request.clone());
-    await during?.(request);
+    const other = await during?.(request);
+    if (other instanceof Response) return other;
     if (
       response.status !== 501 ||
       !(await response.clone().text()).includes("read of a deleted record")
     )
       return response;
-    return Response.json(
-      { code: 501, message: "Time entry doesn't belong to Workspace" },
-      { status: 400 },
-    );
+    return notFound();
   };
 
 async function start(
@@ -373,13 +376,86 @@ test("a deletion that Clockify delivers late or again does not hide an entry tha
   // Late: the second attempt of the refused deletion.
   await app.pass(61_000);
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
-  // Again: the same body once more.
-  await app.clock.sendWebhook(
+  // Again: the same body once more. The 503 asks Clockify for the delivery again.
+  const again = await app.clock.sendWebhook(
     "TIME_ENTRY_DELETED",
     JSON.parse(deletion.requestBody),
   );
+  assert.equal(again.status, 503);
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
   await app.save("DELETE", SEEDED_ENTRY);
+  assert.deepEqual(await app.missing(), []);
+});
+
+/** `arm(act)` does `act` once, during the next read of the seeded entry. */
+function onNextRead() {
+  let armed: (() => unknown) | undefined;
+  return {
+    arm: (act: () => unknown) => {
+      armed = act;
+    },
+    armed: () => armed !== undefined,
+    during: ({ method, url }: Request) => {
+      if (!armed || method !== "GET" || !url.endsWith(SEEDED_ENTRY)) return;
+      const act = armed;
+      armed = undefined;
+      return act();
+    },
+  };
+}
+
+test("an entry that Clockify still returns after its deletion leaves the list with the second delivery", async (t) => {
+  const trailing = onNextRead();
+  const app = await start(t, undefined, { during: trailing.during });
+  await app.backfill();
+  const before = await app.user("GET", "/time-entries" + SEEDED_ENTRY);
+  trailing.arm(() => Response.json(before.body));
+  await app.save("DELETE", SEEDED_ENTRY);
+  assert.equal(trailing.armed(), false);
+  assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
+  await app.pass(61_000);
+  assert.deepEqual(await app.missing(), []);
+});
+
+test("an entry that Clockify does not return right after its restore is listed by the next backfill", async (t) => {
+  const trailing = onNextRead();
+  const app = await start(t, undefined, { during: trailing.during });
+  await app.backfill();
+  await app.save("DELETE", SEEDED_ENTRY);
+  trailing.arm(notFound);
+  await app.clock.act("timeEntries.restore", {
+    timeEntryId: SEEDED_ENTRY.slice(1),
+  });
+  assert.equal(trailing.armed(), false);
+  assert.deepEqual(await app.missing(), []);
+  await app.pass(61_000);
+  assert.equal(await app.backfill(), "succeeded");
+  assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
+});
+
+test("a restored entry that Clockify does not return and that has a tag is not reported without one", async (t) => {
+  const app = await start(t, { forceTags: true });
+  const reply = await app.clock.sendWebhook(
+    "TIME_ENTRY_RESTORED",
+    recorded({ tags: [RECORDED_TAG] }),
+  );
+  assert.ok(reply.ok);
+  assert.deepEqual(await app.missing(), []);
+});
+
+test("an entry that is deleted while the add-on reads it for a restore is not listed", async (t) => {
+  const overlap = onNextRead();
+  const app = await start(t, undefined, { during: overlap.during });
+  await app.backfill();
+  await app.save("DELETE", SEEDED_ENTRY);
+  overlap.arm(async () => {
+    t.mock.timers.tick(1_000);
+    await app.save("DELETE", SEEDED_ENTRY);
+  });
+  await app.clock.act("timeEntries.restore", {
+    timeEntryId: SEEDED_ENTRY.slice(1),
+  });
+  assert.equal(overlap.armed(), false);
   assert.deepEqual(await app.missing(), []);
 });
 
@@ -477,6 +553,45 @@ test("a webhook that Clockify repeats is counted once", async (t) => {
     );
     assert.ok(again.ok);
   }
+  assert.equal(await app.received(), "Entry changes received for you: 1.");
+  assert.deepEqual(await app.missing(), []);
+});
+
+/** Clockify sends the last webhook of this event once more. */
+async function repeat({ clock }: Twin, event: string) {
+  const sent = clock.events
+    .filter(({ eventType }) => eventType === event)
+    .at(-1);
+  assert.ok(sent);
+  const again = await clock.sendWebhook(
+    sent.eventType,
+    JSON.parse(sent.requestBody),
+  );
+  assert.ok(again.ok);
+}
+
+test("a webhook that Clockify repeats after a backfill is counted once", async (t) => {
+  const app = await start(t, { forceTags: true });
+  await app.save("PUT", SEEDED_ENTRY, describe("Once", [TAG]));
+  await app.pass(61_000);
+  assert.equal(await app.backfill(), "succeeded");
+  await repeat(app, "TIME_ENTRY_UPDATED");
+  assert.equal(await app.received(), "Entry changes received for you: 1.");
+  assert.deepEqual(await app.missing(), []);
+});
+
+test("a repeated webhook of an entry that a backfill found deleted is not counted and does not list the entry", async (t) => {
+  const app = await start(t, { forceTags: true });
+  await app.saveBefore(["forceTags"], "PUT", SEEDED_ENTRY, describe("Gone"));
+  await app.pass(61_000);
+  assert.deepEqual(await app.missing(), [
+    "2026-12-15T09:00:00Z · Gone · missing tag",
+  ]);
+  lose(app);
+  await app.pass(61_000);
+  assert.equal(await app.backfill(), "succeeded");
+  assert.deepEqual(await app.missing(), []);
+  await repeat(app, "TIME_ENTRY_UPDATED");
   assert.equal(await app.received(), "Entry changes received for you: 1.");
   assert.deepEqual(await app.missing(), []);
 });
@@ -594,4 +709,21 @@ test("a backfill keeps an entry that moves to an earlier page while it reads, an
   assert.equal(await app.backfill(), "succeeded");
   assert.equal(shift, false);
   assert.ok((await app.settings()).includes(`User ${OWNER}: 250`));
+});
+
+test("a backfill keeps an entry that is restored while the backfill reads it", async (t) => {
+  const restore = onNextRead();
+  const app = await start(t, undefined, { during: restore.during });
+  await app.backfill();
+  const { body } = await app.user("GET", "/time-entries" + SEEDED_ENTRY);
+  lose(app);
+  await app.pass(1_000);
+  restore.arm(async () => {
+    app.clock.state.entries.push(body);
+    const reply = await app.clock.sendWebhook("TIME_ENTRY_RESTORED", body);
+    assert.ok(reply.ok);
+  });
+  assert.equal(await app.backfill(), "succeeded");
+  assert.equal(restore.armed(), false);
+  assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
 });

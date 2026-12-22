@@ -105,6 +105,7 @@ export function recordEntry(
       `${upsert} WHERE audited_entries.source = 'backfill' OR audited_entries.observed_at <= excluded.observed_at`,
       row("webhook", seen.at),
     );
+  // An entry that lacks nothing leaves the list and keeps its row: a repeat of its last delivery can still follow.
   const reportedBefore = seen.startedAt - WEBHOOK_PRECEDENCE_MS;
   return lacks
     ? sql(
@@ -112,7 +113,7 @@ export function recordEntry(
         [...row("backfill", seen.startedAt), reportedBefore],
       )
     : sql(
-        "DELETE FROM audited_entries WHERE workspace_id = ? AND entry_id = ? AND (source = 'backfill' OR observed_at < ?)",
+        "UPDATE audited_entries SET lacks = '' WHERE workspace_id = ? AND entry_id = ? AND (source = 'backfill' OR observed_at < ?)",
         [workspaceId, entry.id, reportedBefore],
       );
 }
@@ -150,14 +151,17 @@ export async function unlisted(
   }));
 }
 
-/** Remove the row of an entry that Clockify does not have, unless a webhook reported the entry since. */
+/**
+ * Take an entry that Clockify does not have off the list, unless a webhook reported the entry since. Its row stays, so
+ * that a repeat of its last delivery does not count or list it again.
+ */
 export function forget(
   workspaceId: string,
   entryId: string,
   startedAt: number,
 ): SqlStatement {
   return sql(
-    `DELETE FROM audited_entries WHERE workspace_id = ? AND entry_id = ? AND ${outdated}`,
+    `UPDATE audited_entries SET lacks = '' WHERE workspace_id = ? AND entry_id = ? AND ${outdated}`,
     [workspaceId, entryId, startedAt, startedAt - WEBHOOK_PRECEDENCE_MS],
   );
 }

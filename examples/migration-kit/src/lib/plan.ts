@@ -178,10 +178,43 @@ export function buildPlan(input: {
   const byId = new Map(destProjects.map((project) => [project.id, project]));
   const skipped: { id: string; reason: string }[] = [];
   const createProjects = new Map<string, string>();
-  const seen = new Set<string>();
   const planned: PlannedRow[] = [];
   let writtenEarlier = 0;
   let changedSinceImport = 0;
+  const writtenBefore = (entry: SourceEntry) => {
+    const receipt = receipts.get(entry.id);
+    return receipt?.state === "created" &&
+      receipt.migrationId !== input.migrationId
+      ? receipt
+      : undefined;
+  };
+  /** Rows with the same key make entries that a read-back cannot tell apart. */
+  const entryKey = ({
+    personId,
+    projectId,
+    start,
+    end,
+    notes,
+  }: SourceEntry) => {
+    const choice = projectId && mapping.projects[projectId];
+    return digest([
+      mapping.people[personId],
+      start,
+      end,
+      notes ?? null,
+      projectId
+        ? choice === CREATE
+          ? { create: projectId }
+          : { choice }
+        : null,
+    ]);
+  };
+  // A row that an earlier import wrote has its entry in Clockify, wherever the row stands in this file.
+  const seen = new Set(
+    input.entries
+      .filter((entry) => writtenBefore(entry)?.hash === payloadHash(entry))
+      .map(entryKey),
+  );
   const ordered = [...input.entries].sort(
     (a, b) =>
       a.start.localeCompare(b.start) ||
@@ -206,11 +239,8 @@ export function buildPlan(input: {
       continue;
     }
     const hash = payloadHash(entry);
-    const receipt = receipts.get(entry.id);
-    if (
-      receipt?.state === "created" &&
-      receipt.migrationId !== input.migrationId
-    ) {
+    const receipt = writtenBefore(entry);
+    if (receipt) {
       if (receipt.hash === hash) writtenEarlier++;
       else changedSinceImport++;
       skipped.push({
@@ -249,13 +279,7 @@ export function buildPlan(input: {
         project = { id: found.id };
       }
     }
-    const key = digest([
-      target,
-      entry.start,
-      entry.end,
-      entry.notes ?? null,
-      project ?? null,
-    ]);
+    const key = entryKey(entry);
     if (seen.has(key)) {
       skipped.push({ id: entry.id, reason: "DUPLICATE_IN_SOURCE" });
       continue;
