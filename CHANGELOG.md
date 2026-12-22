@@ -479,6 +479,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A job on D1 keeps its lease for as long as it runs, as on SQLite and PostgreSQL. Before, a job that took longer than 2
   minutes ended as `interrupted` on Workers, and its next call to Clockify failed. A run that has lost its lease still
   writes nothing: `job-lease.test.ts` lets two runs of one job overlap on SQLite and on D1.
+- `timeEntriesIn` reads the entries of 8 users at the same time. Before, it read one user after another: with answers in
+  150 ms, a page for 300 users got no answer within the 30 seconds that Clockify waits. Now it takes 9 seconds. The order
+  of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
+  left out of the total without a word.
+- The request budget that processes share through the database counts on the add-on's clock, the `now` given to
+  `instantiate`, as the rest of the kit does.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends

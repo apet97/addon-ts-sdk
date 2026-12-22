@@ -10747,7 +10747,11 @@ export interface EntryOptions {
     readonly userId?: string;
     /** Only these users' entries. */
     readonly userIds?: readonly string[];
-    /** Include running timers (their `timeInterval.end` is null). Off by default. */
+    /**
+     * Include the running timers that started in the window (their `timeInterval.end` is null). Off by default. A timer that
+     * started earlier is not among them, however long it has run: `listAll(ctx.clockify.timeEntries.listInProgress)` reads
+     * every timer that runs now, for all users at once.
+     */
     readonly running?: boolean;
 }
 /** Entry options that name the users, so that `timeEntriesIn` does not list them. */
@@ -10758,11 +10762,16 @@ type NamedUsers = EntryOptions & ({
 });
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
- * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
+ * the bounds in, each once. An entry that began before the window is not among them, also when it ended in it: for work
+ * over midnight, begin the window some days earlier. `types` says which entries: breaks, holidays and time off are entries
+ * too. It skips running timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
  * every user's entries, which also needs `users.list`. That includes people who were deactivated, whose entries still
  * count. Clockify documents that its list leaves out limited and deleted accounts: pass their `userIds` to read their
- * entries. A list that comes back incomplete throws.
+ * entries. A list that comes back incomplete throws, and so does an entry of a type that the kit does not know when `types`
+ * names some.
+ *
+ * The entries come user by user. It reads 8 users at the same time. Each one costs a request at least, and a workspace has
+ * 40 a second, so 300 users take about 8 seconds: a page for more people belongs on a projection or on what a job stored.
  */
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options: EntryOptions): AsyncGenerator<E, void, void>;
