@@ -16,7 +16,7 @@ export const project = {
   components: { audit: { type: "sidebar", uses: ["workspaces.get"] } },
   webhooks: {
     count: {
-      events: ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_SPLIT"],
+      events: ["NEW_TIME_ENTRY", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
     },
   },
   lifecycle: { installed: {}, deleted: {}, settingsUpdated: {}, statusChanged: {} },
