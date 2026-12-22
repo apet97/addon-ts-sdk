@@ -26,6 +26,7 @@
 - `lifecycle` ([object](#lifecycle)): Handlers that run after the SDK has processed a lifecycle event.
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
 - `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
+- `decisions` (map of ID to { choice, by, reason }): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry.
 
 ## Component
 

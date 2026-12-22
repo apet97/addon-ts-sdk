@@ -40,5 +40,42 @@
       ]
     }
   ],
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.timeZone": {
+      "choice": "instants",
+      "by": "defaulted",
+      "reason": "The backfill reads the entries that start in the last 30 days, counted back from the moment the job runs. The pages list single entries and one count per user. They total no day, week or month."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "An entry with no end is recorded as lacking nothing, in the webhook handlers and in the backfill, so a running timer never shows as missing a field."
+    },
+    "period.rounding": {
+      "choice": "exact",
+      "by": "defaulted",
+      "reason": "The add-on computes no duration. It only checks whether an entry has an end and which required fields it lacks."
+    },
+    "people.viewers": {
+      "choice": "own",
+      "by": "defaulted",
+      "reason": "The page lists the entries of the person who opens it."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "defaulted",
+      "reason": "The backfill reads every workspace user with no role filter. The sidebar shows each viewer their own entries, and the settings page shows a count for every user."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "The backfill lists users with status ALL and filters none out, so a deactivated user's entries are audited and stay in the counts."
+    },
+    "records.deletedEntries": {
+      "choice": "follow",
+      "by": "defaulted",
+      "reason": "On a delete event the stored entry leaves the list and the counts. On a restore event it is checked again and returns if it lacks a field. The backfill does not remove an entry that Clockify no longer lists."
+    }
+  }
 }

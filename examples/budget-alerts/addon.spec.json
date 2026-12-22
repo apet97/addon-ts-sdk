@@ -56,5 +56,52 @@
       ]
     }
   ],
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.timeZone": {
+      "choice": "workspace",
+      "by": "defaulted",
+      "reason": "An admin sets one IANA zone for budget periods in the add-on settings; it defaults to UTC. Period starts and report bounds use that zone."
+    },
+    "period.weekStart": {
+      "choice": "workspace",
+      "by": "defaulted",
+      "reason": "A weekly budget starts on the weekday of the project's own estimate reset in Clockify. Without one it uses the week start of the workspace settings, then Monday."
+    },
+    "period.runningTimers": {
+      "choice": "counted",
+      "by": "defaulted",
+      "reason": "A running timer on a time budget counts from its start to the moment of each evaluation. A money budget takes what the detailed report totals."
+    },
+    "period.rounding": {
+      "choice": "exact",
+      "by": "defaulted",
+      "reason": "The report is read with rounding off and the seconds of each entry are added as logged. Only the printed hours are rounded."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "defaulted",
+      "reason": "The alerts page is for admins only."
+    },
+    "money.amount": {
+      "choice": "billable",
+      "by": "defaulted",
+      "reason": "A money budget compares the project's budget estimate with the billable (earned) amount of the detailed report. Expenses are not counted, and the page says so."
+    },
+    "money.currency": {
+      "choice": "single",
+      "by": "defaulted",
+      "reason": "The budget is read in the one currency that the report names. When the report has more than one currency, the add-on shows no amount, says so and raises no money alert."
+    },
+    "records.archivedProjects": {
+      "choice": "active-only",
+      "by": "defaulted",
+      "reason": "Projects are listed with archived false, and an archived project is skipped again in code. Alerts already raised stay listed."
+    },
+    "records.deletedEntries": {
+      "choice": "follow",
+      "by": "defaulted",
+      "reason": "A delete event marks the entry deleted at once. A restore reads the entry again and it counts again, and the hourly recompute converges on the report."
+    }
+  }
 }

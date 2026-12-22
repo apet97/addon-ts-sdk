@@ -211,6 +211,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                             |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
+| `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
@@ -360,7 +361,39 @@ npx create-clockify-addon ./short-entries --workflow approve --by "Reviewer Name
 npx create-clockify-addon ./short-entries --workflow run
 ```
 
-The proposal lists the spec, the plan of API effects from the behaviour model (each operation's
+The proposal starts with the decisions: the questions that the request leaves open, such as the
+time zone in which a week starts, who may see the result, which amount and currency a total has,
+and what happens to archived projects and deleted entries. The spec raises most of them: an
+operation in a `uses` list, a webhook event, a `date` input, a page or a table. Some need a word of
+the request as well, such as "managers" or "budget". No word answers or removes a question. The
+words are English. "Not asked" in the proposal lists the questions that only lack the word. Each
+question comes with fixed example data and what each option does to it. Write each answer in
+`decisions` in `addon.spec.json`:
+
+```json
+{
+  "decisions": {
+    "period.timeZone": { "choice": "viewer", "by": "answered" },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "A timer that still runs has no length."
+    }
+  }
+}
+```
+
+`by` is `answered` when the requester gave the answer, and `defaulted` with a `reason` when the
+author chose for them; the proposal shows which. `approve` refuses with `E_WORKFLOW_UNDECIDED`
+while a question has no entry, and lists each open question, its options and the spec edit that
+answers it. The approval covers the answers, so a changed answer needs a new approval.
+The generator writes the choices to `src/generated/decisions.ts` for the project's code.
+`npm run spec:check` reports `E_DECISION_CONTRADICTED` for a handler that gives `ctx.days`,
+`dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` records. The
+kit cannot check the other answers in code; the reviewer and the invariants cover them.
+`decisionPoints` exports the questions, the rules that raise them and their options.
+
+The proposal then lists the spec, the plan of API effects from the behaviour model (each operation's
 effect, scope and retry safety with its evidence label), the invariants and the risks. A change to
 the request, spec or invariants after approval makes `generate`, `verify`, `audit` and `preview`
 refuse with `E_WORKFLOW_UNAPPROVED`. `approve` shows the proposal digest and asks for a one-time

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { checkDecisions } from "./decisions.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 
 export const sdk = "@apet97/clockify-addon-sdk";
@@ -542,6 +543,7 @@ export function compileSpec(
     refuse("E_SPEC_SCHEMA", "$", "Supply the spec as JSON data.");
   }
   validateSpec(spec);
+  checkDecisions(spec.decisions);
   const {
     runtime,
     store,

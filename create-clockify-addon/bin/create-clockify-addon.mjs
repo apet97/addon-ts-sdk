@@ -69,9 +69,11 @@ Options:
                                cannot nest in; the host still refuses non-loopback fetches.
   --workflow <step>            The request-to-add-on workflow, one step at a time, or run for all steps in order:
                                start     write workflow/request.md, a starter addon.spec.json and workflow/invariants.ts
-                               propose   write workflow/PROPOSAL.md: spec, plan of API effects, invariants and risks
+                               propose   write workflow/PROPOSAL.md: the questions the request leaves open, spec,
+                                         plan of API effects, invariants and risks
                                approve   record a person's approval of the current proposal (needs --by); it shows
-                                         the proposal digest and asks for a one-time code at an interactive terminal
+                                         the proposal digest and asks for a one-time code at an interactive terminal.
+                                         It refuses while a question has no answer in decisions in addon.spec.json
                                generate  generate the approved project and its invariants test
                                verify    npm run verify, the approved invariants run by the workflow itself, then
                                          the offline local host
@@ -163,10 +165,18 @@ async function workflow(values, positionals) {
     ]);
   } else if (step === "propose") {
     const result = await proposeAddon({ directory });
+    const open = result.decisions.filter((decision) => decision.open);
     print(result, [
       `Wrote ${result.proposal} (digest ${result.digest}).`,
-      `${result.effects.length} Clockify operations, ${result.invariants.length} invariants.`,
-      "Stop here: a person reviews the proposal and approves it with --workflow approve --by <name>.",
+      `${result.effects.length} Clockify operations, ${result.invariants.length} invariants, ${result.decisions.length} decisions.`,
+      ...(open.length
+        ? [
+            `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal shows each question with an example and the spec edit that answers it.`,
+            "Ask the requester, write the answers in decisions in addon.spec.json, then propose again. The approval is refused until then.",
+          ]
+        : [
+            "Stop here: a person reviews the proposal and approves it with --workflow approve --by <name>.",
+          ]),
     ]);
   } else if (step === "approve") {
     const result = await approveAddon({

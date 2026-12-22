@@ -458,6 +458,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The proposal of the request workflow asks the questions that a request leaves open: time zone, week
+  start, running timers, rounding, who may see the result, whose records it has, deactivated users,
+  amount, currency, archived projects and deleted entries. Each question has an example and what each
+  option does to it. The answers go into `decisions` in `addon.spec.json`, as `answered` or as
+  `defaulted` with a reason. `--workflow approve` refuses with `E_WORKFLOW_UNDECIDED` while a question
+  has no answer. The project gets the choices in `src/generated/decisions.ts`, and the spec check
+  reports `E_DECISION_CONTRADICTED` when a handler uses another time zone than the recorded one.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
   `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
   database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,

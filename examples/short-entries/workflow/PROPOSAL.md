@@ -8,6 +8,55 @@ Review the request, the spec, the plan of API effects and the invariants below. 
 
 Admins want to see time entries that are too short to be real work. When a team member saves a finished time entry shorter than a minimum the admin sets (default 5 minutes), list it on an admin-only sidebar page with who logged it and how long it is. Take it off the list as soon as the entry is made long enough or deleted, and when the admin changes the minimum. Show the workspace name on the page.
 
+## Decisions
+
+Each question below has more than one valid reading of the request, and no test can tell which one the requester means. The answers are in `decisions` in `addon.spec.json`, and this approval covers them.
+
+### `period.runningTimers`: Does a timer that is still running count?
+
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY and TIME_ENTRY_UPDATED; the request says "finished".
+
+**Answer: `skipped`, given by the requester.** The request asks for finished entries. An entry with no end is not stored.
+
+Example: Ana started a timer at 09:00. It is still running at 11:00, when the add-on reads her time.
+
+- `counted`: A running timer counts, up to the moment of the read. Ana's total includes 2 hours for the timer, and the figure grows with each look. An add-on that edits entries edits the timer's entry too.
+- `skipped` (chosen): Only finished entries count. The timer adds nothing until Ana stops it. At 11:00 her total does not show the 2 hours. An add-on that edits entries waits for the stop.
+
+### `people.viewers`: Who may see the result or get the message? Who counts as a "manager" or a "team lead"?
+
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the add-on has a page.
+
+**Answer: `admins`, given by the requester.** The request asks for an admin-only page.
+
+Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).
+
+- `own`: Every person, for their own records only. Ivan sees his own hours. Olga sees only her own hours too, although she owns the workspace.
+- `admins-and-own`: The owner and the admins, for all records. Every other person, for their own records. Olga and Ana see the hours of all six people. Mark sees his own hours, and not those of Ivan and Lea.
+- `admins` (chosen): The owner and the admins, for all records. Nobody else. Olga and Ana see the hours of all six people. Mark and Petra are refused, although the request can call them managers.
+- `team-managers`: The owner and the admins, for all records. A team manager, for the people whom they manage. Mark sees the hours of Ivan and Lea. Petra manages a project and no people, so she is refused.
+- `project-managers`: The owner and the admins, for all records. A project manager, for the projects that they manage. Petra sees the hours on "Website" and on no other project. Mark is refused.
+- `chosen`: The people whom an admin picks in the add-on, whatever their Clockify role is. Ana picks Petra and Lea. Both see the hours of all six people, and Mark is refused.
+- `everyone`: Every person, for all records. Ivan sees the hours of Olga and of everyone else.
+
+### `records.deletedEntries`: What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?
+
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the request says "deleted".
+
+**Answer: `follow`, given by the requester.** The request says to take a deleted entry off the list. No restore event is received, so a restored entry returns only at its next update.
+
+Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. The next day an admin restores it.
+
+- `follow` (chosen): The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. The 3 hours go at the deletion and come back at the restore.
+- `keep`: The add-on keeps what it recorded, as a ledger or an audit log does. The 3 hours stay in the add-on's record after the deletion. The record can show that the entry was deleted.
+
+### Not asked
+
+The spec has the part for these questions, but the request does not mention them. If the add-on does one of these things, or if the request is not in English, record the answer in `decisions`.
+
+- `period.timeZone`: In which time zone does a day, a week or a month start?
+- `period.weekStart`: On which day does a week start?
+
 ## Add-on
 
 - Runtime `node`, store `sqlite`, manifest schema 1.6, lowest plan FREE.
@@ -47,4 +96,4 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 ## Risks to review
 
-- None found.
+- `records.deletedEntries` is `follow`, but no webhook receives TIME_ENTRY_RESTORED. The add-on then learns of that change only when a handler reads the entries again.
