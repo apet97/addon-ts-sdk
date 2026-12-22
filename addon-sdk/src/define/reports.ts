@@ -293,13 +293,17 @@ export async function workspaceCurrency(clockify: {
 type Cell = string | number | boolean | null | undefined;
 
 function cell(value: Cell): string {
-  const text = value === null || value === undefined ? "" : String(value);
+  const formula = typeof value === "string" && /^[=+\-@\t\r]/.test(value);
+  const text = `${formula ? "'" : ""}${value ?? ""}`;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 /**
  * A CSV file response (RFC 4180, `\n` line ends, UTF-8): the header row, then one line per row. With
  * `filename`, browsers download it under that name.
+ *
+ * A spreadsheet runs a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return as a formula, and people
+ * write such texts in Clockify. The file has an apostrophe before it. Pass a number as a number: it stays as it is.
  */
 export function csv(
   header: readonly string[],

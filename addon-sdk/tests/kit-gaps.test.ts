@@ -484,6 +484,24 @@ describe("report helpers", () => {
     });
   });
 
+  it("writes a text that a spreadsheet would run as a formula as a text", () => {
+    const { value } = csv(
+      ["=header", "amount"],
+      [
+        ['=HYPERLINK("https://x.example","Pay")', -5],
+        ["+1", 2.5],
+        ["-1", 0],
+        ["@SUM(A1)", null],
+        ["\tx", true],
+        ["\rx", undefined],
+        ["a = b", -0.25],
+      ],
+    );
+    expect(value.body).toBe(
+      `'=header,amount\n"'=HYPERLINK(""https://x.example"",""Pay"")",-5\n'+1,2.5\n'-1,0\n'@SUM(A1),\n'\tx,true\n"'\rx",\na = b,-0.25\n`,
+    );
+  });
+
   it("lists complete pages and every user's finished entries in a window once", async () => {
     const pages = (rows: number) => (request: { page?: number; "page-size"?: number }) => {
       const size = request["page-size"]!;

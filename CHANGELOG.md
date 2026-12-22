@@ -615,6 +615,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `csv()` from `/define` puts an apostrophe before a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return.
+  A spreadsheet ran such a text as a formula, and any user can write one as the description of an entry. Numbers stay as
+  they are: pass an amount as a number, because the text `"-5.00"` gets the apostrophe too.
 - The import job of the recipe `import-job.md` knows its own change again when the answer of an update or a delete was
   lost, or when the job stopped before it stored the result. Before, it took the change for one of the person: the entry
   no longer followed its event, and a deleted one never came back. The job now stores what each write leaves behind in a
