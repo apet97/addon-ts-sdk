@@ -102,7 +102,7 @@ Measured on developer.clockify.me unless marked. Details: [token validation](add
 
 - A call outside the manifest's scopes answers 401 `Addon with id <id> does not have permission <SCOPE>.`, not the documented 403.
 - The owner's component (iframe) token lives 30 minutes and has no time zone claim. The installation token lives 100 years.
-- Uninstall revokes the installation token at once (401, code 4017). A reinstall issues a new token with a new `addonId` and the same `user`. Store the token from every `INSTALLED`. Never key data by `addonId`.
+- Uninstall revokes the installation token at once (401, code 4017). A reinstall issues a new token with a new `addonId` and the same `user`. Store the token from every `INSTALLED`. Never key data by `addonId` alone.
 - Clockify's own 429 (`message` "Too many requests!" or "Too many requests") refuses a write before it applies it (owner-stated, from a production measurement). `writeOnce` and `ClockifyAddonClient` resend only that, through the peer SDK's `resendRefusedWrite`.
 - The time-entry list reads its `start` and `end` on the caller's clock, not as instants. `create-clockify-addon --check` reports a direct call that sends them as `E_RAW_TIME_WINDOW` ([creator README](create-clockify-addon/README.md)).
 - The plan and the caller's role change answers. The local host and `--ready --plan PLAN` use the peer SDK's plan matrix (`spec/model/plans.json`) and measured role table (`spec/model/roles.json`). Owner and admin answer the same, except that an admin cannot deactivate other admins or the owner.
