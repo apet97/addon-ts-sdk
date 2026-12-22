@@ -1,13 +1,15 @@
 import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
-import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { sql, type SqlDatabase, type SqlMigration } from "../stores/sql";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
 const JOB_WAIT_MS = 30_000;
 const JOB_POLL_MS = 5;
+/** Real time that runs get to end before virtual time jumps. A run that itself waits for virtual time does not end. */
+const RUNS_WAIT_MS = 5_000;
 const DEFAULT_RUNS = 20;
 const DEFAULT_LENGTH = 12;
 const DEFAULT_FAULT_RATE = 0.3;
@@ -541,6 +543,23 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         onError: (error, context) => errors.push(`${context.source}: ${text(error)}`),
       });
     const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
+    /**
+     * Wait for the runs that a handler started. They take real time, for example between two attempts of a request,
+     * and a jump of virtual time would end their lease as if the process had died.
+     */
+    const runsEnded = async () => {
+      if (!Object.keys(options.addon.definition.jobs ?? {}).length) return;
+      const until = Date.now() + RUNS_WAIT_MS;
+      while (
+        Date.now() < until &&
+        (
+          await storage.db.run(
+            sql("SELECT id FROM clockify_job_subjects WHERE running_owner IS NOT NULL"),
+          )
+        ).length
+      )
+        await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
+    };
     const world: InvariantWorld = {
       get app() {
         if (!app) throw new Error("The add-on is not running.");
@@ -559,6 +578,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       userFetch: (userId = clock.userId) =>
         clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
       async runSchedules() {
+        await runsEnded();
         await clock.advance(HOUR_MS);
         const outcomes = await world.app.runSchedules();
         const ended = [];
@@ -685,6 +705,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           trace.push(
             `rate limit over before the redelivery: ${lifted} queued 429 fault(s) dropped`,
           );
+        await runsEnded();
         await world.advance(elapsed);
         describeDeliveries();
       }

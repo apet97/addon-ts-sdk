@@ -109,6 +109,29 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
+  it("waits for a reconcile that the add-on starts itself, before an hour passes", async () => {
+    const report = await checkInvariants({
+      ...options,
+      addon: defineAddon({
+        ...addon.definition,
+        onInstalled: {
+          async handler(ctx) {
+            const { job } = addon.definition.projections![0]!;
+            await ctx.jobs.start(job, { subjectId: job });
+          },
+        },
+      }),
+      setup: ({ clock }) =>
+        clock.inject({
+          kind: "server-error",
+          operation: "timeEntries.listForUser",
+          remaining: 1,
+        }),
+      runs: 3,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
   it("upgrades an add-on whose migration moves an older table into the projection", async () => {
     const ids = async (db: SqlDatabase) =>
       (await db.run(sql("SELECT id FROM entries WHERE user_id = '' ORDER BY id"))).map(
