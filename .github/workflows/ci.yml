@@ -45,7 +45,9 @@ jobs:
           - node-version: 24.x
             script: test:creator:3
           - node-version: 24.x
-            script: ci:packages-and-formal
+            script: ci:packages
+          - node-version: 24.x
+            script: verify:formal
           - node-version: 24.x
             script: verify:examples:1
           - node-version: 24.x
@@ -110,7 +112,7 @@ jobs:
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
 
       - name: Install pinned TLC
-        if: matrix.script == 'ci:packages-and-formal'
+        if: matrix.script == 'verify:formal'
         run: |
           jar="$HOME/.cache/tla2tools/v1.7.4/tla2tools.jar"
           mkdir -p "$(dirname "$jar")"

@@ -158,14 +158,15 @@ Green local gates and `release:preflight` show only that a workspace version is 
 
 GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/**`, pull requests and manual dispatches. Its jobs run at the same time, and each runs one script of `package.json`. `ci:sdk` checks the committed generated files and then builds. The other Node 24.x jobs build first, so `npm run build` and then `npm run <script>` repeats a red job.
 
-| Job                                        | Node    | What it runs                                                                                                      |
-| ------------------------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `ci:sdk`                                   | 24.x    | The static checks, the SDK tests with coverage and the audits                                                     |
-| `test:creator:1` to `test:creator:3`       | 24.x    | One shard of the creator tests each                                                                               |
-| `test:creator:minimum:1` to `:4`           | 22.13.0 | One of four shards of the creator tests each, because they are slower there                                       |
-| `verify:examples:1` to `verify:examples:7` | 24.x    | A seventh of the examples and shapes each, with all planted bugs                                                  |
-| `ci:packages-and-formal`                   | 24.x    | Package contents, lint and consumers, scaffolds, quick starts, and the formal checks. Only this job installs TLC. |
-| `ci:minimum`                               | 22.13.0 | `npm run type-check`, then `npm run test:minimum`                                                                 |
+| Job                                        | Node    | What it runs                                                                |
+| ------------------------------------------ | ------- | --------------------------------------------------------------------------- |
+| `ci:sdk`                                   | 24.x    | The static checks, the SDK tests with coverage and the audits               |
+| `test:creator:1` to `test:creator:3`       | 24.x    | One shard of the creator tests each                                         |
+| `test:creator:minimum:1` to `:4`           | 22.13.0 | One of four shards of the creator tests each, because they are slower there |
+| `verify:examples:1` to `verify:examples:7` | 24.x    | A seventh of the examples and shapes each, with all planted bugs            |
+| `ci:packages`                              | 24.x    | Package contents, lint and consumers, scaffolds and quick starts            |
+| `verify:formal`                            | 24.x    | The formal checks. Only this job installs TLC.                              |
+| `ci:minimum`                               | 22.13.0 | `npm run type-check`, then `npm run test:minimum`                           |
 
 `ci:verify` runs the steps of the Node 24.x jobs one after the other. The jobs on the oldest Node repeat the tests without workerd, so `ci:verify` leaves `ci:minimum` and `test:creator:minimum:1` to `:4` out. `addon-sdk/tests/ci-workflow.test.ts` fails when a step of `ci:verify` runs in no job or two jobs, or when a build comes before `verify:generated`. It also fails when a test project or shard has no job, or when an example or a shape has no job or two jobs.
 
