@@ -630,8 +630,6 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
       });
       await symlink(modules, join(directory, "node_modules"), "dir");
-      // The other tests of the example import the suite too.
-      await rm(join(directory, "tests/planted.test.ts"));
       const file = join(directory, "workflow/invariants.ts");
       const runs = directory + "-runs.log";
       onTestFinished(() => rm(runs, { force: true }));

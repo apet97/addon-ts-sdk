@@ -454,6 +454,15 @@ const spec = {
       },
     },
   },
+  // What the handler below does. An approval needs an answer to each question that the spec raises.
+  decisions: {
+    "period.timeZone": { choice: "fixed", by: "answered" },
+    "period.weekStart": { choice: "monday", by: "answered" },
+    "period.runningTimers": { choice: "skipped", by: "answered" },
+    "period.entryTypes": { choice: "all", by: "answered" },
+    "people.viewers": { choice: "admins", by: "answered" },
+    "people.inactiveUsers": { choice: "included", by: "answered" },
+  },
 };
 const handler = `import { json, timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
 import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
@@ -939,7 +948,10 @@ describe("a lazy add-on that shows nothing", { timeout: runTimeoutMs }, () => {
       JSON.stringify({
         ...spec,
         webhooks: {
-          entries: { events: ["TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"], mode: "once" },
+          entries: {
+            events: ["TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"],
+            uses: ["timeEntries.get"],
+          },
         },
       }),
     );
