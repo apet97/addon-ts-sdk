@@ -471,7 +471,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A test of the project ends the warnings of `--ready` that ask for one: `jobs.work` when the job works there, `work.seen`,
   `lists.complete` when a list of more than one page is read to its end, and `lifecycle.cleanup` when a removal deletes
   the rows of the table. Before, only `routes.success` looked at the project's tests.
-- `pages.outage` of `--ready` also fails a page that catches Clockify's error and then reads like the page of a workspace
+- `pages.outage` of `--ready` also fails a page or a view that catches Clockify's error and then answers as in a workspace
   without records. A person believes such a page. One that says that Clockify did not answer passes, in any language, and
   so does one that shows what it stored before.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the

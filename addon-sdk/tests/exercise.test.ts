@@ -280,7 +280,7 @@ it("fails a page that shows no records while Clockify does not answer, unless it
   const hidden = await outage(list);
   expect(hidden.status).toBe("fail");
   expect(hidden.message).toContain(
-    "/components/panel shows no rows of unknown, though Clockify answered 500 and 429",
+    "GET /components/panel shows no rows of unknown, though Clockify answered 500 and 429",
   );
   // The page says it in its own language, or shows what it stored before.
   for (const text of ["<p>Clockify antwortet nicht</p>", "<li>Urgent</li> Stand: 9:00"])
@@ -289,6 +289,24 @@ it("fails a page that shows no records while Clockify does not answer, unless it
   expect((await outage(() => list(), { reads: false })).status).toBe("skip");
   expect((await outage(() => "<p>Hello</p>")).status).toBe("pass");
   expect((await outage(list, { rows: [] })).status).toBe("pass");
+
+  // Most pages load their rows from a view.
+  const view = { ...action("/views/tags"), id: "views.tags", type: "View" };
+  view.route.method = "GET";
+  const loaded = async (show: (tags: object[] | undefined) => object) => {
+    const answer: Answer = async (_, clockify) => {
+      const tags = await clockify("https://api.example/v1/tags");
+      return Response.json(show(tags.ok ? ((await tags.json()) as object[]) : undefined));
+    };
+    const rows = [{ name: "Urgent" }];
+    return (await exercise({ slots: [view], answer, rows })).found("pages.outage");
+  };
+  expect(await loaded((tags = []) => ({ tags }))).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("GET /views/tags shows no rows of unknown"),
+  });
+  const said = await loaded((tags) => (tags ? { tags } : { tags: [], unread: true }));
+  expect(said.status).toBe("pass");
 });
 
 it("fails a page that opens with a few people and breaks with many", async () => {

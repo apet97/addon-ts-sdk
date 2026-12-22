@@ -689,9 +689,10 @@ that a tool can read. The checks are:
   while it answers 429. The kit answers for a page that lets Clockify's error
   through, with a page that says what happened. A page that answers HTTP 500
   without a document, or nothing, fails. A page also fails when it catches the
-  error and shows no records: its text is then the same as in a workspace without
-  them, and a person believes that there are none. A page that says that Clockify
-  did not answer passes, and so does one that shows what it stored before.
+  error and shows no records: its text is then the same as in a workspace
+  without them, and a person believes that there are none. So does a view that
+  answers so. A page that says that Clockify did not answer passes, and so does
+  one that shows what it stored before.
 - `settings.limited`: an admin saves other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and each
   refused write comes again. The generated end-to-end test checks it too, unless

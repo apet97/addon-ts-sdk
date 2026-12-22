@@ -755,18 +755,21 @@ export function createExercise(options) {
     let reading = 0;
     const quietly = async (act) =>
       (await expecting(() => traffic.withoutTime(act))).value;
-    for (const { path } of pages) {
-      const silent = { path, statuses: [], emptied: [] };
-      const { response, calls } = usual.get(`GET ${path}`);
-      if (broke(response) || !calls.some(({ operation }) => operation))
-        continue;
+    const isPage = (name) => pages.some(({ path }) => name === `GET ${path}`);
+    await openAll(async (name, open) => {
+      const silent = { name, statuses: [], emptied: [] };
+      const { response, calls } = usual.get(name) ?? {};
+      if (
+        !response ||
+        broke(response) ||
+        !calls.some(({ operation }) => operation)
+      )
+        return;
       reading++;
       for (const status of [500, 429]) {
         const { value: opened, caused } = await expecting(() =>
           traffic.withoutTime(() =>
-            traffic.withOutage(status, () =>
-              traffic.during(`GET ${path}`, () => visit(path)),
-            ),
+            traffic.withOutage(status, () => traffic.during(name, open)),
           ),
         );
         const page = opened.value;
@@ -774,30 +777,31 @@ export function createExercise(options) {
         const emptied =
           opened.calls.length &&
           (await hiddenFailure(page, {
-            empty: () =>
-              quietly(() => traffic.withoutRecords(() => visit(path))),
-            usual: () => quietly(() => visit(path)),
+            empty: () => quietly(() => traffic.withoutRecords(open)),
+            usual: () => quietly(open),
           }));
         if (emptied) {
           silent.statuses.push(status);
           silent.emptied = emptied;
         }
         // The kit answers for a page that did not catch Clockify's error, with a document that says what to do.
-        if (!broke(page) || isDocument(page)) continue;
+        if (!isPage(name) || !broke(page) || isDocument(page)) continue;
         const why = late.has(page) ? "no answer in time" : caused[0]?.summary;
         failures.push(
-          `${path} while Clockify answers ${status}${why ? ` (${why})` : ""}`,
+          `${name.replace("GET ", "")} while Clockify answers ${status}${why ? ` (${why})` : ""}`,
         );
       }
       if (silent.statuses.length) hidden.push(silent);
-    }
+    });
     const check = verdict("pages.outage", {
-      none: reading ? undefined : "No page calls Clockify while it opens.",
+      none: reading
+        ? undefined
+        : "No page or view calls Clockify while it opens.",
       failures,
       failed:
         "These pages break when a call to Clockify fails. Show the rest of the page, or do not catch Clockify's error: the kit then answers with a page that says what happened. Pages:",
       passed:
-        "Every page answers while Clockify fails, and none reads as if the workspace had no records.",
+        "Every page answers while Clockify fails, and no page or view answers as if the workspace had no records.",
     });
     checks.push(withHidden(check, hidden));
   }
