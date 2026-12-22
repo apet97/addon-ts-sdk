@@ -536,9 +536,14 @@ for (const [what, part, answer] of [
       ),
     );
     assert.equal(stopped.status, "stopped");
+    // Close gives the rates back too, so this hour shows what the stop alone did.
+    await logAnHour(app, "While stopped", "2026-12-10T09:00:00Z");
     assert.equal((await app.press("/actions/close")).reason, "PARTIAL");
     await logAnHour(app, "Logged afterwards", "2026-12-10T10:00:00Z");
-    assert.deepEqual(ratesOf(app, ["Logged afterwards"]), [4000]);
+    assert.deepEqual(
+      ratesOf(app, ["While stopped", "Logged afterwards"]),
+      [4000, 4000],
+    );
     const me = joined(app).memberships.find((m) => m.userId === OWNER.id);
     assert.equal(me?.costRate?.amount, 1000);
   });
