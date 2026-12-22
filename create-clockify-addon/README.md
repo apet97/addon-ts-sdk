@@ -418,6 +418,12 @@ that a tool can read. The checks are:
   `"by": "open"`. The finding lists the field and the values of each open one,
   and which ones the author may decide. `--check` accepts them and prints one line that
   counts them.
+- `decisions.tested`: a warning names each recorded answer that no rule, step or test tries, with
+  the record that a test of it needs, such as an entry that still runs for `period.runningTimers`.
+  The check looks for the record in the code of `workflow/` and `tests/`, and comments do not count.
+  A test that tries an answer in another way can name the decision in its title. The check says
+  nothing about a question of your own, or about an answer that a rule expects without a word, such
+  as `all` for `period.entryTypes`.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
@@ -655,7 +661,9 @@ counts for `user`, because on a page of the viewer's own entries both are one pe
 people in several zones needs a window that is a day longer on each side, and `dayIn` then gives each
 entry its day. Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The
 proposal lists a risk when `people.viewers` and the access level of a page disagree. The kit cannot check
-the other answers in code; the reviewer and the invariants cover them.
+the other answers in code; the reviewer and the invariants cover them. So the proposal also lists as a
+risk each answer that no rule and no step of the invariants tries, and `proposeAddon` returns these as
+`untested`. The check `decisions.tested` of `--ready` looks at the project's tests too.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks

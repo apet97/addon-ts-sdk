@@ -1246,6 +1246,15 @@ export function proposeAddon(options?: {
     readonly id: string;
     readonly question: string;
   }[];
+  /**
+   * The recorded answers that no rule and no step of the invariants tries, each with the record that a test of it
+   * needs. An add-on that does something else passes the invariants. They block nothing.
+   */
+  readonly untested: readonly {
+    readonly id: string;
+    readonly choice: string;
+    readonly needs: string;
+  }[];
   readonly invariants: readonly string[];
 }>;
 

@@ -665,7 +665,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       return proposal
         .split("## Risks")[1]!
         .split("\n")
-        .filter((line) => line.includes("`people.viewers`"));
+        .filter((line) => line.includes("`people.viewers`"))
+        // The generated invariants try no answer yet, which is a risk of its own.
+        .filter((line) => !line.includes("No rule and no step"));
     };
     const reads = ["reports.summary"];
     const openPage = viewPage(reads);

@@ -1113,6 +1113,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   that the changes are unknown. A record from before this version has none.
 - `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
+- The proposal lists as a risk each recorded answer that no rule and no step of the invariants tries, with the record
+  that is missing, such as an entry that still runs. `proposeAddon` returns them as `untested`, `--workflow propose`
+  prints them, and the readiness check `decisions.tested` warns while no test of the project has the record either.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
   spec contradict each other.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
