@@ -233,6 +233,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   from `world.people()`, because the workspace also has a person who left, and an entry that
   `world.everyday(id)` does not claim.
 
+- `checkInvariants` fails when a page shows the ID of a person, a project, a client, a task, a tag or a group that has a
+  name. The ID may stand beside a name that two of them have. Migration: show the name. When the reader needs the ID,
+  give the reason: `showsIds: { "/settings": "The form asks for the ID of a project" }`. The report and
+  `workflow/PROPOSAL.md` show it.
+
 ### Changed
 
 - `--ready` and `--workflow propose` refuse a webhook, a job, a lifecycle hook or a link page that adds
