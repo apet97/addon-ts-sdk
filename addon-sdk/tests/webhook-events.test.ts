@@ -263,14 +263,18 @@ async function workspace(events: RegExp) {
   onTestFinished(() => clock.close());
   expect((await clock.sendLifecycle("INSTALLED")).ok).toBe(true);
   /** Make a change as the owner and return the reply and the events that it sent. */
-  async function change(method: string, path: string, body?: object) {
+  async function change(method: string, path: string, body?: object | FormData) {
     const from = sent.length;
     const response = await clock.fetch(
       `${clock.backendUrl}/workspaces/${clock.workspaceId}${path}`,
       {
         method,
-        headers: { "content-type": "application/json" },
-        ...(body && { body: JSON.stringify(body) }),
+        ...(body instanceof FormData
+          ? { body }
+          : {
+              headers: { "content-type": "application/json" },
+              ...(body && { body: JSON.stringify(body) }),
+            }),
       },
     );
     const text = await response.text();
@@ -315,25 +319,123 @@ it("follows what the emulator sends: which event reports a change, and that a re
   expect(sent.slice(from).map(({ event }) => event)).toEqual(["TIME_ENTRY_SPLIT"]);
 });
 
-it("asks an add-on with tables for the events that the emulator sends for one record", async () => {
-  const { change } = await workspace(/PROJECT|TAG|CLIENT|TASK|USER_GROUP/);
-  const { id: project } = await change("POST", "/projects", { name: "A project" });
-  // Clockify deletes only an archived client and a finished task.
-  const cases = {
-    "/tags": { name: "Again" },
-    "/clients": { name: "Again", archived: true },
-    [`/projects/${project}/tasks`]: { name: "Again", status: "DONE" },
-    "/user-groups": { name: "Again" },
-  };
-  for (const [path, body] of Object.entries(cases)) {
-    const added = await change("POST", path, { name: "First" });
-    const changed = await change("PUT", `${path}/${added.id}`, body);
-    const removed = await change("DELETE", `${path}/${added.id}`);
-    const story = [added, changed, removed].flatMap(({ events }) => events);
-    expect(new Set(story).size, path).toBe(3);
-    // The add-on that follows the change needs the other events of the record.
-    expect(asked(changed.events, tables)).toEqual([...added.events, ...removed.events]);
+describe("the events that an add-on with tables needs are those that the emulator sends for one record", () => {
+  /** What the emulator sent from here on, in order and without repeats. */
+  const story = (sent: readonly { event: string }[], from = 0) => [
+    ...new Set(sent.slice(from).map(({ event }) => event)),
+  ];
+  /** The rule for each event of a record must ask for exactly the others. */
+  function follows(events: string[], record: string) {
+    // A creation alone can be all that an add-on needs, except for a time entry and an expense.
+    const creation = /^NEW_|_CREATED$/;
+    for (const event of events.filter((name) => !creation.test(name)))
+      expect(asked(event, tables).sort(), `${record}: ${event}`).toEqual(
+        events.filter((name) => name !== event).sort(),
+      );
   }
+
+  it("time entries", async () => {
+    const { clock, sent, change } = await workspace(/TIME_ENTRY|TIMER_STOPPED/);
+    const entry = { start: "2026-11-02T09:00:00Z", end: "2026-11-02T10:00:00Z" };
+    const { id } = await change("POST", "/time-entries", entry);
+    const timeEntryId = id!;
+    await change("PUT", `/time-entries/${id}`, { ...entry, description: "Changed" });
+    await clock.act("timeEntries.split", { timeEntryId, at: "2026-11-02T09:30:00Z" });
+    await change("DELETE", `/time-entries/${id}`);
+    await clock.act("timeEntries.restore", { timeEntryId });
+    await change("POST", "/time-entries", { start: "2026-11-02T11:00:00Z" });
+    const end = "2026-11-02T12:00:00Z";
+    await change("PATCH", `/user/${clock.userId}/time-entries`, { end });
+    const events = story(sent);
+    expect(events).toHaveLength(6);
+    follows(events, "time entry");
+    // An entry is an amount that an add-on adds up, so its creation alone is not enough.
+    expect(asked("NEW_TIME_ENTRY", tables).sort()).toEqual(
+      events.filter((name) => name !== "NEW_TIME_ENTRY").sort(),
+    );
+  });
+
+  it("projects, clients, tags, tasks and user groups", async () => {
+    const { sent, change } = await workspace(/PROJECT|TAG|CLIENT|TASK|USER_GROUP/);
+    const { id: project } = await change("POST", "/projects", { name: "A project" });
+    // Clockify deletes only an archived project or client and a finished task.
+    const cases = {
+      "/projects": { name: "Again", archived: true },
+      "/tags": { name: "Again" },
+      "/clients": { name: "Again", archived: true },
+      [`/projects/${project}/tasks`]: { name: "Again", status: "DONE" },
+      "/user-groups": { name: "Again" },
+    };
+    for (const [path, body] of Object.entries(cases)) {
+      const from = sent.length;
+      const { id } = await change("POST", path, { name: "First" });
+      await change("PUT", `${path}/${id}`, body);
+      await change("DELETE", `${path}/${id}`);
+      const events = story(sent, from);
+      expect(events, path).toHaveLength(3);
+      follows(events, path);
+    }
+  });
+
+  it("expenses", async () => {
+    const { clock, sent, change } = await workspace(/EXPENSE/);
+    const expense = (fields: object) => {
+      const body = new FormData();
+      const categoryId = (clock.state.expenseCategories as { id: string }[])[0]!.id;
+      const { userId } = clock;
+      const date = "2026-12-16T11:50:00Z";
+      for (const [name, value] of Object.entries({
+        ...{ amount: 1, billable: false, userId, categoryId, date, notes: "Bus" },
+        ...fields,
+      }))
+        body.append(name, String(value));
+      return body;
+    };
+    const { id } = await change("POST", "/expenses", expense({}));
+    const path = `/expenses/${id}`;
+    await change("PUT", path, expense({ notes: "Train", changeFields: "NOTES" }));
+    await change("DELETE", path);
+    await clock.act("expenses.restore", { expenseId: id! });
+    const events = story(sent);
+    expect(events).toHaveLength(4);
+    follows(events, "expense");
+    // An expense is an amount that an add-on adds up, so its creation alone is not enough either.
+    expect(asked(events[0]!, tables).sort()).toEqual(events.slice(1).sort());
+  });
+
+  it("assignments", async () => {
+    const { clock, sent, change } = await workspace(/ASSIGNMENT/);
+    const { id: projectId } = await change("POST", "/projects", { name: "A project" });
+    const period = { start: "2099-06-15T00:00:00Z", end: "2099-06-17T00:00:00Z" };
+    const base = "/scheduling/assignments";
+    const created = await change("POST", `${base}/recurring`, {
+      ...period,
+      userId: clock.userId,
+      projectId,
+      recurringAssignment: { repeat: false, weeks: 1 },
+      hoursPerDay: 1,
+    });
+    const { id } = JSON.parse(created.sent[0]!.body) as { id: string };
+    const option = { seriesUpdateOption: "THIS_ONE" };
+    await change("PATCH", `${base}/recurring/${id}`, { ...period, ...option, hoursPerDay: 2 });
+    await change("PUT", `${base}/publish`, { ...period, notifyUsers: false });
+    await change("DELETE", `${base}/recurring/${id}?seriesUpdateOption=THIS_ONE`);
+    const events = story(sent);
+    expect(events).toHaveLength(4);
+    follows(events, "assignment");
+  });
+
+  it("the status of a user", async () => {
+    const { clock, sent } = await workspace(/USER_(DE)?ACTIVATED/);
+    const { id: userId } = (clock.state.users as { id: string }[]).find(
+      (user) => user.id !== clock.userId,
+    )!;
+    for (const status of ["INACTIVE", "ACTIVE"])
+      await clock.act("workspaces.updateUserStatus", { userId, status });
+    const events = story(sent);
+    expect(events).toHaveLength(2);
+    follows(events, "user");
+  });
 });
 
 it("--check --strict refuses a project whose spec misses an event or drops a change", async () => {
