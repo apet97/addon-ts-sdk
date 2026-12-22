@@ -333,6 +333,8 @@ export interface DecisionRule {
   readonly jobs?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
+  /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
+  readonly platform?: true;
   /** The request has one of the point's words. */
   readonly words?: true;
 }
@@ -344,7 +346,14 @@ export interface DecisionRule {
  */
 export interface DecisionPoint {
   readonly id: string;
-  readonly group: "periods" | "people" | "money" | "settings" | "records";
+  readonly group:
+    | "hosting"
+    | "periods"
+    | "people"
+    | "money"
+    | "settings"
+    | "records"
+    | "delivery";
   readonly question: string;
   readonly raisedBy: readonly DecisionRule[];
   /** The English words of a request that touch the point. Without them it depends on the spec alone. */

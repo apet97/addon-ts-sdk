@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { checkDecisions } from "./decisions.mjs";
+import { checkDecisions, checkPlatform } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { createdTables } from "./stored-tables.mjs";
@@ -681,6 +681,7 @@ export function compileSpec(
       `${runtime} + ${store}`,
       "The runtime cannot open this store.",
     );
+  checkPlatform(spec);
   if (store === "memory" && spec.projections)
     refuse(
       "E_JOBS_MEMORY",

@@ -554,7 +554,8 @@ operation in a `uses` list, a webhook event, a `date` input, a page, a table or 
 settings form, which Clockify stores as 0 when an admin empties it. Some need a word of
 the request as well, such as "managers" or "budget". No word answers or removes a question. The
 words are English. "Not asked" in the proposal lists the questions that only lack the word, and
-`propose` and the prompt of `approve` print them too. Each
+`propose` and the prompt of `approve` print them too. A request that names Cloudflare, Node.js,
+PostgreSQL or SQLite raises `hosting.platform` when the spec has another `runtime` or `store`. Each
 question comes with fixed example data and what each option does to it. Write each answer in
 `decisions` in `addon.spec.json`:
 
