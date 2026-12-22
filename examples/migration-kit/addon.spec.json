@@ -121,6 +121,11 @@
       "choice": "active-only",
       "by": "defaulted",
       "reason": "An archived project is never suggested, and a mapping to one blocks the import."
+    },
+    "money.rateSince": {
+      "choice": "from-now",
+      "by": "defaulted",
+      "reason": "The import sets the rate of a member before it writes the entries that have it, and sets the rate from before the import again at the end. It asks Clockify for no change of the entries that are there."
     }
   }
 }

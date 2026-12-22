@@ -244,7 +244,13 @@ it(
             nightly: {
               concurrency: "one-per-workspace",
               every: "day",
-              uses: ["invoices.list", "timeOff.list", "timeOffPolicies.list", "holidays.list"],
+              uses: [
+                "invoices.list",
+                "timeOff.list",
+                "timeOffPolicies.list",
+                "expenseCategories.list",
+                "holidays.list",
+              ],
             },
           },
         },
@@ -254,10 +260,12 @@ it(
   await ctx.clockify.invoices.list({ page: ${number}, "page-size": 50 });
   await ctx.clockify.timeOff.list({ page: ${number}, pageSize: 50 });
   await ctx.clockify.timeOffPolicies.list({ page: ${number}, "page-size": 50 });`;
-    const holidays = "await ctx.clockify.holidays.list({});";
+    // Clockify answers all holidays at once, so nobody can read a part of them.
+    const short = `await ctx.clockify.expenseCategories.list({});
+  await ctx.clockify.holidays.list({});`;
     const [first, all] = await Promise.all([
-      list(page(1) + holidays),
-      list(page(1) + page(2) + holidays),
+      list(page(1) + short),
+      list(page(1) + page(2) + short),
     ]);
     const { status, message } = first.found("lists.complete")!;
     expect(status).toBe("warn");
@@ -266,7 +274,7 @@ it(
     expect(all.found("lists.complete")).toMatchObject({
       status: "warn",
       message:
-        "The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: holidays.list.",
+        "The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: expenseCategories.list.",
     });
   },
   readinessTimeoutMs,

@@ -504,7 +504,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     const known = new Set(catalog.map((row) => row.operation));
     for (const point of decisionPoints) {
       for (const rule of point.raisedBy) {
-        for (const operation of rule.uses ?? []) expect(known, point.id).toContain(operation);
+        const { uses = [], unattended = [], scheduled = [] } = rule;
+        for (const operation of [...uses, ...unattended, ...(scheduled === true ? [] : scheduled)])
+          expect(known, point.id).toContain(operation);
         for (const event of rule.events ?? []) expect(events, point.id).toContain(event);
       }
       // Fixed example data: a scene with named people or records, and what each option does to it.

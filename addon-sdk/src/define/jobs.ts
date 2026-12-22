@@ -38,6 +38,7 @@ import type { HandlerContext } from "./handlers";
 import type { AddonEvent } from "./observe";
 import type { OperationList, Uses } from "./policy";
 import type { JobPeriod } from "./schedules";
+import { afterFailure, NEW_SETUP, type UnfinishedSetup } from "./setup";
 import type { Values } from "./settings";
 
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> &
@@ -152,9 +153,18 @@ export interface AddonJobs {
   ): Promise<JobRow[]>;
 }
 
-/** The jobs of one installation for the kit's own schedule. */
+/** The answer to a start. */
+export type StartedJob = Awaited<ReturnType<AddonJobs["start"]>>;
+
+/** What the kit's own starts of a schedule and of a set-up add. */
+interface KitStart extends StartOptions, Scheduled {
+  /** Try once more after the lease of another process, also with `expectedRevision`. */
+  readonly afterLease?: boolean;
+}
+
+/** The jobs of one installation for the kit's own starts. */
 export interface ScheduledJobs extends AddonJobs {
-  start(name: string, options?: StartOptions & Scheduled): ReturnType<AddonJobs["start"]>;
+  start(name: string, options?: KitStart): ReturnType<AddonJobs["start"]>;
 }
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };
@@ -190,7 +200,7 @@ const STILL_CLOCK_MS = 3_000;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export const JOB_LEASE_EXPIRY_MARGIN_MS = 1_000;
 
-/** The stored mark of an installation whose set-up has not finished. Its key is the job name. */
+/** The stored mark of an installation whose set-up has not finished, an `UnfinishedSetup`. Its key is the job name. */
 const SETUP_COLLECTION = "clockify:setup";
 
 /** The refusals of a set-up that end when another job ends. The other refusals of a run that is open need no wait. */
@@ -290,18 +300,28 @@ export async function startRunners(
   // A second attempt waits for the end of another run's lease. A Worker ends with its request before that.
   const leaseTimers = options?.autoRenew ?? db?.dialect !== "d1";
   const retrying = new Set<string>();
-  /** The set-ups that wait in this process for a place, by subject ID. */
-  const waiting = new Map<string, (waitUntil?: WaitUntil) => Promise<unknown>>();
+  /** The set-ups that wait in this process for a place or for the time of their next try, by subject ID. */
+  const waiting = new Map<
+    string,
+    { readonly nextAt: number; start(waitUntil?: WaitUntil): Promise<unknown> }
+  >();
   let freed = 0;
-  /** A place is free: start the set-ups that wait for one, in the context of the job that gave it. */
+  /** A place is free: start the set-ups that may start now, in the context of the job that gave it. */
   async function startWaiting(waitUntil?: WaitUntil) {
     freed++;
-    const starts = [...waiting.values()];
-    waiting.clear();
-    for (const start of starts)
+    const due = [...waiting].filter(([, { nextAt }]) => nextAt <= now());
+    for (const [id] of due) waiting.delete(id);
+    for (const [, { start }] of due)
       await start(waitUntil).catch((error: unknown) =>
         reportAddonError(onError, error, { source: "job" }),
       );
+  }
+  /** Start the set-up when a job of this process ends at `nextAt` or later. */
+  function startLater(name: string, identity: Identity, bind: Bind, nextAt: number) {
+    waiting.set(scopedSubjectId(identity.workspaceId, identity.addonId, name), {
+      nextAt,
+      start: (waitUntil) => continueSetup(name, identity, bind, waitUntil),
+    });
   }
   const runners = new Map<JobStateTableSpec, ScheduledRunner<JobStateTableSpec>>();
   const byKind = new Map<string, { machine: Machine; kind: string }>();
@@ -381,7 +401,7 @@ export async function startRunners(
     }
     async function retryAfterLease(
       name: string,
-      input: StartOptions,
+      input: KitStart,
       subject: { id: string; generation: string; revision: number; runningOwner: string },
     ) {
       const id = scoped(subject.id);
@@ -408,6 +428,7 @@ export async function startRunners(
         if (!stale) return;
         await jobs.start(name, {
           ...input,
+          afterLease: false,
           expectedRevision: subject.revision + 1,
           expectedGeneration: subject.generation,
         });
@@ -495,11 +516,24 @@ export async function startRunners(
                 throw error;
               }
             };
-            /** Remember that the set-up has ended. A run that lost its job is not an end, so the next event starts it again. */
-            const endSetup = async () => {
+            /**
+             * Remember how the set-up ended. A success removes the mark, and a failure puts off the next try. A run that
+             * lost its job is not an end, so the next event starts it again.
+             */
+            const endSetup = async (failure?: { readonly error: unknown }) => {
               if (name !== setup || subjectId !== setup) return;
               await context.fence();
-              await kit?.data(workspaceId, addonId).delete(SETUP_COLLECTION, name);
+              const data = kit!.data(workspaceId, addonId);
+              if (!failure) {
+                await data.delete(SETUP_COLLECTION, name);
+                return;
+              }
+              const mark = await data.get<UnfinishedSetup>(SETUP_COLLECTION, name);
+              // Without a mark the set-up has finished, and this is a later run of the same job, as on a schedule.
+              if (!mark) return;
+              const next = await afterFailure(mark.value, failure.error, now());
+              await data.put(SETUP_COLLECTION, name, next, { expectedRevision: mark.revision });
+              startLater(name, { workspaceId, addonId }, bind, next.nextAt);
             };
             const pause = async (ms: number) => {
               const paused = local.pause(context.subject.id, sleepOrAbort(ms, []));
@@ -590,8 +624,8 @@ export async function startRunners(
               const fenced = denied ?? jobFenceErrorOf(error);
               if (fenced) throw fenced;
               reportAddonError(onError, error, { source: "job" });
-              // The run has failed whatever happens here. A mark that stays starts the job once more.
-              await endSetup().catch(() => undefined);
+              // The run has failed whatever happens here. A mark that stays as it is lets the next event start the job.
+              await endSetup({ error }).catch(() => undefined);
               throw error;
             }
           },
@@ -606,7 +640,7 @@ export async function startRunners(
           leaseTimers &&
           started.reason === "already-running" &&
           existing?.subject.status === "running" &&
-          expectedRevision === undefined
+          (expectedRevision === undefined || input.afterLease)
         )
           await retryAfterLease(name, input, existing.subject);
         return { ...started, subjectId };
@@ -616,44 +650,68 @@ export async function startRunners(
   }
 
   /** Start the set-up. Without a place it waits for one in this process. */
-  async function trySetup(name: string, identity: Identity, bind: Bind, waitUntil?: WaitUntil) {
+  async function trySetup(
+    name: string,
+    identity: Identity,
+    bind: Bind,
+    waitUntil?: WaitUntil,
+    expectedRevision?: number,
+  ) {
     const jobs = forInstallation(identity, bind, waitUntil);
     for (;;) {
       const seen = freed;
-      const started = await jobs.start(name, { subjectId: name });
+      const started = await jobs.start(name, {
+        subjectId: name,
+        expectedRevision,
+        afterLease: true,
+      });
       if (started.status === "started" || !NO_PLACE.has(started.reason)) return started;
       if (freed !== seen) continue;
-      const { workspaceId, addonId } = identity;
-      waiting.set(scopedSubjectId(workspaceId, addonId, name), (next) =>
-        continueSetup(name, identity, bind, next),
-      );
+      startLater(name, identity, bind, 0);
       return started;
     }
   }
 
+  /** Start a set-up that has not finished, unless its next try comes later. */
   async function continueSetup(
     name: string,
     identity: Identity,
     bind: Bind,
     waitUntil?: WaitUntil,
-  ) {
-    if (!local.accepting()) return;
+  ): Promise<StartedJob | undefined> {
     const { workspaceId, addonId } = identity;
-    const mark = kit?.data(workspaceId, addonId).get(SETUP_COLLECTION, name);
-    if (mark && (await local.trackLookup(mark))) await trySetup(name, identity, bind, waitUntil);
+    const read = async () =>
+      local.accepting()
+        ? local.trackLookup(
+            kit!.data(workspaceId, addonId).get<UnfinishedSetup>(SETUP_COLLECTION, name),
+          )
+        : undefined;
+    const mark = await read();
+    if (!mark) return;
+    const { nextAt } = mark.value;
+    if (nextAt > now()) {
+      startLater(name, identity, bind, nextAt);
+      return;
+    }
+    const subject = await forInstallation(identity, bind).status(name);
+    // Another process can have made this try since the first read. Then the mark has changed or is gone, or the start
+    // finds another revision.
+    if ((await read())?.revision !== mark.revision) return;
+    return trySetup(name, identity, bind, waitUntil, subject?.revision ?? 0);
   }
 
   /**
    * Start the job that sets up a new installation, with its name as the subject ID. A stored mark says that the set-up
-   * has not finished. So a set-up without a place, and one whose process ended, starts later: when a job of this process
-   * ends, at the next check of the schedules, or at the next event of the installation. A Worker needs this most: it ends
-   * the work of a request 30 seconds after the answer, and a set-up can take longer.
+   * has not finished, so it starts later when it has no place, its process ends or its run fails: when a job of this
+   * process ends, at the next check of the schedules, or at the next event of the installation. After a failure all
+   * processes wait for the time in the mark. A Worker needs the mark most: it ends the work of a request 30 seconds after
+   * the answer, and a set-up can take longer.
    * https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil
    */
   async function startSetup(identity: Identity, bind: Bind, waitUntil?: WaitUntil) {
     if (setup === undefined) return;
     const { workspaceId, addonId } = identity;
-    await kit!.data(workspaceId, addonId).put(SETUP_COLLECTION, setup, true);
+    await kit!.data(workspaceId, addonId).put(SETUP_COLLECTION, setup, NEW_SETUP);
     let started = await trySetup(setup, identity, bind, waitUntil);
     // Another process can have changed the subject since this start read it.
     if (started.status === "refused" && started.reason === "conflict")
@@ -663,11 +721,12 @@ export async function startRunners(
   }
 
   /** Start the set-up of this installation again when it has not finished. It never rejects. */
-  function resumeSetup(identity: Identity, bind: Bind, waitUntil?: WaitUntil): Promise<void> {
-    if (setup === undefined) return Promise.resolve();
-    const task = continueSetup(setup, identity, bind, waitUntil).catch((error: unknown) =>
-      reportAddonError(onError, error, { source: "job" }),
-    );
+  async function resumeSetup(identity: Identity, bind: Bind, waitUntil?: WaitUntil) {
+    if (setup === undefined) return;
+    const task = continueSetup(setup, identity, bind, waitUntil).catch((error: unknown) => {
+      reportAddonError(onError, error, { source: "job" });
+      return undefined;
+    });
     waitUntil?.(task);
     return task;
   }

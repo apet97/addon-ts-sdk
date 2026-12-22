@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkDecisions, checkPlatform, checkQuestions } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
+import { replacingOperations, updateNote } from "./partial-updates.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { createdTables } from "./stored-tables.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
@@ -594,6 +595,7 @@ function callSheet(names, directory) {
   } catch {
     return {};
   }
+  const replacing = replacingOperations(directory);
   const manifests = [sdk, client].map((from) =>
     helperManifest(from, directory),
   );
@@ -613,19 +615,16 @@ function callSheet(names, directory) {
             : "body",
       );
     const call = `${name}(${fields.length ? `{ ${fields.join(", ")} }` : ""})`;
-    // A PUT replaces the record, and Clockify refuses one that leaves out a field it needs (a tag
-    // without its name), so the stub shows the update helper as the way to build the body.
-    const direct = operation.replacedBy
+    // An update resets what its body leaves out, and Clockify refuses one without a field that it needs (a tag without
+    // its name), so the stub shows how to build the body from the record.
+    const update = replacing.get(name);
+    const direct = update
       ? [
           `${name}({ ${fields
             .filter((field) => !field.startsWith("body"))
-            .concat(
-              `body: ${operation.replacedBy}.body(current, { ...changes })`,
-            )
+            .concat(`body: ${update.code}`)
             .join(", ")} })`,
-          "  A PUT replaces the whole record: read it directly before, after every other call (current), and build the body with",
-          `  ${operation.replacedBy} from "${client}/updates", so the fields you do not change keep their values.`,
-          `  The body alone, ${call.slice(name.length + 1, -1)}, sends only what you list.`,
+          ...updateNote(update, call.slice(name.length + 1, -1)),
         ]
       : [call];
     direct[0] = "ctx.clockify." + direct[0];

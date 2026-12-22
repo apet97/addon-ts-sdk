@@ -17,4 +17,6 @@ export const decisions = {
   "people.inactiveUsers": "included",
   /** Do archived projects count? Only active projects count. */
   "records.archivedProjects": "active-only",
+  /** When is a record a duplicate of another one? When the fields that the reason names are equal. */
+  "records.duplicates": "fields",
 } as const;
