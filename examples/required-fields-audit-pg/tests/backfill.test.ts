@@ -73,18 +73,44 @@ test("a backfill reports the finished entries of the last 30 days that miss a re
         entry(5, OWNER, "2026-12-16T14:59:59Z", "2026-12-16T15:30:00Z"),
         entry(6, OWNER, NOW, "2026-12-16T15:30:00Z"),
         entry(7, MEMBER, "2026-12-02T09:00:00Z", "2026-12-02T10:00:00Z"),
-        // The list still shows these two without the description that a webhook reported.
-        entry(8, MEMBER, "2026-12-03T09:00:00Z", "2026-12-03T10:00:00Z"),
-        entry(9, MEMBER, "2026-12-04T09:00:00Z", "2026-12-04T10:00:00Z"),
+        entry(
+          8,
+          MEMBER,
+          "2026-12-03T09:00:00Z",
+          "2026-12-03T10:00:00Z",
+          "Done",
+        ),
+        entry(
+          9,
+          MEMBER,
+          "2026-12-04T09:00:00Z",
+          "2026-12-04T10:00:00Z",
+          "Done",
+        ),
       ],
     },
     handler: (request) => app.fetchHandler(request),
   });
+  /** A list can trail a change: this one still shows entries 8 and 9 without their description. */
+  const trailing: typeof clock.fetch = async (...sent) => {
+    const response = await clock.fetch(...sent);
+    if (!new Request(...sent).url.includes(`/user/${MEMBER}/time-entries`))
+      return response;
+    const rows = (await response.json()) as { readonly id: string }[];
+    return new Response(
+      JSON.stringify(
+        rows.map((row) =>
+          /[89]$/.test(row.id) ? { ...row, description: "" } : row,
+        ),
+      ),
+      response,
+    );
+  };
   let now = Date.parse(NOW);
   const app = await addon.instantiate({
     parentOrigin: "https://app.clockify.me",
     publicKey: clock.publicKeyPem,
-    fetch: clock.fetch,
+    fetch: trailing,
     db: createPostgresDatabase(pool, { schema }),
     now: () => now,
     codec: tokenCodec(
@@ -95,7 +121,7 @@ test("a backfill reports the finished entries of the last 30 days that miss a re
   } as Parameters<CompiledAddon["instantiate"]>[0]);
   try {
     assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
-    // A list can trail a webhook by a minute, so the report wins over a backfill that starts 30 s after it.
+    // The report wins over a backfill that starts 30 s after it, and not over one that starts 2 minutes after it.
     for (const [id, day, before] of [
       [9, "2026-12-04", 120_000],
       [8, "2026-12-03", 30_000],
@@ -143,6 +169,11 @@ test("a backfill reports the finished entries of the last 30 days that miss a re
       ({ event }) => event === "TIME_ENTRY_DELETED",
     );
     assert.ok(example);
+    const { entries } = clock.state;
+    entries.splice(
+      entries.findIndex(({ id }) => String(id).endsWith("7")),
+      1,
+    );
     const deleted = await clock.sendWebhook(example.event, {
       ...example.payload,
       ...entry(7, MEMBER, "2026-12-02T09:00:00Z", "2026-12-02T10:00:00Z"),
