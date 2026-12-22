@@ -13,8 +13,8 @@ export const webhookExamples: readonly {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
       projectId: null,
-      taskId: null,
-      tagIds: [],
+      task: null,
+      tags: [],
       description: "Test",
       timeInterval: {
         start: "2026-01-01T00:00:00Z",
@@ -77,30 +77,7 @@ export const webhookExamples: readonly {
   {
     event: "TIME_ENTRY_DELETED",
     path: "/webhooks/time-entry-deleted",
-    once: true,
-    payload: {
-      id: "00000000000000006974656d",
-      userId: "000000000000000075736572",
-      projectId: null,
-      task: null,
-      tags: [],
-      description: "Test",
-      timeInterval: {
-        start: "2026-01-01T00:00:00Z",
-        end: null,
-        duration: null,
-      },
-      billable: false,
-      isLocked: false,
-      hourlyRate: null,
-      costRate: null,
-      customFieldValues: [],
-    },
-  },
-  {
-    event: "TIME_ENTRY_RESTORED",
-    path: "/webhooks/time-entry-restored",
-    once: true,
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",

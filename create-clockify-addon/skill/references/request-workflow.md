@@ -136,6 +136,18 @@ async function send(
   return response;
 }
 
+/** A change that people make in Clockify's own pages, where the public API has no request for it. */
+async function act(
+  world: InvariantWorld,
+  change: "timeEntries.restore" | "timeEntries.split",
+  timeEntryId: string,
+) {
+  const clock = world.clock as unknown as {
+    act(change: string, input: { timeEntryId: string }): Promise<unknown>;
+  };
+  await clock.act(change, { timeEntryId });
+}
+
 /** Durations around the minimum, so both sides of the boundary come up often. */
 function minutes(world: InvariantWorld) {
   return world.random.pick([1, 2, 4, 5, 6, 10, 30, 90])!;
@@ -237,6 +249,46 @@ export const invariants = defineInvariants({
       },
     },
     {
+      name: "a user starts a timer and stops it",
+      async run(world) {
+        const userId = world.random.pick(
+          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
+        )!;
+        const length = minutes(world);
+        const end = Math.floor(world.now() / MINUTE) * MINUTE;
+        const response = await send(world, userId, "POST", "/time-entries", {
+          start: new Date(end - length * MINUTE).toISOString(),
+          description: "Invariant step",
+        });
+        const started = (await response.json()) as TwinEntry;
+        await send(world, userId, "PATCH", `/user/${userId}/time-entries`, {
+          end: new Date(end).toISOString(),
+        });
+        run(world).touched.add(started.id);
+        world.note(`${userId} stopped ${started.id} after ${length} min`);
+      },
+    },
+    {
+      name: "a user deletes an entry and restores it",
+      async run(world) {
+        const entry = world.random.pick(finishedTouched(world));
+        if (!entry) return;
+        await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
+        await act(world, "timeEntries.restore", entry.id);
+        world.note(`deleted and restored ${entry.id}`);
+      },
+    },
+    {
+      name: "a user splits an entry in half",
+      async run(world) {
+        const entry = world.random.pick(finishedTouched(world));
+        // The page counts whole seconds, so each half gets whole seconds.
+        if (!entry || !secondsOf(entry) || secondsOf(entry) % 2) return;
+        await act(world, "timeEntries.split", entry.id);
+        world.note(`split ${entry.id}`);
+      },
+    },
+    {
       name: "a delivery arrives twice",
       async run(world) {
         world.repeatWebhooks();
@@ -291,13 +343,13 @@ Write the answers in `addon.spec.json`:
 }
 ```
 
-The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to `src/generated/decisions.ts`. Read them there (`decisions["period.timeZone"]`) and do not write a choice again. `npm run spec:check` reports `E_DECISION_CONTRADICTED` when a handler gives `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` says, or when it reads other entry types than `period.entryTypes` says. It cannot check the other answers, so write an invariant for each one that changes a result.
+The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to `src/generated/decisions.ts`. Read them there (`decisions["period.timeZone"]`) and do not write a choice again. `npm run spec:check` reports `E_DECISION_CONTRADICTED` when a handler gives `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` says, or when it reads other entry types than `period.entryTypes` says. For the choice `user` it also accepts the viewer's time zone, which is right only when the viewer reads their own entries. It cannot check the other answers, so write an invariant for each one that changes a result.
 
 ## 4. Propose, then stop for approval
 
-Run `--workflow propose` again. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. An operation that names no record, such as the stop of a timer, says so in place of a retry safety. The risks list each write that a retry could apply twice, each operation without evidence of add-on access, and the fields that need a higher plan than `minimalSubscriptionPlan`, such as `billable: true` on FREE. When the add-on sends such a field, raise the plan. Fix what the risks show, then propose again.
+Run `--workflow propose` again. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. An operation that names no record, such as the stop of a timer, says so in place of a retry safety. The risks list each operation that deletes or overwrites a record, with who can start it, each write that a retry could apply twice, each operation without evidence of add-on access, and the fields that need a higher plan than `minimalSubscriptionPlan`, such as `billable: true` on FREE. When the add-on sends such a field, raise the plan. Fix what the risks show, then propose again.
 
-`propose` refuses with `E_WORKFLOW_FINDINGS` what a later step would refuse: an operation above the lowest plan, memory storage, the placeholder key, a migration that fails, a type error or a wrong option in the invariants, and a step that calls an action, view, page, webhook or setting that the spec does not have. It lists every finding with its advice and writes no proposal. Correct all of them, then propose again. Set `CLOCKIFY_TEST_POSTGRES_URL` for a PostgreSQL add-on, or its migrations do not run here.
+`propose` refuses with `E_WORKFLOW_FINDINGS` what a later step would refuse: an operation above the lowest plan, memory storage, the placeholder key, a migration that fails, a type error or a wrong option in the invariants, and a step that calls an action, view, page, webhook or setting that the spec does not have. It lists every finding with its advice and writes no proposal. Correct all of them, then propose again. `approve` checks the files again. The invariants can import packages, files in `workflow/` and `src/generated/*`, also before `generate` runs. Set `CLOCKIFY_TEST_POSTGRES_URL` for a PostgreSQL add-on, or its migrations do not run here.
 
 Then stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and the questions that were not asked, and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.
 
@@ -346,4 +398,4 @@ In an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation 
 
 Edit the spec, the invariants or the request, then run `--workflow propose` again. "Changes since the approval" in `workflow/PROPOSAL.md` lists each new, dropped and changed scope, operation, webhook, handler, job state, migration, invariant, decision and spec field. Show this list to the person first. `Migration needed` marks stored data that the change would break: write that migration, then propose again. The old approval does not cover the new proposal, so stop for a new approval. When nothing changed, the command prints one line that starts with `Nothing changed since`, and the approval stays valid.
 
-When Clockify changes an operation, find the code that uses it: `create-clockify-addon <dir> --impact projects.create`, or `--impact @drift-report.json` for the drifted operations of a drift report. `<dir>` is one project or a folder of projects. It prints each handler, what runs it, and the file and line of each call, also when a helper such as `timeEntriesIn` makes the call. Add `--json` for a tool.
+When Clockify changes an operation, find the code that uses it: `create-clockify-addon <dir> --impact projects.create`, or `--impact @drift-report.json` for the drifted operations of a drift report. `<dir>` is one project or a folder of projects. It prints each handler, what runs it, and the file and line of each call, also when a helper such as `timeEntriesIn` makes the call. When a line says that no call was found, read that handler: the command does not see a call on a client typed as `any`. Add `--json` for a tool.
