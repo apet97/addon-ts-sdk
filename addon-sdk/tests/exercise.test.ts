@@ -390,6 +390,32 @@ it("ends a list where Clockify says so: by its header, its total or a page that 
   expect(await read(entries(), report(200))).toEqual([0, 1]);
 });
 
+it("tells the work of the add-on from the answers of the emulator, also when these overlap", async () => {
+  const traffic = watchTraffic(
+    () => [],
+    () => false,
+  );
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const ask = (answer: () => Response) =>
+    traffic.transport(new Request("https://api.example/v1/tags"), async () => {
+      await pause(500);
+      return answer();
+    });
+  const began = traffic.workMs();
+  await pause(40);
+  await Promise.all([ask(() => Response.json([])), ask(() => Response.json([]))]);
+  await expect(
+    ask(() => {
+      throw new Error("The emulator failed.");
+    }),
+  ).rejects.toThrow("The emulator failed.");
+  await pause(40);
+  const worked = traffic.workMs() - began;
+  // A timer can fire up to a millisecond early.
+  expect(worked).toBeGreaterThan(75);
+  expect(worked).toBeLessThan(500);
+});
+
 it("watches the jobs of an add-on and keeps the table of its projection", async () => {
   const projection = defineProjection({ name: "entries", source: "timeEntries", running: false });
   const addon = defineAddon({

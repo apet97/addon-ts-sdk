@@ -285,6 +285,8 @@ export default [
       resolve(import.meta.dirname, "../../node_modules"),
       join(directory, "node_modules"),
     );
+    // The next command of a person is a new process. In this one, Node 22 keeps the failed import of an unchanged file.
+    await rules("off", "off");
     await proposeAddon({ directory });
     expect(await readFile(proposal, "utf8")).toContain("Week goals");
     await rules("off", "error");

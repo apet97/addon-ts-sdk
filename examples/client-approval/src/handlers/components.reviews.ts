@@ -1,4 +1,8 @@
-import { text, viewerCalendar } from "@apet97/clockify-addon-sdk/define";
+import {
+  text,
+  userNames,
+  viewerCalendar,
+} from "@apet97/clockify-addon-sdk/define";
 import {
   form,
   list,
@@ -22,9 +26,14 @@ import {
   type Current,
 } from "../lib/reviews.js";
 
-const SAID: Readonly<
-  Record<AuditEvent, (said: { approver: string; detail: string }) => string>
-> = {
+interface Said {
+  readonly approver: string;
+  readonly detail: string;
+  /** The name of each person, by user ID. */
+  readonly names: ReadonlyMap<string, string>;
+}
+
+const SAID: Readonly<Record<AuditEvent, (said: Said) => string>> = {
   prepared: ({ approver }) => `prepared a link for ${approver}.`,
   viewed: ({ approver }) => `${approver} opened the link.`,
   approved: ({ approver, detail }) =>
@@ -38,7 +47,8 @@ const SAID: Readonly<
   applied: () => "the decision is applied in Clockify.",
   "not-applied": ({ detail }) => `the decision is not applied: ${detail}`,
   changed: () => "the entries changed after the decision.",
-  renewed: ({ detail }) => `a manager made a new link (user ${detail}).`,
+  renewed: ({ detail, names }) =>
+    `${names.get(detail) ?? "Someone who left the workspace"} made a new link.`,
   closed: ({ detail }) => `The request is ${detail}.`,
   superseded: () => "a newer submission replaced this one.",
 };
@@ -54,6 +64,10 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
     trail(db, ctx.workspaceId, part),
     trailLength(db, ctx.workspaceId),
   ]);
+  // Only a renewal keeps a user ID.
+  const names = events.some(({ event }) => event === "renewed")
+    ? await userNames(ctx.clockify)
+    : new Map<string, string>();
   function status(review: Current) {
     switch (review.phase) {
       case "open":
@@ -130,7 +144,7 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
         part,
         empty: "Nothing happened yet.",
         value: ({ at, event, detail, review }) =>
-          `${when(at)}: ${review.clientName}, ${review.ownerName}, ${period(review)}: ${SAID[event]({ approver: review.approver, detail })}`,
+          `${when(at)}: ${review.clientName}, ${review.ownerName}, ${period(review)}: ${SAID[event]({ approver: review.approver, detail, names })}`,
       }),
     ],
   })(ctx);

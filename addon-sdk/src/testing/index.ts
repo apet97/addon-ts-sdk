@@ -46,6 +46,7 @@ export { updateBody, watchUpdates, type UpdateLog } from "./updates";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin";
 export type { TwinEmulator } from "./emulator";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps";
+export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1";
 export {
   exampleDeliveries,
   fillWorkspace,

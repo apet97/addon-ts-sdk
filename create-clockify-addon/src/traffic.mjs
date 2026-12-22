@@ -15,6 +15,8 @@ const outages = {
 
 /** What the add-on does now: a request, a webhook or a job, with the calls that it makes. */
 const context = new AsyncLocalStorage();
+/** This machine's time. While the emulator runs, performance.now() tells the emulator's time instead. */
+const elapsedMs = () => Number(process.hrtime.bigint()) / 1e6;
 const note = (call) => {
   for (let run = context.getStore(); run; run = run.outer) run.calls.push(call);
 };
@@ -72,7 +74,8 @@ function rowsOf(answer) {
  * request, whether it succeeded, and the person `by` whose rights Clockify judged it. `job(name, act)` does so for one
  * run of a job, whose calls are its own. `jobs` lists these runs. `withOutage` makes every call fail.
  * `counts("refusals")` and `counts("time")` are false during `withoutRefusals` and `withoutTime`: what the emulator
- * cannot answer, or the time that the add-on takes, then says nothing about the add-on. `openLists()` names the lists of
+ * cannot answer, or the time that the add-on takes, then says nothing about the add-on. `workMs()` is how long this
+ * machine has worked on everything but the answers of the emulator. `openLists()` names the lists of
  * which the add-on read a page and not the next one, and `shortLists()` the operations that never had a second page.
  * `openedLists` holds the operations of which it read a page, and `unopenedLists(uses)` gives those of `uses` of which it
  * read none. `requests()` is the emulator's log, and `isPaged` tells whether an operation answers page by page.
@@ -82,6 +85,8 @@ export function watchTraffic(requests, isPaged) {
   const opened = new Set();
   const jobs = [];
   const left = { refusals: 0, time: 0 };
+  /** The emulator's work. Requests that it answers at the same time count once. */
+  const answers = { open: 0, since: 0, ms: 0 };
   let outage;
 
   const without = (what) => async (act) => {
@@ -126,6 +131,15 @@ export function watchTraffic(requests, isPaged) {
   }
 
   async function transport(request, next) {
+    if (!answers.open++) answers.since = elapsedMs();
+    try {
+      return await answer(request, next);
+    } finally {
+      if (!--answers.open) answers.ms += elapsedMs() - answers.since;
+    }
+  }
+
+  async function answer(request, next) {
     const run = context.getStore();
     if (outage) {
       note({ operation: "outage" });
@@ -160,6 +174,7 @@ export function watchTraffic(requests, isPaged) {
     counts: (what) => !left[what],
     withoutRefusals: without("refusals"),
     withoutTime: without("time"),
+    workMs: () => (answers.open ? answers.since : elapsedMs()) - answers.ms,
     async during(label, act) {
       const run = { label, calls: [], outer: context.getStore() };
       return { value: await context.run(run, act), calls: run.calls };

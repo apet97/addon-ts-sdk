@@ -240,7 +240,11 @@ a projection. The signed test checks that the job starts and succeeds.
 installation, also without a handler file. Clockify refuses the new installation
 token until the add-on has answered `INSTALLED`, so the hook itself has no
 Clockify client. The job waits until the token works. Its subject ID is the job
-name, so one run is open at a time when Clockify sends `INSTALLED` again.
+name, so one run is open at a time when Clockify sends `INSTALLED` again. When a
+run fails, the SDK tries again after about 5 minutes and then after pauses that
+double, at most once a day, until a run succeeds or the add-on is removed. A run
+that returns has finished the set-up, so let the job throw when something is
+still missing.
 
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
@@ -657,10 +661,14 @@ npx create-clockify-addon ./short-entries --workflow run
 
 The proposal starts with the decisions: the questions that the request leaves open, such as the
 time zone in which a week starts, who may see the result, which amount and currency a total has,
-and what happens to archived projects and deleted entries. The spec raises most of them: an
-operation in a `uses` list, a webhook event, a `date` input, a page, a table or a number field of the
+and what happens to archived projects and deleted entries. Some ask what happens later: to the rest
+of a limit when its period ends, to time that somebody logs after that, to a message that waits when
+a setting changes, and to a value that somebody edits by hand. The spec raises most of them: an
+operation in a `uses` list, a webhook event, a `date` input, a page, a table, a job on a schedule, a
+service that gets data or a number field of the
 settings form, which Clockify stores as 0 when an admin empties it. Some need a word of
-the request as well, such as "managers" or "budget". No word answers or removes a question. The
+the request as well, such as "managers" or "budget". A word that needs a figure, such as "far below",
+raises `request.measure` when no number field gives it. No word answers or removes a question. The
 words are English. "Not asked" in the proposal lists the questions that only lack the word, and
 `propose` and the prompt of `approve` print them too. A request that names Cloudflare, Node.js,
 PostgreSQL or SQLite raises `hosting.platform` when the spec has another `runtime` or `store`. Each
@@ -682,8 +690,8 @@ question comes with fixed example data and what each option does to it. Write ea
 
 `by` is `answered` when the requester gave the answer, and `defaulted` with a `reason` when the
 author chose for them; the proposal shows which. `open` says that nobody has decided yet and that
-`choice` is what the code does now: `approve`, `--ready` and `--deploy` refuse it. The choice `custom` of `period.rounding` needs a
-`reason` with the rule in both cases. `approve` refuses with `E_WORKFLOW_UNDECIDED`
+`choice` is what the code does now: `approve`, `--ready` and `--deploy` refuse it. A choice that says nothing without
+its rule needs a `reason` in each case, such as `custom` of `period.rounding` or `days` of `period.lateTime`. `approve` refuses with `E_WORKFLOW_UNDECIDED`
 while a question has no entry, and lists each open question, its options and the spec edit that
 answers it. The approval covers the answers, so a changed answer needs a new approval.
 The generator writes the choices to `src/generated/decisions.ts` for the project's code.

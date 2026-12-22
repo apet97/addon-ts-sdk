@@ -3,7 +3,7 @@ import { lastStart } from "../jobs/receipts";
 import { sql, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Machine } from "./job-machines";
-import { scopedSubjectId, type ScheduledJobs } from "./jobs";
+import { scopedSubjectId, type ScheduledJobs, type StartedJob } from "./jobs";
 
 /**
  * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
@@ -44,7 +44,7 @@ const INSTALLATION_PAGE_SIZE = 100;
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };
 
-/** The result of one scheduled job for one installation. */
+/** The result of one scheduled job for one installation, or a set-up of an installation that the check started. */
 export type ScheduleOutcome = Identity & { readonly job: string } & (
     | { readonly status: "started"; readonly completion: Promise<JobCompletion<unknown>> }
     | { readonly status: "skipped"; readonly reason: "not-due" | "running" | "started-elsewhere" }
@@ -107,7 +107,7 @@ async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {
  * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
  * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
  * subject ID and expects the revision it judged due, so the processes start it once per period. `resume` first starts a
- * set-up that did not finish.
+ * set-up that did not finish. That run is an outcome too, so a caller that waits for all of them does not cut it off.
  */
 export async function runSchedules(
   db: SqlDatabase | undefined,
@@ -115,7 +115,7 @@ export async function runSchedules(
   jobsFor: (identity: Identity) => ScheduledJobs,
   /** The time of this check, and how long before the end of its period a job may start. */
   { at: checkedAt, marginMs }: { readonly at: number; readonly marginMs: number },
-  resume?: (identity: Identity) => Promise<void>,
+  resume?: (identity: Identity) => Promise<StartedJob | undefined>,
 ): Promise<ScheduleOutcome[]> {
   const scheduled = machines.flatMap(({ name, spec }) =>
     spec.every ? [{ name, period: JOB_PERIOD_MS[spec.every] }] : [],
@@ -123,7 +123,14 @@ export async function runSchedules(
   const outcomes: ScheduleOutcome[] = [];
   if (!db || !(scheduled.length || resume)) return outcomes;
   for await (const identity of activeInstallations(db)) {
-    await resume?.(identity);
+    const setup = await resume?.(identity);
+    if (setup?.status === "started")
+      outcomes.push({
+        ...identity,
+        job: setup.subjectId,
+        status: "started",
+        completion: setup.completion,
+      });
     const jobs = jobsFor(identity);
     for (const { name, period } of scheduled) {
       const at = { ...identity, job: name };

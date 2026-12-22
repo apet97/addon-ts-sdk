@@ -8383,6 +8383,7 @@ export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
+export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1.js";
 export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWorkspace, } from "./workspace.js";
 ```
 
@@ -9198,6 +9199,33 @@ export declare const timeEntrySteps: readonly InvariantStep[];
  * a server error, and a list page that is short or comes twice.
  */
 export declare const timeEntryFaults: readonly InvariantFault[];
+```
+
+### testing/local-d1.d.ts
+
+```ts
+import type { D1DatabaseLike } from "../stores/d1.js";
+/** The part of a Miniflare instance that `localD1` uses. */
+export interface LocalD1Runtime {
+    dispatchFetch(url: string, init: {
+        method: string;
+        body: string;
+    }): Promise<{
+        json(): Promise<unknown>;
+    }>;
+}
+/** The options of the Miniflare instance for `localD1`: one D1 database, and a Worker that passes queries to it. */
+export declare const localD1Options: {
+    modules: true;
+    script: string;
+    d1Databases: string[];
+};
+/**
+ * The D1 database of a Miniflare instance with `localD1Options`, for tests. Each query is one request to the Worker, and
+ * so is each batch, which stays one transaction. The binding that Miniflare gives makes several requests for each query,
+ * so tests with many queries take about three times as long with it.
+ */
+export declare function localD1(runtime: LocalD1Runtime): D1DatabaseLike;
 ```
 
 ### testing/workspace.d.ts
@@ -11985,7 +12013,9 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     resumeSetup: (identity: {
         readonly workspaceId: string;
         readonly addonId: string;
-    }, waitUntil?: WaitUntil) => Promise<void>;
+    }, waitUntil?: WaitUntil) => Promise<(import("../jobs/index.js").JobStart<unknown> & {
+        readonly subjectId: string;
+    }) | undefined>;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
     linkContext: (request: ContextRequest, route: LinkRoute, credential: string, writes: SentWrites) => Promise<LinkContext<Uses> | undefined>;
     verification: {
@@ -12114,7 +12144,8 @@ export interface AddonDefinition<U extends Uses = Uses, S = Values, C extends U 
     readonly links?: Built<Readonly<Record<string, Link<U, S>>>, typeof linkPage>;
     /**
      * Runs after the SDK stored the installation. A handler has no Clockify client. With `{ start: "<job>" }` the SDK starts
-     * that job with its name as the subject ID, so it never runs twice at the same time for one installation.
+     * that job with its name as the subject ID, so it never runs twice at the same time for one installation. A run that
+     * fails starts again: first after about 5 minutes, then after pauses that double, at most once a day.
      */
     readonly onInstalled?: InstalledHook<S>;
     readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
@@ -12469,9 +12500,10 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
     readonly fetchHandler: (request: Request, waitUntil?: WaitUntil) => Promise<Response>;
     /**
-     * Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. When your
-     * own scheduler calls it, give `now`, the time for which it planned the call: then no job starts before its period
-     * ends. Without `now` a job can start up to a minute early, because such calls are late by a different time each time.
+     * Start each due scheduled job, and each set-up of an installation that has not finished. The Node runtime calls this
+     * on a timer and a Worker from its cron trigger. When your own scheduler calls it, give `now`, the time for which it
+     * planned the call: then no job starts before its period ends. Without `now` a job can start up to a minute early,
+     * because such calls are late by a different time each time.
      */
     runSchedules(options?: {
         readonly now?: number;
@@ -13007,7 +13039,7 @@ export {};
 import type { JobCompletion, JobRefusal } from "../jobs/runner.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Machine } from "./job-machines.js";
-import { type ScheduledJobs } from "./jobs.js";
+import { type ScheduledJobs, type StartedJob } from "./jobs.js";
 /**
  * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
  * period in minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a
@@ -13033,7 +13065,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-/** The result of one scheduled job for one installation. */
+/** The result of one scheduled job for one installation, or a set-up of an installation that the check started. */
 export type ScheduleOutcome = Identity & {
     readonly job: string;
 } & ({
@@ -13054,14 +13086,14 @@ export declare function checkSchedule(machine: Omit<Machine, "table">): void;
  * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
  * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
  * subject ID and expects the revision it judged due, so the processes start it once per period. `resume` first starts a
- * set-up that did not finish.
+ * set-up that did not finish. That run is an outcome too, so a caller that waits for all of them does not cut it off.
  */
 export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => ScheduledJobs, 
 /** The time of this check, and how long before the end of its period a job may start. */
 { at: checkedAt, marginMs }: {
     readonly at: number;
     readonly marginMs: number;
-}, resume?: (identity: Identity) => Promise<void>): Promise<ScheduleOutcome[]>;
+}, resume?: (identity: Identity) => Promise<StartedJob | undefined>): Promise<ScheduleOutcome[]>;
 export {};
 ```
 
@@ -13166,9 +13198,16 @@ export interface AddonJobs {
         readonly limit?: number;
     }): Promise<JobRow[]>;
 }
-/** The jobs of one installation for the kit's own schedule. */
+/** The answer to a start. */
+export type StartedJob = Awaited<ReturnType<AddonJobs["start"]>>;
+/** What the kit's own starts of a schedule and of a set-up add. */
+interface KitStart extends StartOptions, Scheduled {
+    /** Try once more after the lease of another process, also with `expectedRevision`. */
+    readonly afterLease?: boolean;
+}
+/** The jobs of one installation for the kit's own starts. */
 export interface ScheduledJobs extends AddonJobs {
-    start(name: string, options?: StartOptions & Scheduled): ReturnType<AddonJobs["start"]>;
+    start(name: string, options?: KitStart): ReturnType<AddonJobs["start"]>;
 }
 type Identity = {
     readonly workspaceId: string;
@@ -13189,7 +13228,9 @@ setup?: string): Promise<{
     setup: string | undefined;
     forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: WaitUntil, owner?: string, writes?: SentWrites) => ScheduledJobs;
     startSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
-    resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
+    resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<(JobStart<unknown> & {
+        readonly subjectId: string;
+    }) | undefined>;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;

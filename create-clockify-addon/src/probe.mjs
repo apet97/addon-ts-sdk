@@ -21,7 +21,10 @@ const betweenRequestsMs = 2_000;
 /** Signals after which a local add-on process closes its store before it ends. */
 export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
-/** A local budget for one request in the emulator. Marketplace guidance asks for timely answers without a number. */
+/**
+ * A local budget for the add-on's own work on one request, with its pauses. Marketplace guidance asks for timely answers
+ * without a number.
+ */
 export const responseBudgetMs = 2_000;
 
 /** Time each request that the emulator sends to the add-on. */
@@ -69,20 +72,18 @@ export function capture(max = Infinity) {
 export async function database(store, load) {
   if (store === "memory") return {};
   if (store === "d1") {
-    const [{ Miniflare, convertV4MiniflareOptions }, { createD1Database }] =
-      await Promise.all([
-        load("miniflare"),
-        load("@apet97/clockify-addon-sdk/stores/d1"),
-      ]);
-    const worker = new Miniflare(
-      convertV4MiniflareOptions({
-        modules: true,
-        script: "export default {}",
-        d1Databases: ["DB"],
-      }),
-    );
+    const [
+      { Miniflare, convertV4MiniflareOptions },
+      { createD1Database },
+      { localD1, localD1Options },
+    ] = await Promise.all([
+      load("miniflare"),
+      load("@apet97/clockify-addon-sdk/stores/d1"),
+      load("@apet97/clockify-addon-sdk/testing"),
+    ]);
+    const worker = new Miniflare(convertV4MiniflareOptions(localD1Options));
     return {
-      db: createD1Database(await worker.getD1Database("DB")),
+      db: createD1Database(localD1(worker)),
       close: () => worker.dispose(),
     };
   }
@@ -239,16 +240,19 @@ export async function main(load, output, again) {
   const isPaged = (operation) =>
     Boolean(findOperation(operation) && pagesOf(behavior, operation));
   const traffic = watchTraffic(() => emulator.requests, isPaged);
-  /** Time a request: the time that this machine works on it, and the add-on's pauses, which pass on the twin's clock. */
+  /**
+   * Time a request: how long this machine works on it, without the emulator's part, and the add-on's pauses, which pass
+   * on the twin's clock. A pause also stands for the rate limit of Clockify.
+   */
   const timed = async (label, request) => {
     await twin?.advance(betweenRequestsMs);
     const clock = () => twin?.now() ?? emulator.now();
     const paused = clock();
-    const started = process.hrtime.bigint();
+    const started = traffic.workMs();
     try {
       return (await traffic.during(label, request)).value;
     } finally {
-      const worked = Number(process.hrtime.bigint() - started) / 1e6;
+      const worked = traffic.workMs() - started;
       if (traffic.counts("time"))
         timings.push({ label, ms: worked + clock() - paused });
     }
