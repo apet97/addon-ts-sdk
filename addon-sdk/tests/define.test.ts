@@ -2048,10 +2048,10 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect((await deliver(record)).status).toBe(400);
     expect((await deliver(entry("other"))).status).toBe(401);
     expect(handler).not.toHaveBeenCalled();
-    const lost = "A NEW_TIME_ENTRY webhook was refused, so its change is lost: ";
+    const refusal = "A signed NEW_TIME_ENTRY webhook was refused, and no handler ran: ";
     expect(onError.mock.calls.map(([{ message }, { source }]) => [source, message])).toEqual([
-      ["router", lost + "Invalid payload for NEW_TIME_ENTRY."],
-      ["router", lost + "Missing or conflicting webhook workspace."],
+      ["router", refusal + "Invalid payload for NEW_TIME_ENTRY."],
+      ["router", refusal + "Missing or conflicting webhook workspace."],
     ]);
   });
 

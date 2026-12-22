@@ -293,9 +293,9 @@ export function registerWebhooks(router: Router, services: Services) {
       const decode = env.decodeWebhookPayload ?? (await loadCodecs()).decodeWebhookPayload;
       const decoded = decode(event, request.body, { workspaceId });
       if (!decoded.ok) {
-        // The signature is valid, and Clockify sends the same body again. So the add-on never gets this change.
-        const lost = `A ${event} webhook was refused, so its change is lost: ${decoded.message}`;
-        reportAddonError(onError, new Error(lost), { source: "router", request });
+        // Clockify signed this body, and each repeat has the same one. Only the owner can help, with a newer SDK.
+        const refusal = `A signed ${event} webhook was refused, and no handler ran: ${decoded.message}`;
+        reportAddonError(onError, new Error(refusal), { source: "router", request });
         return { status: decoded.reason === "invalid-payload" ? 400 : 401 };
       }
       if (decoded.event !== event) return { status: 401 };
