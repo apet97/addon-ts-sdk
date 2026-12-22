@@ -72,7 +72,7 @@ describe("the check of a write that is not safe to repeat", { timeout: 300_000 }
       expect.objectContaining({
         operation: "invoiceItems.delete",
         message: expect.stringMatching(
-          /writeOnce\(\(\) => ctx\.clockify\.invoiceItems\.delete\(…\), \{ read, readBack \}\).* without read, writeOnce does not send it again after a 429/,
+          /writeOnce\(\(current\) => ctx\.clockify\.invoiceItems\.delete\(…\), \{ read, readBack \}\).* Take what the request points at, .* from current and from nowhere else\. Without read, writeOnce does not send it again after a 429/,
         ),
       }),
     ]);
