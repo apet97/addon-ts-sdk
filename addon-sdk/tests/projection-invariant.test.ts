@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { defineAddon, defineProjection } from "../src/define";
+import { sql, type SqlDatabase } from "../src/stores/sql";
 import {
   checkInvariants,
   formatInvariantReport,
@@ -106,6 +107,42 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
       ],
     });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("upgrades an add-on whose migration moves an older table into the projection", async () => {
+    const ids = async (db: SqlDatabase) =>
+      (await db.run(sql("SELECT id FROM entries WHERE user_id = '' ORDER BY id"))).map(
+        ({ id }) => id,
+      );
+    const report = await checkInvariants({
+      ...options,
+      runs: 1,
+      addon: defineAddon({
+        ...addon.definition,
+        migrations: [
+          { version: 1, statements: ["CREATE TABLE old (workspace_id TEXT NOT NULL, id TEXT)"] },
+          {
+            version: 2,
+            statements: [
+              "INSERT INTO entries (workspace_id, id, user_id, started_at, observed_at, gone) SELECT workspace_id, id, '', 1, 0, 0 FROM old",
+              "DROP TABLE old",
+            ],
+          },
+        ],
+      }),
+      upgrade: {
+        from: 1,
+        before: ({ db, clock }) =>
+          db.run(sql("INSERT INTO old (workspace_id, id) VALUES (?, 'a')", [clock.workspaceId])),
+        invariants: [
+          {
+            name: "the migration keeps the row",
+            check: async ({ db }) => expect(await ids(db)).toEqual(["a"]),
+          },
+        ],
+      },
+    });
+    expect(report.failure && formatInvariantReport(report)).toBeUndefined();
   });
 
   it("catches a kit that drops deletes", async () => {

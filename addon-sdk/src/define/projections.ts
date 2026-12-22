@@ -558,23 +558,46 @@ type AnyWebhook = Webhook<WebhookEventName, Uses, Values>;
 type AnyJob = JobDefinition<Uses, Values>;
 
 /**
+ * The handlers that withProjections made. A compiled definition holds them beside its projections, and it can be
+ * defined again, for example with another store or with the migrations of an earlier release.
+ */
+const made = new WeakSet<object>();
+
+/** The collection without the webhooks that an earlier definition got from its projections. */
+function ownWebhooks(webhooks: Collection<AnyWebhook> | undefined) {
+  if (Array.isArray(webhooks))
+    return (webhooks as readonly AnyWebhook[]).filter(({ handler }) => !made.has(handler));
+  return Object.fromEntries(
+    Object.entries((webhooks ?? {}) as Readonly<Record<string, AnyWebhook>>).filter(
+      ([, { handler }]) => !made.has(handler),
+    ),
+  );
+}
+
+/**
  * Add what each projection needs to the add-on's own webhooks and jobs: one subscription for each event, on its own
  * path, and one hourly job.
  */
 export function withProjections(
   projections: readonly DeclaredProjection[] | undefined,
-  own: {
+  given: {
     readonly webhooks?: Collection<AnyWebhook>;
     readonly jobs?: Readonly<Record<string, AnyJob>>;
   },
 ): { webhooks?: Collection<AnyWebhook>; jobs?: Readonly<Record<string, AnyJob>> } {
-  if (projections === undefined) return own;
+  if (projections === undefined) return given;
   if (!Array.isArray(projections))
     throw new AddonDefinitionError("Declare projections as a list of defineProjection results.");
   if (projections.length > 1)
     throw new AddonDefinitionError(
       "Declare one projection. This version keeps one copy of the time entries.",
     );
+  const own = {
+    webhooks: ownWebhooks(given.webhooks),
+    jobs: Object.fromEntries(
+      Object.entries(given.jobs ?? {}).filter(([, { run }]) => !(run && made.has(run))),
+    ),
+  };
   const webhooks: AnyWebhook[] = [];
   const jobs: Record<string, AnyJob> = {};
   for (const projection of projections as readonly DeclaredProjection[]) {
@@ -588,7 +611,7 @@ export function withProjections(
       throw new AddonDefinitionError(
         `Projection ${name} receives ${taken}. Remove the webhook on it and react in the projection's changed handler.`,
       );
-    if (own.jobs && Object.hasOwn(own.jobs, job))
+    if (Object.hasOwn(own.jobs, job))
       throw new AddonDefinitionError(`Projection ${name} owns the job ${job}. Rename the other.`);
     for (const event of PROJECTION_EVENTS) {
       const spec: Webhook<ProjectionEvent, Uses, Values> = {
@@ -606,6 +629,7 @@ export function withProjections(
           await changed?.handler(ctx as never, change as never);
         },
       };
+      made.add(spec.handler);
       webhooks.push(spec as unknown as AnyWebhook);
     }
     jobs[job] = {
@@ -619,12 +643,13 @@ export function withProjections(
         return result;
       },
     };
+    made.add(jobs[job].run!);
   }
   return {
     webhooks: Array.isArray(own.webhooks)
-      ? [...(own.webhooks as readonly AnyWebhook[]), ...webhooks]
+      ? [...own.webhooks, ...webhooks]
       : {
-          ...(own.webhooks as Readonly<Record<string, AnyWebhook>> | undefined),
+          ...own.webhooks,
           ...Object.fromEntries(webhooks.map((spec) => [spec.id, spec])),
         },
     jobs: { ...own.jobs, ...jobs },
