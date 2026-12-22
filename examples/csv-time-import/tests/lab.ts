@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { redefineAddon } from "@apet97/clockify-addon-sdk/define";
 import {
   serve,
   type RunningAddon,
@@ -69,8 +69,7 @@ export type Store = (typeof stores)[number];
 /** The same add-on on each store. The spec selects SQLite, so the PostgreSQL copy changes only the store. */
 export const addons = {
   sqlite: addon,
-  // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-  postgres: defineAddon({ ...addon.definition, store: "postgres" }),
+  postgres: redefineAddon(addon, { store: "postgres" }),
 };
 
 function postgresUrl(): string {
