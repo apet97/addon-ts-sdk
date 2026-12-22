@@ -19,6 +19,7 @@ import {
   type TokenSource,
 } from "../clockify115";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
+import { AddonStorageError } from "../shared/errors";
 import { takesOwnErrors } from "../shared/own-errors";
 import type { AddonRequest } from "../shared/request";
 import { sleepOrAbort } from "../shared/retry";
@@ -35,11 +36,11 @@ import {
 } from "./links";
 import type { OperationList, Uses } from "./policy";
 import { awaitActivation, type Connection } from "./activation";
-import { settingValues, type Values } from "./settings";
+import { settingValues, UNFIT_SETTINGS_COLLECTION, unfitText, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
 import { addonSecrets } from "./secrets";
 import type { RequestBudget, RequestBudgetOptions, RequestOwner } from "./budget";
-import type { Kit } from "./kit";
+import type { Kit, WorkspaceData } from "./kit";
 import type { SentWrites } from "./failures";
 import { bare, type AddonEvent, type AddonObserver } from "./observe";
 import { operatorValues, type OutsideEnv } from "./outside";
@@ -163,9 +164,25 @@ export function services(
     }
   }
 
-  function settings(persisted: { readonly values: Readonly<Record<string, unknown>> } | null) {
-    const values = settingValues(plan.managed, (plan.managed && persisted?.values) || {});
-    if (!values) throw new Error("Stored settings do not match the declaration.");
+  /**
+   * The settings of an installation. When an update of the add-on does not take a value that an admin saved, the setting
+   * reads its default, the saved value stays stored, and the owner of the add-on hears of it once.
+   */
+  async function savedSettings(
+    workspaceId: string,
+    storage: WorkspaceData,
+    saved: Readonly<Record<string, unknown>> | undefined,
+  ) {
+    const { values, unfit } = settingValues(plan.managed, saved);
+    for (const setting of unfit) {
+      if (await storage.get(UNFIT_SETTINGS_COLLECTION, setting.id)) continue;
+      // Of several instances only one makes the record, and it outlives a restart.
+      const made = await storage.put(UNFIT_SETTINGS_COLLECTION, setting.id, setting.reason, {
+        expectedRevision: 0,
+      });
+      const message = `${unfitText(setting)} Workspace ${workspaceId} saved it. The add-on uses the default there until an admin saves another value, and it keeps the saved one.`;
+      if (made.ok) reportAddonError(onError, new AddonStorageError(message), { source: "storage" });
+    }
     return values;
   }
 
@@ -242,7 +259,7 @@ export function services(
       const storage = kit.data(workspaceId, addonId, bound);
       return {
         clockify,
-        settings: saved ?? settings(current),
+        settings: saved ?? (await savedSettings(workspaceId, storage, current?.values)),
         links: links(workspaceId, addonId, bound),
         storage,
         secrets: addonSecrets(storage, workspaceId, addonId, env.codec, stores.db !== undefined),

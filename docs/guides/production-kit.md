@@ -64,6 +64,9 @@ installations that already exist, so a deploy upgrades stored data for every wor
 migration is reported to `onError` and retried at the next startup or install.
 `AddonInstance.migrateInstallations()` runs the pending ones on demand.
 
+Saved settings need no migration: when an update does not take a saved value, handlers read the default of that setting,
+`onError` hears of it once for each workspace and setting, and the saved value stays for an update that takes it.
+
 ## Request budget and 429 recovery
 
 Clockify allows 50 requests per second for one add-on in one workspace when it calls with

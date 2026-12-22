@@ -604,6 +604,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   or because it names another workspace. `onError` gets the error, and without `onError` it is a line in the log:
   `A signed NEW_TIME_ENTRY webhook was refused, and no handler ran: Invalid payload for NEW_TIME_ENTRY.`
   Clockify still gets 400 or 401 and sends the same body again for up to 24 hours. Before, nobody heard of it.
+- An installation goes on when an update of the add-on does not take a setting that it saved: a choice is gone, the type
+  is another one, or `fractions` is gone. Handlers read the default of the new manifest there, and the other settings keep
+  their values. `onError` hears of it once for each workspace and setting, with the reason and without the value, which
+  can be a secret. The saved value stays, so it counts again when you take the change back. Before, every page, webhook
+  and job of that installation failed with "Stored settings do not match the declaration." The proposal names such a
+  setting under "Changes since the approval".
+- `onError` gets a `SETTINGS_UPDATED` event that the add-on answers with 400, with the setting and the reason and without
+  the value. An admin can save the other settings while an old value that the update does not take comes along. Before,
+  Clockify got 400 for all of them and nobody heard of it.
 - When Clockify refuses a call because the installation lacks a scope, the error that the kit reports names the scope.
 - In a SQL store, `ctx.storage.put` with an `expectedRevision` above 0 no longer writes a key that does not exist, so a
   value that another request deleted does not come back. It returns `{ ok: false }`, as the memory store did.
