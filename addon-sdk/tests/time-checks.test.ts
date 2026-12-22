@@ -9,6 +9,7 @@ import {
   proposeAddon,
   startAddonRequest,
 } from "create-clockify-addon";
+import { helperExamples } from "../../create-clockify-addon/src/compile.mjs";
 import { unnamedOperations } from "../../create-clockify-addon/src/unnamed-records.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -318,16 +319,38 @@ const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entrie
 
   it("shows stopTimer in the handler stub, and the entry list keeps its own helper", async () => {
     const stub = await readFile(join(await addon(), "src/handlers/jobs.cap.ts"), "utf8");
-    // With ctx.now() as the end, a timer that somebody forgot would count the whole night.
-    expect(stub).toContain(
-      "const end = Date.parse(entry.timeInterval.start) + 12 * 3_600_000; const stopped = await stopTimer(ctx.clockify, entry, { end });",
-    );
+    expect(stub).toContain(helperExamples.stopTimer[0]);
     expect(stub).not.toContain("ctx.clockify.timeEntries.updateForUser({");
     expect(stub).toContain("Clockify stops whichever timer runs when it arrives");
     expect(stub.split("stopTimer(ctx.clockify")).toHaveLength(2);
     expect(stub).toContain('types: ["REGULAR"]');
     expect(stub).toContain("It leaves out a timer that still runs");
   });
+});
+
+it("shows a stop that keeps the first 12 hours of a forgotten timer and leaves a shorter one alone", async () => {
+  const AsyncFunction = (async () => {}).constructor as new (
+    ...parts: string[]
+  ) => (...values: unknown[]) => Promise<void>;
+  const shown = new AsyncFunction(
+    "ctx",
+    "entry",
+    "stopTimer",
+    helperExamples.stopTimer[0]!.replace("…", ""),
+  );
+  const now = Date.parse("2026-12-22T07:00:00Z");
+  const ends: unknown[] = [];
+  for (const hours of [1, 12, 20])
+    await shown(
+      { now: () => now },
+      { timeInterval: { start: new Date(now - hours * 3_600_000).toISOString() } },
+      (_: unknown, entry: { timeInterval: { start: string } }, { end }: { end: number }) =>
+        ends.push([hours, (end - Date.parse(entry.timeInterval.start)) / 3_600_000]),
+    );
+  expect(ends).toEqual([
+    [12, 12],
+    [20, 12],
+  ]);
 });
 
 describe("an operation that names no record", { timeout: timeoutMs }, () => {

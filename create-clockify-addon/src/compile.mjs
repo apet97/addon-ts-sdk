@@ -506,8 +506,8 @@ function parameters(schema, skip = []) {
 /** A short working call of each kit helper that its helper-operations.json names, and what the call gives. */
 export const helperExamples = {
   stopTimer: [
-    "const end = Date.parse(entry.timeInterval.start) + 12 * 3_600_000; const stopped = await stopTimer(ctx.clockify, entry, { end });",
-    `stopTimer comes from "${sdk}/define". The example keeps the first 12 hours of a timer that somebody forgot. With ctx.now() as the end, the whole night counts. It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
+    "const end = Date.parse(entry.timeInterval.start) + 12 * 3_600_000; if (end <= ctx.now()) { const stopped = await stopTimer(ctx.clockify, entry, { end }); … }",
+    `stopTimer comes from "${sdk}/define". The example keeps the first 12 hours of a timer that somebody forgot, and leaves a shorter one alone. With ctx.now() as the end, the whole night counts. stopTimer takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
   ],
   viewerCalendar: [
     "const { timeZone, weekStart } = await viewerCalendar(ctx.clockify, ctx.claims);",
