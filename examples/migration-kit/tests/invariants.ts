@@ -2,8 +2,9 @@
  * The migration kit's business invariants, declared with defineInvariants and checked with checkInvariants of
  * @apet97/clockify-addon-sdk/testing against the Clockify twin. Each run imports CSV files and Harvest accounts one
  * after another under injected create faults, and sometimes the process dies after Clockify took a create and a new
- * process resumes the import from the SDK rows. A separate invariant compares
- * every imported entry with the source data the test generated, field by field.
+ * process resumes the import from the SDK rows. In an outage among the rows with rates an import stops, and Close gives
+ * the member the own rates back. A separate invariant compares every imported entry with the source data the test
+ * generated, field by field.
  */
 import assert from "node:assert/strict";
 import {
@@ -21,6 +22,7 @@ import {
   harvestAccount,
   JOINED_PROJECT,
   JOB_OPTIONS,
+  MEMBER,
   settledJob,
   type Reply,
   type SourceFact,
@@ -30,7 +32,7 @@ export const INVARIANTS = {
   once: "one source row never creates two destination entries",
   imported: "an import ends imported with every source row in Clockify",
   source:
-    "each imported row is in Clockify as the source has it: person, start, end, project, billable and rate",
+    "each imported row is in Clockify as the source has it: person, start, end, project, billable and rates",
   totals: "the final check's expected and actual totals match",
 } as const;
 
@@ -55,6 +57,7 @@ interface TwinEntry {
   readonly projectId?: string | null;
   readonly billable?: boolean | null;
   readonly hourlyRate?: { readonly amount?: number } | null;
+  readonly costRate?: { readonly amount?: number } | null;
   readonly timeInterval?: {
     readonly start?: string;
     readonly end?: string | null;
@@ -106,6 +109,8 @@ function differences(
     entry.hourlyRate?.amount !== fact.hourlyCents
   )
     found.push(`rate ${entry.hourlyRate?.amount}`);
+  if (fact.costCents !== null && entry.costRate?.amount !== fact.costCents)
+    found.push(`cost rate ${entry.costRate?.amount}`);
   return found;
 }
 
@@ -138,6 +143,8 @@ interface Run {
   };
   /** Set while the next import is to die after Clockify took its `at`th create. */
   crash?: { readonly at: number; creates: number; reached: boolean };
+  /** Set while the next import is to lose Clockify after the first row that it wrote with a rate of the source. */
+  outage?: { rated: boolean; reached: boolean };
 }
 const runs = new WeakMap<InvariantWorld, Run>();
 function runOf(world: InvariantWorld): Run {
@@ -229,7 +236,19 @@ async function finish(
   assert.equal(closed.status, "closed");
 }
 
-async function importCsv(world: InvariantWorld) {
+/** The rates that the other member has in the joined project now. */
+function ratesOfMember(world: InvariantWorld) {
+  const project = twinOf(world).state.projects.find(
+    ({ id }) => id === JOINED_PROJECT.id,
+  );
+  const member = project?.memberships?.find((m) => m.userId === MEMBER.id);
+  return [member?.hourlyRate?.amount, member?.costRate?.amount];
+}
+
+async function importCsv(
+  world: InvariantWorld,
+  costs = world.random.chance(0.5),
+) {
   const run = runOf(world);
   const index = ++run.imports;
   const timeZone = world.random.pick(ZONES)!;
@@ -240,6 +259,7 @@ async function importCsv(world: InvariantWorld) {
     `S${world.seed} I${index}${index % 2 ? " with a note longer than a short label" : ""}`,
     `s${world.seed}i${index}r`,
     timeZone,
+    costs,
   );
   run.names.push(...names);
   for (const fact of facts) run.facts.set(fact.name, fact);
@@ -257,9 +277,21 @@ export const migrationInvariants = defineInvariants({
     ),
     jobOptions: JOB_OPTIONS,
   },
-  /** The dying process: Clockify takes the create, and its answer never arrives. */
+  /**
+   * The dying process: Clockify takes the create, and its answer never arrives. In the outage, no write arrives after the
+   * first row with a rate.
+   */
   async transport(request, next, world) {
-    const crash = runOf(world).crash;
+    const { crash, outage } = runOf(world);
+    if (outage) {
+      if (outage.reached && request.method !== "GET")
+        throw new TypeError("fetch failed");
+      const response = await next(request);
+      if (response.ok && request.url.endsWith("-rate")) outage.rated = true;
+      if (response.ok && outage.rated && isEntryCreate(request))
+        outage.reached = true;
+      return response;
+    }
     if (!crash || !isEntryCreate(request) || ++crash.creates !== crash.at)
       return next(request);
     await next(request);
@@ -405,6 +437,36 @@ export const migrationInvariants = defineInvariants({
           "The hourly resume job starts the import again.",
         );
         await finish(world, names, await settled(world, started.subjectId));
+      },
+    },
+    {
+      name: "Clockify takes no write after the first row with a rate, and an admin closes the stopped import",
+      async run(world) {
+        const run = runOf(world);
+        const own = ratesOfMember(world);
+        const names = await importCsv(world, true);
+        const outage = { rated: false, reached: false };
+        run.outage = outage;
+        const ended = await settled(world, (await start(world)).subjectId);
+        run.outage = undefined;
+        if (!outage.reached) {
+          world.note("the import ended before the outage");
+          return finish(world, names, ended);
+        }
+        assert.equal(ended.status, "stopped");
+        const closed = await post(world, "/actions/close", {
+          migrationId: ended.id,
+        });
+        assert.equal(closed.status, "closed", JSON.stringify(closed));
+        // A member without an own rate keeps the latest one of the source.
+        const facts = names.map((name) => run.facts.get(name));
+        const latest = (["hourlyCents", "costCents"] as const).map(
+          (kind) => facts.findLast((fact) => fact?.[kind] != null)?.[kind],
+        );
+        assert.deepEqual(
+          ratesOfMember(world),
+          own.map((amount, index) => amount || latest[index]),
+        );
       },
     },
   ],

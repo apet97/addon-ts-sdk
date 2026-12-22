@@ -1074,7 +1074,7 @@ test("a refused export waits for a payroll officer to try again", async (t) => {
   const { payroll } = office;
   payroll.answers = [
     { keep: false, status: 422 },
-    { keep: false, status: 302 },
+    { keep: false, status: 400 },
   ];
   await office.confirm();
   await office.hours(2);
@@ -1088,6 +1088,25 @@ test("a refused export waits for a payroll officer to try again", async (t) => {
   assert.match((await office.week())!.status, /^Exported/);
   assert.equal(new Set(payroll.posts.map(({ key }) => key)).size, 1);
   assert.deepEqual(payroll.posts[2]?.body.lines, [WES_LINE, WREN_LINE]);
+});
+
+test("an export goes out by itself in a later hour when its address turned it away, with a redirect or for its credentials", async (t) => {
+  const office = await open(t);
+  await office.settings();
+  await approved(office, WEEK);
+  const { payroll } = office;
+  payroll.answers = [
+    { keep: false, status: 302 },
+    { keep: false, status: 401 },
+  ];
+  await office.confirm();
+  await office.hours(1);
+  assert.equal(payroll.posts.length, 2);
+  assert.doesNotMatch((await office.week())!.status, /^Exported|refused/i);
+  await office.hours(1);
+  assert.match((await office.week())!.status, /^Exported/);
+  assert.equal(payroll.posts.length, 3);
+  assert.deepEqual(payroll.posts[2], payroll.posts[0]);
 });
 
 test("nobody takes a step without its duty: not a worker, not the owner, and not an approver who is also in payroll", async (t) => {

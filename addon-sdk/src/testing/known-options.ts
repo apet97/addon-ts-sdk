@@ -90,6 +90,7 @@ export const SUITE_OPTIONS = [
   "steps",
   "showsIds",
   "defaults",
+  "untriedWrites",
   "setup",
   "transport",
   "settle",
@@ -144,6 +145,9 @@ export function checkSuite(options: CheckInvariantsOptions) {
     ),
   ];
   knownOptions("defaults", options.defaults, defaults);
+  for (const [write, reason] of Object.entries(options.untriedWrites ?? {}))
+    if (!reason.trim())
+      throw new TypeError(`untriedWrites: ${JSON.stringify(write)} needs a reason in words.`);
   for (const [name, choice] of Object.entries(options.defaults ?? {})) {
     knownOptions(`The default ${JSON.stringify(name)}`, choice, ["weight", "leaveOut"]);
     if (records.includes(name) && !("leaveOut" in choice))

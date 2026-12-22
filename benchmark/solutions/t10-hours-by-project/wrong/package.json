@@ -61,11 +61,11 @@
     "verify": "npm run verify:fast && npm run lint && npm run format:check && npm test"
   },
   "dependencies": {
-    "@apet97/clockify-addon-sdk": "^1.4.0",
+    "@apet97/clockify-addon-sdk": "^2.0.0",
     "@apet97/clockify115-sdk": "^0.15.0"
   },
   "devDependencies": {
-    "create-clockify-addon": "^1.4.0",
+    "create-clockify-addon": "^2.0.0",
     "@apet97/clockify115-testkit": "^0.5.0",
     "@types/node": "^24.0.0",
     "eslint": "^10.8.1",

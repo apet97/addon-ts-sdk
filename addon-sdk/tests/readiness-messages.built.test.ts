@@ -27,10 +27,10 @@ const chat = { chat: { address: { url: "https://chat.example.com/api" }, sends }
 const stop = 'if (result.status === "refused") throw new Error("The chat refused a reminder.");';
 const goOn = 'if (result.status === "refused") refused++;';
 /** A message for each person in each day. */
-const remind = (service: string, to: string, then: string) => `let refused = 0;
+const remind = (service: string, to: string, then: string, more = "") => `let refused = 0;
   const day = new Date(ctx.now()).toISOString().slice(0, 10);
   for (const { id } of await ctx.clockify.users.list({})) {
-    const result = await ctx.deliver("${service}", { id: \`\${id}-\${day}\`, to: ${to}, body: { id, day } });
+    const result = await ctx.deliver("${service}", { id: \`\${id}-\${day}\`, to: ${to}, body: { id, day }${more} });
     ${then}
   }
   return { refused };`;
@@ -60,17 +60,21 @@ describe("the messages of a job, when the service refuses the first one", () => 
     readinessTimeoutMs,
   );
 
-  it(
-    "passes a job that goes on",
-    async () => {
-      const found = await messagesOf(
+  it.each([
+    ["and warns that nobody can send one again", "", "warn"],
+    ["and is content when a person can raise the attempt", ", attempt: 1", undefined],
+  ])(
+    "passes a job that goes on, %s",
+    async (_what, more, again) => {
+      const { found } = await ready(
         { ...base, outside: chat },
-        { "src/handlers/jobs.remind.ts": job(remind("chat", '"messages"', goOn)) },
+        write({ "src/handlers/jobs.remind.ts": job(remind("chat", '"messages"', goOn, more)) }),
       );
-      expect(found).toMatchObject({
+      expect(found("jobs.messages")).toMatchObject({
         status: "pass",
         message: "These jobs go on when a service refuses one of their messages: remind to chat.",
       });
+      expect(found("messages.again")?.status).toBe(again);
     },
     readinessTimeoutMs,
   );

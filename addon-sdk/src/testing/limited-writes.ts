@@ -13,6 +13,13 @@ type Json = Readonly<Record<string, unknown>>;
 export const isWrite = ({ method, url }: Request) =>
   method !== "GET" && !/\/reports?\//.test(new URL(url).pathname);
 
+/** What Clockify answers while an add-on is over its rate limit. */
+export const limited = () =>
+  Response.json(
+    { message: "Too many requests!", code: 429 },
+    { status: 429, headers: { "Retry-After": "1" } },
+  );
+
 /**
  * What tells a new record from another one: they have the same path. An update names its record in the path, and a form
  * has another boundary each time.
@@ -51,10 +58,7 @@ export function limitedSettings(clock: TwinEmulator, settings: unknown): Limited
     if (limits && !met.has(kind)) {
       met.add(kind);
       waiting.set(same, write);
-      return Response.json(
-        { message: "Too many requests!", code: 429 },
-        { status: 429, headers: { "Retry-After": "1" } },
-      );
+      return limited();
     }
     const response = await send(request);
     if (response.ok) waiting.delete(same);

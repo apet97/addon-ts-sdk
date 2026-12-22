@@ -791,7 +791,7 @@ test("An alert that the receiver refuses or may have received is never sent agai
   inbox.answer.status = 503;
   await track({ project: SITE, start: at(4, "08:00"), end: at(4, "13:00") });
   const uncertain = (await settled()).at(0)?.[5];
-  inbox.answer.status = 404;
+  inbox.answer.status = 422;
   await track({ project: DOCS, start: at(4, "14:00"), end: at(4, "16:00") });
   const refused = (await settled()).at(0)?.[5];
   assert.match(String(uncertain), /without a confirmation/i);

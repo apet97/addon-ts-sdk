@@ -687,13 +687,13 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       ...base,
       views: { list: { uses: reads, accessLevel } },
     });
-    expect(await risks("admins", view())).toEqual([
+    expect(risks("admins", view())).toEqual([
       expect.stringContaining("every person can open `views.list`"),
     ]);
-    expect(await risks("everyone", view("ADMINS"))).toEqual([
+    expect(risks("everyone", view("ADMINS"))).toEqual([
       expect.stringContaining("only admins can open the pages and views"),
     ]);
-    expect(await risks("admins", view("ADMINS"))).toEqual([]);
+    expect(risks("admins", view("ADMINS"))).toEqual([]);
 
     // A view that is for admins only, in a page without reads that every person can open.
     const adminView = structuredClone(openPage);

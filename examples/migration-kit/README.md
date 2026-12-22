@@ -44,8 +44,10 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
 ## Tests
 
 - [`tests/invariants.ts`](tests/invariants.ts): seeded runs of CSV and Harvest imports against the Clockify twin, with
-  create faults and a process that dies after Clockify took a create. A row is written once; every import ends
-  imported; each entry is in Clockify as the source has it; the final check's totals match the source data.
+  create faults, a process that dies after Clockify took a create, and an outage among the rows with rates. A row is
+  written once; every import that runs to its end is imported; each entry is in Clockify as the source has it; the final
+  check's totals match the source data. An import that an outage stopped is closed, and the member has the own rates
+  again.
 - [`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and warns when no
   test notices it.
 - [`tests/outputs.test.ts`](tests/outputs.test.ts): every field of the replies, the page and the final check of a CSV

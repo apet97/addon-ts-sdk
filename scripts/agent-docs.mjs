@@ -237,7 +237,7 @@ const specs = {
   },
 };
 
-// The part of outside-service.md about Slack. The project `slack` compiles and runs it.
+// The code of slack-message.md. The project `slack` compiles and runs it.
 const slackCode = {
   answer: `const slackAnswer = (answer: unknown): DeliveryAnswer => {
   const { ok, error = "no code" } = answer as { ok?: boolean; error?: string };
@@ -256,63 +256,81 @@ const slackCode = {
 const slack = await ctx.storage.get<{ channel: string }>("settings", "slack");
 const token = await ctx.secrets.get("slackToken");
 if (slack && token)
-  results.push(
-    await ctx.deliver("slack", {
-      id,
-      to: "chat.postMessage",
-      headers: { authorization: \`Bearer \${token}\` },
-      // The ID of a channel. The ID of a person sends a direct message.
-      body: { channel: slack.value.channel, text },
-      // After a save, a message that waits goes out in the next run.
-      attempt: slack.revision,
-      readAnswer: slackAnswer,
-    }),
-  );`,
+  sent = await ctx.deliver("slack", {
+    id,
+    to: "chat.postMessage",
+    headers: { authorization: \`Bearer \${token}\` },
+    // The ID of a channel. The ID of a person sends a direct message.
+    body: { channel: slack.value.channel, text },
+    // After a save, a message that waits goes out in the next run.
+    attempt: slack.revision,
+    readAnswer: slackAnswer,
+  });`,
 };
 
 // Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
 const written = {
   ...recordHandlers,
   outside: {
-    "src/handlers/jobs.summary.ts": `import { listAll } from "@apet97/clockify-addon-sdk/define";
+    "src/handlers/jobs.summary.ts": `import {
+  forEachRecord,
+  listAll,
+  type DeliveryResult,
+} from "@apet97/clockify-addon-sdk/define";
 import type { JobHandler } from "../generated/handlers.js";
 
-type Summary = { day: string; people: number; done?: boolean };
+/** One record for each message. \`result\` is what ctx.deliver said last: show its reason on a page. */
+type Message = {
+  service: "mail" | "hook";
+  text: string;
+  result?: DeliveryResult;
+};
 const DAY_MS = 86_400_000;
 
 const handler: JobHandler<"jobs.summary"> = async (ctx) => {
   const day = new Date(ctx.now()).toISOString().slice(0, 10);
-  // The first run of a day stores its message. The key makes a second one impossible.
-  if (!(await ctx.storage.get("summaries", day))) {
+  // The first run of a day stores its messages, and the mail last: when it is there, all are.
+  if (!(await ctx.storage.get("messages", day + "-mail"))) {
     const people = (await listAll(ctx.clockify.users.list)).length;
-    const summary: Summary = { day, people };
-    await ctx.storage.put("summaries", day, summary, { expectedRevision: 0 });
+    const text = \`\${people} people on \${day}\`;
+    if (await ctx.secrets.get("hook"))
+      await ctx.storage.put("messages", day + "-hook", { service: "hook", text });
+    await ctx.storage.put("messages", day + "-mail", { service: "mail", text });
   }
-  const { MAIL_API_KEY, MAIL_TO } = ctx.outside.mail.variables;
-  const address = await ctx.secrets.get("hook");
   // Every run goes through the messages that are not final, so one that had to wait still arrives.
-  const { items } = await ctx.storage.list<Summary>("summaries", {
+  const { items } = await ctx.storage.list<Message>("messages", {
     after: new Date(ctx.now() - 30 * DAY_MS).toISOString().slice(0, 10),
   });
-  for (const { value } of items) {
-    if (value.done) continue;
-    const id = "summary-" + value.day;
-    const text = \`\${value.people} people on \${value.day}\`;
-    // A path continues the declared address: MAIL_API_URL + "/messages".
-    const results = [
-      await ctx.deliver("mail", {
+  // An error at one message does not stop the others.
+  await forEachRecord(items, async ({ key }) => {
+    // A person can change the message or the address while the job sends, so each send reads both again.
+    const message = await ctx.storage.get<Message>("messages", key);
+    if (!message) return;
+    const { service, text, result } = message.value;
+    if (result && result.status !== "waiting") return;
+    const id = "summary-" + key;
+    const { MAIL_API_KEY, MAIL_TO } = ctx.outside.mail.variables;
+    const address = await ctx.secrets.get("hook");
+    let sent: DeliveryResult | undefined;
+    if (service === "mail")
+      // A path continues the declared address: MAIL_API_URL + "/messages".
+      sent = await ctx.deliver("mail", {
         id,
         to: "/messages",
         headers: { authorization: \`Bearer \${MAIL_API_KEY}\` },
         body: { to: MAIL_TO, text },
-      }),
-    ];
-    // A typed address is given whole, as it is saved now.
-    if (address)
-      results.push(await ctx.deliver("hook", { id, to: address, body: { text } }));
-    if (results.every(({ status }) => status !== "waiting"))
-      await ctx.storage.put("summaries", value.day, { ...value, done: true });
-  }
+      });
+    else if (address)
+      // A typed address is given whole, as it is saved now.
+      sent = await ctx.deliver("hook", { id, to: address, body: { text } });
+    if (sent)
+      await ctx.storage.put(
+        "messages",
+        key,
+        { ...message.value, result: sent },
+        { expectedRevision: message.revision },
+      );
+  });
 };
 export default handler;
 `,
@@ -388,9 +406,9 @@ ${slackCode.answer}
 const handler: JobHandler<"jobs.greet"> = async (ctx) => {
   const id = "greeting-" + new Date(ctx.now()).toISOString().slice(0, 10);
   const text = "Good morning";
-  const results: DeliveryResult[] = [];
+  let sent: DeliveryResult | undefined;
   ${slackCode.message}
-  return results;
+  return sent;
 };
 export default handler;
 `,
@@ -1442,7 +1460,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
         "| `ctx.outside.<id>.fetch(…)` in every handler | A read, and a call whose answer a person waits for. After an error the service may have the request, and nothing sends it again. |",
       ].join("\n"),
       "For a message that must arrive, read `send-message.md`. When a person types the address, such as a chat webhook, read `typed-address.md`.",
-      "`npm run verify` rejects:\n\n- `fetch` by itself or a network module, and a message to an undeclared service (`E_OUTSIDE_UNDECLARED`)\n- an address in the code (`E_OUTSIDE_ADDRESS`)\n- a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`)\n- a declared service that no handler uses (`E_OUTSIDE_UNUSED`)\n- a variable read from the environment (`E_VARIABLE_UNDECLARED`)\n- `ctx.outside` in a job, webhook or lifecycle hook, because nobody sees that the send failed (`E_RAW_SEND`): use `ctx.deliver` from a job",
+      "`npm run verify` rejects:\n\n- `fetch` by itself or a network module, and a message to an undeclared service (`E_OUTSIDE_UNDECLARED`)\n- an address in the code (`E_OUTSIDE_ADDRESS`)\n- a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`)\n- a call of a service with `reads` but without an example answer (`E_OUTSIDE_ANSWERS`)\n- a declared service that no handler uses (`E_OUTSIDE_UNUSED`)\n- a variable read from the environment (`E_VARIABLE_UNDECLARED`)\n- a send with `ctx.outside` in a job, webhook or lifecycle hook, because nobody sees that it failed (`E_RAW_SEND`): use `ctx.deliver` from a job",
       "Only `E_RAW_SEND` accepts a comment: when the handler needs the answer and a repeat does no harm, such as a search by POST, write `// raw-send: <reason>` above the call. The check does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.",
       "## Who gives each value",
       "A value of the operator is a variable: the same for every installation, kept by the host. A secret of a person is in `ctx.secrets`: one for each installation, kept by the kit.",
@@ -1458,39 +1476,46 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
       "While a variable is missing or malformed, the add-on refuses to start and names it. `.env.example` lists the variables with their meaning. The kit encrypts each value in `ctx.secrets` with the key that protects the installation token, and uninstall deletes it. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Never log a value of either kind.",
       "## Test it",
       "Tests and local runs send nothing to the internet: every call to an outside service goes to the loopback origin in `OUTSIDE_LOCAL_ORIGIN`, with the path and query of the real address. The generated tests set it, and `twin.outside` receives there (`world.outside` in `workflow/invariants.ts`). The local host and `npm run ready` start a receiver too. For a test that starts the add-on itself, use `outsideReceiver` from `@apet97/clockify-addon-sdk/testing` and pass its `variables` to the add-on.",
+      'For a service that the add-on reads, give an example of each answer in the spec, by a part of the path: `"answers": { "/rates": { "EUR": 0.92 }, "/team.ics": "BEGIN:VCALENDAR…" }`. The receiver answers with it. Without one it answers `{"ok":true}`, and every check sees only what the handler does with an answer that it cannot read.',
       block(
         "ts",
         `// The next calls get these answers, in this order. The last one is how the Slack Web API answers a failure.
 const failure = Response.json({ ok: false, error: "invalid_auth" });
 twin.outside.answerNext({ status: 429, retryAfter: 60 }, 504, "broken-body", "drop", "no-answer", failure);
-// Every other call gets this one. The default is HTTP 200 with {"ok":true}, a success of the Slack Web API.
+// Every other call gets this one. The default is the example in \`answers\`, or {"ok":true}, a success of the Slack Web API.
 twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json({ ok: true }));
 // Run the job, then read twin.outside.calls: method, path, headers and body of each call.`,
       ),
       "`checkInvariants` makes the declared services fail, so you do not script that. In a job run, a service can refuse a message, answer 5xx or 429, or take the message and lose the answer. Every service works again before the settled rules. So a message can wait until then, and a refused one never arrives: write a rule that compares what the service has with what the page says of each message. For a job with several messages, `checkInvariants` also refuses the first one and fails when the job does not send the others. `npm run ready` shows the result as `jobs.messages`.",
     ]),
     "send-message.md": recipe("Send a message from a job", [
-      "`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits. So call it in a scheduled job for each message that is not final, note each result and go on: one receiver that refuses must not stop the others. Go through all messages in each run: a delivered one costs nothing. With D1, one run sends about 280 messages, and the next schedule check goes on with the rest.",
+      "`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits. So call it in a scheduled job for each message that is not final. Read the message and its address again directly before each call: a person can change them while the job sends. Note each result and go on: a refusal or an error at one message must not stop the others. Go through all messages in each run: a delivered one is not sent again. With D1, one run sends about 280 messages, and the next schedule check goes on with the rest.",
+      "Make the `id` of a message from the record that it is about, or store it with the record: the same message has the same ID in each call. `npm run spec:check -- --strict` reports an ID with the time or a random part (`E_MESSAGE_ID`), because each call then brings a new message, and a result that the code drops (`E_RESULT_UNREAD`).",
       "**Ask the requester one question.** When the answer of the receiver is lost, it may or may not have the message. `send-again` can bring a message twice, and `leave` can lose one. Record the answer as the decision `delivery.lostAnswer`. Without it, `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED`, and `npm run ready` too while it is `open`. `E_DELIVERY_UNSCHEDULED` means that no job with `every` and no `reconciled` of a projection sends or starts the job that does.",
       stub("outside", "jobs.summary"),
       [
         "| Result | What it means | What to do |",
         "| --- | --- | --- |",
         "| `delivered` | The receiver answered 2xx, whatever happened to the body after that. With `readAnswer`, the body says that the service took the message. | Final. |",
-        "| `refused` | The receiver refused this message, for example with 422, or `readAnswer` said so. It does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
-        "| `waiting`, `until` is a time | A 429, nobody listens at the address, or `later` from `readAnswer`. With `send-again` also after a lost answer. | Keep the message. A later run calls `ctx.deliver` for it again. |",
-        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
+        "| `refused` | The receiver refused this message, for example with 422, or `readAnswer` said so, or the message has more than 1 MiB. The receiver does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
+        "| `waiting`, `until` is a time | A 429, nobody listens at the address, or `later` from `readAnswer`. Or the address or its credentials are wrong now, for example 401, 404 or a redirect. With `send-again` also after a lost answer. | Keep the message and show `reason`. A later run calls `ctx.deliver` for it again. A changed address or a higher `attempt` sends it at once. |",
+        "| `waiting`, `until` is `null` | The limit of sends is reached, or the address that a person typed is not allowed. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
         "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message. | Show it. With `readBack`, a later call asks the service again. When the service cannot be asked, it is final with `leave`, and with `send-again` a higher `attempt` sends it again. |",
       ].join("\n"),
       `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
-      "## A service that answers 200 for a failure",
-      'The kit judges an answer by its status. Some services answer 200 for a failure too and name it in the body: the Slack Web API with `"ok": false`, a GraphQL API with `errors`. Without `readAnswer`, such an answer counts as `delivered`: nobody gets the message, and nothing says so. `npm run verify` rejects a message to the Slack Web API without it (`E_ANSWER_UNREAD`). For another service, read in its documentation how it answers a failure.',
-      'A direct message in Slack goes only through this API. Declare `"slack": { "address": { "url": "https://slack.com/api" }, "sends": ["…"] }`, and keep the token of the Slack app in `ctx.secrets`. This function says what an answer means:',
-      block("ts", slackCode.answer),
-      "In the loop of the job above, the message to Slack is:",
-      block("ts", slackCode.message),
-      "Slack documents no way to drop a repeated message, so with `send-again` a lost answer can bring it twice. An action that calls such a service with `ctx.outside.<id>.fetch()` reads the body itself, because `ok` of a `Response` is true for each 2xx answer.",
+      "The kit judges an answer by its status. When the service answers 200 for a failure too, as the Slack Web API and a GraphQL API do, read `slack-message.md`.",
     ]),
+    "slack-message.md": recipe(
+      "Send to a service that answers 200 for a failure",
+      [
+        'Some services answer 200 for a failure too and name it in the body: the Slack Web API with `"ok": false`, a GraphQL API with `errors`. Without `readAnswer`, such an answer counts as `delivered`: nobody gets the message, and nothing says so. `npm run verify` rejects a message to the Slack Web API without it (`E_ANSWER_UNREAD`). For another service, read in its documentation how it answers a failure.',
+        'A direct message in Slack goes only through this API. Declare `"slack": { "address": { "url": "https://slack.com/api" }, "sends": ["…"] }`, and keep the token of the Slack app in `ctx.secrets`. This function says what an answer means:',
+        block("ts", slackCode.answer),
+        "In the loop of the job in `send-message.md`, the message to Slack is:",
+        block("ts", slackCode.message),
+        "Slack documents no way to drop a repeated message, so with `send-again` a lost answer can bring it twice. An action that calls such a service with `ctx.outside.<id>.fetch()` reads the body itself, because `ok` of a `Response` is true for each 2xx answer.",
+      ],
+    ),
     "typed-address.md": recipe("Let a person type the address of a service", [
       "The page has a `secret` field, because an address such as a chat webhook holds a token:",
       stub("outside", "components.panel"),
@@ -1859,8 +1884,14 @@ assert.equal(entry.description, "General work");`,
         "- Not everybody is a member of a private project, and Clockify refuses their entries on it. Choose a project that is `public` or has the person in `memberships`.",
         "- The big workspace has 300 people. A job that takes a part of them in each run needs several runs, so let `settle` run the schedules that often.",
         "- The installing user can move to another time zone and week start, and `world.setting` says where the user is now. When a step saves a time zone in the add-on, keep it for the rule.",
-        "After a fault the harness waits for the redeliveries and checks `invariants`. When only a job can repair the damage, or time passed, it first calls `settle`, or runs the scheduled jobs when there is no `settle`, and also checks `settled`. Set `delivered: true` on a rule in `settled` that the deliveries alone must keep: it is checked before a job can repair the mistake. Built-in rules: every page answers, a page shows the name of a person, a project, a client, a task, a tag or a group and not the ID (beside a name that two of them have, the ID may stand), a record that fails stops no other record (go over the records of a job with `forEachRecord`), and an update after a 429 keeps what a person changed meanwhile.",
-        'To let one default come more often, set `defaults: { "a year passes": { weight: 3 } }`. To leave one out, give the reason: `defaults: { "a person splits an entry": { leaveOut: "The add-on reads no list" } }`. The report and the proposal show it. A page that shows IDs on purpose gets its reason in the same way: `showsIds: { "/settings": "The form asks for the ID of a project" }`. `report.steps`, `report.faults` and `report.compared` say how often each step ran, how often a request or a delivery met each fault, and how many records each rule compared. `formatInvariantReport(report)` names in a few lines what never came, and what the emulator could not answer. Read it after a pass too.',
+        "After a fault the harness waits for the redeliveries and checks `invariants`. When only a job can repair the damage, or time passed, it first calls `settle`, or runs the scheduled jobs when there is no `settle`, and also checks `settled`. Set `delivered: true` on a rule in `settled` that the deliveries alone must keep: it is checked before a job can repair the mistake. Built-in rules: every page answers, a page shows the name of a person, a project, a client, a task, a tag or a group and not the ID (beside a name that two of them have, the ID may stand), a record that fails stops no other record (go over the records of a job with `forEachRecord`), an update after a 429 keeps what a person changed meanwhile, and a change of the add-on does not lead to the next one without end (Clockify reports the add-on's own changes too, so write only when the record is not yet right).",
+        "Some things depend on what the request says, so the harness cannot add them. Write a step for each one that fits:",
+        "- An admin changes a setting between the end of a period and its message, or after the message.",
+        "- A person undoes what the add-on wrote.",
+        "- A client or a project is deleted while the add-on holds numbers about it.",
+        "- A person removes a receiver while a job sends its messages.",
+        'Each write that a handler declares in `uses` must reach Clockify in one run at least. A rule says nothing about a write that never happened, so the check fails and names the handler and the operation. Add the step or the record after which the add-on makes the write. When no run can make it, say why, and the report and the proposal show the reason: `untriedWrites: { "jobs.close timeEntries.update": "The emulator has no answer to it" }`.',
+        'To let one default come more often, set `defaults: { "a year passes": { weight: 3 } }`. To leave one out, give the reason: `defaults: { "a person splits an entry": { leaveOut: "The add-on reads no list" } }`. The report and the proposal show it. A page that shows IDs on purpose gets its reason in the same way: `showsIds: { "/settings": "The form asks for the ID of a project" }`. `report.steps`, `report.faults`, `report.compared` and `report.writes` say how often each step ran, how often a request or a delivery met each fault, how many records each rule compared, and how often Clockify took each write. `formatInvariantReport(report)` names in a few lines what never came, and what the emulator could not answer. Read it after a pass too.',
       ]
         .join("\n\n")
         .replaceAll(".\n\n- ", ".\n- "),
@@ -2031,7 +2062,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 ## Done means
 
-Before you report, run \`npm run format\`, then \`npm run verify\` in the project. The add-on is done only when \`npm run verify\` passes: \`npm test\` is only a part of it. When \`npm run verify\` fails, fix the code and run both again. When you cannot run it, say so in the report.
+Before you report, run \`npm run format\`, then \`npm run verify\` in the project. The add-on is done only when \`npm run verify\` passes: \`npm test\` is only a part of it. When it fails, fix the code and run both again. When you cannot run it, say so in the report.
 
 ## Recipes
 
@@ -2039,11 +2070,11 @@ The recipes are in \`${recipesPath}\`. Read only the ones for the current task, 
 
 ## Start from a shape
 
-Five kinds of add-ons have a working start. \`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes the spec, the handlers, the page, the invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no shape fits the request, start with the workflow below.
+\`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes a working add-on of one kind: the spec, handlers, page, invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no shape fits, start with the workflow below.
 
 ${shapeRows.map(({ name, take, leave }) => `- \`${name}\`: ${take} ${leave}`).join("\n")}
 
-The spec holds each question that a request must answer, with \`"by": "open"\`, its options and what the code does now. \`npm run verify\` only counts the open ones. \`npm run ready\` lists them. It refuses until each one has an answer, and so do \`npm run deploy\` and the approval. Answer them before you call the work done:
+The spec holds each question that a request must answer, with \`"by": "open"\`, its options and what the code does now. \`npm run verify\` only counts the open ones. \`npm run ready\` lists them and refuses until each one has an answer, and so do \`npm run deploy\` and the approval. Answer them before you call the work done:
 
 1. When the request gives the answer, set \`by\` to \`answered\` and quote the request in \`reason\`.
 2. When it does not, you may decide ${usualDecisions} yourself: take the usual value, set \`by\` to \`defaulted\` and write a \`reason\`.
@@ -2053,11 +2084,11 @@ Where an answer is not what the code does now, change the code and \`workflow/in
 
 ## Workflow
 
-When a person must approve the add-on before you write it, follow \`request-workflow.md\`. It adds a proposal, an approval, the audit and a preview bundle to the steps below.
+When a person must approve the add-on before you write it, follow \`request-workflow.md\`. It adds a proposal, an approval, the audit and a preview bundle.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists the fields. A view or an action needs no component: put it in \`views\` or \`actions\`. Declare a component only when you write its page. In a handler's \`uses\` list, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
-3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
+3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. Until version 2 is on npm, run \`npm run local:new\` in \`apet97/addon-ts-sdk\` instead. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
 4. Write each new handler file. Its stub shows how to call each operation in \`uses\` on \`ctx.clockify\`, or the helper of the SDK to use instead. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the time entries, \`projection.md\`. For mail, chat or another service, \`outside-service.md\`. For totals by day, week or month, \`local-time.md\`. To end a running timer, \`stop-timer.md\`. For names, managers and people who left, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`. For a value that people change too, such as a rate, \`own-values.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. Recipe: \`offline-test.md\`.
 6. Finish: run \`npm run format\`, then \`npm run verify\`. It fails while a handler that calls Clockify, or a webhook, job, action, view, link or projection, is still the generated stub. It prints \`warning E_PLANTED_BUG\` for each planted bug that no test notices: write the check that the message names. \`npm run ready\` tries every bug. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.

@@ -24,7 +24,7 @@ import {
   joinWorkspace,
   missingRecords,
   NotPossible,
-  numbersOf,
+  settingsOf,
   ordinaryRecords,
   People,
   type Everyday,
@@ -41,6 +41,7 @@ import {
   type FirstMessage,
   type WatchedMessages,
 } from "./messages";
+import { watchWrites } from "./writes";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { openLink } from "./open-link";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
@@ -53,7 +54,7 @@ import {
   type TwinRefusal,
 } from "./refusals";
 import { watchUpdates } from "./updates";
-import { databaseOn, virtualTime } from "./virtual-time";
+import { databaseOn, followed, virtualTime } from "./virtual-time";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
@@ -164,6 +165,7 @@ export interface InvariantEmulator {
   readonly events?: readonly {
     readonly id: string;
     readonly eventType: string;
+    readonly requestBody: string;
     readonly status: string;
     readonly attempts: readonly unknown[];
     readonly dueAt?: number;
@@ -312,6 +314,9 @@ export type DefaultName =
   | "a person moves an entry to another project and day"
   | "a person logs an entry over midnight"
   | "an admin sets a project's rate to 0 or back"
+  | "an admin saves the settings without a change"
+  | "a project loses its client, its task and its members"
+  | "a new member joins and logs time"
   | "the installing user changes the time zone and the week start"
   | "a week passes"
   | "a month passes"
@@ -320,6 +325,7 @@ export type DefaultName =
   | "one operation fails while the others work"
   | "the requests of one record fail"
   | "Clockify refuses a write"
+  | "Clockify limits the rate of writes for a second"
   | "Clockify hangs on a read"
   | "a delivery comes late"
   | "a delivery comes twice"
@@ -329,12 +335,15 @@ export type DefaultName =
   | "a new entry is not found at first"
   | "a person edits the entry while its delivery is on the way"
   | "a person edits the entry while a 429 is waited out"
+  | "a person edits the entry after a write whose answer got lost"
   | "a record goes while a list is read"
+  | "a record goes while a list is read, and the second look fails"
   | "the process stops in the middle of a job"
   | "an outside service refuses a message"
   | "an outside service is down"
   | "an outside service asks to wait"
   | "the answer of an outside service gets lost"
+  | "a person changes an entry while an outside service answers"
   | "an outside service refuses the first of several messages";
 
 /** What an author says about a default step or fault: how often it comes, or why it never does. */
@@ -421,6 +430,11 @@ export interface CheckInvariantsOptions {
    * default steps change only records that the harness made. Give a default a weight here, or leave it out with a reason.
    */
   readonly defaults?: { readonly [Name in DefaultName]?: DefaultChoice };
+  /**
+   * Why no run makes a write that a handler declares in `uses`, by the handler and the operation:
+   * `{ "jobs.close timeEntries.update": "The emulator has no answer to it." }`. Without the reason the check fails.
+   */
+  readonly untriedWrites?: Readonly<Record<string, string>>;
   /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
   setup?(world: InvariantWorld): unknown;
   /**
@@ -568,6 +582,13 @@ export interface InvariantReport {
   readonly compared: Readonly<Record<string, number>>;
   /** The rules that compared nothing, with the record that was missing. With one, `ok` is false. */
   readonly unproved: readonly { readonly invariant: string; readonly missing: string }[];
+  /** How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`. */
+  readonly writes: Readonly<Record<string, number>>;
+  /**
+   * The writes that no run made, without those that the suite names in `untriedWrites`. A write that the suite names and
+   * a run made is here too. With one, `ok` is false.
+   */
+  readonly untried: readonly string[];
 }
 
 /** Built-in rules, also reported by name. */
@@ -576,11 +597,24 @@ export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
 export const INVARIANT_KEPT_FIELDS = "an update keeps the fields that it does not name";
+export const INVARIANT_OWN_CHANGE =
+  "a change of the add-on does not lead to the next one without end";
 export const INVARIANT_REFUSED_MESSAGE =
   "a job goes on to its other messages when a service refuses one";
 export const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults";
 export { INVARIANT_NAMES } from "./shown-ids";
+/** How often in a row an add-on can get the delivery of its own change and make the next change for it. */
+const CHANGES_IN_A_ROW = 20;
+/** A delivery to the add-on. The delivery of a change that the add-on made while it handled another one follows that one. */
+interface Row {
+  /** How many changes of the add-on led to this delivery, plus one. */
+  place: number;
+  /** The highest place of the deliveries that followed. */
+  last: number;
+  readonly after?: Row;
+}
+
 /** The name a report gives to a run that ended with an error instead of a broken rule. */
 const RUN_COMPLETES = "the run completes";
 /** What a rule misses that never called `world.compared`. */
@@ -883,6 +917,20 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   ];
   const compared = names(rules);
   const missing = new Map<string, string>();
+  /** The delivery that the add-on handles. */
+  const handled = followed<Row | undefined>();
+  /** The deliveries of a run by their text, because the add-on can store one and handle it later. */
+  let rows = new Map<string, Row>();
+  const textOf = (event: unknown, payload: unknown) =>
+    `${String(event)} ${JSON.stringify(payload)}`;
+  const { addon, declared: writes } = await watchWrites(options.addon, {
+    took: (write) => count(writeCounts, write),
+    during: ({ event, payload }, call) =>
+      handled.run(rows.get(textOf(event, payload)) ?? handled.getStore(), call),
+  });
+  const writeCounts = names(writes.map((name) => ({ name })));
+  const untriedWrites = options.untriedWrites ?? {};
+  knownOptions("untriedWrites", untriedWrites, writes);
   /** The default steps of the run that plays now in which the twin refused the add-on, by their number. */
   const refusedSlots = new Set<number>();
 
@@ -931,6 +979,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     let ofSchedule: Trouble["scheduled"];
     const receive = (request: Request) =>
       app ? app.fetchHandler(request) : Promise.resolve(new Response(null, { status: 503 }));
+    rows = new Map();
+    /** What the add-on changed again and again, each time for its own change. */
+    let endless: string | undefined;
     const clock = emulate({
       manifest,
       decisions: "model",
@@ -941,20 +992,45 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         if (!app) return new Response(null, { status: 503 });
         time.event();
         const event = request.headers.get("clockify-webhook-event-type");
-        if (event && inbound.lose > 0) {
+        if (!event) return app.fetchHandler(request);
+        if (inbound.lose > 0) {
           inbound.lose--;
           count(faultCounts, "webhook-lost");
           trace.push(`lost delivery of ${event}`);
           return new Response(null, { status: 200 });
         }
-        if (event && inbound.repeat > 0) {
-          inbound.repeat--;
-          count(faultCounts, "webhook-repeat");
-          trace.push(`repeated delivery of ${event}`);
-          await app.fetchHandler(cloneOf(request));
+        const body = await cloneOf(request).text();
+        const payload = JSON.parse(body) as { readonly id?: string };
+        // A handler gets the payload with the name of its event.
+        const text = textOf(event, { ...payload, event });
+        // Clockify sends a refused delivery again. What the add-on changes for it then follows on the changes before.
+        const again = clock.events?.some(
+          ({ status, dueAt, requestBody }) =>
+            status === "RETRYING" && dueAt === undefined && requestBody === body,
+        );
+        const after = handled.getStore();
+        const row: Row = (again && rows.get(text)) || {
+          place: (after?.place ?? 0) + 1,
+          last: 0,
+          after,
+        };
+        rows.set(text, row);
+        row.place = Math.max(row.place, row.last);
+        for (let one: Row | undefined = row; one; one = one.after)
+          one.last = Math.max(one.last, row.place);
+        if (row.place > CHANGES_IN_A_ROW) {
+          endless ??= `The add-on got ${event} for ${payload.id}, which it had changed itself, and changed something for it again, ${CHANGES_IN_A_ROW} times in a row. Clockify also reports what the add-on changes. Read the record first, and write only when it is not yet as the add-on wants it.`;
+          return new Response(null, { status: 200 });
         }
-        if (event && trouble?.deliver) return trouble.deliver(request, receive);
-        return app.fetchHandler(request);
+        return handled.run(row, async () => {
+          if (inbound.repeat > 0) {
+            inbound.repeat--;
+            count(faultCounts, "webhook-repeat");
+            trace.push(`repeated delivery of ${event}`);
+            await receive(cloneOf(request));
+          }
+          return trouble?.deliver ? trouble.deliver(request, receive) : receive(request);
+        });
       },
     });
     aimFaults(clock);
@@ -983,13 +1059,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const time = await virtualTime(clock);
     const reach = letPeopleWait(clock, time);
     // The twin has no option for a week start: the installing user's record and the workspace's settings take them.
-    // The latest numbers of the settings, whoever saves them.
+    // The latest settings, whoever saves them.
     const sendLifecycle = clock.sendLifecycle.bind(clock) as (
       type: string,
       data?: object,
     ) => Promise<Response>;
     clock.sendLifecycle = (type: string, data?: object) => {
-      numbersOf(data, people.numbers);
+      settingsOf(data, people.settings);
       return sendLifecycle(type, data);
     };
     joinWorkspace(clock.state.users as Record<string, unknown>[], clock.workspaceId);
@@ -1025,8 +1101,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         trace.push(line);
         count(faultCounts, name);
       },
+      (random, about) => {
+        jobs.changes();
+        return people.change(random, about);
+      },
     );
-    const jobs = watchMessages(options.addon, services.answer, refuse);
+    const jobs = watchMessages(addon, services.answer, refuse);
     // What stays open is opened last, so that a wrong option above leaves nothing behind.
     const openRest = async () => {
       const storage = await open();
@@ -1045,7 +1125,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       throw error;
     });
     const outside = jobs.attach(receiver);
-    const db = databaseOn(time, storage.db);
+    /** Whether each database call and each request of the add-on takes a millisecond. */
+    let slow = false;
+    const takesTime = () => (slow ? time.sleep(1) : undefined);
+    const db = databaseOn(time, storage.db, takesTime);
     let later = 0;
     // Set while the harness itself opens the pages: neither a fault nor the suite's transport stands in between.
     let direct = false;
@@ -1055,6 +1138,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       transport && !direct ? transport(request, reach, world) : reach(request);
     const outbound: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
+      await takesTime();
       const scheduled = onSchedule ? ofSchedule : undefined;
       const response = await follow(request, () =>
         trouble?.request ? trouble.request(request, answered) : answered(request),
@@ -1111,6 +1195,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           );
         return answeredOnly(
           clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
+          (path) => {
+            const made = path.split("/").find((part) => people.owns(part));
+            return made
+              ? ` The harness made ${made}. Choose a record of your own: world.everyday(id) is false for it.`
+              : "";
+          },
         );
       },
       people() {
@@ -1290,6 +1380,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const redeliver = async () => {
       const before = doing;
       doing = { ...before, what: `the wait for Clockify's redeliveries after ${before.what}` };
+      await people.changed();
       for (let round = 0; round < MAX_REDELIVERY_ROUNDS; round++) {
         let due: number | undefined;
         for (const event of clock.events ?? [])
@@ -1326,12 +1417,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const delivered = (options.settled ?? []).filter((rule) => rule.delivered);
     /**
      * Check the rules that opted in now, then let Clockify redeliver and check every rule. An update that reset a field
-     * comes before the other rules, because one of them can fail for it.
+     * and a row of changes without end come before the other rules, because one of them can fail for it.
      */
     const settled = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
       await verify(immediate, phase);
       await redeliver();
       if (updates.lost.length) fail(INVARIANT_KEPT_FIELDS, phase, updates.lost.join("\n"));
+      if (endless) fail(INVARIANT_OWN_CHANGE, phase, endless);
       await verify(rules, phase);
     };
     const builtIn = async (
@@ -1434,6 +1526,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         hit: () => count(faultCounts, fault.name),
         crash: () => crashed(),
         onSchedule: () => onSchedule,
+        async slowly(work) {
+          slow = true;
+          try {
+            return await work();
+          } finally {
+            slow = false;
+          }
+        },
       });
       const work = (async () => {
         try {
@@ -1677,13 +1777,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const attempt = async (...given: Parameters<typeof once>) => {
     refusedSlots.clear();
     for (;;) {
-      const before = [checks, { ...stepCounts }, { ...faultCounts }, { ...compared }] as const;
+      const counts = [stepCounts, faultCounts, compared, writeCounts];
+      const before = { checks, counts: counts.map((times) => ({ ...times })) };
       const { failure, jobs } = await once(...given);
       if (failure !== AGAIN) return { failure, jobs };
-      checks = before[0];
-      Object.assign(stepCounts, before[1]);
-      Object.assign(faultCounts, before[2]);
-      Object.assign(compared, before[3]);
+      checks = before.checks;
+      for (const [index, times] of counts.entries()) Object.assign(times, before.counts[index]);
     }
   };
 
@@ -1762,14 +1861,22 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     for (const { name } of plays ? defaultSteps : [])
       if (!stepCounts[name] && !leftOut.has(name))
         leaveOut(name, "the runs were too few to reach it");
+    for (const [write, reason] of Object.entries(untriedWrites))
+      if (!writeCounts[write]) leaveOut(write, reason);
     // A run that failed ended early, so only a complete check says what no run had.
     const unproved = failures.length
       ? []
       : rules
           .filter(({ name }) => !compared[name])
           .map(({ name }) => ({ invariant: name, missing: missing.get(name) ?? NOTHING_SAID }));
+    // A write that no run made needs its reason, and a reason needs a write that no run made.
+    const untried = failures.length
+      ? []
+      : writes.filter(
+          (write) => Boolean(writeCounts[write]) === Object.hasOwn(untriedWrites, write),
+        );
     return {
-      ok: !failures.length && !unproved.length,
+      ok: !failures.length && !unproved.length && !untried.length,
       seed: first,
       runs,
       checks,
@@ -1780,6 +1887,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       leftOut: [...leftOut].map(([name, reason]) => ({ name, reason })),
       compared,
       unproved,
+      writes: writeCounts,
+      untried,
     };
   };
   for (let run = 0; run < runs; run++) {
@@ -1884,6 +1993,13 @@ export function formatInvariantReport(report: InvariantReport): string {
         `Invariant "${invariant}" proved nothing: in ${report.runs} runs it compared no record. Missing: ${missing}. ` +
         "Add a step or a record that gives it one, or remove the rule.",
     ),
+    ...report.untried.map((write) => {
+      const [handler, operation] = write.split(" ");
+      return report.writes[write]
+        ? `untriedWrites says that no run makes the write ${operation} of ${handler}, but Clockify took it ${report.writes[write]} times. Remove the line.`
+        : `${handler} never made its write ${operation} in ${report.runs} runs, so no rule saw what it does. Add a step or a ` +
+            `record after which it makes it, or say why no run does: untriedWrites: { ${JSON.stringify(write)}: "<reason>" }.`;
+    }),
     ...(report.failures.length ? [] : whatRan(report)),
     ...report.refusals.map(formatRefusal),
   ].join("\n");

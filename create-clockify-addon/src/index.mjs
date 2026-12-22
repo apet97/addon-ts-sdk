@@ -1,5 +1,6 @@
 import { lstat, mkdir, open, readdir, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import creator from "../package.json" with { type: "json" };
 import { placeholderKey } from "./spec-rules.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
@@ -486,7 +487,8 @@ export async function scaffoldClockifyAddon(options) {
     name = "Clockify Add-on",
     plan = "BASIC",
   } = options;
-  const sdkSpec = options.sdkSpec ?? "^1.4.0";
+  const sdkSpec =
+    options.sdkSpec ?? creator.peerDependencies["@apet97/clockify-addon-sdk"];
   const worker = runtime === "worker";
   const pkg = {
     name: packageName(directory),

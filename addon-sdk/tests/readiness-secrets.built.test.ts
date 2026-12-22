@@ -49,7 +49,7 @@ const save = (
   before = "",
 ) => `import { HttpError } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { ActionHandler } from "../generated/handlers.js";
 import { fields } from "../lib/fields.js";
 
@@ -62,7 +62,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
   return { message: "Saved." };
 };
 export default handler;
-export const run = [sql, HttpError];
+export const run = [sql, HttpError, FormError];
 `;
 
 it(
@@ -153,6 +153,39 @@ it(
     expect(found("secrets.stored")).toMatchObject({ status: "warn" });
     for (const id of ["errors", "twin.refusals"])
       expect(found(id), id).toMatchObject({ status: "pass" });
+  },
+  readinessTimeoutMs,
+);
+
+it.each([
+  [
+    "fail",
+    "in the JSON storage too",
+    'await ctx.storage.put("hooks", "calendar", signing.secret);',
+  ],
+  ["pass", "with ctx.secrets only", ""],
+])(
+  "answers %s for the address of a calendar that the add-on reads first and keeps %s",
+  async (status, _where, also) => {
+    const answers = { "": "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n" };
+    const calendar = { address: { typedBy: "ADMINS" }, reads: ["the events"], answers };
+    const { found } = await ready({ ...spec, outside: { calendar } }, async (at) => {
+      await mkdir(dirname(at("src/lib/fields.ts")), { recursive: true });
+      await writeFile(at("src/lib/fields.ts"), fields);
+      await writeFile(at("src/handlers/settings.ts"), settings);
+      await writeFile(
+        at("src/handlers/actions.save.ts"),
+        save(`const { calendar } = ctx.outside;
+    const problem = calendar.problem(signing.secret);
+    if (problem) throw new FormError({ signing: problem });
+    const answer = await calendar.fetch(signing.secret);
+    if (!(await answer.text()).startsWith("BEGIN:VCALENDAR"))
+      throw new FormError({ signing: "There is no calendar at this address." });
+    await ctx.secrets.put("signing", signing.secret);
+    ${also}`),
+      );
+    });
+    expect(found("secrets.stored")?.status, found("secrets.stored")?.message).toBe(status);
   },
   readinessTimeoutMs,
 );

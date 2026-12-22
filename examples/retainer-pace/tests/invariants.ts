@@ -364,7 +364,9 @@ export const retainerInvariants = defineInvariants({
       name: "an admin gives a project to the client, or takes it away",
       run(world) {
         const { id, name, clientId } = world.random.pick(
-          world.clock.state.projects as readonly TwinProject[],
+          (world.clock.state.projects as readonly TwinProject[]).filter(
+            ({ id }) => !world.everyday(id),
+          ),
         )!;
         return send(world, "PUT", `/projects/${id}`, {
           name,

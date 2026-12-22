@@ -9,12 +9,17 @@ export const metadata = {
   minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
-  scopes: ["REPORTS_READ", "USER_READ"],
+  scopes: ["CLIENT_READ", "PROJECT_READ", "REPORTS_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "actions.create": [],
+  "actions.create": ["users.list", "projects.list", "clients.list"],
   "actions.rotate": [],
   "actions.revoke": [],
-  "components.feeds": ["users.getCurrentUser", "users.list"],
+  "components.feeds": [
+    "users.getCurrentUser",
+    "users.list",
+    "projects.list",
+    "clients.list",
+  ],
   "links.feed": ["users.list", "reports.summary"],
 } as const;

@@ -83,7 +83,8 @@ The parts of `addon.spec.json` that not every add-on has. `spec.md` has the othe
 
 - `address` ({ url } or { variable } or { typedBy }): Whose address it is. { "url": "https://api.example.com/v1" }: the author fixes it. { "variable": "MAIL_API_URL" }: the operator sets it in this variable. { "typedBy": "ADMINS" }: a person types it in the add-on (ADMINS or EVERYONE), and only public https hosts are called. Required.
 - `sends` (list of text): What the add-on sends there, in words for the person who approves it, such as "the name and the hours of each person". Give sends, reads or both.
-- `reads` (list of text): What the add-on reads there, in words.
+- `reads` (list of text): What the add-on reads there, in words. Give an example in answers too.
+- `answers` (object): Example answers of the service, text or JSON, by a part of the path of a call, such as { "/rates": { "EUR": 0.92 } }. The longest part that the path holds counts, and "" is for every other path. The tests, the local host and --ready give them to the add-on, so a handler that reads the service needs one.
 - `variables` (map of ID to [variable](#operator-variable)): The variables that the operator sets for this service, by name, such as MAIL_API_KEY. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.outside.<id>.variables.
 
 ## Operator variable

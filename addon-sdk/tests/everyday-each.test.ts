@@ -10,9 +10,12 @@ import {
   number,
   redefineAddon,
   tab,
+  teamManagers,
   webhook,
   writeOnce,
+  type AddonJobContext,
   type CompiledAddon,
+  type WithOutside,
 } from "../src/define";
 import {
   checkInvariants,
@@ -232,7 +235,9 @@ const tallied = {
 interface Person {
   readonly id: string;
   readonly name: string;
-  readonly roles?: readonly { readonly role?: string }[] | null;
+  readonly roles?:
+    | readonly { readonly role?: string; readonly entities?: readonly { readonly id: string }[] }[]
+    | null;
 }
 /** A finished piece of work, as the books show it. */
 interface Work {
@@ -319,6 +324,62 @@ const booked = {
         world.compared(people.length, "a person");
         const wrong = people.find((person) => roles.get(person.id) !== roleOf(person));
         return wrong && `${wrong.name} is ${roles.get(wrong.id)}, not ${roleOf(wrong)}.`;
+      },
+    },
+  ],
+  steps: [nothing],
+  settle,
+};
+
+/** An add-on whose hourly job keeps who manages each person. */
+const teams = (bug?: "everybody") =>
+  defineAddon({
+    ...base,
+    key: "teams",
+    jobs: {
+      read: job({
+        every: "hour",
+        concurrency: "one-per-workspace",
+        uses: ["users.list", "users.findUserTeamManagers"],
+        async run(ctx) {
+          const managersOf = await teamManagers(ctx.clockify);
+          const people = (await listAll(ctx.clockify.users.list, {
+            status: "ACTIVE",
+            "include-roles": true,
+          })) as unknown as Person[];
+          const all = people.filter((person) => roleOf(person) === "TEAM_MANAGER");
+          await forEachRecord(people, async ({ id }) => {
+            const { people: found, standIn } = await managersOf(id);
+            const managers = bug ? all : standIn ? [] : found;
+            await ctx.storage.put(
+              "managers",
+              id,
+              managers.map((manager) => manager.id),
+            );
+          });
+        },
+      }),
+    },
+  });
+const managed = {
+  invariants: [],
+  settled: [
+    {
+      name: "the add-on has the managers of each person",
+      async check(world: InvariantWorld) {
+        const managers = await stored<string[]>(world, "managers");
+        const ids = [...managers.keys()];
+        const people = recordsOf<Person>(world, "users");
+        const leads = ({ roles }: Person, id: string) =>
+          roles?.some(
+            ({ role, entities }) =>
+              role === "TEAM_MANAGER" && entities?.some((member) => member.id === id),
+          );
+        const should = (id: string) =>
+          String(people.filter((person) => leads(person, id)).map((person) => person.id));
+        world.compared(ids.filter(should).length, "a person with a team manager");
+        const wrong = ids.find((id) => String(managers.get(id)) !== should(id));
+        return wrong && `${wrong} has ${String(managers.get(wrong))}, not ${should(wrong)}.`;
       },
     },
   ],
@@ -429,8 +490,11 @@ const counted = {
   settle,
 };
 
-/** An add-on whose hourly job remembers when it first saw each entry. It reads pages of one entry. */
-const follower = (confirms: boolean) =>
+/**
+ * An add-on whose hourly job remembers when it first saw each entry. It reads pages of one entry. Before it forgets an
+ * entry it can look again, and a wrong one takes a look that fails for an empty one.
+ */
+const follower = (looksAgain?: "and waits for an answer" | "and takes no answer for no entry") =>
   defineAddon({
     ...base,
     key: "follower",
@@ -454,7 +518,12 @@ const follower = (confirms: boolean) =>
             return seen;
           };
           const seen = await read();
-          const again = confirms ? await read() : seen;
+          const again =
+            looksAgain === "and waits for an answer"
+              ? await read()
+              : looksAgain
+                ? await read().catch(() => new Set<string>())
+                : seen;
           const { items } = await ctx.storage.list<number>("since");
           const known = new Set(items.map(({ key }) => key));
           for (const id of seen) if (!known.has(id)) await ctx.storage.put("since", id, ctx.now());
@@ -490,7 +559,11 @@ const followed = {
 };
 
 type MarkerBug =
-  "counts a refused write" | "sends what it read before the wait" | "sends what the delivery says";
+  | "counts a refused write"
+  | "gives up at a rate limit"
+  | "sends what it read before the wait"
+  | "sends it again after a lost answer"
+  | "sends what the delivery says";
 /** An add-on that makes each new entry billable, and keeps which ones it changed. */
 const marker = (bug?: MarkerBug) =>
   defineAddon({
@@ -515,9 +588,16 @@ const marker = (bug?: MarkerBug) =>
             } as never);
           const entry = await read();
           const { status } =
-            bug === "sends what it read before the wait"
-              ? await writeOnce(() => write(entry))
-              : await writeOnce(write, { read });
+            bug === "gives up at a rate limit"
+              ? await write(entry).then(
+                  () => ({ status: "applied" }),
+                  () => ({ status: "refused" }),
+                )
+              : bug === "sends what it read before the wait"
+                ? await writeOnce(() => write(entry))
+                : bug === "sends it again after a lost answer"
+                  ? await writeOnce(() => write(entry).catch(() => write(entry)))
+                  : await writeOnce(write, { read });
           if (status === "applied" || bug === "counts a refused write")
             await ctx.storage.put("marked", timeEntryId, true);
         },
@@ -534,6 +614,26 @@ const marked = {
         const entries = recordsOf<Entry>(world, "entries").filter(({ id }) => ids.has(id));
         world.compared(entries.length, "an entry that the add-on changed");
         const wrong = entries.find(({ billable }) => !billable);
+        return wrong && `Entry ${wrong.id} is not billable.`;
+      },
+    },
+  ],
+  steps: [nothing],
+};
+
+const old = new WeakMap<object, Set<string>>();
+const billed = {
+  setting: { plan: "PRO" },
+  setup: (world: InvariantWorld) =>
+    void old.set(world.clock, new Set(recordsOf<Entry>(world, "entries").map(({ id }) => id))),
+  invariants: [
+    {
+      name: "each new entry is billable",
+      check(world: InvariantWorld) {
+        const ids = old.get(world.clock)!;
+        const made = recordsOf<Entry>(world, "entries").filter(({ id }) => !ids.has(id));
+        world.compared(made.length, "an entry that a person logged after the installation");
+        const wrong = made.find(({ billable }) => !billable);
         return wrong && `Entry ${wrong.id} is not billable.`;
       },
     },
@@ -618,6 +718,155 @@ const priced = {
   steps: [nothing],
 };
 
+/** An add-on that keeps the client of each new entry. */
+const clients = (reads: "once" | "each time") =>
+  defineAddon({
+    ...base,
+    key: "clients",
+    webhooks: {
+      entries: webhook({
+        events: ["NEW_TIME_ENTRY"],
+        uses: ["projects.get"],
+        async handler(ctx) {
+          const { id, projectId } = ctx.payload as unknown as Entry;
+          if (!projectId) return;
+          const held = await ctx.storage.get<string>("projects", projectId);
+          const client =
+            (reads === "once" && held?.value) ||
+            (await ctx.clockify.projects.get({ projectId })).clientId ||
+            "none";
+          await ctx.storage.put("projects", projectId, client);
+          await ctx.storage.put("clients", id, client);
+        },
+      }),
+    },
+  });
+const withClients = {
+  setup,
+  invariants: [
+    {
+      name: "the add-on has the client of each new entry",
+      async check(world: InvariantWorld) {
+        const held = await stored<string>(world, "clients");
+        const projects = new Map(
+          recordsOf<{ id: string; clientId?: string | null }>(world, "projects").map((project) => [
+            project.id,
+            project.clientId || "none",
+          ]),
+        );
+        const entries = newEntries(world).filter(({ projectId }) => projectId);
+        world.compared(entries.length, "a new entry on a project");
+        for (const { id, projectId } of entries) {
+          const [is, should] = [held.get(id), projects.get(projectId!)];
+          if (is !== should) return `Entry ${id} is for ${is}, not for ${should}.`;
+        }
+        return undefined;
+      },
+    },
+  ],
+  steps: [nothing],
+};
+
+/** An add-on whose hourly job counts the entries of each person. */
+const team = (reads: "once" | "each time") =>
+  defineAddon({
+    ...base,
+    key: "team",
+    jobs: {
+      count: job({
+        every: "hour",
+        concurrency: "one-per-workspace",
+        uses: ["users.list", "timeEntries.listForUser"],
+        async run(ctx) {
+          const held = (await ctx.storage.get<string[]>("people", "ids"))?.value;
+          const ids =
+            (reads === "once" && held) ||
+            (await listAll(ctx.clockify.users.list, EVERYBODY)).map(({ id }) => id);
+          await ctx.storage.put("people", "ids", ids);
+          let value = 0;
+          await forEachRecord(ids, async (userId) => {
+            value += (await listAll(ctx.clockify.timeEntries.listForUser, { userId })).length;
+          });
+          await ctx.storage.put("sums", "now", { read: value, value });
+        },
+      }),
+    },
+  });
+
+const outside = {
+  chat: {
+    address: { url: "https://chat.example.com/api" },
+    sends: ["the length of each entry"],
+  },
+} as const;
+interface Told {
+  readonly seconds: number | null;
+  readonly times: number;
+}
+/** An add-on that keeps each entry, and whose hourly job tells a service how long each one is, again when that changes. */
+const reporter = (bug?: "keeps what is true after the message") =>
+  redefineAddon(recorder(), {
+    outside,
+    delivery: { lostAnswer: "send-again" },
+    jobs: {
+      tell: job({
+        every: "hour",
+        concurrency: "one-per-workspace",
+        async run(ctx) {
+          const { deliver } = ctx as unknown as WithOutside<AddonJobContext, typeof outside>;
+          const lengths = async () =>
+            new Map(
+              (await ctx.storage.list<Kept>("entries")).items.map(({ key, value }) => [
+                key,
+                value.seconds,
+              ]),
+            );
+          for (const [id, seconds] of await lengths()) {
+            const told = (await ctx.storage.get<Told>("told", id))?.value;
+            if (told?.seconds === seconds) continue;
+            const times = (told?.times ?? 0) + 1;
+            const { status } = await deliver("chat", {
+              id: `${id}-${times}`,
+              to: "lengths",
+              body: { id, seconds },
+            });
+            if (status !== "delivered") continue;
+            const now = bug ? ((await lengths()).get(id) ?? seconds) : seconds;
+            await ctx.storage.put("told", id, { seconds: now, times });
+          }
+        },
+      }),
+    },
+  });
+const reported = {
+  setup,
+  invariants: [],
+  settled: [
+    {
+      name: "the service knows how long each new entry is",
+      check(world: InvariantWorld) {
+        const last = new Map(
+          world.outside.calls
+            .map(({ body }) => JSON.parse(body) as { id: string; seconds: number | null })
+            .map(({ id, seconds }) => [id, seconds]),
+        );
+        const entries = newEntries(world);
+        world.compared(entries.length, "an entry that came after the installation");
+        for (const entry of entries) {
+          const [is, should] = [last.get(entry.id), kept(entry).seconds];
+          if (is !== should) return `The service has ${is} s for ${entry.id}, not ${should}.`;
+        }
+        return undefined;
+      },
+    },
+  ],
+  steps: [anHour],
+  settle,
+  faultRate: 1,
+  // The job runs again after a default step.
+  length: 6,
+};
+
 const limits = managedSettings({
   tabs: {
     limits: tab({
@@ -645,6 +894,32 @@ const short = (bug?: "takes the limit itself for too short") =>
       },
     },
   });
+/** An add-on that keeps a row for each change of its setting. */
+const history = (bug?: "takes each save for a change") =>
+  defineAddon({
+    ...base,
+    key: "history",
+    settings: limits,
+    async onSettingsUpdated(ctx) {
+      const { minimum } = ctx.settings;
+      const { items } = await ctx.storage.list<number>("minimum");
+      if (!bug && minimum === (items.at(-1)?.value ?? 15)) return;
+      await ctx.storage.put("minimum", String(items.length), minimum);
+    },
+  });
+const unchanged = {
+  invariants: [
+    {
+      name: "the history has a row only for a change",
+      async check(world: InvariantWorld) {
+        const { size } = await stored<number>(world, "minimum");
+        world.compared(1, "a history");
+        return size ? `The history has ${size} rows, and nobody changed the setting.` : undefined;
+      },
+    },
+  ],
+  steps: [nothing],
+};
 const listed = {
   setup,
   invariants: [
@@ -863,6 +1138,13 @@ const CASES: readonly Case[] = [
     suite: booked,
   },
   {
+    bug: "takes each team manager for the manager of everybody",
+    world: [RECORDS],
+    wrong: teams("everybody"),
+    right: teams(),
+    suite: managed,
+  },
+  {
     bug: "marks the day before it has read it",
     world: ["one operation fails while the others work"],
     wrong: daily("before the reading"),
@@ -886,6 +1168,13 @@ const CASES: readonly Case[] = [
   {
     bug: "counts each delivery",
     world: ["a delivery comes twice", AN_ENTRY],
+    wrong: tally("adds one"),
+    right: tally("keeps each"),
+    suite: tallied,
+  },
+  {
+    bug: "adds one to a number that another delivery reads at the same time",
+    world: ["two deliveries come at the same time", AN_ENTRY],
     wrong: tally("adds one"),
     right: tally("keeps each"),
     suite: tallied,
@@ -933,6 +1222,13 @@ const CASES: readonly Case[] = [
     suite: marked,
   },
   {
+    bug: "takes a rate limit for a refusal",
+    world: ["Clockify limits the rate of writes for a second", AN_ENTRY],
+    wrong: marker("gives up at a rate limit"),
+    right: marker(),
+    suite: billed,
+  },
+  {
     bug: "sends the description that the delivery had",
     world: ["a person edits the entry while its delivery is on the way", AN_ENTRY],
     wrong: marker("sends what the delivery says"),
@@ -949,9 +1245,51 @@ const CASES: readonly Case[] = [
   {
     bug: "forgets an entry that one reading of the pages left out",
     world: ["a record goes while a list is read", RECORDS],
-    wrong: follower(false),
-    right: follower(true),
+    wrong: follower(),
+    right: follower("and waits for an answer"),
     suite: followed,
+  },
+  {
+    bug: "forgets an entry when its second look gets no answer",
+    world: ["a record goes while a list is read, and the second look fails", RECORDS],
+    wrong: follower("and takes no answer for no entry"),
+    right: follower("and waits for an answer"),
+    suite: followed,
+  },
+  {
+    bug: "sends an update again after a lost answer, with what it read before",
+    world: ["a person edits the entry after a write whose answer got lost", AN_ENTRY],
+    wrong: marker("sends it again after a lost answer"),
+    right: marker(),
+    suite: marked,
+  },
+  {
+    bug: "keeps the client that a project had first",
+    world: ["a project loses its client, its task and its members", RECORDS],
+    wrong: clients("once"),
+    right: clients("each time"),
+    suite: withClients,
+  },
+  {
+    bug: "reads the people once",
+    world: ["a new member joins and logs time", RECORDS],
+    wrong: team("once"),
+    right: team("each time"),
+    suite: summed((entries) => entries.length),
+  },
+  {
+    bug: "takes each save of the settings for a change",
+    world: ["an admin saves the settings without a change"],
+    wrong: history("takes each save for a change"),
+    right: history(),
+    suite: unchanged,
+  },
+  {
+    bug: "takes what it knows after a message for what it sent",
+    world: ["a person changes an entry while an outside service answers", AN_ENTRY],
+    wrong: reporter("keeps what is true after the message"),
+    right: reporter(),
+    suite: reported,
   },
 ];
 
@@ -959,13 +1297,11 @@ describe("each default by itself", { timeout: 120_000 }, () => {
   it("has a case for each step and each fault", () => {
     const shown = new Set(CASES.map(({ world }) => world[0]));
     const all = [...EVERYDAY_STEPS, ...EVERYDAY_FAULTS].map(({ name }) => name);
-    // The add-on answers these two one after the other, because nothing in this process makes the first one wait.
-    const without = ["two deliveries come at the same time"];
-    expect(all.filter((name) => !shown.has(name))).toEqual(without);
+    expect(all.filter((name) => !shown.has(name))).toEqual([]);
   });
 
   it.each(CASES)("$world.0: an add-on that $bug", async ({ world, wrong, right, suite }) => {
-    const only = { ...suite, ...worldWith(...world), length: 2, runs: 6 };
+    const only = { length: 2, ...suite, ...worldWith(...world), runs: 6 };
     const found = await checkInvariants({ addon: wrong, ...only });
     expect(found.failures.length, formatInvariantReport(found)).toBe(1);
 
@@ -1001,6 +1337,43 @@ describe("each default by itself", { timeout: 120_000 }, () => {
     expect(found.failures, formatInvariantReport(found)).toMatchObject([
       { invariant: sameEntries.name, phase: "step" },
     ]);
+  });
+
+  it("keeps no step of the suite waiting for a read that hung in a default step", async () => {
+    // The add-on does one save after the other, so each waits for the reads of those before it.
+    let last: Promise<unknown> = Promise.resolve();
+    const addon = defineAddon({
+      ...base,
+      key: "queue",
+      settings: limits,
+      onSettingsUpdated: {
+        uses: ["workspaces.get"],
+        async handler(ctx) {
+          const read = () => ctx.clockify.workspaces.get();
+          await (last = last.then(read, read));
+        },
+      },
+    });
+    const HANG = "Clockify hangs on a read";
+    const report = await checkInvariants({
+      addon,
+      ...worldWith(HANG, "an admin saves the settings without a change"),
+      invariants: [],
+      steps: [
+        {
+          name: "an admin saves the settings",
+          async run(world) {
+            const settings = [{ id: "minimum", name: "Minimum minutes", value: 15 }];
+            const { ok } = await world.clock.sendLifecycle("SETTINGS_UPDATED", { settings });
+            if (!ok) throw new Error("The add-on refused the settings.");
+          },
+        },
+      ],
+      runs: 3,
+      length: 8,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.faults[HANG]).toBeGreaterThan(0);
   });
 
   it("lets nobody act who left the workspace or whose timer runs", async () => {

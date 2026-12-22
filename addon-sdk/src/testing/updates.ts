@@ -5,12 +5,11 @@
  */
 import type { Operation } from "@apet97/clockify115-sdk/operations";
 import type { TwinEmulator } from "./emulator";
-import { pathOf } from "./operations";
+import { loadOperations, pathOf } from "./operations";
 import { TOKEN } from "./refusals";
 import { cloneOf } from "../shared/clone";
 import { once } from "../shared/once";
 
-const loadOperations = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/operations"));
 const loadUpdates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/updates"));
 
 type Updates = typeof import("@apet97/clockify115-sdk/updates", {

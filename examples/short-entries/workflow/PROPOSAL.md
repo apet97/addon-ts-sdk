@@ -127,7 +127,7 @@ After every step:
 Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a user starts a timer and stops it; a user deletes an entry and restores it; a user splits an entry in half and changes the new half; a delivery arrives twice; an admin changes the minimum.
 Faults: webhook-repeat.
 The harness adds the records of an ordinary workspace, one big workspace, and the steps and faults that follow from the operations, events and jobs of the add-on.
-Built in: every page answers, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, and uninstall removes the installation and every row of the add-on's tables.
+Built in: every page answers and shows names instead of IDs, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, a change of the add-on does not lead to the next one without end, and uninstall removes the installation and every row of the add-on's tables.
 
 ## Risks to review
 
