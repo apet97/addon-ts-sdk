@@ -10,6 +10,5 @@ export const metadata = {
   scopes: ["TIME_ENTRY_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "components.payroll.views.payroll": ["users.list", "timeEntries.listForUser"],
-  "components.payroll": [],
+  "views.payroll": ["users.list", "timeEntries.listForUser"],
 } as const;

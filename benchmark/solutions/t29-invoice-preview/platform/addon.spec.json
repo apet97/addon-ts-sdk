@@ -12,6 +12,13 @@
       "label": "Invoice preview",
       "accessLevel": "ADMINS",
       "path": "/preview",
+      "uses": [
+        "users.getCurrentUser",
+        "workspaces.get",
+        "projects.list",
+        "users.list",
+        "timeEntries.listForUser"
+      ],
       "views": {
         "invoicePreview": {
           "path": "/api/invoice-preview",

@@ -24,6 +24,7 @@
         "dev": "0a889581c2454e2c",
         "start": "0c9c766d621f9af1",
         "typecheck": "2f5ce33b3ae8ed88",
+        "posttypecheck": "177db8d9296f9114",
         "spec:check": "911b9affd7c70aa4",
         "doctor": "2b933b1a462d5dfe",
         "ready": "715a39834beadba2",
@@ -34,15 +35,16 @@
         "format:check": "8544894d5c040153",
         "planted": "b3b9b755b3a00d74",
         "test": "e399159c2bdba62d",
-        "verify:fast": "a3e38728968c5d80",
-        "verify": "8f97e4840c3cc575"
+        "posttest": "177db8d9296f9114",
+        "verify:fast": "40f9a9d7e7004d20",
+        "verify": "6efef0c590b0d553"
       },
       "dependencies": {
-        "@apet97/clockify-addon-sdk": "243ca61ab5bda080",
+        "@apet97/clockify-addon-sdk": "dc1993d6e6c79a99",
         "@apet97/clockify115-sdk": "19f2f1d815a74cc1"
       },
       "devDependencies": {
-        "create-clockify-addon": "243ca61ab5bda080",
+        "create-clockify-addon": "dc1993d6e6c79a99",
         "@apet97/clockify115-testkit": "6bbf659979d60245",
         "@types/node": "8dc122d0fa7c5405",
         "eslint": "97cc8ec7a2ae99b8",
@@ -90,17 +92,19 @@
     "lint": "eslint src tests --max-warnings=0",
     "format:check": "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
     "test": "node --import tsx --test tests/*.test.ts",
-    "verify:fast": "npm run typecheck && npm run spec:check",
-    "verify": "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check && npm run planted -- --within 60",
+    "verify:fast": "npm run typecheck --ignore-scripts && npm run spec:check",
+    "verify": "npm run typecheck --ignore-scripts && npm run spec:check -- --strict && npm test --ignore-scripts && npm run lint && npm run format:check && npm run planted -- --within 60",
     "format": "prettier --write .",
-    "planted": "create-clockify-addon --planted"
+    "planted": "create-clockify-addon --planted",
+    "posttypecheck": "echo The add-on is done only when npm run verify passes.",
+    "posttest": "echo The add-on is done only when npm run verify passes."
   },
   "dependencies": {
-    "@apet97/clockify-addon-sdk": "^1.4.0",
+    "@apet97/clockify-addon-sdk": "^2.0.0",
     "@apet97/clockify115-sdk": "^0.15.0"
   },
   "devDependencies": {
-    "create-clockify-addon": "^1.4.0",
+    "create-clockify-addon": "^2.0.0",
     "@apet97/clockify115-testkit": "^0.5.0",
     "@types/node": "^24.0.0",
     "eslint": "^10.8.1",

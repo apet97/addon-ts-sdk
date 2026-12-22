@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$payroll$views$payroll from "../handlers/components.payroll.views.payroll.js";
-import components$payroll from "../handlers/components.payroll.js";
+import views$payroll from "../handlers/views.payroll.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    payroll: handlers.component.sidebar({
-      label: "Payroll week",
+  views: {
+    payroll: handlers.view({
+      path: "/api/payroll",
       accessLevel: "ADMINS",
-      path: "/payroll",
-      views: {
-        payroll: handlers.view({
-          path: "/api/payroll",
-          accessLevel: "ADMINS",
-          query: { weekStart: "date" },
-          uses: operations["components.payroll.views.payroll"],
-          handler: components$payroll$views$payroll,
-        }),
-      },
-      handler: components$payroll,
+      query: { weekStart: "date" },
+      uses: operations["views.payroll"],
+      handler: views$payroll,
     }),
   },
 });

@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$count$views$entryCount from "../handlers/components.count.views.entryCount.js";
-import components$count from "../handlers/components.count.js";
+import views$entryCount from "../handlers/views.entryCount.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    count: handlers.component.sidebar({
-      label: "Entry count",
+  views: {
+    entryCount: handlers.view({
+      path: "/api/entry-count",
       accessLevel: "ADMINS",
-      path: "/count",
-      views: {
-        entryCount: handlers.view({
-          path: "/api/entry-count",
-          accessLevel: "ADMINS",
-          query: { start: "date", end: "date" },
-          uses: operations["components.count.views.entryCount"],
-          handler: components$count$views$entryCount,
-        }),
-      },
-      handler: components$count,
+      query: { start: "date", end: "date" },
+      uses: operations["views.entryCount"],
+      handler: views$entryCount,
     }),
   },
 });

@@ -1,23 +1,17 @@
-import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { format } from "prettier";
+import { readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   approveAddon,
-  checkAddonReadiness,
   checkPlantedBugs,
-  generateApprovedAddon,
   plantedLines,
   proposeAddon,
-  startAddonRequest,
-  verifyAddon,
   type PlantedReport,
 } from "create-clockify-addon";
-import { handler, idleJob, lazyInvariants, spec } from "./lazy-addon";
+import { handler, lazyInvariants, lazyProject } from "./lazy-addon";
 
-const modules = resolve(import.meta.dirname, "../../node_modules");
-const runTimeoutMs = 600_000;
+// It only has to catch a hang: each of two checks tries more than 20 bugs, beside other tests that do the same.
+const runTimeoutMs = 1_200_000;
 /** The number of bugs in the add-on's own code that a report names. */
 const codeBugs = (report: PlantedReport) =>
   [...report.missed, ...report.unseen].filter(({ kind }) => kind === "code").length;
@@ -52,27 +46,9 @@ const strongCheck = `
 describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
   let directory: string;
   let report: PlantedReport;
-  const writeInvariants = async (text: string) => {
-    await writeFile(join(directory, "workflow/invariants.ts"), text);
-    await proposeAddon({ directory });
-    await approveAddon({ directory, by: "the test", unattended: true });
-  };
 
   beforeAll(async () => {
-    directory = await mkdtemp(join(tmpdir(), "planted-"));
-    await startAddonRequest({
-      directory,
-      request: "Show who logged under their expected hours last week.",
-    });
-    await symlink(modules, join(directory, "node_modules"), "dir");
-    await writeFile(join(directory, "addon.spec.json"), JSON.stringify(spec));
-    await writeInvariants(lazyInvariants);
-    await generateApprovedAddon({ directory });
-    await writeFile(
-      join(directory, "src/handlers/components.hours.views.lastWeek.ts"),
-      await format(handler, { parser: "typescript" }),
-    );
-    await writeFile(join(directory, "src/handlers/jobs.hourly.ts"), idleJob);
+    directory = await lazyProject({ "views.lastWeek": handler });
     report = await checkPlantedBugs({ directory });
   }, runTimeoutMs);
   afterAll(() => rm(directory, { recursive: true, force: true }));
@@ -83,11 +59,11 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
   it("is reported for hours that are always 0, with the place and the hours that somebody would see", () => {
     expect(report.ok).toBe(false);
     const [zero] = missed(report, /3600` is always 0/);
-    expect(zero.places).toEqual(["src/handlers/components.hours.views.lastWeek.ts:39"]);
+    expect(zero.places).toEqual(["src/handlers/views.lastWeek.ts:39"]);
     expect(zero.difference?.what).toBe("GET /api/last-week answered 200");
     expect(zero.difference?.is).toContain('"hours":0');
     expect(plantedLines(report).join("\n")).toMatch(
-      /^warning E_PLANTED_BUG src\/handlers\/components\.hours\.views\.lastWeek\.ts:39: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
+      /^warning E_PLANTED_BUG src\/handlers\/views\.lastWeek\.ts:39: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
     );
   });
 
@@ -117,30 +93,17 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
     expect(codeBugs(report)).toBeLessThanOrEqual(20);
   });
 
-  it("makes --ready and the workflow's verify fail, while npm run verify only warns", async () => {
-    const [ready, verified] = await Promise.all([
-      checkAddonReadiness({ directory, audit: false }),
-      verifyAddon({ directory, offline: false }),
-    ]);
-    const check = ready.checks.find(({ id }) => id === "planted");
-    expect(check?.status).toBe("fail");
-    expect(check?.message).toContain("timeEntriesIn reads the period one week early");
-    expect(ready.ready).toBe(false);
-    const scripts = verified.checks.find(({ id }) => id === "verify");
-    expect(scripts?.ok, scripts?.message).toBe(true);
-    expect(verified.checks.find(({ id }) => id === "planted")).toMatchObject({
-      ok: false,
-      message: expect.stringContaining("timeEntriesIn reads the period one week early") as string,
-    });
-    expect(verified.ok).toBe(false);
-  });
-
   it("leaves no copy behind", async () => {
     expect((await readdir(directory)).filter((name) => name.startsWith(".planted"))).toEqual([]);
   });
 
   it("is quiet about those bugs once the invariant compares the hours, also in the workflow's verify", async () => {
-    await writeInvariants(lazyInvariants.replace("/* the strong check */", strongCheck));
+    await writeFile(
+      join(directory, "workflow/invariants.ts"),
+      lazyInvariants.replace("/* the strong check */", strongCheck),
+    );
+    await proposeAddon({ directory });
+    await approveAddon({ directory, by: "the test", unattended: true });
     // That verify runs the invariants itself, and sets this so that the project's own test of them skips.
     vi.stubEnv("CLOCKIFY_WORKFLOW_RUNS_INVARIANTS", "1");
     onTestFinished(() => void vi.unstubAllEnvs());

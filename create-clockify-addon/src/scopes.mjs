@@ -1237,6 +1237,18 @@ export const handlerOf = ({ type, id }) =>
 /** The file that holds a slot's handler. */
 export const handlerFile = ({ id }) => handlers + id + ".ts";
 
+/**
+ * What to do about a page that shows only its title. Often it is there only because a route seemed to need a page, so
+ * the text says that it needs none. A route inside a page has the page's access level. Outside it is open to everyone.
+ */
+function titleOnlyMessage(id, file, slots) {
+  const from = id.startsWith("components.") ? "components in " : "";
+  const routes = slots.some((slot) => slot.id.startsWith(id + "."))
+    ? " Its own views and actions then move to `views` and `actions` at the top of the spec, each with the accessLevel of the page."
+    : "";
+  return `${id} shows only its title, because ${file} is still the generated stub. Write the page, or remove it from ${from}addon.spec.json when only the route is needed: a view and an action work without a page.${routes}`;
+}
+
 /** The compiled spec of a project and the analysis of its src. Refuses when the project cannot load what they need. */
 export async function analyseAddon(directory) {
   const ts = loadTypeScript(directory);
@@ -1777,18 +1789,25 @@ export async function checkAddonScopes(options = {}) {
   );
   if (plan.spec.runtime === "worker")
     findings.push(...(await workerGlobals(ts, analysis, directory)));
-  for (const { id, type, file, uses } of stubs.hollow) {
+  for (const { id, type, file, uses, titleOnly } of stubs.hollow) {
     // A stub that lists operations is reported above, once for each operation. The page of a link and its form share
-    // one list, so there only two stubs are.
+    // one list, so there only two stubs are. A page with only its title comes here too, because the add-on may need
+    // no page at all.
     const { files } = groups.get(handlerOf({ id, type }));
-    if (uses.length && files.every((name) => stubs.untouched.has(name)))
+    if (
+      !titleOnly &&
+      uses.length &&
+      files.every((name) => stubs.untouched.has(name))
+    )
       continue;
     findings.push({
       code: "E_HANDLER_STUB",
       item: id,
       at: file,
       stub: true,
-      message: `${id} is still the generated stub in ${file}, so it does nothing. Implement it, or remove it from addon.spec.json.`,
+      message: titleOnly
+        ? titleOnlyMessage(id, file, plan.slots)
+        : `${id} is still the generated stub in ${file}, so it does nothing. Implement it, or remove it from addon.spec.json.`,
     });
   }
   const scopes = scopeFindings(plan, {

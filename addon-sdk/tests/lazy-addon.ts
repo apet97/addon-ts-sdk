@@ -1,23 +1,28 @@
 // The add-on of the audit of 2026-12-21: one view that returns the hours of last week, and one invariant that is
 // satisfied with "answers 200 and returns a list".
-export const spec = {
+import { mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { format } from "prettier";
+import {
+  approveAddon,
+  generateApprovedAddon,
+  proposeAddon,
+  startAddonRequest,
+} from "create-clockify-addon";
+
+const spec = {
   specVersion: 2,
   key: "under-hours",
   name: "Under hours",
   description: "Shows who logged less than the expected hours last week.",
   runtime: "node",
   store: "sqlite",
-  components: {
-    hours: {
-      type: "sidebar",
-      label: "Under hours",
+  views: {
+    lastWeek: {
+      path: "/api/last-week",
       accessLevel: "ADMINS",
-      views: {
-        lastWeek: {
-          path: "/api/last-week",
-          uses: ["users.list", "timeEntries.listForUser"],
-        },
-      },
+      uses: ["users.list", "timeEntries.listForUser"],
     },
   },
   // checkInvariants watches the jobs of an add-on. The planted check has to see such an add-on as well.
@@ -39,7 +44,7 @@ import type { ViewHandler } from "../generated/handlers.js";
 const DAY = 86_400_000;
 const WEEK = { timeZone: "UTC", period: "week", weekStart: "MONDAY" } as const;
 
-const handler: ViewHandler<"components.hours.views.lastWeek"> = async (ctx) => {
+const handler: ViewHandler<"views.lastWeek"> = async (ctx) => {
   const thisWeek = localPeriod(dayIn(ctx.now(), "UTC"), WEEK);
   // raw-day-hour: each day has 24 hours in UTC.
   const week = localPeriod(dayIn(Date.parse(thisWeek.start) - DAY, "UTC"), WEEK);
@@ -60,7 +65,7 @@ const handler: ViewHandler<"components.hours.views.lastWeek"> = async (ctx) => {
 };
 export default handler;
 `;
-export const idleJob = `import type { JobHandler } from "../generated/handlers.js";
+const idleJob = `import type { JobHandler } from "../generated/handlers.js";
 const handler: JobHandler<"jobs.hourly"> = () => Promise.resolve();
 export default handler;
 `;
@@ -116,3 +121,31 @@ export const invariants = defineInvariants({
   steps: [{ name: "time passes", run: (world) => world.advance(1_000) }],
 });
 `;
+
+/** The add-on as an approved project in a new folder, with these handlers and these changes of its spec. */
+export async function lazyProject(
+  handlers: Readonly<Record<string, string>>,
+  changes: object = {},
+) {
+  const directory = await mkdtemp(join(tmpdir(), "planted-"));
+  await startAddonRequest({
+    directory,
+    request: "Show who logged under their expected hours last week.",
+  });
+  await symlink(
+    resolve(import.meta.dirname, "../../node_modules"),
+    join(directory, "node_modules"),
+    "dir",
+  );
+  await writeFile(join(directory, "addon.spec.json"), JSON.stringify({ ...spec, ...changes }));
+  await writeFile(join(directory, "workflow/invariants.ts"), lazyInvariants);
+  await proposeAddon({ directory });
+  await approveAddon({ directory, by: "the test", unattended: true });
+  await generateApprovedAddon({ directory });
+  for (const [name, source] of Object.entries({ "jobs.hourly": idleJob, ...handlers }))
+    await writeFile(
+      join(directory, `src/handlers/${name}.ts`),
+      await format(source, { parser: "typescript" }),
+    );
+  return directory;
+}

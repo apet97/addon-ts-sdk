@@ -34,6 +34,66 @@ export function readReleasePackages(root = defaultRoot) {
   ];
 }
 
+const versionParts = (version) =>
+  version.split(/[.+-]/).slice(0, 3).map(Number);
+export const compareVersions = (left, right) =>
+  versionParts(left)
+    .map((part, index) => part - versionParts(right)[index])
+    .find((difference) => difference !== 0) ?? 0;
+
+/** The release line of a version: 0.<minor> before 1.0.0, else its major. */
+export function releaseLine(version) {
+  const [major, minor] = versionParts(version);
+  return major === 0 ? `0.${minor}` : `${major}`;
+}
+
+/** The first word of a changelog heading, without brackets: Unreleased, a version, Breaking. */
+const headingWord = (text) => text.split(/[\]\s]/, 1)[0].replace("[", "");
+
+/**
+ * Describe a version against the versions on npm and the breaking changes in its changelog, which
+ * stand under Unreleased or under the version. A breaking change needs a new release line, so it
+ * refuses a breaking version on the line of an earlier published version.
+ */
+export function releaseLineReport({ name, version, published, changelog }) {
+  const breaking = changelog
+    .split(/^## /m)
+    .filter((section) => ["Unreleased", version].includes(headingWord(section)))
+    .flatMap((section) => section.split(/^### /m))
+    .filter((part) => headingWord(part) === "Breaking")
+    .flatMap((part) =>
+      part.split("\n").filter((line) => line.startsWith("- ")),
+    );
+  const earlier = published
+    .filter((other) => compareVersions(other, version) < 0)
+    .sort(compareVersions)
+    .at(-1);
+  const line = releaseLine(version);
+  const state = published.includes(version) ? "published" : "local candidate";
+  if (
+    breaking.length &&
+    (state === "published" || (earlier && releaseLine(earlier) === line))
+  )
+    throw new Error(
+      `${name} ${version} has ${breaking.length} breaking changes. Release them on a new line after ${state === "published" ? version : earlier}.`,
+    );
+  return `${name} ${version} (${state}, line ${line}): ${breaking.length} breaking changes; ${earlier ? `npm has ${earlier} on line ${releaseLine(earlier)}` : "no earlier version on npm"}.`;
+}
+
+/** The creator writes its peer range of the kit into every project, so that range must accept the kit. */
+export function assertCreatorRange([kit, creator]) {
+  const range = creator.manifest.peerDependencies?.[kit.name];
+  const least = /^\^(\d+\.\d+\.\d+)$/.exec(range)?.[1];
+  if (
+    !least ||
+    releaseLine(least) !== releaseLine(kit.version) ||
+    compareVersions(least, kit.version) > 0
+  )
+    throw new Error(
+      `${creator.name} writes ${kit.name} ${range} into every project, and that range does not accept ${kit.version}. Set the peer dependency in create-clockify-addon/package.json to ^${kit.version}.`,
+    );
+}
+
 export function configuredRegistry(environment = process.env) {
   const configured =
     environment.npm_config_registry ??
@@ -102,6 +162,7 @@ async function inspectExactVersions(packages, options = {}) {
       const versions = await readRegistryVersions(releasePackage, options);
       return {
         ...releasePackage,
+        versions: Object.keys(versions ?? {}),
         published:
           versions != null &&
           Object.prototype.hasOwnProperty.call(
@@ -187,7 +248,10 @@ function printHelp() {
   console.log(`Usage: npm run release:preflight
 
 Fail unless the exact SDK and creator workspace versions are absent from the
-configured npm registry. This command performs registry network requests.`);
+configured npm registry. Fail also when CHANGELOG.md has breaking changes and a
+version stays on the line of the last release, and when the range that the
+creator writes does not accept the SDK. This command performs registry network
+requests.`);
 }
 
 async function main(args) {
@@ -199,11 +263,18 @@ async function main(args) {
     throw new Error(`Unknown argument: ${args[0]}`);
   }
 
-  const packages = readReleasePackages();
-  await assertVersionsUnpublished(packages);
+  const packages = await assertVersionsUnpublished(readReleasePackages());
+  const changelog = readFileSync(resolve(defaultRoot, "CHANGELOG.md"), "utf8");
+  const lines = packages.map(({ name, version, versions }) =>
+    releaseLineReport({ name, version, published: versions, changelog }),
+  );
+  assertCreatorRange(packages);
   console.log(
-    `Release preflight OK; exact versions are unpublished:\n${packages
-      .map((releasePackage) => `- ${packageVersion(releasePackage)}`)
+    `Release preflight OK; exact versions are unpublished:\n${[
+      ...packages.map(packageVersion),
+      ...lines,
+    ]
+      .map((line) => `- ${line}`)
       .join("\n")}`,
   );
 }

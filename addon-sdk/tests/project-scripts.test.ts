@@ -211,6 +211,7 @@ export default handler;
         uses: [operation],
         ...own,
       });
+      const week = "components.hours.views.week";
       const archive = "components.tags.actions.archive";
       const directory = await project(
         {
@@ -227,7 +228,7 @@ export default handler;
           lifecycle: { statusChanged: { uses: ["workspaces.get"] } },
         },
         {
-          [view]: withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }'),
+          [week]: withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }').replace(view, week),
           [archive]: action(archive, "tags"),
           "actions.close": action("actions.close", "projects"),
         },
@@ -240,7 +241,7 @@ export default handler;
           unused.map(({ item, message }) => [item, message.split("the generated stub. ")[1]]),
         ),
       ).toEqual({
-        "components.hours": `${view} calls it already. Remove it from the uses of components.hours.`,
+        "components.hours": `${week} calls it already. Remove it from the uses of components.hours.`,
         "components.tags": `${archive} calls it already. Remove it from the uses of components.tags.`,
         "components.projects":
           "actions.close calls it already. Remove it from the uses of components.projects.",

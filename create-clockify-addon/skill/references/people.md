@@ -87,16 +87,11 @@ Test a project with two managers, a project without a manager and a project whos
 
 ```json
 {
-  "components": {
-    "team": {
-      "type": "sidebar",
-      "views": {
-        "people": {
-          "path": "/api/team",
-          "accessLevel": "EVERYONE",
-          "uses": ["users.list"]
-        }
-      }
+  "views": {
+    "people": {
+      "path": "/api/team",
+      "accessLevel": "EVERYONE",
+      "uses": ["users.list"]
     }
   }
 }
@@ -111,7 +106,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.team.views.people"> = async (ctx) => {
+const handler: ViewHandler<"views.people"> = async (ctx) => {
   const users = await listAll(ctx.clockify.users.list, {
     status: "ACTIVE",
     "include-roles": true,

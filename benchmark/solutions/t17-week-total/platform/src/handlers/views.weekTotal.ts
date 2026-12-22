@@ -7,7 +7,7 @@ import {
 import { localPeriod } from "@apet97/clockify115-sdk/dates";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.week.views.weekTotal"> = async (ctx) => {
+const handler: ViewHandler<"views.weekTotal"> = async (ctx) => {
   // The viewer's own time zone and week start, as Clockify shows them their weeks.
   const { timeZone, weekStart } = await viewerCalendar(
     ctx.clockify,

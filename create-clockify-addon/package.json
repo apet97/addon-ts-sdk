@@ -1,6 +1,6 @@
 {
   "name": "create-clockify-addon",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "description": "Create production-safe Node and Worker Clockify add-on projects",
   "type": "module",
   "license": "MIT",
@@ -50,7 +50,7 @@
     "prettier": "3.10.1"
   },
   "peerDependencies": {
-    "@apet97/clockify-addon-sdk": "^1.4.0",
+    "@apet97/clockify-addon-sdk": "^2.0.0",
     "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0"
   },
   "peerDependenciesMeta": {

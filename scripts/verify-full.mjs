@@ -3,7 +3,9 @@
 //
 // Every command here is an existing npm script; this file only orders them.
 // Lanes in one stage do not write what another lane of the stage reads: the
-// paired client and the SDK build happen in the first stage.
+// paired client and the SDK build happen in the first stage. Some tests write
+// temporary folders into addon-sdk/, which the lint and the format check read,
+// so these two run after the tests.
 //
 // `--only <lane,...>` runs a subset; `--list` prints the plan.
 import { spawn, spawnSync } from "node:child_process";
@@ -31,6 +33,15 @@ const STAGES = [
     "docs:agents:check": sh("npm run docs:agents:check"),
     "verify:formal": sh("npm run verify:formal"),
     "proofs:check": sh("npm run proofs:check"),
+  },
+  {
+    "harness:test": sh("npm run harness:test"),
+    "pair:test": sh("npm run pair:test"),
+    "ship:test": sh("npm run ship:test"),
+    "bench:agents:test": sh("npm run bench:agents:test"),
+    lint: sh("npm run lint"),
+    "format:check": sh("npm run format:check"),
+    "verify:public-api": sh("npm run verify:public-api"),
   },
 ];
 // --------------------------------------------------------------------------

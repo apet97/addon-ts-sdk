@@ -11,6 +11,5 @@ export const metadata = {
   scopes: ["TIME_ENTRY_READ"],
 } as const;
 export const operations = {
-  "components.target.views.target": ["timeEntries.listForUser"],
-  "components.target": [],
+  "views.target": ["timeEntries.listForUser"],
 } as const;

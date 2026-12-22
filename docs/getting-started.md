@@ -8,16 +8,16 @@ You also need npm, a Clockify developer workspace and a public HTTPS URL.
 
 ## Create a project
 
+> Until version 2 is on npm, `npm create` fetches 1.3.1, which has no `--key`. Set up a source
+> checkout as the [README](../README.md#build-your-first-add-on) shows. Then run
+> `npm run local:new -- ../my-addon --key team-time` and skip `npm install` in the project.
+
 This command creates the default Node project with component, lifecycle and webhook routes. Set `--key` to the key of your add-on in the Developer Portal. The examples use `team-time`:
 
 ```bash quick-start=node
 npm create clockify-addon@latest my-addon -- --key team-time
 cd my-addon
 ```
-
-> Until version 1.4 is on npm, `npm create` fetches 1.3.1, which has no `--key`. Set up a source
-> checkout as the [README](../README.md#build-your-first-add-on) shows. Then run
-> `npm run local:new -- ../my-addon --key team-time` and skip `npm install` in the project.
 
 Put the creator options after the npm `--` separator. Both `--option value` and `--option=value` work:
 

@@ -67,9 +67,10 @@ For a message that must arrive, read `send-message.md`. When a person types the 
 - `fetch` by itself or a network module, and a message to an undeclared service (`E_OUTSIDE_UNDECLARED`)
 - an address in the code (`E_OUTSIDE_ADDRESS`)
 - a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`)
+- a call of a service with `reads` but without an example answer (`E_OUTSIDE_ANSWERS`)
 - a declared service that no handler uses (`E_OUTSIDE_UNUSED`)
 - a variable read from the environment (`E_VARIABLE_UNDECLARED`)
-- `ctx.outside` in a job, webhook or lifecycle hook, because nobody sees that the send failed (`E_RAW_SEND`): use `ctx.deliver` from a job
+- a send with `ctx.outside` in a job, webhook or lifecycle hook, because nobody sees that it failed (`E_RAW_SEND`): use `ctx.deliver` from a job
 
 Only `E_RAW_SEND` accepts a comment: when the handler needs the answer and a repeat does no harm, such as a search by POST, write `// raw-send: <reason>` above the call. The check does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.
 
@@ -91,6 +92,8 @@ While a variable is missing or malformed, the add-on refuses to start and names 
 
 Tests and local runs send nothing to the internet: every call to an outside service goes to the loopback origin in `OUTSIDE_LOCAL_ORIGIN`, with the path and query of the real address. The generated tests set it, and `twin.outside` receives there (`world.outside` in `workflow/invariants.ts`). The local host and `npm run ready` start a receiver too. For a test that starts the add-on itself, use `outsideReceiver` from `@apet97/clockify-addon-sdk/testing` and pass its `variables` to the add-on.
 
+For a service that the add-on reads, give an example of each answer in the spec, by a part of the path: `"answers": { "/rates": { "EUR": 0.92 }, "/team.ics": "BEGIN:VCALENDAR…" }`. The receiver answers with it. Without one it answers `{"ok":true}`, and every check sees only what the handler does with an answer that it cannot read.
+
 ```ts
 // The next calls get these answers, in this order. The last one is how the Slack Web API answers a failure.
 const failure = Response.json({ ok: false, error: "invalid_auth" });
@@ -102,7 +105,7 @@ twin.outside.answerNext(
   "no-answer",
   failure,
 );
-// Every other call gets this one. The default is HTTP 200 with {"ok":true}, a success of the Slack Web API.
+// Every other call gets this one. The default is the example in `answers`, or {"ok":true}, a success of the Slack Web API.
 twin.outside.answer = ({ path }) =>
   path === "/messages" ? 422 : Response.json({ ok: true });
 // Run the job, then read twin.outside.calls: method, path, headers and body of each call.

@@ -5,9 +5,5 @@ import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
 export interface Context {
-  "components.board.views.teamHours": SDK.ComponentContext<
-    Uses<"components.board.views.teamHours">,
-    Settings
-  >;
-  "components.board": SDK.ComponentContext<Uses<"components.board">, Settings>;
+  "views.teamHours": SDK.ComponentContext<Uses<"views.teamHours">, Settings>;
 }

@@ -7,7 +7,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.budget.views.budget"> = async (ctx) => {
+const handler: ViewHandler<"views.budget"> = async (ctx) => {
   const { projectId, budget } = ctx.query;
   if (!(budget > 0)) throw new HttpError(400, "budget must be above 0.");
   // A project that does not exist answers 404 by itself.

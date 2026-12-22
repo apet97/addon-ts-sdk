@@ -195,12 +195,7 @@ const specs = {
         changed: { uses: ["projects.get"] },
       },
     },
-    components: {
-      board: {
-        type: "sidebar",
-        views: { hours: { path: "/api/hours" } },
-      },
-    },
+    views: { hours: { path: "/api/hours" } },
     migrations: [
       {
         version: 1,
@@ -216,20 +211,15 @@ const specs = {
     jobs: { digest: { every: "day" } },
   },
   local: {
-    components: {
-      week: {
-        type: "sidebar",
-        views: {
-          total: {
-            path: "/api/week",
-            uses: ["users.getCurrentUser", "timeEntries.listForUser"],
-          },
-          rest: {
-            path: "/api/rest",
-            query: { from: "date", to: "date" },
-            uses: ["users.getCurrentUser", "timeEntries.listForUser"],
-          },
-        },
+    views: {
+      total: {
+        path: "/api/week",
+        uses: ["users.getCurrentUser", "timeEntries.listForUser"],
+      },
+      rest: {
+        path: "/api/rest",
+        query: { from: "date", to: "date" },
+        uses: ["users.getCurrentUser", "timeEntries.listForUser"],
       },
     },
   },
@@ -517,7 +507,7 @@ export default handler;
 `,
   },
   local: {
-    "src/handlers/components.week.views.total.ts": `import {
+    "src/handlers/views.total.ts": `import {
   entryMilliseconds,
   json,
   timeEntriesIn,
@@ -526,7 +516,7 @@ export default handler;
 import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
+const handler: ViewHandler<"views.total"> = async (ctx) => {
   // The viewer's own time zone and week start, as Clockify shows them their days.
   const { timeZone, weekStart } = await viewerCalendar(
     ctx.clockify,
@@ -556,7 +546,7 @@ const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
 };
 export default handler;
 `,
-    "src/handlers/components.week.views.rest.ts": `import {
+    "src/handlers/views.rest.ts": `import {
   dayWindow,
   hoursToMilliseconds,
   json,
@@ -574,7 +564,7 @@ const REST = hoursToMilliseconds(11);
 /** Entries from this many days before the range, for a shift over midnight and the rest before the first shift. */
 const DAYS_BEFORE = 2;
 
-const handler: ViewHandler<"components.week.views.rest"> = async (ctx) => {
+const handler: ViewHandler<"views.rest"> = async (ctx) => {
   const { from, to } = ctx.query;
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
   const first = new Date(Date.parse(from) - DAYS_BEFORE * 86_400_000)
@@ -664,13 +654,13 @@ const handler: ProjectionChangedHandler<"projections.entries.changed"> = async (
 };
 export default handler;
 `,
-    "src/handlers/components.board.views.hours.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
+    "src/handlers/views.hours.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 import { projections } from "../generated/projections.js";
 
 const WEEK_MS = 7 * 86_400_000;
 
-const handler: ViewHandler<"components.board.views.hours"> = async (ctx) => {
+const handler: ViewHandler<"views.hours"> = async (ctx) => {
   const hours: Record<string, number> = {};
   const rows = await projections.entries.rows(ctx, {
     startedFrom: ctx.now() - WEEK_MS,
@@ -1373,7 +1363,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
     "local-time.md": recipe("Read time in the user's day, week or month", [
       "Use this for a total or a list of a day, a week or a month. Clockify shows each user their days in their own time zone and starts their week on the day in their profile. Use the same days. Other days count the evening before or miss the last hours.",
       json("local"),
-      stub("local", "components.week.views.total"),
+      stub("local", "views.total"),
       "## Rules",
       [
         "- Read entries with `timeEntriesIn`. Do not send the `start` and `end` of a period to `timeEntries.listForUser`: Clockify reads them as wall-clock time, and the rows shift. `npm run verify` rejects the call.",
@@ -1427,7 +1417,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
       ].join("\n"),
       "Both count overlapping entries once and join entries that touch. Both count the hours that passed, so a night shift has 9 hours when the clocks go back and 7 when they go forward.",
       "`restBefore` is the rest between the end of one shift and the start of the next. `longestPause` tells a pause from a rest. Set it well below the rest that the rule asks for, so that a short rest does not pass as a long pause. Read the entries of one person from some days before the first day that you show: the read finds an entry by its start.",
-      stub("local", "components.week.views.rest"),
+      stub("local", "views.rest"),
     ]),
     "time-checks.md": recipe(
       "What the check of times rejects, and how to read a report",
@@ -1683,7 +1673,7 @@ const page = await twin.call("/api/team", { user: lea });`,
       "## A view for team managers",
       '`ctx.claims.workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER`. The token of a team manager says `REGULAR_USER`, like the token of a plain member (measured). So give the view or action `accessLevel: "EVERYONE"` and ask Clockify for the roles of the viewer. `entities` names the people of the team. The owner and the admins see everyone here:',
       json("team"),
-      stub("team", "components.team.views.people"),
+      stub("team", "views.people"),
       'In a test, call it as a person: `call("/api/team", { user: userId })`. The emulator signs the role that this person has.',
     ]),
     "background-job.md": recipe("Add a background job with recovery", [
@@ -1765,7 +1755,7 @@ return {
       json("projection"),
       `The SDK adds the table, one webhook for each of ${list(copy.deliveries.map(({ event }) => event))}, and the hourly job \`projection.<name>\`, which reads every user's entries and corrects the table. It also adds the scopes of its own calls, ${list(copy.kept[0].uses)}. Do not list them in \`uses\` unless your handler calls them too. A projection needs a SQL store: \`sqlite\` or \`postgres\` on Node, \`d1\` on Workers. It takes these events for itself, so a webhook of the add-on cannot subscribe to them: react in \`changed\`.`,
       "Read the copy in any handler with `projections.<name>.rows(ctx, { startedFrom, startedBefore, where })` from `../generated/projections.js`. It returns the workspace's rows by start, typed by `fields`, with `startedAt` and `endedAt` in epoch milliseconds, and never a deleted entry. It has the entries of deactivated people too. SQL of your own on the table must say `gone = 0`, because the SDK keeps a deleted entry as a marked row. Do not write to the table.",
-      stub("projection", "components.board.views.hours"),
+      stub("projection", "views.hours"),
       "`changed` runs after each delivery, when the table is already right. `before` and `after` are the entry's rows, `undefined` when the table has none. It also runs for a repeated delivery, so make it safe to run twice. Do not skip the work because `before` equals `after`: when your code fails, Clockify sends the delivery again, and then the two are equal. A lost webhook has no `changed`: the hourly job corrects the table, then `reconciled` runs with the number of corrected rows. So a value that must be right in the end needs `reconciled` too, or is computed from the rows when it is read.",
       stub("projection", "projections.entries.changed"),
       'The copy is empty until the first run of the hourly job, which starts at the first check for due jobs after the installation. To fill it at once, start that job at the installation with `"installed": { "start": "projection.<name>" }`, or from an action with `start: "projection.<name>"`. When you change `fields` after release, change the projection\'s name too: the table is made once, and the job fills the new one. Drop the old table in a migration with `DROP TABLE IF EXISTS`.',
@@ -2070,7 +2060,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 ## Done means
 
-Before you report, run \`npm run format\`, then \`npm run verify\` in the project. The add-on is done only when \`npm run verify\` passes: \`npm test\` is only a part of it. When \`npm run verify\` fails, fix the code and run both again. When you cannot run it, say so in the report.
+Before you report, run \`npm run format\`, then \`npm run verify\` in the project. The add-on is done only when \`npm run verify\` passes: \`npm test\` is only a part of it. When it fails, fix the code and run both again. When you cannot run it, say so in the report.
 
 ## Recipes
 
@@ -2078,11 +2068,11 @@ The recipes are in \`${recipesPath}\`. Read only the ones for the current task, 
 
 ## Start from a shape
 
-Five kinds of add-ons have a working start. \`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes the spec, the handlers, the page, the invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no shape fits the request, start with the workflow below.
+\`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes a working add-on of one kind: the spec, handlers, page, invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no shape fits, start with the workflow below.
 
 ${shapeRows.map(({ name, take, leave }) => `- \`${name}\`: ${take} ${leave}`).join("\n")}
 
-The spec holds each question that a request must answer, with \`"by": "open"\`, its options and what the code does now. \`npm run verify\` only counts the open ones. \`npm run ready\` lists them. It refuses until each one has an answer, and so do \`npm run deploy\` and the approval. Answer them before you call the work done:
+The spec holds each question that a request must answer, with \`"by": "open"\`, its options and what the code does now. \`npm run verify\` only counts the open ones. \`npm run ready\` lists them and refuses until each one has an answer, and so do \`npm run deploy\` and the approval. Answer them before you call the work done:
 
 1. When the request gives the answer, set \`by\` to \`answered\` and quote the request in \`reason\`.
 2. When it does not, you may decide ${usualDecisions} yourself: take the usual value, set \`by\` to \`defaulted\` and write a \`reason\`.
@@ -2092,11 +2082,11 @@ Where an answer is not what the code does now, change the code and \`workflow/in
 
 ## Workflow
 
-When a person must approve the add-on before you write it, follow \`request-workflow.md\`. It adds a proposal, an approval, the audit and a preview bundle to the steps below.
+When a person must approve the add-on before you write it, follow \`request-workflow.md\`. It adds a proposal, an approval, the audit and a preview bundle.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists the fields. A view or an action needs no component: put it in \`views\` or \`actions\`. Declare a component only when you write its page. In a handler's \`uses\` list, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
-3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
+3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. Until version 2 is on npm, run \`npm run local:new\` in \`apet97/addon-ts-sdk\` instead. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
 4. Write each new handler file. Its stub shows how to call each operation in \`uses\` on \`ctx.clockify\`, or the helper of the SDK to use instead. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the time entries, \`projection.md\`. For mail, chat or another service, \`outside-service.md\`. For totals by day, week or month, \`local-time.md\`. To end a running timer, \`stop-timer.md\`. For names, managers and people who left, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`. For a value that people change too, such as a rate, \`own-values.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. Recipe: \`offline-test.md\`.
 6. Finish: run \`npm run format\`, then \`npm run verify\`. It fails while a handler that calls Clockify, or a webhook, job, action, view, link or projection, is still the generated stub. It prints \`warning E_PLANTED_BUG\` for each planted bug that no test notices: write the check that the message names. \`npm run ready\` tries every bug. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.

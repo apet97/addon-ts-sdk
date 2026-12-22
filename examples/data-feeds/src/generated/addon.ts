@@ -13,7 +13,11 @@ export const addon = defineAddon({
   ...metadata,
   assets,
   actions: {
-    create: handlers.action({ accessLevel: "ADMINS", handler: actions$create }),
+    create: handlers.action({
+      accessLevel: "ADMINS",
+      uses: operations["actions.create"],
+      handler: actions$create,
+    }),
     rotate: handlers.action({ accessLevel: "ADMINS", handler: actions$rotate }),
     revoke: handlers.action({ accessLevel: "ADMINS", handler: actions$revoke }),
   },
