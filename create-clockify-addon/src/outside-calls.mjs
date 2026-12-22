@@ -1,8 +1,8 @@
 /**
- * What the code of a handler does outside Clockify: a call that goes around `ctx.outside`, a read of an operator
- * variable from the process, a use of a declared service, an address written in the code and a package whose code
- * nobody checked. The scope check walks the code and asks `read` about each node. The rules follow what a name
- * stands for, not how it is written.
+ * What the code of a handler does outside Clockify: a call that goes around `ctx.outside` and `ctx.deliver`, a read of
+ * an operator variable from the process, a use of a service, a message, an address written in the code and a package
+ * whose code nobody checked. The scope check walks the code and asks `read` about each node. The rules follow what a
+ * name stands for, not how it is written.
  */
 import { isBuiltin } from "node:module";
 
@@ -33,6 +33,11 @@ const keepsStart = new Set([
 ]);
 /** More ways to start than this are not told apart. */
 const MAX_STARTS = 64;
+/** The Slack Web API: the main host or the host of a workspace. An incoming webhook answers a failure with 4xx. */
+const slackWebApi =
+  /^https:\/\/(?!hooks\.)(?:[a-z0-9-]+\.)*slack\.com(?:[/:?]|$)/i;
+/** The handlers whose answer a person waits for, by their ID. That person sees that a call failed. */
+const attended = /^(?:actions|components|links|settings|views)\b/;
 
 /** What a handler uses in place of a variable that the runtime reads itself. */
 const insteadOf = {
@@ -47,7 +52,8 @@ const insteadOf = {
     "Read ctx.publicOrigin, or make a link to the add-on with ctx.links.url.",
   ALLOW_EPHEMERAL_STORAGE: "A handler does not need it.",
   ALLOW_LOCAL_REQUEST_ORIGIN: "A handler does not need it.",
-  OUTSIDE_LOCAL_ORIGIN: "ctx.outside.<id>.fetch follows it by itself.",
+  OUTSIDE_LOCAL_ORIGIN:
+    "ctx.outside.<id>.fetch and ctx.deliver follow it by themselves.",
   PORT: "A handler does not need it.",
 };
 
@@ -83,18 +89,14 @@ export function outsideReader({
   const isEnvironment = (type) =>
     parts(type).some((part) => part.getSymbol()?.name === "ProcessEnv");
 
-  /** The kinds of outside service that a type holds. The kit declares them. */
-  const serviceTypes = (type) =>
-    parts(type)
-      .map((part) => part.getSymbol())
-      .filter(
-        (symbol) =>
-          ["OutsideService", "TypedOutsideService"].includes(symbol?.name) &&
-          symbol.declarations.some(
-            (item) => packageOf(item.getSourceFile().fileName) === packages.sdk,
-          ),
-      )
-      .map(({ name }) => name);
+  const inKit = (declaration) =>
+    packageOf(declaration.getSourceFile().fileName) === packages.sdk;
+  /** Whether a type holds the type of the kit with this name. */
+  const isKitType = (type, name) =>
+    parts(type).some((part) => {
+      const symbol = part.getSymbol();
+      return symbol?.name === name && symbol.declarations.some(inKit);
+    });
   /** Whether a type is that of `ctx.outside`. */
   const holdsServices = (type) =>
     parts(type).some((part) =>
@@ -105,7 +107,7 @@ export function outsideReader({
             parent &&
             ts.isTypeAliasDeclaration(parent) &&
             parent.name.text === "OutsideServices" &&
-            packageOf(parent.getSourceFile().fileName) === packages.sdk,
+            inKit(parent),
         ),
     );
   /** Every ID that an index can be, or undefined when its type does not list them. */
@@ -434,27 +436,64 @@ export function outsideReader({
     return found;
   }
 
-  /** The service that a call of `ctx.outside.<id>.fetch`, or of that function under another name, goes to. */
-  function calledService(callee) {
-    if (ts.isPropertyAccessExpression(callee))
-      return callee.name.text === "fetch"
-        ? {
-            types: serviceTypes(typeOf(callee.expression)),
-            ids: servicesOf(callee.expression),
-          }
-        : undefined;
-    const from = ts.isIdentifier(callee) ? valueOf(callee) : undefined;
-    if (!from || !ts.isBindingElement(from) || nameOf(from) !== "fetch") return;
+  /** The kinds of outside service whose `fetch` a function is, under any name. */
+  const fetchOf = (callee) =>
+    parts(typeOf(callee))
+      .flatMap((part) => part.getSymbol()?.declarations ?? [])
+      .filter(({ name }) => name?.getText() === "fetch")
+      .map(({ parent }) => parent)
+      .filter(
+        (type) =>
+          /^(?:Typed)?OutsideService$/.test(type.name?.text) && inKit(type),
+      )
+      .map(({ name }) => name.text);
+  /** The IDs of the services that such a function calls, or undefined when the code does not show them. */
+  function calledServices(input) {
+    const node = bare(ts, input);
+    if (
+      ts.isPropertyAccessExpression(node) ||
+      ts.isElementAccessExpression(node)
+    )
+      return servicesOf(node.expression);
+    const from = ts.isIdentifier(node) ? valueOf(node) : undefined;
+    if (from && ts.isVariableDeclaration(from))
+      return from.initializer && calledServices(from.initializer);
+    if (!from || !ts.isBindingElement(from)) return;
     const { parent } = from.parent;
-    return {
-      types: serviceTypes(typeOf(from.parent)),
-      ids: ts.isBindingElement(parent)
-        ? holdsServices(typeOf(parent.parent))
-          ? [nameOf(parent)]
-          : undefined
-        : parent.initializer && servicesOf(parent.initializer),
-    };
+    return ts.isBindingElement(parent)
+      ? holdsServices(typeOf(parent.parent))
+        ? [nameOf(parent)]
+        : undefined
+      : parent.initializer && servicesOf(parent.initializer);
   }
+  /** Whether a request can have another method than GET or HEAD, as far as its code shows. */
+  function sendsData(init) {
+    if (!init) return false;
+    const node = bare(ts, init);
+    if (
+      ts.isObjectLiteralExpression(node) &&
+      node.properties.every(
+        ({ name }) => name && !ts.isComputedPropertyName(name),
+      )
+    ) {
+      const method = node.properties.find(({ name }) => name.text === "method");
+      if (!method) return false;
+      const value = method.initializer ?? valueOf(method.name);
+      return !(
+        value && literals(value)?.every((name) => /^(?:GET|HEAD)$/i.test(name))
+      );
+    }
+    const type = typeOf(node);
+    return Boolean(type.getProperty("method") || type.flags & ts.TypeFlags.Any);
+  }
+  /** The text in the code that makes this value an address, or undefined. */
+  const addressIn = (value) =>
+    starts(value).find(({ text }) => absolute.test(text))?.from ??
+    (parts(typeOf(value)).some(
+      (type) => type.isStringLiteral() && absolute.test(type.value),
+    )
+      ? value
+      : undefined);
   function call(node) {
     const [address, init] = node.arguments;
     if (
@@ -467,31 +506,42 @@ export function outsideReader({
         ? { kind: "call", how: module }
         : name && { kind: "package", name };
     }
-    const service = address && calledService(bare(ts, node.expression));
-    if (!service?.types.length) return;
-    const written =
-      starts(address).find(({ text }) => absolute.test(text))?.from ??
-      (parts(typeOf(address)).some(
-        (type) => type.isStringLiteral() && absolute.test(type.value),
-      )
-        ? address
-        : undefined);
+    if (!address) return;
+    const callee = bare(ts, node.expression);
+    if (isKitType(typeOf(callee), "Deliver")) {
+      const message = init && typeOf(init);
+      return {
+        kind: "message",
+        services: literals(address),
+        // A type such as DeliveryMessage has the function as an option, so it does not tell.
+        unread:
+          Boolean(message) &&
+          !(message.flags & ts.TypeFlags.Any) &&
+          !message.getProperty("readAnswer"),
+      };
+    }
+    const types = fetchOf(callee);
+    if (!types.length) return;
+    const written = addressIn(address);
     if (written)
       return {
         kind: "address",
         node: written,
-        typed: service.types.includes("TypedOutsideService"),
+        typed: types.includes("TypedOutsideService"),
       };
     const body = init && typeOf(init).getProperty("body");
-    if (
-      service.ids &&
-      body?.declarations?.some(own) &&
-      !(
-        checker.getTypeOfSymbolAtLocation(body, init).flags &
-        (ts.TypeFlags.Undefined | ts.TypeFlags.Null)
-      )
-    )
-      return { kind: "body", services: service.ids };
+    return {
+      kind: "request",
+      services: calledServices(callee),
+      body:
+        Boolean(body?.declarations?.some(own)) &&
+        !(
+          checker.getTypeOfSymbolAtLocation(body, init).flags &
+          (ts.TypeFlags.Undefined | ts.TypeFlags.Null)
+        ),
+      sends: sendsData(init),
+      escape: "raw-send",
+    };
   }
 
   return function read(node) {
@@ -528,44 +578,104 @@ export function outsideReader({
       return member(node, node.parent, name);
     }
     if (ts.isCallExpression(node)) return call(node);
+    // A message for ctx.deliver, wherever the code makes it.
+    if (
+      (ts.isPropertyAssignment(node) ||
+        ts.isShorthandPropertyAssignment(node)) &&
+      ["to", "readBack"].includes(nameOf(node))
+    ) {
+      const message = checker.getContextualType(node.parent);
+      const written =
+        message &&
+        isKitType(message, "DeliveryMessage") &&
+        addressIn(node.initializer ?? node.name);
+      if (written) return { kind: "address", node: written };
+    }
   };
 }
 
-/** The finding for one thing that `read` saw in the code of a handler. `outside` is the block of the spec. */
+/**
+ * The finding for one thing that `read` saw in the code of a handler. `outside` is the block of the spec. With a
+ * `reason`, a comment in the code accepts the finding.
+ */
 export function outsideFinding(
   item,
-  { kind, how, name, typed, services, at },
+  { kind, how, name, typed, services, unread, body, sends, at, reason },
   outside = {},
 ) {
+  /** The finding for data that goes to a service whose declaration does not say so. */
+  const unsaid = (data) => {
+    const silent = services?.find((id) => !outside[id]?.sends?.length);
+    return (
+      silent && {
+        code: "E_OUTSIDE_SENDS",
+        item,
+        at,
+        message: `${item} sends ${data} to outside.${silent} at ${at}, and the spec does not say that the add-on sends anything there. Say in \`outside.${silent}.sends\` what it is, for the person who approves the add-on.`,
+      }
+    );
+  };
   switch (kind) {
     case "call":
       return {
         code: "E_OUTSIDE_UNDECLARED",
         item,
         at,
-        message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…). Clockify itself is on ctx.clockify.`,
+        message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…), or send it a message from a job with ctx.deliver("<id>", …). Clockify itself is on ctx.clockify.`,
       };
+    case "message": {
+      const undeclared = services?.find((id) => !Object.hasOwn(outside, id));
+      if (services && undeclared === undefined) {
+        const slack =
+          unread &&
+          services.find((id) => slackWebApi.test(outside[id].address?.url));
+        return (
+          unsaid("a message") ||
+          (slack
+            ? {
+                code: "E_ANSWER_UNREAD",
+                item,
+                at,
+                message: `${item} sends a message to outside.${slack} at ${at} without readAnswer. The Slack Web API answers 200 for a failure too and names it in the body, so the message counts as delivered when nobody gets it. Give the message readAnswer, which says what the body means. The recipe outside-service.md shows it for Slack.`,
+              }
+            : undefined)
+        );
+      }
+      return {
+        code: "E_OUTSIDE_UNDECLARED",
+        item,
+        at,
+        message: `${item} sends a message with ctx.deliver at ${at}, and ${
+          services
+            ? `the spec does not declare the service ${undeclared}, so nobody who approves the add-on sees where data goes. Add "${undeclared}" to \`outside\` in addon.spec.json: whose address it is, what the add-on sends there, and its operator variables. Then run npm run regenerate.`
+            : "the check cannot see to which service. Write the ID of the service in the call."
+        }`,
+      };
+    }
     case "address":
       return {
         code: "E_OUTSIDE_ADDRESS",
         item,
         at,
         message: `${item} writes the address of an outside service in the code at ${at}. ${
-          typed
-            ? "Its spec entry says that a person types the address. Pass the stored address, or declare this one as address.url in `outside`."
-            : "Its address is in `outside` in addon.spec.json. Pass only the path that continues it."
+          typed === undefined
+            ? "The address belongs in `outside` in addon.spec.json, as address.url. Then pass only the path that continues it. When a person types the address, pass the stored one."
+            : typed
+              ? "Its spec entry says that a person types the address. Pass the stored address, or declare this one as address.url in `outside`."
+              : "Its address is in `outside` in addon.spec.json. Pass only the path that continues it."
         }`,
       };
-    case "body": {
-      const silent = services.find((id) => !outside[id]?.sends?.length);
-      return (
-        silent && {
-          code: "E_OUTSIDE_SENDS",
-          item,
-          at,
-          message: `${item} sends a body to outside.${silent} at ${at}, and the spec does not say that the add-on sends anything there. Say in \`outside.${silent}.sends\` what it is, for the person who approves the add-on.`,
-        }
-      );
+    case "request": {
+      const silent = body && unsaid("a body");
+      if (silent || !sends || attended.test(item)) return silent || undefined;
+      const message = `${item} sends data with ctx.outside at ${at}, where nobody waits for the answer.`;
+      const about = { code: "E_RAW_SEND", item, at };
+      return reason
+        ? { ...about, reason, message: `${message} Reason given: ${reason}` }
+        : {
+            ...about,
+            message: `${message} When the service answers 429, or its answer is lost, the data is lost or sent twice. Send it with ctx.deliver("<id>", …) from a job. A call that only reads must show its method GET. If the handler needs the answer of the service, and a repeat does no harm, write // raw-send: <reason> above the call.${reason === "" ? " The raw-send comment above the call gives no reason. Write one after the colon." : ""}`,
+          };
     }
     case "variable":
       return {
@@ -575,7 +685,7 @@ export function outsideFinding(
         message: `${item} reads ${name ? `the variable ${name}` : "a variable"} from the environment at ${at}. ${
           Object.hasOwn(insteadOf, name ?? "")
             ? `The runtime reads this variable itself. ${insteadOf[name]}`
-            : `The deploy command, the generated documents and the start-up check do not know it. Declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}. When it belongs to an outside service, declare it in \`outside.<id>.variables\` and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`.`
+            : `The deploy command, the generated documents and the start-up check do not know it. Declare it in \`variables\` in addon.spec.json and read ctx.variables.${name ?? "NAME"}. When it belongs to an outside service, declare it in \`outside.<id>.variables\` and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`, and a secret that a person types in ctx.secrets.`
         }`,
       };
   }

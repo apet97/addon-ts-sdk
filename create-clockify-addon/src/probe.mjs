@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
-import { addonTables, cleanupCheck } from "./cleanup.mjs";
+import { addonTables, cleanupCheck, tableTexts } from "./cleanup.mjs";
 import { compileSpec } from "./compile.mjs";
 import { createExercise } from "./exercise.mjs";
 import { operatorSecrets } from "./outside.mjs";
@@ -22,31 +22,6 @@ export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 /** A local budget for one request in the emulator. Marketplace guidance asks for timely answers without a number. */
 export const responseBudgetMs = 2_000;
-
-/** The rows of every table in the database, as JSON text per table. */
-async function tableTexts(db) {
-  const tables = await db.run({
-    sql:
-      db.dialect === "postgres"
-        ? "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'"
-        : "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 4) <> '_cf_'",
-    params: [],
-  });
-  const texts = [];
-  for (const { name } of tables) {
-    const rows = await db.run({
-      sql: `SELECT * FROM "${String(name).replaceAll('"', '""')}"`,
-      params: [],
-    });
-    texts.push([
-      String(name),
-      JSON.stringify(rows, (_, value) =>
-        typeof value === "bigint" ? String(value) : value,
-      ),
-    ]);
-  }
-  return texts;
-}
 
 /** Time each request that the emulator sends to the add-on. */
 function timedEmulator(emulator, timed) {
@@ -232,6 +207,8 @@ export async function main(load, output) {
   const codec =
     storage.db &&
     (await import(file("src/generated/codec.ts"))).tokenCodec(secret);
+  /** What the checks type into each field for a secret. */
+  const typed = `${crypto.randomUUID()}${crypto.randomUUID()}`;
   const errors = [];
   const timings = [];
   // The twin's clock starts at this machine's time, so a handler that reads the machine's clock finds its records too.
@@ -451,6 +428,7 @@ export async function main(load, output) {
         plan,
         pages,
         errors,
+        typed,
         directory,
         fixtures,
         exampleDeliveries,
@@ -558,7 +536,7 @@ export async function main(load, output) {
     ? operatorSecrets(addon.definition, twin.outside.variables)
     : [];
   const leaked =
-    [emulator.authToken, secret, ...secrets].some((value) =>
+    [emulator.authToken, secret, typed, ...secrets].some((value) =>
       text.includes(value),
     ) || jwt.test(text);
   check(

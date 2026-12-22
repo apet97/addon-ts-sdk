@@ -187,7 +187,7 @@ type Table = {
 
 type SpecJob = Hook & {
   readonly concurrency?: "parallel" | "one-per-job" | "one-per-workspace";
-  /** Start the job once per period for each active installation, counted from the start of its last run. */
+  /** Start the job once per period for each active installation, counted from the check that started its last run. */
   readonly every?:
     | "5 minutes"
     | "10 minutes"
@@ -505,7 +505,11 @@ export interface ScopeFinding {
     | "E_OUTSIDE_ADDRESS"
     | "E_OUTSIDE_UNUSED"
     | "E_OUTSIDE_SENDS"
+    | "E_ANSWER_UNREAD"
     | "E_VARIABLE_UNDECLARED"
+    | "E_RAW_SEND"
+    | "E_DELIVERY_UNDECIDED"
+    | "E_DELIVERY_UNSCHEDULED"
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
     | "E_WORKER_GLOBAL"
@@ -513,7 +517,10 @@ export interface ScopeFinding {
     | "E_RAW_DAY_HOUR"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
-  /** The handler slot, the scope for a scope finding, or the file for E_WORKER_GLOBAL. */
+  /**
+   * The handler slot, the scope for a scope finding, the file for E_WORKER_GLOBAL, or the part of the spec for a
+   * delivery finding.
+   */
   readonly item: string;
   readonly operation?: string;
   /** The decision ID, for E_DECISION_CONTRADICTED. */
@@ -548,10 +555,11 @@ export interface ScopeReport {
   /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
   readonly packages: readonly string[];
   /**
-   * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
+   * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
-   * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, and each
-   * sum or difference with the start of a day under `// raw-day-hour: <reason>`.
+   * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each sum
+   * or difference with the start of a day under `// raw-day-hour: <reason>`, and each send with `ctx.outside` under
+   * `// raw-send: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
@@ -559,7 +567,8 @@ export interface ScopeReport {
       | "E_RAW_CLOCK"
       | "E_HOURS_FRACTION"
       | "E_ROUNDED_AMOUNT"
-      | "E_RAW_DAY_HOUR";
+      | "E_RAW_DAY_HOUR"
+      | "E_RAW_SEND";
     readonly item: string;
     /** The operation of a time-window call. */
     readonly operation?: string;
@@ -583,9 +592,10 @@ export interface ScopeReport {
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
  * and the entry types that `timeEntriesIn` reads against `period.entryTypes`.
- * A call to a host that does not go through `ctx.outside` is the finding E_OUTSIDE_UNDECLARED, an address in the code
- * E_OUTSIDE_ADDRESS, a body for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, and a variable read from the environment
- * E_VARIABLE_UNDECLARED.
+ * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
+ * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
+ * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, a message to the
+ * Slack Web API without `readAnswer` E_ANSWER_UNREAD, and a variable read from the environment E_VARIABLE_UNDECLARED.
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.

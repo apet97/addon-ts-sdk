@@ -1,10 +1,11 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { defineAddon, job, type CompiledAddon, type RuntimeEnv } from "../src/define";
+import { AddonInstance } from "../src/define/instance";
 import { JOB_LEASE_EXPIRY_MARGIN_MS } from "../src/define/jobs";
 import {
   JOB_PERIOD_MS,
-  SCHEDULE_MARGIN_MS,
+  SCHEDULE_CLOCK_STEP_MS,
   SCHEDULE_TICK_MS,
   type JobPeriod,
   type ScheduleOutcome,
@@ -17,7 +18,7 @@ import {
   type D1DatabaseLike,
   type D1PreparedStatementLike,
 } from "../src/stores/d1";
-import type { SqlDatabase, SqlRow, SqlValue } from "../src/stores/sql";
+import { sql, type SqlDatabase, type SqlRow, type SqlValue } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 
 const base = { key: "weekly-summary", name: "Weekly summary", baseUrl: "https://summary.example" };
@@ -172,12 +173,7 @@ describe("scheduled jobs", () => {
     });
     expect(await settle(first)).toMatchObject([{ status: "succeeded", result: "done" }]);
     expect(reads).toEqual([emulator.workspaceId]);
-    const jobs = app.jobs.forInstallation(
-      { workspaceId: emulator.workspaceId, addonId: emulator.addonId },
-      () => Promise.reject(new Error("A status read needs no client.")),
-    );
-    const { createdAt: startedAt } = (await jobs.status("report"))!;
-    const due = startedAt + JOB_PERIOD_MS.hour - SCHEDULE_MARGIN_MS;
+    const due = start + JOB_PERIOD_MS.hour - SCHEDULE_CLOCK_STEP_MS;
     expect(summary(await app.runSchedules({ now: due - 1 }))).toEqual([
       ["report", "skipped", "not-due"],
     ]);
@@ -185,6 +181,36 @@ describe("scheduled jobs", () => {
     expect(summary(again)).toEqual([["report", "started", ""]]);
     await settle(again);
     expect(reads).toHaveLength(2);
+  });
+
+  it("counts the next period from the run when a check names a time to come", async () => {
+    let clock = start;
+    const { addon } = summaryAddon();
+    const { app } = await installed(addon, { now: () => clock });
+    const ahead = await app.runSchedules({ now: start + JOB_PERIOD_MS.day });
+    expect(summary(ahead)).toEqual([["report", "started", ""]]);
+    await settle(ahead);
+    clock += JOB_PERIOD_MS.hour;
+    const next = await app.runSchedules({ now: clock });
+    expect(summary(next)).toEqual([["report", "started", ""]]);
+    await settle(next);
+  });
+
+  it("counts from the start of the last run when its receipt names no check, as after an update", async () => {
+    let clock = start;
+    const { addon } = summaryAddon();
+    const db = sqlite();
+    const { app } = await installed(addon, { db, now: () => clock });
+    await settle(await app.runSchedules({ now: clock }));
+    await db.run(sql("UPDATE clockify_job_receipts SET scheduled_at = NULL"));
+    clock += JOB_PERIOD_MS.hour - SCHEDULE_TICK_MS;
+    expect(summary(await app.runSchedules({ now: clock }))).toEqual([
+      ["report", "skipped", "not-due"],
+    ]);
+    clock += SCHEDULE_TICK_MS;
+    const next = await app.runSchedules({ now: clock });
+    expect(summary(next)).toEqual([["report", "started", ""]]);
+    await settle(next);
   });
 
   /** Check for due jobs every 5 minutes, as both runtimes do, and give the minute of each start. */
@@ -456,6 +482,137 @@ describe("scheduled jobs", () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
       expect(spy).toHaveBeenCalledTimes(schedule === "timer" ? 1 : 0);
     }
+  });
+
+  /**
+   * When two Node processes on one database start a 5-minute job in an hour, in seconds. Each process checks every five
+   * minutes from its own start. The first one runs the job, and the checks of the second one come `beforeMs` before those
+   * of the first.
+   */
+  async function startsOfTwoProcesses(beforeMs: number, clockAheadMs: number) {
+    const starts: number[] = [];
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      jobs: {
+        watch: job({ every: "5 minutes", run: () => void starts.push(Date.now() - start) }),
+      },
+    });
+    const db = sqlite();
+    const { manifest } = await addon.compile();
+    const checks = vi.spyOn(AddonInstance.prototype, "runSchedules");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: start });
+    const processes: Awaited<ReturnType<typeof serve>>[] = [];
+    const emulator = emulateAddon({
+      manifest,
+      handler: (request) => processes[0]!.addon.fetchHandler(request),
+    });
+    onTestFinished(async () => {
+      vi.useRealTimers();
+      checks.mockRestore();
+      for (const process of processes) await process.close();
+      await emulator.close();
+    });
+    const boot = async (now: () => number) => {
+      const options = { env, listener: false, db, publicKey: emulator.publicKeyPem, now };
+      processes.push(await serve(addon, options));
+    };
+    /** Let the time pass, then wait for the check that came at its end. */
+    const wait = async (ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms);
+      for (const { value } of checks.mock.results.splice(0)) await settle(await value);
+    };
+    await boot(() => Date.now());
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    await wait(SCHEDULE_TICK_MS);
+    await wait(SCHEDULE_TICK_MS - beforeMs);
+    await boot(() => Date.now() + clockAheadMs);
+    for (let round = 0; round < 10; round++) {
+      await wait(beforeMs);
+      await wait(SCHEDULE_TICK_MS - beforeMs);
+    }
+    return starts.map((ms) => ms / 1_000);
+  }
+
+  it.each([50, 30, 5])(
+    "keeps a full period between two starts when another process checks %s s earlier",
+    async (seconds) => {
+      expect(await startsOfTwoProcesses(seconds * 1_000, 0)).toEqual(
+        Array.from({ length: 11 }, (_, run) => (run + 1) * 300),
+      );
+    },
+  );
+
+  it.each([
+    ["starts a job early only by as much as the clocks of two machines differ", 4, 296],
+    ["starts nothing early when the check comes earlier than the clocks differ", 50, 300],
+  ])("%s", async (_, seconds, gap) => {
+    const starts = await startsOfTwoProcesses(seconds * 1_000, 6_000);
+    expect(starts.slice(0, 4)).toEqual([300, 300 + gap, 600 + gap, 900 + gap]);
+  });
+
+  it("starts a daily job once a day for a year in two processes, and keeps a week of receipts", async () => {
+    let clock = start;
+    const starts: number[] = [];
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      jobs: { watch: job({ every: "day", run: (ctx) => void starts.push(ctx.now()) }) },
+    });
+    const db = sqlite();
+    const { app: first, emulator } = await installed(addon, { db, now: () => clock });
+    const second = await addon.instantiate({
+      parentOrigin,
+      publicKey: emulator.publicKeyPem,
+      fetch: emulator.fetch,
+      db,
+      now: () => clock,
+    });
+    onTestFinished(() => second.shutdown());
+    const days = Array.from({ length: 365 }, (_, day) => start + day * JOB_PERIOD_MS.day);
+    for (const day of days) {
+      clock = day;
+      const checks = [first, second].map((app) => app.runSchedules({ now: day }));
+      await settle((await Promise.all(checks)).flat());
+    }
+    expect(starts).toEqual(days);
+    const [stored] = await db.run(sql("SELECT COUNT(*) AS receipts FROM clockify_job_receipts"));
+    expect(stored).toEqual({ receipts: 8 });
+  });
+
+  it("counts a period in a Worker from the minute for which the cron trigger was planned", async () => {
+    let clock = start;
+    const addon = defineAddon({
+      ...base,
+      store: "d1",
+      jobs: { watch: job({ every: "hour", run: () => "done" }) },
+    });
+    const { manifest } = await addon.compile();
+    const emulator = emulateAddon({ manifest, handler: (request) => app.fetch(request, env) });
+    onTestFinished(() => emulator.close());
+    const app = worker(addon, {
+      db: createD1Database(d1()),
+      publicKey: emulator.publicKeyPem,
+      fetch: emulator.fetch,
+      now: () => clock,
+    });
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    /** How many jobs a trigger starts that names the first time and runs at the second, in seconds after the start. */
+    async function trigger(planned: number, runs: number) {
+      clock = start + runs * 1_000;
+      const tasks: Promise<unknown>[] = [];
+      await app.scheduled({ scheduledTime: start + planned * 1_000 }, env, {
+        waitUntil: (task) => tasks.push(task),
+      });
+      await Promise.all(tasks);
+      return tasks.length;
+    }
+    expect(await trigger(0, 40)).toBe(1);
+    // Almost an hour has passed on the clock, because this trigger runs late.
+    expect(await trigger(3_300, 3_595)).toBe(0);
+    // A trigger can name a second in its minute. The next one, an hour later, still finds the job due.
+    expect(await trigger(3_642, 3_643)).toBe(1);
+    expect(await trigger(7_201, 7_202)).toBe(1);
   });
 
   it("runs from a Worker cron trigger and keeps each started job alive with waitUntil", async () => {

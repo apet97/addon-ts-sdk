@@ -381,6 +381,11 @@ process never ended the run. A job that a crash stopped resumes soon after a res
 next scheduled run. A live process renews its lease and keeps the job. Without lease renewal
 timers, as on D1, there is no second attempt.
 
+A receipt stays for seven days after its run started. After that, the next start of the same
+subject deletes it, at most 500 receipts in one start. The receipts of open runs and the newest
+receipt stay. A subject that does not start again keeps its receipts until uninstall. Copy a result
+that you need for longer into a table of your own.
+
 In `defineAddon`, use the job map key as the name. An optional `id` and any named slot
 `oneOpenPerWorkspace: { job: name }` must match that key, even if you omit `concurrency`.
 The SDK checks the name at compilation even when TypeScript only knows the ID as `string`.

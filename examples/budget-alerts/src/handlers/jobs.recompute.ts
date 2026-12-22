@@ -18,7 +18,7 @@ import {
 } from "@apet97/clockify115-sdk/reports";
 import type { JobHandler } from "../generated/handlers.js";
 import {
-  alerts,
+  openAlerts,
   budgetsOf,
   configOf,
   database,
@@ -33,6 +33,7 @@ import {
   type Period,
   type Spent,
 } from "../lib/budgets.js";
+import { signingSecret } from "../lib/delivery.js";
 import { deliverAlerts } from "../lib/jobs.js";
 
 const PAGE_SIZE = policy.addon.directorySize;
@@ -218,6 +219,8 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
   const db = database(ctx.db);
   const now = ctx.now();
   const { clockify, workspaceId } = ctx;
+  // The plain text of release 1 leaves the table in the first hourly run, also when no alert goes out.
+  await signingSecret(ctx);
   const config = await configOf(db, workspaceId);
   const { workspaceSettings } = await clockify.workspaces.get();
   const projects = [];
@@ -292,7 +295,7 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
       [workspaceId, ...config.thresholds],
     ),
   ]);
-  if ((await alerts(db, workspaceId, { pending: true, limit: 1 })).length)
+  if ((await openAlerts(db, workspaceId, 0, 1)).length)
     await deliverAlerts(ctx.jobs);
   return { budgets: found.length, corrected, raised };
 };

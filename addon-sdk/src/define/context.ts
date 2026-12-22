@@ -34,6 +34,7 @@ import {
 import type { OperationList, Uses } from "./policy";
 import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
+import { addonSecrets } from "./secrets";
 import type { RequestBudget, RequestBudgetOptions } from "./budget";
 import type { Kit } from "./kit";
 import type { SentWrites } from "./failures";
@@ -208,11 +209,13 @@ export function services(
       ]);
       // An empty generation matches no installation: without one, every write is refused.
       const bound = generation ?? current?.generation ?? "";
+      const storage = kit.data(workspaceId, addonId, bound);
       return {
         clockify,
         settings: saved ?? settings(current),
         links: links(workspaceId, addonId, bound),
-        storage: kit.data(workspaceId, addonId, bound),
+        storage,
+        secrets: addonSecrets(storage, workspaceId, addonId, env.codec, stores.db !== undefined),
         outside,
         variables,
         now,

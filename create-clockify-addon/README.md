@@ -194,8 +194,8 @@ starts and, on Node SQL stores, that it succeeds.
 
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
-installation, with the installation's token. The period counts from the start of
-the last run. A scheduled run uses the job name as its subject ID and is skipped
+installation, with the installation's token. The period counts from the check that
+started the last run. A scheduled run uses the job name as its subject ID and is skipped
 while the previous run is still running. Node checks for due jobs every five
 minutes, and so does the cron trigger in the generated `wrangler.toml` of a
 Worker. The signed test runs each scheduled job and checks
@@ -238,35 +238,39 @@ or supply `initial`, `open`, `moves` and `kinds` for validation by `defineJobSta
 Errors include a code, the affected item and a reason. Leave `scopes` out to
 derive the exact sorted set from all handlers. If supplied, it must match.
 
-| Code                                               | What to check                                                                                                                                                                                       |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`         | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions.                                                               |
-| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES` | Check the store, state table, job name and concurrency policy.                                                                                                                                      |
-| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                                                                                     |
-| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                                                                                |
-| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                                                                                      |
-| `E_WEBHOOK_EVENTS`                                 | Add the events that the message names, or give the reason in the webhook's `without` field. A stopped timer sends only `TIMER_STOPPED`, and only `NEW_TIME_ENTRY` names the second part of a split. |
-| `E_WEBHOOK_MODE`                                   | Remove `mode: "once"`. The event can repeat an earlier body for a new change. Read the record again in the handler.                                                                                 |
-| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                           |
-| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`.                                                                   |
-| `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.                                                                        |
-| `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.                                                                |
-| `E_STALE_RESEND`                                   | Give `writeOnce` a `read` and build the body from the record that it returns, so that an update which waits after a 429 does not overwrite what a person changed meanwhile.                         |
-| `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.      |
-| `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                         |
-| `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                   |
-| `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                                  |
-| `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                        |
-| `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                            |
-| `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside` and call it with `ctx.outside.<id>.fetch()`. Keep its address out of the code.                                                                                     |
-| `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A call with a body is refused without it.                                                                                                  |
-| `E_OUTSIDE_UNUSED`                                 | Call the declared outside service, or remove it from `outside`.                                                                                                                                     |
-| `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                         |
-| `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                               |
-| `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                                    |
-| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook. It keeps the files that you edited.                                                                  |
-| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                                                                                        |
-| `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                                                                                |
+| Code                                               | What to check                                                                                                                                                                                                                |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`         | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions.                                                                                        |
+| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES` | Check the store, state table, job name and concurrency policy.                                                                                                                                                               |
+| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                                                                                                              |
+| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                                                                                                         |
+| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                                                                                                               |
+| `E_WEBHOOK_EVENTS`                                 | Add the events that the message names, or give the reason in the webhook's `without` field. A stopped timer sends only `TIMER_STOPPED`, and only `NEW_TIME_ENTRY` names the second part of a split.                          |
+| `E_WEBHOOK_MODE`                                   | Remove `mode: "once"`. The event can repeat an earlier body for a new change. Read the record again in the handler.                                                                                                          |
+| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                                                    |
+| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`.                                                                                            |
+| `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.                                                                                                 |
+| `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.                                                                                         |
+| `E_STALE_RESEND`                                   | Give `writeOnce` a `read` and build the body from the record that it returns, so that an update which waits after a 429 does not overwrite what a person changed meanwhile.                                                  |
+| `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.                               |
+| `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                  |
+| `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                            |
+| `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                                                           |
+| `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                 |
+| `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                     |
+| `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                  |
+| `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A message or a call with a body is refused without it.                                                                                                              |
+| `E_OUTSIDE_UNUSED`                                 | Use the declared service, or remove it from `outside`.                                                                                                                                                                       |
+| `E_ANSWER_UNREAD`                                  | Give the message to the Slack Web API `readAnswer`. Slack answers 200 for a failure too, and without the function the message counts as delivered.                                                                           |
+| `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                                                  |
+| `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not.                                                                                                        |
+| `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and no job with `every` sends or starts the job that does. A waiting message then never goes out.                                                                                         |
+| `E_RAW_SEND`                                       | A job, a webhook or a lifecycle hook sends data with `ctx.outside`, and nobody waits for the answer. Send it with `ctx.deliver` from a job. A `// raw-send: <reason>` comment accepts a call whose answer the handler needs. |
+| `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                                                        |
+| `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                                                             |
+| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook. It keeps the files that you edited.                                                                                           |
+| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                                                                                                                 |
+| `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                                                                                                         |
 
 ### Deploy
 
@@ -312,17 +316,20 @@ that a tool can read. The checks are:
   without an argument, `performance.timeOrigin`) fails with `E_RAW_CLOCK`,
   unless a `// raw-clock: <reason>` comment above it accepts it: a handler
   reads the time from `ctx.now()`. A call to a host that does not go through
-  `ctx.outside`, a variable read from the environment, an update that is sent
-  again with an old body (`E_STALE_RESEND`) and a stop of whichever timer runs
-  (`E_RECORD_UNNAMED`) fail too, and have no such comment. A limit in hours with
-  a fraction fails with `E_HOURS_FRACTION`, unless a `// hours-fraction: <reason>`
-  comment above it says why the number is whole or is no number of hours. A read
-  of `amount` of a detailed report row fails with `E_ROUNDED_AMOUNT`
-  (`// rounded-amount: <reason>` accepts it), and time added to or taken off the
-  start of a local day fails with `E_RAW_DAY_HOUR` (`// raw-day-hour: <reason>`).
-  In a Worker project, code in `src` that uses a global of Node that Workers do
-  not have, such as `Buffer`, fails with `E_WORKER_GLOBAL`. The check fails when
-  it cannot run.
+  `ctx.outside` or `ctx.deliver`, a message to the Slack Web API without
+  `readAnswer` (`E_ANSWER_UNREAD`), a variable read from the environment, an
+  update that is sent again with an old body (`E_STALE_RESEND`) and a stop of
+  whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
+  A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
+  `// hours-fraction: <reason>` comment above it says why the number is whole or
+  is no number of hours. A read of `amount` of a detailed report row fails with
+  `E_ROUNDED_AMOUNT` (`// rounded-amount: <reason>` accepts it), and time added
+  to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
+  (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
+  the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`). In a Worker
+  project, code in `src` that uses a global of Node that Workers do not have,
+  such as `Buffer`, fails with `E_WORKER_GLOBAL`. The check fails when it cannot
+  run.
 - `outside`: for an add-on with `outside` or `variables` in its spec, the
   services that it talks to and the variables that the operator sets.
 - `packages`: a warning that names the npm packages whose code the handlers run.
@@ -377,6 +384,10 @@ that a tool can read. The checks are:
   without a document, or nothing, fails.
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
+- `secrets.stored`: no table holds a secret that a person types in plain text.
+  The check opens each page, types an example into each `secret` form field and
+  submits the form. It is a warning when the action does not accept the example.
+  Keep such a secret with `ctx.secrets`.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
   catalogue, not from the spec, so a table keyed by another column name fails

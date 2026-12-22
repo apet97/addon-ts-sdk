@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
@@ -15,9 +14,15 @@ import {
   sql,
   type SqlDatabase,
   type SqlRow,
+  type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
+import {
+  outsideReceiver,
+  type OutsideCall,
+  type OutsideReceiver,
+} from "@apet97/clockify-addon-sdk/testing";
 import {
   emulateAddon,
   type AddonEmulator,
@@ -28,6 +33,7 @@ import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
 import expected from "../manifest.json" with { type: "json" };
+import release1 from "./release-1.json" with { type: "json" };
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const WORKSPACE = "000000000000000000000001";
@@ -63,11 +69,10 @@ const manifest = (() => {
 export const stores = ["sqlite", "postgres"] as const;
 export type Store = (typeof stores)[number];
 
-const addons = {
-  sqlite: addon,
+/** The add-on on this store, with the tables of the spec or those of release 1. */
+const addonOn = (store: Store, migrations = addon.definition.migrations) =>
   // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-  postgres: defineAddon({ ...addon.definition, store: "postgres" }),
-};
+  defineAddon({ ...addon.definition, store, migrations });
 
 function postgresUrl(): string {
   const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
@@ -214,54 +219,14 @@ export function weekEntries() {
   ];
 }
 
-/** One request that the receiver got. */
-export interface Received {
-  readonly headers: IncomingHttpHeaders;
-  readonly body: string;
-}
-
-/** How the receiver answers one request: with an HTTP status, or by closing the connection. */
-export type Answer = number | "drop";
-
 /** A local HTTP server that stands for the webhook URL. */
-export interface Receiver extends AsyncDisposable {
+export interface Receiver extends OutsideReceiver {
   readonly url: string;
-  readonly received: readonly Received[];
-  /** Answer the next requests in this order. After the list it answers 200. */
-  answer(...answers: Answer[]): void;
 }
 
 async function receiver(): Promise<Receiver> {
-  const received: Received[] = [];
-  const answers: Answer[] = [];
-  const server = createServer((request, response) => {
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      received.push({
-        headers: request.headers,
-        body: Buffer.concat(chunks).toString("utf8"),
-      });
-      const answer = answers.shift() ?? 200;
-      if (answer === "drop") request.socket.destroy();
-      else response.writeHead(answer).end();
-    });
-  });
-  await new Promise<void>((resolve) =>
-    server.listen(0, "127.0.0.1", () => resolve()),
-  );
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  return {
-    url: `http://127.0.0.1:${address.port}/reports`,
-    received,
-    answer: (...next) => answers.push(...next),
-    [Symbol.asyncDispose]: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
-  };
+  const server = await outsideReceiver(addon.definition.outside);
+  return Object.assign(server, { url: server.origin + "/reports" });
 }
 
 /** Wrap the add-on's Clockify transport. */
@@ -299,6 +264,15 @@ export interface LabOptions {
   readonly entries?: Seed["entries"];
   readonly projects?: Seed["projects"];
   readonly transport?: Transport;
+  /**
+   * The rows that release 1 stored. Then the add-on is installed on the tables of that release, which release-1.json
+   * keeps, and starts on them as an update does.
+   */
+  readonly stored?: (site: {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly destination: string;
+  }) => readonly SqlStatement[];
 }
 
 /** Run the add-on in this process against the emulator, on Monday 2026-12-14 at 10:00 in Tokyo. */
@@ -337,9 +311,12 @@ export async function lab(options: LabOptions): Promise<Lab> {
   const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
     "base64",
   );
-  async function boot(transport?: Transport) {
-    const server = await serve(addons[options.store], {
-      env: { OUTSIDE_LOCAL_ORIGIN: new URL(target.url).origin },
+  async function boot(
+    transport?: Transport,
+    definition = addonOn(options.store),
+  ) {
+    const server = await serve(definition, {
+      env: target.variables,
       port: 0,
       publicOrigin: manifest.baseUrl,
       parentOrigin: PARENT_ORIGIN,
@@ -354,9 +331,20 @@ export async function lab(options: LabOptions): Promise<Lab> {
     stack.defer(() => server.close());
     return server;
   }
-  await boot(options.transport);
+  const { stored } = options;
+  const first = await boot(
+    options.transport,
+    addonOn(options.store, stored && [release1]),
+  );
   const installed = await clock.sendLifecycle("INSTALLED");
   assert.ok(installed.ok, "INSTALLED is accepted.");
+  if (stored) {
+    await first.close();
+    servers.pop();
+    const { workspaceId, addonId } = clock;
+    await db.atomic(stored({ workspaceId, addonId, destination: target.url }));
+    await boot(options.transport);
+  }
   return {
     clock,
     db,
@@ -418,8 +406,8 @@ export function secretOf(page: string): string {
 }
 
 /** Check the signature header of a received report with the secret. */
-export function assertSigned(received: Received, secret: string) {
-  const header = received.headers[SIGNATURE_HEADER];
+export function assertSigned(received: OutsideCall, secret: string) {
+  const header = received.headers.get(SIGNATURE_HEADER);
   assert.equal(typeof header, "string");
   const match = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(header));
   assert.ok(match, `The signature header has the documented form: ${header}`);
@@ -428,9 +416,9 @@ export function assertSigned(received: Received, secret: string) {
     .update(`${timestamp}.${received.body}`)
     .digest();
   assert.ok(timingSafeEqual(Buffer.from(mac, "hex"), expected));
-  assert.equal(received.headers["content-type"], "application/json");
+  assert.equal(received.headers.get("content-type"), "application/json");
   assert.equal(
-    received.headers[ID_HEADER],
+    received.headers.get(ID_HEADER),
     (JSON.parse(received.body) as { reportId: string }).reportId,
   );
 }

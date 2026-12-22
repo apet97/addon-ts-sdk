@@ -122,6 +122,16 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
   shutdown(): Promise<void>;
 }
 
+/** What the schedule adds to a start: the time of the check that found the job due. The next period counts from it. */
+export interface Scheduled {
+  readonly scheduledAt?: number;
+}
+
+/** A runner for the kit's own schedule. */
+export interface ScheduledRunner<T extends JobStateTableSpec> extends JobRunner<T> {
+  start<R>(job: StartJob<T, R> & Scheduled): Promise<JobStart<R>>;
+}
+
 /** Share one runner across requests to enforce the local concurrency limit. */
 export function createJobRunner<const T extends JobStateTableSpec = typeof STANDARD_JOB_STATES>(
   db: SqlDatabase,
@@ -150,7 +160,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
   db: SqlDatabase,
   options: JobRunnerOptions<T>,
   local: ReturnType<typeof jobLifecycle>,
-): JobRunner<T> {
+): ScheduledRunner<T> {
   const store = createJobStore(db, options);
   const leaseMs = options.leaseMs ?? DEFAULT_JOB_LEASE_MS;
   const interrupted = interruption(store);
@@ -269,9 +279,11 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
     return { status: "refused", reason: current.owner === owner ? "conflict" : "lost-lease" };
   }
 
-  async function start<R>(job: StartJob<T, R>): Promise<JobStart<R>> {
-    const { subjectId, kind, expectedRevision, expectedGeneration, create } = job;
+  async function start<R>(job: StartJob<T, R> & Scheduled): Promise<JobStart<R>> {
+    const { subjectId, kind, expectedRevision, expectedGeneration, create, scheduledAt } = job;
     const owner = crypto.randomUUID();
+    const begin = (subject: Parameters<typeof beginRun<T>>[1]) =>
+      beginRun(store, subject, kind, owner, scheduledAt);
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => {
       settle = resolve;
@@ -301,9 +313,9 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
           generation: crypto.randomUUID(),
           leaseMs,
         };
-        run = await beginRun(store, fresh, kind, owner);
+        run = await begin(fresh);
         if (!run && (await repairOpenSlots(store, create.workspaceId, create.addonId)))
-          run = await beginRun(store, fresh, kind, owner);
+          run = await begin(fresh);
         if (!run) {
           if (!local.accepting()) return stopping;
           const conflict = await creationFailure(db, subjectId, create.workspaceId, create.addonId);
@@ -342,13 +354,13 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
           return !local.accepting() ? stopping : await refusedStart(subject, owner, "acquire");
         leased = subject;
         if (!local.accepting()) return stopping;
-        run = await beginRun(store, subject, kind, owner).catch(async (error: unknown) => {
+        run = await begin(subject).catch(async (error: unknown) => {
           if (
             !isOpenConflict(error) ||
             !(await repairOpenSlots(store, subject.workspaceId, subject.addonId))
           )
             throw error;
-          return beginRun(store, subject, kind, owner);
+          return begin(subject);
         });
         if (!run)
           return !local.accepting() ? stopping : await refusedStart(subject, owner, "begin");

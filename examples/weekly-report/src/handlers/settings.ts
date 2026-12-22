@@ -3,6 +3,7 @@ import { form, html } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
+import { signingSecret } from "../lib/delivery.js";
 import {
   dayName,
   secretField,
@@ -24,7 +25,7 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
         hour: saved.hour,
         timeZone: saved.timeZone,
         projects: saved.projects.map(({ name }) => name).join("\n"),
-        secret: saved.secret,
+        secret: (await signingSecret(ctx)) ?? "",
       }
     : {
         timeZone: (await viewerCalendar(ctx.clockify, ctx.claims)).timeZone,

@@ -29,7 +29,13 @@ import { sharedRequestBudget } from "./shared-budget";
 import { checkInstallMigrations, openKit, upgradeInstallation, type WebhookFailure } from "./kit";
 import { openOutside } from "./outside";
 import { bare, createMetrics, type AddonEvent, type AddonMetrics } from "./observe";
-import { runSchedules, type JobPeriod, type ScheduleOutcome } from "./schedules";
+import {
+  runSchedules,
+  SCHEDULE_CLOCK_STEP_MS,
+  SCHEDULE_MARGIN_MS,
+  type JobPeriod,
+  type ScheduleOutcome,
+} from "./schedules";
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };
 
@@ -61,7 +67,9 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
         stores.db,
         plan.machines,
         (identity) => runtime.installationJobs(identity, waitUntil),
-        now === undefined ? (env.now ?? Date.now) : () => now,
+        now === undefined
+          ? { at: (env.now ?? Date.now)(), marginMs: SCHEDULE_MARGIN_MS }
+          : { at: now, marginMs: SCHEDULE_CLOCK_STEP_MS },
       );
     this.runtime = runtime;
     this.counters = counters;
@@ -166,7 +174,11 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     return handleFetchRequest(scoped, request, this.adapter);
   };
 
-  /** Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. */
+  /**
+   * Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. When your
+   * own scheduler calls it, give `now`, the time for which it planned the call: then no job starts before its period
+   * ends. Without `now` a job can start up to a minute early, because such calls are late by a different time each time.
+   */
   runSchedules(
     options: { readonly now?: number; readonly waitUntil?: WaitUntil } = {},
   ): Promise<ScheduleOutcome[]> {
@@ -222,6 +234,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
     report,
     kit,
     observe,
+    { lostAnswer: definition.delivery?.lostAnswer, target: outside.target },
   );
   await migrateApplication(definition, stores.db, options.now);
   // Finish the cleanup of uninstalls whose purge failed: delete rows of installations that no longer exist.
@@ -232,7 +245,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   }
   await jobs.repairInterrupted();
   const instance = new AddonInstance(
-    services(definition, plan, stores, jobs, options, kit, budget, observe, outside),
+    services(definition, plan, stores, jobs, options, kit, budget, observe, outside.services),
     jobs,
     counters,
   );

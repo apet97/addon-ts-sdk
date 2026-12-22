@@ -297,6 +297,7 @@ function addonSource({ bindings, spec, slots }, managed) {
     return `handlers.${build}(${fields})`;
   }
   const fields = members(bindings, render);
+  const lostAnswer = spec.decisions?.["delivery.lostAnswer"];
   return `import {defineAddon${spec.settings?.kind === "hosted" ? ",hostedSettings" : ""}} from "${define}";
     import {${imports.join(",")}} from "./operations.js";
     ${helpers.size ? `import {${[...helpers].join(",")}} from "./handlers.js";` : ""}
@@ -306,7 +307,7 @@ function addonSource({ bindings, spec, slots }, managed) {
       .filter((s) => !s.start)
       .map(({ id }) => `import ${local(id)} from "../handlers/${id}.js";`)
       .join("\n")}
-    export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${fields} });`;
+    export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${lostAnswer ? `delivery:{lostAnswer:${quote(lostAnswer.choice)}},` : ""} ${fields} });`;
 }
 
 const sampleValues = {

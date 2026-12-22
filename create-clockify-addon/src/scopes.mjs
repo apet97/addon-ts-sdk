@@ -13,6 +13,7 @@ import {
 } from "./compile.mjs";
 import { compilerHost } from "./compiler-host.mjs";
 import { decisionPoints } from "./decisions.mjs";
+import { deliveryFindings } from "./delivery-check.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
@@ -973,7 +974,12 @@ function analyse(ts, directory, catalog, library = false) {
     const visit = (node) => {
       unfollowed.delete(node);
       const seen = !library && readOutside(node);
-      if (seen) outside.push({ ...seen, at: where(seen.node ?? node) });
+      if (seen)
+        outside.push({
+          ...seen,
+          at: where(seen.node ?? node),
+          reason: seen.escape && escapeReason(node, seen.escape),
+        });
       // An import runs none of the functions that it names. The code that uses the name does.
       if (ts.isImportDeclaration(node)) return;
       if (time) note(time.hoursProduct(node), node);
@@ -1065,6 +1071,7 @@ function analyse(ts, directory, catalog, library = false) {
       shown,
       outside,
       timing,
+      nodes: [...visited.keys()],
       unfollowed: [...unfollowed].map(([node, what]) => ({
         what,
         at: where(node),
@@ -1138,8 +1145,9 @@ export async function analyseAddon(directory) {
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
- * (`// rounded-amount: <reason>`), and a sum or difference with the start of a local day (`// raw-day-hour: <reason>`).
- * The result lists the accepted ones as escapes.
+ * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), and
+ * a send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`). The result lists the accepted
+ * ones as escapes.
  * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
@@ -1218,15 +1226,14 @@ export async function checkAddonScopes(options = {}) {
         shown.push(call);
       }
       for (const seen of found?.outside ?? []) {
-        if (seen.kind === "use")
-          for (const service of seen.services) services.add(service);
+        for (const service of seen.services ?? []) services.add(service);
         if (seen.kind === "package") external.add(seen.name);
         const finding = outsideFinding(id, seen, spec.outside);
         const place =
           finding && `${finding.code} ${seen.at} ${seen.name ?? ""}`;
         if (!finding || reported.has(place)) continue;
         reported.add(place);
-        findings.push(finding);
+        (finding.reason ? escapes : findings).push(finding);
       }
       for (const item of found?.timing ?? []) {
         const place = `${item.code} ${item.at} ${item.what ?? ""}`;
@@ -1380,10 +1387,16 @@ export async function checkAddonScopes(options = {}) {
         code: "E_OUTSIDE_UNUSED",
         item: `outside.${service}`,
         ...(unwritten && { stub: true }),
-        message: `The spec declares the outside service ${service}, but no handler uses ctx.outside.${service}. Call it, or remove it from \`outside\`.`,
+        message: `The spec declares the outside service ${service}, but no handler uses it. Call it with ctx.outside.${service}.fetch(…), send to it with ctx.deliver("${service}", …), or remove it from \`outside\`.`,
       });
   const pages = plan.slots.filter(({ type }) => type === "Component");
   findings.push(
+    ...deliveryFindings({
+      ...analysis,
+      ts,
+      spec,
+      ids: plan.slots.filter(({ start }) => !start).map(({ id }) => id),
+    }),
     ...pageFindings({
       ...analysis,
       ts,
