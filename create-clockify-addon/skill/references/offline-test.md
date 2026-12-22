@@ -7,7 +7,7 @@ A project with views or actions gets `tests/routes.test.ts`, one test per view a
 - `call(path, { method, body, role })`: calls the route as the add-on's page does, with a fresh signed viewer token in `x-addon-token` and the same-origin headers. `role: "member"` or `"admin"` signs it for another role.
 - `user(method, path, body)`: acts as the workspace owner on the emulated Clockify API, under `/workspaces/{id}`, to seed what the handler reads and to read back what it changed. The emulator sends the webhooks of a change to the add-on before it answers, so the next line can check what a webhook handler did.
 - `anonymous(path)`: calls without a token or page headers. Expect 401.
-- `runSchedules({ at })`: lets time pass until `at`, an ISO instant, then starts the scheduled jobs that are due and waits for each to end. It returns each job's `status`, `result` or `error`. Without `at`, one hour passes.
+- `runSchedules({ at })`: lets time pass until `at`, an ISO instant, then starts the scheduled jobs that are due, and a set-up that has not finished, and waits for each to end. It returns each job's `status`, `result` or `error`. Without `at`, one hour passes.
 - `advance(ms)` and `now()`: let time pass, and read the time that a handler gets from `ctx.now()`.
 - `finished(subjectId)`: waits for a job to end and returns its final state. It fails when the job takes more than 2 hours on the add-on's clock.
 - `app`, `db` and `errors`: the running add-on, its database and the errors that it reported.

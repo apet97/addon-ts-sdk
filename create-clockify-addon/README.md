@@ -240,7 +240,11 @@ a projection. The signed test checks that the job starts and succeeds.
 installation, also without a handler file. Clockify refuses the new installation
 token until the add-on has answered `INSTALLED`, so the hook itself has no
 Clockify client. The job waits until the token works. Its subject ID is the job
-name, so one run is open at a time when Clockify sends `INSTALLED` again.
+name, so one run is open at a time when Clockify sends `INSTALLED` again. When a
+run fails, the SDK tries again after about 5 minutes and then after pauses that
+double, at most once a day, until a run succeeds or the add-on is removed. A run
+that returns has finished the set-up, so let the job throw when something is
+still missing.
 
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
