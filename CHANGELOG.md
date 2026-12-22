@@ -1184,6 +1184,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `twin.addPerson({ name, manages, role, left })` adds a person to the workspace of a test and returns the ID. `manages`
+  takes the IDs of the people and the projects of a manager.
 - `npm run ready` (`settings.limited`) and the generated end-to-end test save other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and name each write that never comes again. A loop of
   the add-on's own often looks right and never waits, for example because it reads `status` of an error that has

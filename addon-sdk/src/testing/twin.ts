@@ -13,6 +13,7 @@ import {
 import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
+import { addPerson, type NewPerson } from "./new-person";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { refusalLog } from "./refusals";
 import { watchUpdates, type UpdateLog } from "./updates";
@@ -95,6 +96,11 @@ export interface Twin<E extends TwinEmulator> {
    * webhooks of a change to the add-on before it answers.
    */
   user(method: string, path: string, body?: unknown): Promise<TwinReply>;
+  /**
+   * Add a person to the workspace and return their ID. `manages` takes the IDs of people and of projects. To call the
+   * add-on as this person, give the ID as `user` to `call`.
+   */
+  addPerson(person?: NewPerson): string;
   /** Let time pass for Clockify and the add-on. Deliveries that are due by then are made on the way. */
   advance(ms: number): Promise<void>;
   /**
@@ -288,6 +294,10 @@ export async function openTwin<E extends TwinEmulator>(
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
       return reply(await clock.fetch(request));
+    },
+    addPerson(person) {
+      knownOptions("twin.addPerson", person, ["name", "role", "manages", "left"]);
+      return addPerson(clock, person);
     },
     advance: (ms) => time.advance(ms),
     async runSchedules(given) {

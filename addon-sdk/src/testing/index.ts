@@ -52,6 +52,7 @@ export { limitedSettings, type LimitedSettings } from "./limited-writes";
 export { updateBody, watchUpdates, type UpdateLog } from "./updates";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin";
 export type { TwinEmulator } from "./emulator";
+export type { NewPerson } from "./new-person";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps";
 export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1";
 export {
