@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
+import { divide } from "../../scripts/by-time.mjs";
 
 /**
  * How many seconds a slow test file took in a creator job on Node 24. Each job prints the time of its files. A file
@@ -42,18 +43,7 @@ const time = ({ moduleId }: TestSpecification) => seconds[basename(moduleId, ".t
 export class ByTime extends BaseSequencer {
   override shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard!;
-    const parts = Array.from({ length: count }, () => ({
-      time: 0,
-      files: [] as TestSpecification[],
-    }));
-    for (const file of [...files].sort(
-      (a, b) => time(b) - time(a) || (a.moduleId < b.moduleId ? -1 : 1),
-    )) {
-      const least = parts.reduce((one, other) => (other.time < one.time ? other : one));
-      least.time += time(file);
-      least.files.push(file);
-    }
-    return Promise.resolve(parts[index - 1]!.files);
+    return Promise.resolve(divide(files, count, time, ({ moduleId }) => moduleId)[index - 1]!);
   }
 
   override async sort(files: TestSpecification[]) {

@@ -4,6 +4,7 @@ import {
   ClockifyQueryParams,
   isClockifyAdminRole,
 } from "../clockify/clockify-request-wire";
+import { once } from "../shared/once";
 import type { AddonRequest } from "../shared/request";
 import { checked, rejected } from "../ui/forms";
 import { queryObject, readBody, readQuery, windowOfDays } from "./inputs";
@@ -13,6 +14,9 @@ import type { Services } from "./context";
 import { answerFailure } from "./failures";
 import { response } from "./responses";
 import type { Router } from "./lifecycle";
+
+// The peer stays behind a lazy import, so a Worker bundle without it still starts.
+const loadDates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/dates"));
 
 function headers(request: AddonRequest, name: string) {
   return Object.entries(request.headers)
@@ -113,8 +117,7 @@ export function registerPages(router: Router, services: Services) {
       }
       const zone = result.claims.timezone;
       const timeZone = typeof zone === "string" && zone.trim() ? zone.trim() : "UTC";
-      // The peer stays behind a lazy import, so a Worker bundle without it still starts.
-      const dates = await import("@apet97/clockify115-sdk/dates").catch(() => undefined);
+      const dates = await loadDates().catch(() => undefined);
       try {
         return await response(
           checked(() =>

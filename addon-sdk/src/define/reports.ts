@@ -2,6 +2,10 @@ import type { IterOptions } from "@apet97/clockify115-sdk/iter";
 import { startOfDayIn } from "./days";
 import { httpResponse, type HttpResult } from "./responses";
 import { windowOfDays, type TimeWindow } from "./inputs";
+import { once } from "../shared/once";
+
+// The optional peer loads on use, not at import, so `/define` starts without it.
+const loadIter = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/iter"));
 
 type Page<Item> = PromiseLike<
   | (readonly Item[] & { readonly page?: unknown })
@@ -52,8 +56,7 @@ export async function listAll<L extends Lister<never, unknown>>(
   request?: Without<RequestOf<L>>,
 ): Promise<ItemOf<L>[]> {
   const items: ItemOf<L>[] = [];
-  // The optional peer loads here, not at import, so `/define` starts without it.
-  const { iterAll } = await import("@apet97/clockify115-sdk/iter");
+  const { iterAll } = await loadIter();
   for await (const item of iterAll(
     list as unknown as Lister<object, ItemOf<L>>,
     (request ?? {}) as object,

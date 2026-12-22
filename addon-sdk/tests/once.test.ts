@@ -1,0 +1,121 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import { once } from "../src/shared/once";
+
+it("loads a module once, and again after a load that failed", async () => {
+  let loads = 0;
+  const load = once(async () => {
+    if (++loads === 1) throw new Error("too many open files");
+    return { loads };
+  });
+  await expect(load()).rejects.toThrow("too many open files");
+  const [first, second] = await Promise.all([load(), load()]);
+  expect(second).toBe(first);
+  expect(await load()).toEqual({ loads: 2 });
+});
+
+const REQUESTS = 10;
+
+it("does not ask the loader for a module on each request", { timeout: 60_000 }, () => {
+  const directory = mkdtempSync(join(tmpdir(), "once-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const questions = join(directory, "questions.txt");
+  // A hook of the loader gets a question for each import(), also for a module that is loaded already.
+  const hook = `
+    import { appendFileSync } from "node:fs";
+    export function resolve(specifier, context, next) {
+      appendFileSync(${JSON.stringify(questions)}, specifier + " from " + context.parentURL + "\\n");
+      return next(specifier, context);
+    }`;
+  const source = (path: string) => JSON.stringify(resolve("src", path));
+  const script = `
+    const { register } = require("node:module");
+    const { currentRecord, defineAddon, job, json, listAll, webhook } = require(${source("define/index.ts")});
+    const { checkInvariants } = require(${source("testing/index.ts")});
+    const addon = defineAddon({
+      key: "asking",
+      name: "Asking",
+      baseUrl: "https://asking.example",
+      store: "sqlite",
+      actions: (action) => ({
+        tags: action({
+          uses: ["tags.list"],
+          handler: async (ctx) => json({ count: (await listAll(ctx.clockify.tags.list)).length }),
+        }),
+      }),
+      webhooks: {
+        entries: webhook({
+          events: "TIME_ENTRY_UPDATED",
+          uses: ["timeEntries.get"],
+          handler: async (ctx) => {
+            await currentRecord(ctx, () => ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id }));
+          },
+        }),
+      },
+      jobs: {
+        count: job({
+          every: "hour",
+          concurrency: "one-per-job",
+          uses: ["tags.list"],
+          run: async (ctx) => {
+            for (let count = 0; count < ${REQUESTS}; count++) await ctx.clockify.tags.list();
+            return "done";
+          },
+        }),
+      },
+    });
+    register("data:text/javascript," + ${JSON.stringify(encodeURIComponent(hook))});
+    let deliveries = 0;
+    checkInvariants({
+      addon,
+      invariants: [],
+      runs: 1,
+      length: 1,
+      steps: [
+        {
+          name: "requests and deliveries",
+          async run(world) {
+            const entries = world.clock.url + "/workspaces/" + world.workspaceId + "/time-entries";
+            const send = async (url, method, body) => {
+              const response = await world.userFetch()(url, {
+                method,
+                headers: { "x-api-key": "local", "content-type": "application/json" },
+                body: JSON.stringify(body),
+              });
+              if (!response.ok) throw new Error(method + " returned " + response.status);
+              return response.json();
+            };
+            const entry = { start: "2026-01-05T08:00:00Z", end: "2026-01-05T09:00:00Z" };
+            const { id } = await send(entries, "POST", entry);
+            for (let count = 0; count < ${REQUESTS}; count++) {
+              if (!(await world.action("/actions/tags")).ok) throw new Error("The action failed.");
+              await send(entries + "/" + id, "PUT", { ...entry, description: "Change " + count });
+            }
+            const [{ status }] = await world.runSchedules();
+            if (status !== "succeeded") throw new Error("The job " + status);
+            deliveries = world.clock.events.length;
+          },
+        },
+      ],
+    }).then(({ ok }) => console.log(JSON.stringify({ ok, deliveries })));`;
+  const run = spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--input-type=commonjs", "--eval", script],
+    { encoding: "utf8" },
+  );
+  expect(run.status, run.stderr).toBe(0);
+  const { ok, deliveries } = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as {
+    ok: boolean;
+    deliveries: number;
+  };
+  expect(ok, run.stdout).toBe(true);
+  expect(deliveries).toBeGreaterThanOrEqual(REQUESTS);
+  const asked = new Map<string, number>();
+  for (const question of readFileSync(questions, "utf8").trim().split("\n"))
+    asked.set(question, (asked.get(question) ?? 0) + 1);
+  expect(asked.size).toBeGreaterThan(5);
+  expect([...asked].filter(([, times]) => times >= REQUESTS)).toEqual([]);
+});

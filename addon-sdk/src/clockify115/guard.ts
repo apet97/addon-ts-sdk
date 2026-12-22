@@ -12,6 +12,7 @@ import { assertNever } from "../shared/assert-never";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import { refuseKnownInput } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
+import { once } from "../shared/once";
 
 /** The repeat budget that the Clockify SDK latches on each attempt, shared by its retry loop and this guard. */
 interface RepeatBudget {
@@ -288,8 +289,10 @@ export interface BridgeGuardOptions {
   readonly repeatFence?: () => Promise<void>;
 }
 
+const loadOperations = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/operations"));
+
 async function isRead(operation: string): Promise<boolean> {
-  const { operations } = await import("@apet97/clockify115-sdk/operations");
+  const { operations } = await loadOperations();
   return operations().get(operation)?.effect === "read";
 }
 
