@@ -2,31 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startTwin } from "./twin.js";
 
-// Each test starts the add-on against the local Clockify emulator and calls a view or action the
-// way Clockify's page does, with a signed token. Run them with npm test. A failing handler prints a
-// [clockify-addon] line with the cause.
-test("POST /api/archive-tag", async (t) => {
+test("an admin archives a tag by its name", async (t) => {
   const twin = await startTwin(t);
-  // Seed what the handler reads first, as a workspace user, for example:
-  //   const tag = (await twin.user("POST", "/tags", {name:"Example"})).body;
-  //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
+  const tag = (await twin.user("POST", "/tags", { name: "Example" })).body;
   const { status, body } = await twin.call("/api/archive-tag", {
     method: "POST",
-    body: { name: "example" },
+    body: { name: "Example" },
   });
-  assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
-  // Then check the exact reply and the workspace, for example:
-  //   assert.equal(status, 200); assert.deepEqual(body, {...});
-  //   assert.equal((await twin.user("GET", "/tags/" + tag.id)).body.archived, true);
-  // and the failures: an unknown ID answers 404, and Clockify's own "doesn't belong" 400 becomes 404 too.
+  assert.equal(status, 200);
+  assert.deepEqual(body, { archived: true, tagId: tag.id });
+  assert.equal((await twin.user("GET", `/tags/${tag.id}`)).body.archived, true);
+});
+
+test("a name without a tag, a member and a stranger are refused", async (t) => {
+  const twin = await startTwin(t);
+  const request = { method: "POST", body: { name: "Example" } } as const;
+  assert.equal((await twin.call("/api/archive-tag", request)).status, 404);
   assert.equal(
-    (
-      await twin.call("/api/archive-tag", {
-        method: "POST",
-        body: { name: "example" },
-        role: "member",
-      })
-    ).status,
+    (await twin.call("/api/archive-tag", { ...request, role: "member" }))
+      .status,
     403,
   );
   assert.equal(

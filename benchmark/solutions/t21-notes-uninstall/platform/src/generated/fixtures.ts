@@ -14,7 +14,12 @@ export const routes: readonly {
   body?: object;
   start?: { job: string; succeeded: string };
 }[] = [
-  { path: "/api/notes", method: "POST", admin: false },
+  {
+    path: "/api/notes",
+    method: "POST",
+    admin: false,
+    body: { text: "example" },
+  },
   { path: "/api/notes", method: "GET", admin: false },
 ];
 export const schedules: readonly string[] = [];

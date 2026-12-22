@@ -35,6 +35,7 @@ export const addon = defineAddon({
         addNote: handlers.action({
           path: "/api/notes",
           accessLevel: "EVERYONE",
+          body: { text: "string" },
           handler: components$notes$actions$addNote,
         }),
       },

@@ -2,14 +2,21 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { addonTables, cleanupCheck } from "./cleanup.mjs";
+import { compileSpec } from "./compile.mjs";
+import { createExercise } from "./exercise.mjs";
 import { operatorSecrets } from "./outside.mjs";
-import { heldRecord } from "./webhook-example.mjs";
+import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
 const keyBytes = 32;
 const refused = new Set([401, 403]);
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
+/** What openTwin says when the add-on refuses its installation. */
+const refusedInstallation = /^INSTALLED answered (\d+)\.$/;
+/** Longer than the second in which the kit counts the requests to Clockify, so that no request waits for an earlier one. */
+const betweenRequestsMs = 2_000;
 /** Signals after which a local add-on process closes its store before it ends. */
 export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
@@ -132,24 +139,60 @@ export async function database(store, load) {
   };
 }
 
+/** Whether the input of an operation has a field for the page: in its query, its body or a filter in the body. */
+function takesPage(schema) {
+  const { properties = {} } = schema ?? {};
+  return (
+    Object.hasOwn(properties, "page") ||
+    Object.values(properties).some(takesPage)
+  );
+}
+
+/** The same add-on with each run of a job in its own trace, so that no job counts the calls of another one. */
+function tracedJobs(defineAddon, addon, traffic) {
+  const { definition } = addon;
+  const jobs = Object.entries(definition.jobs ?? {});
+  if (!jobs.length) return addon;
+  return defineAddon({
+    ...definition,
+    // The definition holds the webhooks and the job of a projection already.
+    projections: undefined,
+    jobs: Object.fromEntries(
+      jobs.map(([name, job]) => [
+        name,
+        { ...job, run: (ctx) => traffic.job(name, () => job.run(ctx)) },
+      ]),
+    ),
+  });
+}
+
 /** Run the project's add-on in the emulator and record each runtime check. Load resolves packages from the project. */
 export async function main(load, output) {
   const directory = process.cwd();
   const file = (name) => pathToFileURL(join(directory, name)).href;
   const json = async (name) =>
     JSON.parse(await readFile(join(directory, name), "utf8"));
-  const [{ clockifyAddon: target }, manifest] = await Promise.all([
+  const [{ clockifyAddon: target }, manifest, spec] = await Promise.all([
     json("package.json"),
     json("manifest.json"),
+    json("addon.spec.json"),
   ]);
+  const plan = compileSpec(spec, { directory, source: directory });
   const checks = [];
-  const check = (id, failures, passed, failed, count = 1) =>
+  /** `unshown` holds what failed because it needs an answer that a local run cannot give. */
+  const check = (id, failures, passed, failed, count = 1, unshown = []) =>
     checks.push(
       failures.length
         ? { id, status: "fail", message: `${failed} ${failures.join(", ")}.` }
-        : count
-          ? { id, status: "pass", message: passed }
-          : { id, status: "skip", message: "Nothing to check." },
+        : unshown.length
+          ? {
+              id,
+              status: "warn",
+              message: `This check has no answer for a call of these, so they are not shown: ${unshown.join(", ")}.`,
+            }
+          : count
+            ? { id, status: "pass", message: passed }
+            : { id, status: "skip", message: "Nothing to check." },
     );
   const opened = database(target.store, load);
   for (const signal of stopSignals)
@@ -171,13 +214,22 @@ export async function main(load, output) {
     );
     return;
   }
-  const [{ emulateAddon }, { formatRefusal, refusalLog }, { addon }, fixtures] =
-    await Promise.all([
-      load("@apet97/clockify115-testkit/addon"),
-      load("@apet97/clockify-addon-sdk/testing"),
-      import(file("src/generated/addon.ts")),
-      import(file("src/generated/fixtures.ts")),
-    ]);
+  keepLocal();
+  const [
+    { emulateAddon },
+    { exampleDeliveries, fillWorkspace, openTwin },
+    { defineAddon },
+    { findOperation },
+    { addon },
+    fixtures,
+  ] = await Promise.all([
+    load("@apet97/clockify115-testkit/addon"),
+    load("@apet97/clockify-addon-sdk/testing"),
+    load("@apet97/clockify-addon-sdk/define"),
+    load("@apet97/clockify115-sdk/operations"),
+    import(file("src/generated/addon.ts")),
+    import(file("src/generated/fixtures.ts")),
+  ]);
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(keyBytes)),
   ).toString("base64");
@@ -185,42 +237,69 @@ export async function main(load, output) {
     storage.db &&
     (await import(file("src/generated/codec.ts"))).tokenCodec(secret);
   const errors = [];
-  const outside = await (
-    await load("@apet97/clockify-addon-sdk/testing")
-  ).outsideReceiver(addon.definition.outside, addon.definition.variables);
-  let app;
-  const handler = (request) => app.fetchHandler(request);
   const timings = [];
+  // The twin's clock starts at this machine's time, so a handler that reads the machine's clock finds its records too.
+  const now = new Date().toISOString();
+  let emulator;
+  let unlogged;
+  let twin;
+  // A body that the emulator cannot send, such as broken JSON, replaces the one of the request to its path.
+  let raw;
+  const emulate = ({ handler, ...options }) => {
+    emulator = emulateAddon({
+      ...options,
+      manifest,
+      handler: (request) => {
+        const { url, method, headers } = request;
+        if (!raw || !new URL(url).pathname.endsWith(raw.path))
+          return handler(request);
+        const { body } = raw;
+        raw = undefined;
+        return handler(new Request(url, { method, headers, body }));
+      },
+    });
+    ({ fetch: unlogged } = emulator);
+    fillWorkspace(
+      emulator,
+      plan.slots.flatMap((slot) => slot.uses ?? []),
+    );
+    return timedEmulator(emulator, timed);
+  };
+  const traffic = watchTraffic(
+    () => emulator.requests,
+    (operation) => takesPage(findOperation(operation)?.input),
+  );
+  /** Time a request: the time that this machine works on it, and the add-on's pauses, which pass on the twin's clock. */
   const timed = async (label, request) => {
-    const started = performance.now();
+    await twin?.advance(betweenRequestsMs);
+    const clock = () => twin?.now() ?? emulator.now();
+    const paused = clock();
+    const started = process.hrtime.bigint();
     try {
-      return await request();
+      return (await traffic.during(label, request)).value;
     } finally {
-      timings.push({ label, ms: performance.now() - started });
+      const worked = Number(process.hrtime.bigint() - started) / 1e6;
+      if (traffic.counts("time"))
+        timings.push({ label, ms: worked + clock() - paused });
     }
   };
-  // As checkInvariants runs the twin, so a request is refused here only if it is refused there.
-  const clock = timedEmulator(
-    emulateAddon({ manifest, role: "owner", decisions: "model", handler }),
-    timed,
-  );
-  const twin = refusalLog();
-  const stranger = emulateAddon({ manifest, role: "owner", handler });
-  const logs = capture();
-  try {
-    app = await addon.instantiate({
-      parentOrigin,
-      publicKey: clock.publicKeyPem,
-      fetch: twin.watch(clock.fetch),
-      db: storage.db,
-      codec,
-      variables: outside.variables,
-      onError: (error, context) =>
-        errors.push({
-          text: inspect({ error, context }, { depth: 8 }),
-          summary: `${context.source}: ${error instanceof Error ? error.message : String(error)}`,
-        }),
-    });
+  const stranger = emulateAddon({
+    manifest,
+    role: "owner",
+    now,
+    handler: (request) => twin.app.fetchHandler(request),
+  });
+  const installed = (failures) =>
+    check(
+      "lifecycle.installed",
+      failures,
+      "The add-on accepts a signed installation.",
+      "The installation failed:",
+    );
+
+  /** Check the add-on after its installation. */
+  async function runtimeChecks() {
+    const { app, clock } = twin;
     const send = (method, path) =>
       timed(`${method} ${path}`, () =>
         app.fetchHandler(
@@ -274,13 +353,7 @@ export async function main(load, output) {
       "Every route refuses requests without a Clockify signature.",
       "These routes answer unsigned requests:",
     );
-    const installed = await clock.sendLifecycle("INSTALLED");
-    check(
-      "lifecycle.installed",
-      installed.ok ? [] : [`INSTALLED (${installed.status})`],
-      "The add-on accepts a signed installation.",
-      "The installation failed:",
-    );
+    installed([]);
     const foreign = [];
     if (!refused.has((await stranger.sendLifecycle("INSTALLED")).status))
       foreign.push("INSTALLED");
@@ -326,8 +399,16 @@ export async function main(load, output) {
     const rendered = [];
     const headers = [];
     const access = [];
+    const unshown = [];
     for (const { path, accessLevel } of pages) {
-      const page = await clock.sendComponent(path);
+      const { value: page, calls } = await traffic.during(`GET ${path}`, () =>
+        clock.sendComponent(path),
+      );
+      const missing = page.status === 500 && unmet(calls);
+      if (missing) {
+        unshown.push(`${path}: ${missing}`);
+        continue;
+      }
       const policy = page.headers.get("content-security-policy") ?? "";
       if (
         page.status !== 200 ||
@@ -349,6 +430,7 @@ export async function main(load, output) {
       "Every page renders HTML for the owner.",
       "These pages do not render:",
       pages.length,
+      unshown,
     );
     check(
       "components.headers",
@@ -364,41 +446,26 @@ export async function main(load, output) {
       "These pages ignore their access level:",
       pages.length,
     );
-    const deliveries = [];
-    for (const { event, path, payload } of fixtures.webhookExamples) {
-      const delivery = await clock.sendWebhook(
-        event,
-        {
-          ...payload,
-          ...heldRecord(event, clock.state),
-          workspaceId: clock.workspaceId,
+    checks.push(
+      ...(await createExercise({
+        app,
+        clock,
+        traffic,
+        storage,
+        plan,
+        pages,
+        errors,
+        directory,
+        fixtures,
+        exampleDeliveries,
+        sendRoute: (path, { raw: body, ...options }) => {
+          const [route] = path.split("?");
+          if (body !== undefined) raw = { path: route, body };
+          return timed(`${options.method} ${route}`, () =>
+            clock.sendFromComponent(path, options),
+          );
         },
-        { path },
-      );
-      if (!delivery.ok) deliveries.push(`${event} (${delivery.status})`);
-    }
-    check(
-      "webhooks",
-      deliveries,
-      "Signed example deliveries succeed.",
-      "These deliveries fail:",
-      fixtures.webhookExamples.length,
-    );
-    const scheduled = [];
-    for (const outcome of fixtures.schedules?.length
-      ? await app.runSchedules()
-      : []) {
-      if (outcome.status !== "started")
-        scheduled.push(`${outcome.job} (${outcome.reason})`);
-      else if ((await outcome.completion).status !== "succeeded")
-        scheduled.push(outcome.job);
-    }
-    check(
-      "jobs.schedules",
-      scheduled,
-      "Scheduled jobs start and succeed.",
-      "These scheduled jobs did not succeed:",
-      fixtures.schedules?.length ?? 0,
+      }).run()),
     );
     if (storage.db) {
       // Every table, not only the installation store: a handler may copy the token anywhere.
@@ -420,6 +487,7 @@ export async function main(load, output) {
         (counts) => ({ counts }),
         (error) => ({ error }),
       );
+    const tables = storage.db ? await addonTables(storage.db) : [];
     const before = await scan();
     const deleted = await clock.sendLifecycle("DELETED");
     const removed = [];
@@ -435,31 +503,47 @@ export async function main(load, output) {
       "Removal left these in place:",
     );
     const after = await scan();
-    const held = Object.keys(before.counts ?? {}).filter(
-      (table) => table !== "clockify_installations",
+    checks.push(cleanupCheck(before, after, tables));
+  }
+
+  const logs = capture();
+  try {
+    let refused;
+    const { value, calls } = await traffic.during("INSTALLED", () =>
+      openTwin({
+        addon: tracedJobs(defineAddon, addon, traffic),
+        emulate,
+        emulator: { now },
+        // The probe closes the store itself, after it has looked at the tables.
+        ...(storage.db && { database: async () => ({ db: storage.db }) }),
+        transport: (request, next) =>
+          traffic.transport(
+            request,
+            traffic.counts("refusals") ? next : unlogged,
+          ),
+        env: {
+          codec,
+          onError: (error, context) =>
+            errors.push({
+              text: inspect({ error, context }, { depth: 8 }),
+              summary: `${context.source}: ${error instanceof Error ? error.message : String(error)}`,
+            }),
+        },
+      }).catch((error) => {
+        [, refused] = refusedInstallation.exec(error.message) ?? [];
+        if (!refused) throw error;
+      }),
     );
-    if (after.error)
-      checks.push({
-        id: "lifecycle.cleanup",
-        status: "fail",
-        message: `The database's tables could not be read, so removal cannot be shown to delete the workspace's rows: ${after.error.message}`,
-      });
-    else
-      check(
-        "lifecycle.cleanup",
-        Object.entries(after.counts).map(
-          ([table, count]) => `${table} (${count} rows)`,
-        ),
-        "Removal deletes every row that holds the workspace's ID, in every table.",
-        "Removal left the workspace's rows in",
-        held.length,
-      );
+    twin = value;
+    // Without an installation the add-on answers nothing else.
+    if (refused) {
+      const missing = unmet(calls);
+      installed([`INSTALLED (${refused}${missing && `: ${missing}`})`]);
+    } else await runtimeChecks();
   } finally {
     logs.restore();
-    await app?.shutdown();
-    await clock.close();
     await stranger.close();
-    await outside.close();
+    await twin?.close();
     await storage.close?.();
   }
   const slow = timings
@@ -474,24 +558,27 @@ export async function main(load, output) {
   const text = [...logs.lines, ...errors.map((report) => report.text)].join(
     "\n",
   );
+  const secrets = twin
+    ? operatorSecrets(addon.definition, twin.outside.variables)
+    : [];
   const leaked =
-    [
-      clock.authToken,
-      secret,
-      ...operatorSecrets(addon.definition, outside.variables),
-    ].some((value) => text.includes(value)) || jwt.test(text);
+    [emulator.authToken, secret, ...secrets].some((value) =>
+      text.includes(value),
+    ) || jwt.test(text);
   check(
     "logs.redacted",
     leaked ? ["log output"] : [],
     "Logs and error reports hold no tokens or keys.",
     "A token or key appears in",
   );
+  // The exercise makes Clockify fail and sends wrong input, so the errors of those steps are no news.
+  const unexpected = errors.filter((error) => !error.expected);
   checks.push(
-    errors.length
+    unexpected.length
       ? {
           id: "errors",
           status: "warn",
-          message: `The add-on reported ${errors.length} errors. First: ${errors[0].summary.replace(jwt, "[token]")}`,
+          message: `The add-on reported ${unexpected.length} errors. First: ${unexpected[0].summary.replace(jwt, "[token]")}`,
         }
       : {
           id: "errors",
@@ -499,8 +586,7 @@ export async function main(load, output) {
           message: "The add-on reported no errors.",
         },
   );
-  await writeFile(
-    output,
-    JSON.stringify({ checks, refusals: twin.refusals.map(formatRefusal) }),
-  );
+  // The twin writes a line for each kind of request that the emulator refused the add-on.
+  const refusals = logs.lines.filter((line) => line.includes("E_TWIN_REFUSAL"));
+  await writeFile(output, JSON.stringify({ checks, refusals }));
 }

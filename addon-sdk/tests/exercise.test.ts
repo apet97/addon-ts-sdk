@@ -1,0 +1,358 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import { createExercise } from "../../create-clockify-addon/src/exercise.mjs";
+import { keepLocal, watchTraffic } from "../../create-clockify-addon/src/traffic.mjs";
+import { exampleDeliveries, outsideReceiver } from "../src/testing";
+
+interface Sent {
+  readonly path: string;
+  readonly body?: unknown;
+  readonly raw?: string;
+}
+type Fetch = typeof fetch;
+type Answer = (sent: Sent, clockify: Fetch) => Response | Promise<Response>;
+
+const action = (path: string, fields: object = {}, start?: object) => ({
+  id: "components.panel.actions.example",
+  type: "Action",
+  uses: [],
+  route: { method: "POST", path, admin: false },
+  descriptor: fields,
+  start,
+});
+const project = "00000000000000000000aa01";
+
+/**
+ * Exercise an add-on that is only a few functions. `answer` is its view or action, `page` its page, `buttons` the
+ * paths of the actions that the page has a button for, and `webhook` its handler of `event`.
+ */
+async function exercise({
+  slots = [],
+  answer = () => Response.json({}),
+  page,
+  buttons = [],
+  webhook,
+  event = "TAG_UPDATED",
+  files = {},
+}: {
+  slots?: object[];
+  answer?: Answer;
+  page?: Answer;
+  buttons?: string[];
+  webhook?: (payload: { id: string }) => Response;
+  event?: string;
+  files?: Record<string, string>;
+}) {
+  const directory = await mkdtemp(join(tmpdir(), "exercise-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(join(directory, name, ".."), { recursive: true });
+    await writeFile(join(directory, name), text);
+  }
+  const visited: string[] = [];
+  const clock = {
+    workspaceId: "00000000000000000000aa00",
+    now: () => Date.parse("2026-12-22T00:00:00Z"),
+    state: { projects: [{ id: project }], tags: [{ id: "00000000000000000000aa02" }] },
+    sendComponent: async (path: string) => {
+      visited.push(path);
+      return page!({ path }, clockify);
+    },
+    sendWebhook: (_event: string, payload: { id: string }) => Promise.resolve(webhook!(payload)),
+  };
+  const traffic = watchTraffic(
+    () => [],
+    () => true,
+  );
+  const clockify: Fetch = (input, init) =>
+    traffic.transport(new Request(input, init), () => Promise.resolve(Response.json([])));
+  const checks: { id: string; status: string; message: string }[] = await createExercise({
+    app: {},
+    clock,
+    traffic,
+    storage: {},
+    plan: {
+      slots,
+      ...(buttons.length && {
+        actions: { "/components/panel": buttons.map((path) => ["Example", path]) },
+      }),
+    },
+    pages: page ? [{ path: "/components/panel" }] : [],
+    errors: [],
+    directory,
+    fixtures: {
+      schedules: [],
+      webhookExamples: webhook ? [{ event, path: "/webhooks/tags", payload: { id: "gone" } }] : [],
+    },
+    exampleDeliveries,
+    sendRoute: async (path: string, { body, raw }: { body?: unknown; raw?: string }) =>
+      answer({ path, body, raw }, clockify),
+  }).run();
+  return { visited, found: (id: string) => checks.find((check) => check.id === id)! };
+}
+
+const failed = () => new Response("Internal Server Error", { status: 500 });
+const timeout = () =>
+  Promise.reject(new DOMException("Add-on dispatch timed out.", "TimeoutError"));
+
+it("calls a route with the ID of a record, and says when it has none", async () => {
+  const sent: Sent[] = [];
+  const answer: Answer = (request) => {
+    sent.push(request);
+    return Response.json({ undone: false });
+  };
+  const close = action("/api/projects/:projectId/close", {
+    body: { projectId: "string", projectIds: "string[]" },
+  });
+  const real = await exercise({ slots: [close], answer });
+  expect(sent[0]).toMatchObject({
+    path: `/api/projects/${project}/close`,
+    body: { projectId: project, projectIds: [project] },
+  });
+  expect(real.found("routes.success").status).toBe("pass");
+
+  const slots = [action("/api/imports/:id/undo")];
+  const none = await exercise({ slots, answer });
+  expect(none.found("routes.success")).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining(
+      "POST /api/imports/:id/undo (its path got no ID of a record).",
+    ),
+  });
+  const files = {
+    "tests/undo.test.ts": 'await twin.call("/api/imports/" + id + "/undo", { method: "POST" });',
+  };
+  expect((await exercise({ slots, answer, files })).found("routes.success").status).toBe("pass");
+});
+
+it("fails a route that answers HTTP 500 to a correct request, whatever the tests name", async () => {
+  const slots = [action("/actions/save", { body: { projectId: "string" } })];
+  const files = {
+    "tests/save.test.ts": 'await twin.call("/actions/save", { method: "POST", body: {} });',
+  };
+  const { found } = await exercise({ slots, files, answer: failed });
+  expect(found("routes.success")).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("POST /actions/save (500 Internal Server Error)."),
+  });
+  // The wrong input is not what breaks it.
+  expect(found("input.wrong").status).toBe("pass");
+});
+
+it("does not take a start that the job refused for a success", async () => {
+  const slots = [action("/actions/start", {}, { job: "sync", succeeded: "SUCCEEDED" })];
+  const answer = () => Response.json({ status: "refused", reason: "open-subject-exists" });
+  expect((await exercise({ slots, answer })).found("routes.success")).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("POST /actions/start (200 open-subject-exists)."),
+  });
+});
+
+it("fails each kind of wrong body and accepts an answer other than HTTP 500", async () => {
+  const slots = [action("/actions/save", { body: { name: "string" } })];
+  const correct = (sent: Sent) =>
+    sent.raw === undefined && (sent.body as { name?: unknown }).name === "example";
+  const wrong = (status: number) =>
+    exercise({
+      slots,
+      answer: (sent) => (correct(sent) ? Response.json({}) : new Response("No.", { status })),
+    });
+  const { message, status } = (await wrong(500)).found("input.wrong");
+  expect(status).toBe("fail");
+  for (const label of [
+    "without name",
+    "with a wrong type in name",
+    "with a very long name",
+    "with a body that is no JSON",
+    "with an empty body",
+    "with a list as its body",
+    "with null as its body",
+  ])
+    expect(message).toContain("POST /actions/save " + label);
+  expect((await wrong(503)).found("input.wrong").status).toBe("pass");
+});
+
+it("opens a page with words, nothing and a long text in the query that it reads", async () => {
+  const { visited, found } = await exercise({
+    page: ({ path }) => {
+      const day = new URL(path, "https://addon.example").searchParams.get("day");
+      return day === null ? new Response("") : failed();
+    },
+    files: { "src/handlers/components.panel.ts": "const { day } = ctx.query;" },
+  });
+  expect(visited).toContain("/components/panel?day=not-a-value");
+  const { message } = found("input.wrong");
+  for (const label of [
+    "with words in its query",
+    "with an empty query value",
+    "with a very long query value",
+  ])
+    expect(message).toContain("GET /components/panel " + label);
+});
+
+it("fails a page that breaks while Clockify answers 500 or 429, and accepts the kit's answer for it", async () => {
+  const seen: number[] = [];
+  const page =
+    (breaks: Answer): Answer =>
+    async (sent, clockify) => {
+      const { status } = await clockify("https://api.example/v1/tags");
+      seen.push(status);
+      return status === 200 ? new Response("") : breaks(sent, clockify);
+    };
+  const outage = async (breaks: Answer) =>
+    (await exercise({ page: page(breaks) })).found("pages.outage");
+  const broken = await outage(failed);
+  expect(seen).toEqual(expect.arrayContaining([500, 429]));
+  expect(broken.status).toBe("fail");
+  expect(broken.message).toContain("/components/panel while Clockify answers 500");
+  expect(broken.message).toContain("/components/panel while Clockify answers 429");
+  // A page that does not answer in time does not end the check.
+  expect(await outage(timeout)).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining(
+      "/components/panel while Clockify answers 429 (no answer in time)",
+    ),
+  });
+  const document = (status: number) => () =>
+    new Response("<p>Try again.</p>", { status, headers: { "content-type": "text/html" } });
+  // After a write that Clockify can have applied, the kit's page has the status 500.
+  for (const status of [503, 500]) expect((await outage(document(status))).status).toBe("pass");
+});
+
+it("sends each event about a record that is gone and about one that is there", async () => {
+  const only = (kind: "gone" | "there") =>
+    exercise({
+      webhook: ({ id }) => ((id === "gone") === (kind === "gone") ? failed() : new Response("")),
+    });
+  expect((await only("gone")).found("webhooks").message).toBe(
+    "These deliveries fail: TAG_UPDATED about a record that is gone (500).",
+  );
+  expect((await only("there")).found("webhooks").message).toBe(
+    "These deliveries fail: TAG_UPDATED about a record of the workspace (500).",
+  );
+});
+
+it("says which event had no record to report as new", async () => {
+  const webhook = () => failed();
+  expect((await exercise({ webhook, event: "NEW_INVOICE" })).found("webhooks")).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("nothing shows that their handlers work: NEW_INVOICE."),
+  });
+});
+
+it("fails an action that needs what its button does not send", async () => {
+  const path = "/api/notes";
+  const page: Answer = () =>
+    new Response('<script type="module" src="/assets/actions.js"></script>');
+  const slots = [action(path)];
+  const refuse = (body: object) => () => Response.json(body, { status: 400 });
+  const notes = (answer: Answer, code: string, change: object = {}) =>
+    exercise({
+      slots,
+      page,
+      buttons: [path],
+      answer,
+      files: { "src/handlers/components.panel.actions.example.ts": code },
+      ...change,
+    });
+  const unread = "export default async (ctx) => ctx.jobs.start('sync');";
+  // The kit's own refusal names the fields, whichever file reads them.
+  const named = await notes(refuse({ errors: { text: "Enter a value." } }), unread);
+  expect(named.found("pages.buttons")).toMatchObject({
+    status: "fail",
+    message: expect.stringMatching(
+      /A button sends no fields.*Declare the fields under body of the action.*or do not read ctx\.body.* components\.panel\.actions\.example \(400 .*Enter a value/,
+    ),
+  });
+  // One check names it, not two.
+  expect(named.found("routes.success").status).toBe("pass");
+  const answer = refuse({ error: "Write a note first." });
+  for (const code of [
+    "export default async (ctx) => save((ctx.body as { text: string }).text);",
+    "export default async (context) => { const { body } = context; };",
+    "export default async ({ body }) => save(body);",
+  ])
+    expect((await notes(answer, code)).found("pages.buttons").status).toBe("fail");
+
+  // Each of these is right: a refusal for another reason, a page without the button, and an answer to no fields.
+  expect((await notes(answer, unread)).found("pages.buttons").status).toBe("pass");
+  const reads = "export default async (ctx) => save(ctx.body);";
+  const plain = await notes(answer, reads, { page: () => new Response("") });
+  expect(plain.found("pages.buttons").status).toBe("skip");
+  expect((await notes(() => Response.json({}), reads)).found("pages.buttons").status).toBe("pass");
+});
+
+it("names the address that a run needed, and does not call its failure a mistake", async () => {
+  const original = globalThis.fetch;
+  onTestFinished(() => void (globalThis.fetch = original));
+  keepLocal();
+  const rates = async () => {
+    const reply = await fetch("https://rates.example/latest");
+    return (await reply.text()) ? Response.json({}) : failed();
+  };
+  const slots = [action("/actions/refresh")];
+  const { found } = await exercise({ slots, answer: rates });
+  expect(found("routes.success")).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("it needs a real answer of rates.example"),
+  });
+  expect(found("input.wrong").status).toBe("pass");
+
+  // A correct request succeeds without a real answer, so the wrong input is what breaks this one.
+  const careless: Answer = async ({ raw }) => {
+    await fetch("https://mail.example/send");
+    return raw === "null" ? failed() : Response.json({});
+  };
+  expect((await exercise({ slots, answer: careless })).found("input.wrong")).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("POST /actions/refresh with null as its body."),
+  });
+});
+
+it("does not call it a mistake when an action needs more than the empty answer of a declared service", async () => {
+  const original = globalThis.fetch;
+  onTestFinished(() => void (globalThis.fetch = original));
+  const service = await outsideReceiver(undefined);
+  onTestFinished(() => service.close());
+  keepLocal();
+  const slots = [action("/actions/refresh")];
+  const latest = async () => {
+    // The kit sends the call of a declared service to the receiver on this machine.
+    const reply = await fetch(service.origin + "/latest?base=EUR");
+    const { rates } = (await reply.json()) as { rates?: { USD: number } };
+    return rates ? Response.json({ rate: rates.USD }) : failed();
+  };
+  const { found } = await exercise({ slots, answer: latest });
+  expect(service.calls.map(({ path }) => path)).toContain("/latest?base=EUR");
+  expect(found("routes.success")).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining(
+      "it needs a real answer of an outside service (GET /latest), and got an empty one",
+    ),
+  });
+});
+
+it("ends a list where Clockify says so: by its header, its total or a page that is not full", async () => {
+  const row = { id: project };
+  const read = async (answer: Response) => {
+    const tags = { method: "GET", status: 200, path: "/tags", action: "tags.list" };
+    const traffic = watchTraffic(
+      () => [tags],
+      () => true,
+    );
+    await traffic.transport(new Request("https://api.example/v1/tags?page=1"), () =>
+      Promise.resolve(answer),
+    );
+    return [traffic.openLists().length, traffic.shortLists().length];
+  };
+  const rows = (count: number) => Array.from({ length: count }, () => row);
+  const last = (value: string) => ({ headers: { "last-page": value } });
+  expect(await read(Response.json(rows(50), last("true")))).toEqual([0, 1]);
+  expect(await read(Response.json(rows(20), last("false")))).toEqual([1, 0]);
+  expect(await read(Response.json({ total: 51, invoices: rows(50) }))).toEqual([1, 0]);
+  expect(await read(Response.json({ total: 50, invoices: rows(50) }))).toEqual([0, 1]);
+  expect(await read(Response.json(rows(50)))).toEqual([1, 0]);
+  expect(await read(Response.json(rows(49)))).toEqual([0, 1]);
+});

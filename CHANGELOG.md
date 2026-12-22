@@ -217,6 +217,33 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   404 there too. A caller that looked for 500 must look for 503. Webhooks still answer 500.
 - The page script of the UI blocks shows the `error` text of a failed action or link page, and
   `callAction` and `callView` add it to the message of the error that they throw.
+- `create-clockify-addon --check --strict` (and so `npm run verify`) fails with `E_HANDLER_STUB` on every
+  webhook, job, action, view and link handler that is still the generated stub, also without `uses`, and on a
+  page with nothing on it. A stub with an edited comment is still a stub. `--workflow complete` uses the same
+  rule. A plain `--check` lists them as pending.
+- `--ready` uses the add-on in a workspace with records in it, and has new checks. `routes.success` fails when a
+  view or action answers HTTP 500 to example values, or refuses them while no test that somebody wrote calls it.
+  The test must call the whole path, with a value for each parameter, and the method. A route whose path got no ID
+  of a record is a warning. `pages.buttons` fails when an action needs fields and its page has a button for it: a
+  button sends none, so every click got HTTP 400. `input.wrong` fails on an HTTP 500 that wrong input causes;
+  another answer, such as 503 with a reason, passes. `pages.outage` opens each page while Clockify answers 500 and
+  429, and fails one that breaks. `tests.routes`, `jobs.work` and `lists.complete` warn about a route test that
+  nobody wrote, a job that failed or never called Clockify, and a list that was read in part or that the emulator
+  cannot page through. Each run of a job counts only its own calls. `webhooks` sends each event about a record that
+  exists and, unless it reports a new record, about one that is gone. `lifecycle.cleanup` warns about each table
+  that held no row to delete. Requests to addresses outside the machine are answered locally with an empty 200, and
+  those to a service in `outside` with `{}`. A run that fails after such a request is a warning that names it.
+- `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
+  and still count against the 2 seconds of `performance`.
+- The generated `tests/addon.e2e.test.ts` runs in the same workspace, sends the same deliveries of each webhook
+  event, accepts a scheduled job that the installation or an action started first, and lets scheduled jobs with one
+  open run per workspace take turns. `jobs.schedules` of `--ready` does the same. An existing project keeps its
+  file; delete it and run `npm run regenerate` to get the new one.
+- `@apet97/clockify-addon-sdk/testing` exports `fillWorkspace` and `exampleDeliveries`, which both use.
+- `parseForm` throws `FormError` for an input that is not an object, so an action answers a body without a JSON
+  object with 400 instead of 500. It threw a `TypeError`.
+- A view, action or page answers 404 for an ID with characters that no Clockify ID has, such as a space, instead
+  of 500.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in

@@ -209,12 +209,14 @@ async function exerciseHandlers(at, spec) {
   writeFileSync(
     at("src/handlers/webhooks.notice.ts"),
     await typed(`import {httpResponse} from "@apet97/clockify-addon-sdk/define";
-      let handled=false;
-      export default function notice(){
-        if(handled) throw Error("Duplicate once delivery.");
-        handled=true;
+      import type {WebhookHandler} from "../generated/handlers.js";
+      const handled=new Set<string | undefined>();
+      const notice:WebhookHandler<"webhooks.notice">=ctx=>{
+        if(handled.has(ctx.payload.id)) throw Error("Duplicate once delivery.");
+        handled.add(ctx.payload.id);
         return httpResponse({status:200});
-      }`),
+      };
+      export default notice;`),
   );
   const probe =
     await typed(`import type {AddonSpec, DoctorOptions} from "create-clockify-addon";

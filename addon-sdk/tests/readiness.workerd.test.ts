@@ -1,17 +1,15 @@
-import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { auditHandler, auditPage, project, ready, readinessTimeoutMs } from "./readiness-projects";
+import { project, ready, readinessTimeoutMs, writeHandlers } from "./readiness-projects";
 
 it(
   "runs a Worker add-on on D1 in miniflare and starts its scheduled job",
   async () => {
-    // A copy of the spec is not `project`, so the audit page that calls workspaces.get is written here.
-    const worker = await ready({ ...project, runtime: "worker", store: "d1" }, (at) =>
-      writeFile(at(auditPage), auditHandler()),
-    );
+    // A copy of the spec is not `project`, so its handlers are written here.
+    const worker = await ready({ ...project, runtime: "worker", store: "d1" }, writeHandlers);
     expect(worker.report.checks.filter((c) => c.status !== "pass").map((c) => c.id)).toEqual([
       "deployment",
       "listing",
+      "tests.routes",
       "invariants",
     ]);
     expect(worker.found("deployment")?.message).toBe(

@@ -61,7 +61,8 @@ import {
   storageRule,
 } from "./spec-rules.mjs";
 import { storedTables } from "./stored-tables.mjs";
-import { formatted, sameText } from "./text.mjs";
+import { handlerStubs } from "./stubs.mjs";
+import { formatted } from "./text.mjs";
 import {
   unnamedOperations,
   unnamedRepeat,
@@ -99,8 +100,6 @@ const invariantsTest = "tests/invariants.test.ts";
 /** Set while the workflow runs the project's tests: it runs the approved invariants itself, so their test skips. */
 const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
-/** Handler kinds whose generated stub does nothing useful, so the request cannot be met by it. */
-const logicSlots = new Set(["Webhook", "Job", "Action", "LinkSubmit"]);
 const outputTail = 40;
 
 /** JSON with sorted keys, so two spellings of the same spec hash alike. */
@@ -1046,7 +1045,7 @@ export async function generateApprovedAddon({ directory = "." } = {}) {
   return { ...result, stubs: await stubHandlers(target) };
 }
 
-/** Handlers that still hold the generated stub although their kind needs logic or they declare Clockify calls. */
+/** The files of the handlers that nobody wrote yet. */
 async function stubHandlers(directory) {
   const spec = JSON.parse(await read(directory, workflowFiles.spec));
   const plan = compileSpec(spec, {
@@ -1054,20 +1053,8 @@ async function stubHandlers(directory) {
     source: directory,
     operations: catalogFor(directory).operations,
   });
-  const stubs = project(plan, {});
-  const found = [];
-  for (const slot of plan.slots) {
-    if (slot.start) continue;
-    const file = `src/handlers/${slot.id}.ts`;
-    const text = await read(directory, file);
-    if (
-      text !== undefined &&
-      (await sameText(file, text, await formatted(file, stubs[file]))) &&
-      (slot.uses.length || logicSlots.has(slot.type))
-    )
-      found.push(file);
-  }
-  return found;
+  const { hollow } = await handlerStubs(directory, plan);
+  return hollow.map(({ file }) => file);
 }
 
 export function run(cmd, args, cwd, env = {}) {

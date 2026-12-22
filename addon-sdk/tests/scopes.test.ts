@@ -3,6 +3,7 @@ import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { checkAddonScopes, generateFromSpec } from "create-clockify-addon";
+import { handlerFile } from "./readiness-projects";
 
 const check = (directory: string) => checkAddonScopes({ directory });
 
@@ -177,10 +178,23 @@ const SPEC = {
   jobs: { sweep: {} },
 };
 
+/** The handlers of SPEC beside the page. One that nobody wrote is a finding of its own. */
+const written = [
+  ["Action", "actions.clear"],
+  ["Action", "components.panel.actions.refresh"],
+  ["Action", "components.panel.actions.rename"],
+  ["Job", "jobs.sweep"],
+] as const;
+
 async function paged(body: string, change: object = {}) {
   const directory = resolve(import.meta.dirname, `../.pages-${crypto.randomUUID()}`);
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   await generateFromSpec({ directory, spec: { ...SPEC, ...change } as never });
+  for (const [type, id] of written)
+    await writeFile(
+      join(directory, `src/handlers/${id}.ts`),
+      handlerFile(type, id, "return { ran: ctx.now() };"),
+    );
   const file = join(directory, "src/handlers/components.panel.ts");
   const stub = await readFile(file, "utf8");
   const source = PAGE.replace("BODY", () => body);

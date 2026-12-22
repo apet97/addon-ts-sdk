@@ -103,7 +103,9 @@ npm run studio
 ```
 
 A new project passes `npm run verify:fast`. It prints a `pending` line for each
-handler that lists operations in `uses` and is still the generated stub.
+handler that is still the generated stub and has work to do: a handler that
+lists operations in `uses`, a webhook, job, action, view or link, and a page
+with nothing on it.
 `npm run verify` fails on those handlers until you write them.
 
 With no directory argument, `--spec` generates beside the input file. A spec
@@ -152,7 +154,7 @@ files, review the files that `npm run doctor` reports as unused, run
 | `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                          |
 | `npm run spec:check`  | Also reports missing, extra, edited or outdated generated files, verify scripts and Stop hook. Both checks are read-only.                |
 | `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass. |
-| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler that lists `uses` is still the generated stub.               |
+| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler with work to do is still the generated stub.                 |
 | `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                |
 | `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                    |
 | `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                               |
@@ -330,20 +332,57 @@ that a tool can read. The checks are:
 - Runtime checks: the add-on runs in the local emulator. It must serve its
   manifest, send HSTS, refuse unsigned requests, requests from another
   signing key and deliveries that name another workspace, render each page with the Clockify frame policy, follow page
-  access levels, accept the example deliveries, run scheduled jobs, and delete
-  the installation on removal. A PostgreSQL project needs
+  access levels, and delete the installation on removal. A PostgreSQL project needs
   `CLOCKIFY_TEST_POSTGRES_URL` for these checks. A D1 project runs them in
   `miniflare`. When they cannot start, or the
   add-on process stops first, the `runtime` check fails with the reason: a Node
   version, an SDK that does not load, or the exit code and first error lines.
+  The workspace has more rows than one page of each list in `uses` that the
+  emulator can page through, running timers, and people with no, one and two
+  team managers. The pauses of the add-on pass on the emulator's clock, so they
+  cost no real time and count in `performance`. No request leaves the machine: an
+  address outside it gets an empty 200 answer, and a service in `outside` gets
+  `{}`. A run that fails after such a request is a warning that names it.
+- `scopes` also fails with `E_HANDLER_STUB` for each handler that nobody wrote.
+- `tests.routes` and `routes.success`: each view and action gets example values.
+  A route that answers HTTP 500 to them fails. A route that refuses them, whose
+  test in `tests/routes.test.ts` is still the generated one, and that no other
+  test calls, fails too: nothing shows that it works. A test calls a route when it
+  has the whole path, with a value for each parameter, and the method, as in
+  `twin.call("/api/imports/" + id + "/undo", { method: "POST" })`. With a test of
+  your own a refusal is a warning. A route whose path got no ID of a record is a
+  warning until a test calls it.
+- `pages.buttons`: a generated button sends the empty JSON object `{}`. An action
+  that has a button and answers HTTP 400 to that, because it needs fields, fails.
+  Declare the fields under `body` of the action, so that it gets no button, and
+  draw a form with that action.
+- `webhooks`: each event succeeds about a record of the workspace and about one
+  that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
+  comes only about a record that is there: Clockify sends it again until the
+  add-on finds the record. An event whose kind of record the emulator does not
+  hold is a warning.
+- `jobs.schedules` and `jobs.work`: the scheduled jobs succeed, also when the
+  installation, an action or a webhook started them first. Jobs with one open run
+  per workspace take turns. A job that never started, that called none of its
+  `uses`, or that failed after a webhook or an action is a warning. A job that
+  fails after an action with `start` fails the check.
+- `lists.complete`: a warning names each list of which the add-on read a page
+  and not the next one, and each list that has one page or less in the emulator.
+- `input.wrong`: no page, view or action answers HTTP 500 to a missing field, a
+  wrong type, a very long text, a body that is no JSON object or a wrong query.
+  Another answer, such as 503 with a reason, passes.
+- `pages.outage`: each page opens while every call to Clockify answers 500, and
+  while it answers 429. The kit answers for a page that lets Clockify's error
+  through, with a page that says what happened. A page that answers HTTP 500
+  without a document, or nothing, fails.
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
   catalogue, not from the spec, so a table keyed by another column name fails
-  too. A catalogue that cannot be read fails the check. It is skipped when the
-  add-on stored no row of the workspace, other than its installation, before
-  removal.
+  too. A catalogue that cannot be read fails the check. A warning names each
+  table that held no row of the workspace before removal, because nothing shows
+  that its rows go. An add-on without a table of its own skips it.
 - `performance`: each page, lifecycle and webhook request answers within
   2000 ms. The Marketplace asks for fast responses without a number, so this
   budget is local.
@@ -354,7 +393,8 @@ that a tool can read. The checks are:
   project has no such file.
 - `twin.refusals`: the emulator had a measured answer for each request of the
   add-on. When it answers 501, the offline result says nothing about that
-  operation, so compare it with a real workspace.
+  operation, so compare it with a real workspace. A request that depends on an
+  example value of the checks does not count here: `routes.success` warns about it.
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
   production dependencies. A machine that does not reach the npm registry skips
   it, because that says nothing about the add-on. Run it elsewhere before you

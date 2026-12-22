@@ -1,57 +1,52 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { startTwin } from "./twin.js";
 
-// Each test starts the add-on against the local Clockify emulator and calls a view or action the
-// way Clockify's page does, with a signed token. Run them with npm test. A failing handler prints a
-// [clockify-addon] line with the cause.
-test("POST /api/billable-sweep", async (t) => {
+const SWEEP = "/api/billable-sweep";
+
+test("a sweep marks entries billable, and its progress says how many", async (t) => {
   const twin = await startTwin(t);
-  // Seed what the handler reads first, as a workspace user, for example:
-  //   const tag = (await twin.user("POST", "/tags", {name:"Example"})).body;
-  //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
-  const { status, body } = await twin.call("/api/billable-sweep", {
+  const entry = (
+    await twin.user("POST", "/time-entries", {
+      start: "2026-12-16T08:00:00Z",
+      end: "2026-12-16T09:00:00Z",
+      description: "Review",
+      billable: false,
+    })
+  ).body;
+  const started = await twin.call(SWEEP, {
     method: "POST",
-    body: { from: "2026-12-16", to: "2026-12-16", userIds: ["example"] },
+    body: { from: "2026-12-16", to: "2026-12-16", userIds: [entry.userId] },
   });
-  assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
-  // Then check the exact reply and the workspace, for example:
-  //   assert.equal(status, 200); assert.deepEqual(body, {...});
-  //   assert.equal((await twin.user("GET", "/tags/" + tag.id)).body.archived, true);
-  // and the failures: an unknown ID answers 404, and Clockify's own "doesn't belong" 400 becomes 404 too.
+  assert.equal(started.status, 202);
+  let progress;
+  do {
+    await delay(20);
+    progress = await twin.call(`${SWEEP}/${started.body.jobId}`);
+    assert.equal(progress.status, 200);
+  } while (progress.body.status === "running");
+  assert.deepEqual(progress.body, { status: "done", changed: 1 });
   assert.equal(
-    (
-      await twin.call("/api/billable-sweep", {
-        method: "POST",
-        body: { from: "2026-12-16", to: "2026-12-16", userIds: ["example"] },
-        role: "member",
-      })
-    ).status,
-    403,
-  );
-  assert.equal(
-    (await twin.anonymous("/api/billable-sweep", { method: "POST" })).status,
-    401,
+    (await twin.user("GET", `/time-entries/${entry.id}`)).body.billable,
+    true,
   );
 });
 
-test("GET /api/billable-sweep/:jobId", async (t) => {
+test("an unknown sweep, a member and a stranger are refused", async (t) => {
   const twin = await startTwin(t);
-  // Seed what the handler reads first, as a workspace user, for example:
-  //   const tag = (await twin.user("POST", "/tags", {name:"Example"})).body;
-  //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
-  const { status, body } = await twin.call("/api/billable-sweep/example");
-  assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
-  // Then check the exact reply and the workspace, for example:
-  //   assert.equal(status, 200); assert.deepEqual(body, {...});
-  //   assert.equal((await twin.user("GET", "/tags/" + tag.id)).body.archived, true);
-  // and the failures: an unknown ID answers 404, and Clockify's own "doesn't belong" 400 becomes 404 too.
+  const request = {
+    method: "POST",
+    body: { from: "2026-12-16", to: "2026-12-16", userIds: ["example"] },
+  } as const;
+  assert.equal((await twin.call(`${SWEEP}/example`)).status, 404);
   assert.equal(
-    (await twin.call("/api/billable-sweep/example", { role: "member" })).status,
+    (await twin.call(SWEEP, { ...request, role: "member" })).status,
     403,
   );
   assert.equal(
-    (await twin.anonymous("/api/billable-sweep/example")).status,
-    401,
+    (await twin.call(`${SWEEP}/example`, { role: "member" })).status,
+    403,
   );
+  assert.equal((await twin.anonymous(SWEEP, { method: "POST" })).status, 401);
 });
