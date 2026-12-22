@@ -92,14 +92,15 @@ import { page } from "../generated/pages.js";
     "jobs.send",
     `${rows}
   if (!rows.length) return;
-  await ctx.deliver("mail", {
+  const { status } = await ctx.deliver("mail", {
     id: \`notes-\${rows.length}\`,
     to: "/messages",
     body: {
       to: "office@example.invalid",
       html: html\`<ul>\${rows.map((row) => html\`<li>\${String(row.client_name)}: \${String(row.text)}</li>\`)}</ul>\`.value,
     },
-  });`,
+  });
+  return { mail: status };`,
     'import { html } from "@apet97/clockify-addon-sdk/ui/blocks";\n',
   ),
   "lifecycle.deleted": handlerFile("Lifecycle", "lifecycle.deleted", ""),

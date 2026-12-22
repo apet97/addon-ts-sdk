@@ -5,6 +5,7 @@
  * name stands for, not how it is written.
  */
 import { isBuiltin } from "node:module";
+import { returned } from "./syntax.mjs";
 
 const networkGlobal = new Set([
   "fetch",
@@ -296,7 +297,7 @@ export function outsideReader({
     return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
   };
   /** The IDs of the services that an expression can be, or undefined when the code does not show them. */
-  function servicesOf(input) {
+  function servicesOf(input, within = []) {
     const node = bare(ts, input);
     if (
       ts.isPropertyAccessExpression(node) ||
@@ -312,7 +313,15 @@ export function outsideReader({
     if (from && ts.isBindingElement(from) && holdsServices(typeOf(from.parent)))
       return [nameOf(from)];
     if (from && ts.isVariableDeclaration(from) && from.initializer)
-      return servicesOf(from.initializer);
+      return servicesOf(from.initializer, within);
+    if (!from || !ts.isParameter(from) || within.includes(from)) return;
+    // A function of the project gets the service from its callers.
+    const given = givenTo(from).map((value) =>
+      servicesOf(value, [...within, from]),
+    );
+    return given.length && given.every(Boolean)
+      ? [...new Set(given.flat())]
+      : undefined;
   }
 
   let given;
@@ -399,7 +408,7 @@ export function outsideReader({
     if (ts.isCallExpression(node)) {
       const callee = bare(ts, node.expression);
       const body = checker.getResolvedSignature(node)?.declaration;
-      if (body && own(body) && body.body) return any(...returned(body.body));
+      if (body && own(body) && body.body) return any(...returned(ts, body));
       if (ts.isPropertyAccessExpression(callee))
         return keepsStart.has(callee.name.text)
           ? of(callee.expression)
@@ -421,19 +430,6 @@ export function outsideReader({
       ["href", "origin"].includes(node.name.text)
       ? of(node.expression)
       : unknown;
-  }
-  /** What a function of the project gives back. */
-  function returned(body) {
-    if (!ts.isBlock(body)) return [body];
-    const found = [];
-    const look = (node) => {
-      if (ts.isFunctionLike(node)) return;
-      if (ts.isReturnStatement(node) && node.expression)
-        found.push(node.expression);
-      ts.forEachChild(node, look);
-    };
-    look(body);
-    return found;
   }
 
   /** The kinds of outside service whose `fetch` a function is, under any name. */
@@ -510,14 +506,16 @@ export function outsideReader({
     const callee = bare(ts, node.expression);
     if (isKitType(typeOf(callee), "Deliver")) {
       const message = init && typeOf(init);
+      // A type such as DeliveryMessage has each option, so it does not tell.
+      const lacks = (option) =>
+        Boolean(message) &&
+        !(message.flags & ts.TypeFlags.Any) &&
+        !message.getProperty(option);
       return {
         kind: "message",
         services: literals(address),
-        // A type such as DeliveryMessage has the function as an option, so it does not tell.
-        unread:
-          Boolean(message) &&
-          !(message.flags & ts.TypeFlags.Any) &&
-          !message.getProperty("readAnswer"),
+        unread: lacks("readAnswer"),
+        again: !lacks("attempt"),
       };
     }
     const types = fetchOf(callee);
@@ -595,6 +593,27 @@ export function outsideReader({
 }
 
 /**
+ * The finding for a call of a service that the add-on reads, when its declaration has no example of an answer. Without
+ * one, the tests and the checks see only what the add-on does with an answer that it cannot read.
+ */
+export function readFinding(item, { kind, services, at }, outside = {}) {
+  if (kind !== "request") return;
+  const silent = services?.find(
+    (id) =>
+      outside[id]?.reads?.length &&
+      !Object.keys(outside[id].answers ?? {}).length,
+  );
+  return (
+    silent && {
+      code: "E_OUTSIDE_ANSWERS",
+      item,
+      at,
+      message: `${item} calls outside.${silent} at ${at}, and the spec has no example of what comes back. The tests, the local host and npm run ready then answer {"ok":true}, so nobody sees what the add-on does with a real answer. Write one for each path in \`outside.${silent}.answers\`, as text or JSON: { "": <the answer to every path> }.`,
+    }
+  );
+}
+
+/**
  * The finding for one thing that `read` saw in the code of a handler. `outside` is the block of the spec. With a
  * `reason`, a comment in the code accepts the finding.
  */
@@ -636,7 +655,7 @@ export function outsideFinding(
                 code: "E_ANSWER_UNREAD",
                 item,
                 at,
-                message: `${item} sends a message to outside.${slack} at ${at} without readAnswer. The Slack Web API answers 200 for a failure too and names it in the body, so the message counts as delivered when nobody gets it. Give the message readAnswer, which says what the body means. The recipe send-message.md shows it for Slack.`,
+                message: `${item} sends a message to outside.${slack} at ${at} without readAnswer. The Slack Web API answers 200 for a failure too and names it in the body, so the message counts as delivered when nobody gets it. Give the message readAnswer, which says what the body means. The recipe slack-message.md shows it for Slack.`,
               }
             : undefined)
         );

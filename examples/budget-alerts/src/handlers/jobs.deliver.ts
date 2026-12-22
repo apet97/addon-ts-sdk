@@ -1,4 +1,7 @@
-import type { DeliveryResult } from "@apet97/clockify-addon-sdk/define";
+import {
+  forEachRecord,
+  type DeliveryResult,
+} from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { JobHandler } from "../generated/handlers.js";
 import {
@@ -9,8 +12,6 @@ import {
   type Alert,
 } from "../lib/budgets.js";
 import { alertMessage, signingSecret } from "../lib/delivery.js";
-
-const BATCH = 100;
 
 function deliveryOf(result: DeliveryResult): Alert["delivery"] {
   switch (result.status) {
@@ -37,35 +38,31 @@ const handler: JobHandler<"jobs.deliver"> = async (ctx) => {
     uncertain: 0,
     unsent: 0,
   };
-  let after = 0;
-  for (;;) {
-    const open = await openAlerts(db, workspaceId, after, BATCH);
-    if (!open.length) return done;
+  await forEachRecord(openAlerts(db, workspaceId), async (alert) => {
+    // An admin can save other settings while the job sends, so each alert goes out with those that are saved now.
     const { destination, saves } = await configOf(db, workspaceId);
     const secret = await signingSecret(ctx);
-    for (const alert of open) {
-      after = alert.number;
-      let { delivery, reason } = alert;
-      if (destination && secret !== undefined) {
-        const result = await ctx.deliver("alerts", {
-          ...alertMessage(workspaceId, alert, destination, secret),
-          // Saving the settings again sends an alert that the address refused.
-          attempt: saves,
-        });
-        delivery = deliveryOf(result);
-        reason = "reason" in result ? result.reason : null;
-      } else if (delivery === "pending") {
-        delivery = "unsent";
-        reason = null;
-      }
-      await ctx.fencedAtomic([
-        sql(
-          "UPDATE alerts SET delivery = ?, reason = ? WHERE workspace_id = ? AND alert_id = ? AND delivery IN ('pending', 'blocked')",
-          [delivery, reason, workspaceId, alert.id],
-        ),
-      ]);
-      done[delivery]++;
+    let { delivery, reason } = alert;
+    if (destination && secret !== undefined) {
+      const result = await ctx.deliver("alerts", {
+        ...alertMessage(workspaceId, alert, destination, secret),
+        // Saving the settings again sends an alert that the address refused.
+        attempt: saves,
+      });
+      delivery = deliveryOf(result);
+      reason = "reason" in result ? result.reason : null;
+    } else if (delivery === "pending") {
+      delivery = "unsent";
+      reason = null;
     }
-  }
+    await ctx.fencedAtomic([
+      sql(
+        "UPDATE alerts SET delivery = ?, reason = ? WHERE workspace_id = ? AND alert_id = ? AND delivery IN ('pending', 'blocked')",
+        [delivery, reason, workspaceId, alert.id],
+      ),
+    ]);
+    done[delivery]++;
+  });
+  return done;
 };
 export default handler;

@@ -340,6 +340,8 @@ const pausing = defineAddon({
   },
 });
 
+const WRITE = "jobs.pause tags.update";
+
 const last = async (world: InvariantWorld) => {
   const [row] = await world.db.run(
     sql("SELECT value_json FROM clockify_addon_data WHERE collection = 'run'"),
@@ -412,6 +414,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
       addon: pausing,
       env: { now: () => START },
       invariants: [],
+      untriedWrites: { [WRITE]: "The job fails before it" },
       steps: [
         {
           name: "the job sleeps",
@@ -436,6 +439,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
       ...bareWorld,
       addon: pausing,
       invariants: [],
+      untriedWrites: { [WRITE]: "The test starts no job" },
       steps: [
         {
           name: "a person prepares 120 tags",
@@ -587,6 +591,7 @@ describe("checkInvariants and the add-on's pauses", { timeout: 60_000 }, () => {
         };
       },
       invariants: [],
+      untriedWrites: { [WRITE]: "The test starts no job" },
       steps: [
         {
           name: "a page reads tags",

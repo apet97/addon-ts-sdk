@@ -372,9 +372,12 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A message or a call with a body is refused without it.                                                                                                                                                                         |
+| `E_OUTSIDE_ANSWERS`                                | Give an example of each answer in `outside.<id>.answers`. Without one, no test sees what the add-on does with a real answer.                                                                                                                                                            |
 | `E_OUTSIDE_UNUSED`                                 | Use the declared service, or remove it from `outside`.                                                                                                                                                                                                                                  |
 | `E_ANSWER_UNREAD`                                  | Give the message to the Slack Web API `readAnswer`. Slack answers 200 for a failure too, and without the function the message counts as delivered.                                                                                                                                      |
 | `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                                                                                                             |
+| `E_RESULT_UNREAD`                                  | Look at what `ctx.deliver` answers. It says whether the service has the message, or why not, and nothing else says it.                                                                                                                                                                  |
+| `E_MESSAGE_ID`                                     | Make the ID of a message from the record that it is about, or store it with the record. With the time or a random part in it, each call brings a new message.                                                                                                                           |
 | `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not. `--check` accepts an open entry.                                                                                                                                  |
 | `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and neither a job with `every` nor `reconciled` of a projection sends or starts the job that does. A waiting message then never goes out.                                                                                                            |
 | `E_RAW_SEND`                                       | A job, a webhook or a lifecycle hook sends data with `ctx.outside`, and nobody waits for the answer. Send it with `ctx.deliver` from a job. A `// raw-send: <reason>` comment accepts a call whose answer the handler needs.                                                            |
@@ -506,7 +509,9 @@ that a tool can read. The checks are:
   unless a `// raw-clock: <reason>` comment above it accepts it: a handler
   reads the time from `ctx.now()`. A call to a host that does not go through
   `ctx.outside` or `ctx.deliver`, a message to the Slack Web API without
-  `readAnswer` (`E_ANSWER_UNREAD`), a variable read from the environment, an
+  `readAnswer` (`E_ANSWER_UNREAD`), a message whose result the code drops
+  (`E_RESULT_UNREAD`) or whose ID is another one in each call (`E_MESSAGE_ID`),
+  a variable read from the environment, an
   update with an old body, because it is sent again or because another Clockify
   call runs between the read and the save (`E_STALE_RESEND`), and a stop of
   whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
@@ -632,6 +637,9 @@ that a tool can read. The checks are:
   the check runs the job once more and refuses its first message. A job that does
   not send the others fails, and the check names the job and the message. A job
   whose messages no run showed is a warning.
+- `messages.again`: a warning that names each job whose messages no person can send
+  again. After ten sends a message waits for another address or a higher `attempt`,
+  and no call of `ctx.deliver` in that job gives `attempt`.
 - `pages.people`: the check fills the workspace up to 300 people and opens each
   page and view once more. One that sends about one request to Clockify for each
   person is a warning, with the number of its requests and the seconds that they

@@ -28,16 +28,23 @@ export interface Declared {
   readonly messages: boolean;
   readonly entries: boolean;
   readonly projects: boolean;
-  /** Each number of the managed settings, by the ID of its setting. */
-  readonly numbers: ReadonlyMap<string, number>;
+  /** The managed settings with their first values, by ID. */
+  readonly settings: ReadonlyMap<string, Setting>;
 }
 
-/** The numbers among settings, however deep the tabs and groups of a form hold them. */
-export function numbersOf(value: unknown, found = new Map<string, number>()) {
+interface Setting {
+  readonly id: string;
+  readonly name: string;
+  readonly value: unknown;
+}
+
+/** The settings of a form, however deep its tabs and groups hold them. */
+export function settingsOf(value: unknown, found = new Map<string, Setting>()) {
   if (value === null || typeof value !== "object") return found;
-  const { id: setting, value: number } = value as { id?: unknown; value?: unknown };
-  if (typeof setting === "string" && typeof number === "number") found.set(setting, number);
-  for (const item of Object.values(value)) numbersOf(item, found);
+  const { id: setting, name, value: held } = value as Partial<Setting>;
+  if (typeof setting === "string" && held !== undefined)
+    found.set(setting, { id: setting, name: String(name), value: held });
+  for (const item of Object.values(value)) settingsOf(item, found);
   return found;
 }
 
@@ -73,7 +80,7 @@ export function declared(
       Object.values(definition.outside ?? {}).some(({ sends }) => Boolean(sends?.length)),
     entries: touches(/^(?:timeEntries|reports)\./, /TIME_ENTRY|TIMER/),
     projects: touches(/^(?:projects|reports)\./, /PROJECT/),
-    numbers: numbersOf(manifest.settings),
+    settings: settingsOf(manifest.settings),
   };
 }
 
@@ -97,12 +104,17 @@ const seeded = (record: string) => record.startsWith("eda1");
 type Row = Readonly<Record<string, unknown>>;
 type Seed = Readonly<Record<string, readonly Row[]>>;
 
-const person = (index: string, name: string, role?: string, membershipStatus = "ACTIVE"): Row => ({
+const person = (
+  index: string,
+  name: string,
+  roles: readonly Row[] = [],
+  membershipStatus = "ACTIVE",
+): Row => ({
   id: index,
   name,
   email: `${index}@example.com`,
   status: "ACTIVE",
-  roles: role ? [{ role }] : [],
+  roles,
   settings: { weekStart: "MONDAY", timeZone: "UTC" },
   // Clockify's list keeps the account's status: that a person left shows in the membership.
   memberships: [{ userId: index, membershipType: "WORKSPACE", membershipStatus }],
@@ -146,23 +158,26 @@ const entry = (
 
 /** Clockify documents the team manager from this plan on. */
 const WITHOUT_MANAGERS = ["FREE", "BASIC"];
-/**
- * Records for which the emulator refuses a whole report: no recording shows how a report has them. An add-on that
- * reads reports runs without them, and the check names each one.
- */
-const IN_NO_REPORT = {
-  running: "the record of a running timer",
-  pause: "the record of a break",
-  archived: "the record of an entry on an archived project",
-  midnight: "the records of entries over midnight and over the end of a week",
-} as const;
-const readsReports = ({ operations }: Declared) =>
-  operations.some((name) => name.startsWith("reports."));
-const NO_REPORT = "the emulator has no recorded report that contains one";
+/** The role of a team manager, with the people of the team as Clockify's user list names them. */
+const LEADS = {
+  role: "TEAM_MANAGER",
+  entities: [
+    { id: NAMESAKE, name: "Everyday Person" },
+    { id: OTHER_NAMESAKE, name: "Everyday Person" },
+    { id: LEFT, name: "Everyday Leaver" },
+    { id: TIMEKEEPER, name: "Everyday Timekeeper" },
+  ],
+};
+const readsAttendance = ({ operations }: Declared) => operations.includes("reports.attendance");
 /** The ordinary records that this add-on does without. */
 export const missingRecords = (facts: Declared) =>
-  facts.entries && readsReports(facts)
-    ? Object.values(IN_NO_REPORT).map((name) => ({ name, reason: NO_REPORT }))
+  readsAttendance(facts)
+    ? [
+        {
+          name: "the record of a running timer",
+          reason: "the emulator has no recorded attendance report of a day that contains one",
+        },
+      ]
     : [];
 
 /** The records that a real workspace has before the add-on is installed. */
@@ -181,12 +196,8 @@ export function ordinaryRecords(
     users: [
       person(NAMESAKE, "Everyday Person"),
       person(OTHER_NAMESAKE, "Everyday Person"),
-      person(LEFT, "Everyday Leaver", undefined, "INACTIVE"),
-      person(
-        MANAGER,
-        "Everyday Manager",
-        WITHOUT_MANAGERS.includes(plan) ? undefined : "TEAM_MANAGER",
-      ),
+      person(LEFT, "Everyday Leaver", [], "INACTIVE"),
+      person(MANAGER, "Everyday Manager", WITHOUT_MANAGERS.includes(plan) ? [] : [LEADS]),
       person(TIMEKEEPER, "Everyday Timekeeper"),
     ],
     ...((entries || projects) && {
@@ -208,18 +219,13 @@ export function ordinaryRecords(
           projectId: WITHOUT_CLIENT,
         }),
         entry(3, yesterday + 3 * MINUTE, HOUR, currency, { userId: LEFT, projectId: WITH_CLIENT }),
-        ...(readsReports(facts)
+        entry(4, yesterday + 4 * MINUTE, HOUR, currency, { userId: MANAGER, projectId: ARCHIVED }),
+        entry(5, yesterday + 3 * HOUR, HALF_HOUR, currency, { type: "BREAK" }),
+        entry(6, midnight - HALF_HOUR, HOUR, currency, { userId: OTHER_NAMESAKE }),
+        entry(7, monday - HALF_HOUR, HOUR, currency, { userId: NAMESAKE }),
+        ...(readsAttendance(facts)
           ? []
-          : [
-              entry(5, yesterday + 3 * HOUR, HALF_HOUR, currency, { type: "BREAK" }),
-              entry(4, yesterday + 4 * MINUTE, HOUR, currency, {
-                userId: MANAGER,
-                projectId: ARCHIVED,
-              }),
-              entry(6, midnight - HALF_HOUR, HOUR, currency, { userId: OTHER_NAMESAKE }),
-              entry(7, monday - HALF_HOUR, HOUR, currency, { userId: NAMESAKE }),
-              entry(8, minute - 2 * HOUR, null, currency, { userId: TIMEKEEPER }),
-            ]),
+          : [entry(8, minute - 2 * HOUR, null, currency, { userId: TIMEKEEPER })]),
       ],
     }),
   };
@@ -286,6 +292,12 @@ export function joinSeeds(own: unknown, ...added: readonly Seed[]): Record<strin
   return joined;
 }
 
+/** Wait for the effect of a request, at most 100 turns: it can be refused, or wait for work of the add-on. */
+export async function until(done: () => boolean) {
+  for (let turn = 0; turn < 100 && !done(); turn++)
+    await new Promise<void>((resolve) => void setTimeout(resolve, 1));
+}
+
 /** A step cannot run here: the twin has no answer, or the world of the run forbids it. */
 export class NotPossible extends Error {}
 
@@ -318,14 +330,16 @@ export class People {
   private lengths: number;
   /** The description that a person last gave an entry. */
   readonly saved = new Map<string, unknown>();
-  /** The numbers that the settings have now. */
-  readonly numbers: Map<string, number>;
+  /** The settings as they are now. */
+  readonly settings: Map<string, Setting>;
+  /** Changes of people whose deliveries can still be on the way. */
+  private readonly changes: Promise<unknown>[] = [];
   constructor(
     readonly world: InvariantWorld,
     readonly random: InvariantRandom,
     readonly facts: Declared,
   ) {
-    this.numbers = new Map(facts.numbers);
+    this.settings = new Map(facts.settings);
     this.lengths = random.int(3);
   }
 
@@ -378,17 +392,28 @@ export class People {
     return row;
   }
 
-  /** Change an entry the way Clockify's own pages do, where the public API has no request for it. */
+  /** Make a change that Clockify's own pages make, and for which the public API has no request. */
   async act(
-    change: "timeEntries.restore" | "timeEntries.split",
-    timeEntryId: string,
-    more: Row = {},
+    change: "timeEntries.restore" | "timeEntries.split" | "workspaces.joinUser",
+    input: Row,
   ) {
     const clock = this.world.clock as unknown as {
       act(change: string, input: object): Promise<{ record: unknown }>;
     };
-    const { record } = await clock.act(change, { timeEntryId, ...more });
+    const { record } = await clock.act(change, input);
     for (const row of [record].flat() as TwinEntry[]) this.made.add(row.id);
+  }
+
+  /** Somebody accepts an invitation to the workspace. */
+  async join() {
+    const { clock, workspaceId } = this.world;
+    const users = clock.state.users as Row[];
+    const index = id("a", 0x100 + users.length);
+    const invited = person(index, "Everyday Newcomer");
+    joinWorkspace([invited], workspaceId);
+    users.push(invited);
+    await this.act("workspaces.joinUser", { userId: index });
+    return index;
   }
 
   /** The last whole minute. */
@@ -396,13 +421,17 @@ export class People {
     return Math.floor(this.world.clock.now() / MINUTE) * MINUTE;
   }
 
+  /** The people for whom the emulator takes every change of an entry, when they are free to log time. */
+  private known() {
+    const free = this.world.people();
+    return [this.world.clock.userId, NAMESAKE].filter((user) => free.includes(user));
+  }
+
   /** The installing user or another member, whoever is free to log time. */
   someone() {
-    const free = this.world.people();
-    const { userId } = this.world.clock;
+    const [first, ...others] = this.known();
     // The installing user comes more often: only for them the emulator takes every entry.
-    const known = [userId, userId, NAMESAKE].filter((user) => free.includes(user));
-    const user = this.random.pick(known) ?? free[0];
+    const user = this.random.pick([first, first, ...others]) ?? this.world.people()[0];
     if (!user) throw new NotPossible("nobody in the workspace is free to log time");
     return user;
   }
@@ -428,47 +457,81 @@ export class People {
    * an entry can also be exactly that long, or a second shorter or longer.
    */
   length() {
-    const limits = [...this.numbers.values()]
-      .flatMap((number) => [number * MINUTE, number * HOUR])
+    const limits = [...this.settings.values()]
+      .flatMap(({ value }) => (typeof value === "number" ? [value * MINUTE, value * HOUR] : []))
       .map((ms) => Math.round(ms / 1_000) * 1_000)
       .filter((ms) => ms >= MINUTE && ms < DAY)
       .flatMap((ms) => [ms, ms - 1_000, ms + 1_000]);
-    const lengths = [limits, [2 * MINUTE, 45 * MINUTE, HOUR], [11 * HOUR]]
-      // No recorded report has an entry over the end of its range, and a long one can cross it.
-      .map((group) => group.filter((ms) => ms <= HOUR || !readsReports(this.facts)))
-      .filter((group) => group.length);
+    const lengths = [limits, [2 * MINUTE, 45 * MINUTE, HOUR], [11 * HOUR]].filter(
+      (group) => group.length,
+    );
     // Entries that follow each other are of another kind each.
     return this.random.pick(lengths[this.lengths++ % lengths.length]!)!;
   }
 
-  /** When work ended: in the last hours, or a day or a week ago. The second is a random one, so no two are alike. */
-  ended() {
-    const days = this.random.pick([0, 0, 1, 7])!;
-    const early = this.random.int(7_200) * 1_000;
-    if (!readsReports(this.facts)) return this.minute() - days * DAY - early;
-    // Early in the UTC afternoon it is the same day in every zone of the runs, so the entry is within one day.
-    const afternoon = Math.floor(this.minute() / DAY) * DAY + 14 * HOUR - early;
-    return afternoon - (days + (afternoon < this.minute() ? 0 : 1)) * DAY;
+  /** When work ended: some days ago. The second is a random one, so no two are alike. */
+  private ended(days: number) {
+    return this.minute() - days * DAY - this.random.int(7_200) * 1_000;
   }
 
   /** The projects that everybody can log time on, the author's too, or none. */
-  onProject(userId: string): Row {
+  private onProject(userId: string): Row {
     const { clock } = this.world;
     // The emulator knows from the installing user alone that Clockify takes an entry on such a project.
     if (userId !== clock.userId || this.random.chance(0.2)) return {};
-    const open = (clock.state.projects as { id: string; archived?: boolean; public?: boolean }[])
-      .filter((item) => !item.archived && item.public)
-      .map((item) => item.id);
+    const open = this.openProjects();
     // The projects of the suite are the ones that its rules are about.
     const own = open.filter((project) => !seeded(project));
     const projectId = this.random.pick(own.length ? own : open);
     return projectId ? { projectId } : {};
   }
 
-  /** An entry of the last days. */
-  recent(userId = this.someone()) {
-    const end = this.ended();
-    return this.log(end - this.length(), end, userId, this.onProject(userId));
+  private openProjects() {
+    const all = this.world.clock.state.projects as readonly {
+      id: string;
+      archived?: boolean;
+      public?: boolean;
+    }[];
+    return all.filter((item) => !item.archived && item.public).map((item) => item.id);
+  }
+
+  /**
+   * Who worked, when and on what. Every second time it is the person, the day and the project of an entry of the suite,
+   * because its rules look there, unless that day is more than `within` days ago.
+   */
+  work(userId?: string, within = Infinity) {
+    const free = this.world.people();
+    const today = Math.floor(this.minute() / DAY);
+    const ago = ({ timeInterval: { end } }: TwinEntry) =>
+      Math.max(0, today - Math.floor(Date.parse(end!) / DAY));
+    const like = this.random.chance(0.5)
+      ? this.random.pick(
+          (this.world.clock.state.entries as TwinEntry[]).filter(
+            (item) =>
+              !this.owns(item.id) &&
+              item.timeInterval.end &&
+              ago(item) <= within &&
+              free.includes(userId ?? item.userId),
+          ),
+        )
+      : undefined;
+    const user = userId ?? like?.userId ?? this.someone();
+    const days = like
+      ? ago(like)
+      : this.random.pick([0, 0, 1, 7].filter((some) => some <= within))!;
+    const end = this.ended(days);
+    const projectId = like?.projectId;
+    const more =
+      projectId && user === this.world.clock.userId && this.openProjects().includes(projectId)
+        ? { projectId }
+        : this.onProject(user);
+    return { user, start: end - this.length(), end, more };
+  }
+
+  /** A person logs an entry. It ends in the last days, or on the day of an entry of the suite, as `work` says. */
+  recent(userId?: string, within?: number) {
+    const { user, start, end, more } = this.work(userId, within);
+    return this.log(start, end, user, more);
   }
 
   /** Save the whole entry with a change, as Clockify's own form does. */
@@ -492,6 +555,45 @@ export class People {
       this.saved.delete(entryId);
       throw error;
     }
+  }
+
+  /**
+   * Somebody halves or deletes an entry of the harness. When `about` names an entry of the harness by its ID, it is that
+   * one. The add-on has the delivery when this returns. If the delivery has to wait for work of the add-on, only
+   * Clockify has the change, and `changed` waits for the rest. The result says what the person did.
+   */
+  async change(random: InvariantRandom, about: string): Promise<string | undefined> {
+    const known = this.known();
+    const entries = (this.world.clock.state.entries as TwinEntry[]).filter(
+      (item) => this.owns(item.id) && item.timeInterval.end && known.includes(item.userId),
+    );
+    const named = entries.filter((item) => about.includes(item.id));
+    const entry = random.pick(named.length ? named : entries);
+    if (!entry) return undefined;
+    const { id: entryId, userId, timeInterval } = entry;
+    const [start, end] = [timeInterval.start, timeInterval.end!].map((at) => Date.parse(at));
+    const half = start! + Math.floor((end! - start!) / 2_000) * 1_000;
+    const deletes = random.chance(0.5);
+    let over = false;
+    this.changes.push(
+      (deletes
+        ? this.send(userId, "DELETE", `/time-entries/${entryId}`)
+        : this.edit(entryId, { end: iso(half) })
+      )
+        .catch(() => undefined)
+        .then(() => {
+          over = true;
+        }),
+    );
+    await until(() => over);
+    const now = this.entry(entryId)?.timeInterval.end;
+    const taken = deletes ? !now : Date.parse(now!) === half;
+    return taken ? `${userId} ${deletes ? "deletes" : "halves"} ${entryId}` : undefined;
+  }
+
+  /** The deliveries of all these changes came to the add-on. */
+  async changed() {
+    await Promise.all(this.changes.splice(0));
   }
 }
 
@@ -543,9 +645,8 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
     entry: true,
     again: true,
     async run(people) {
-      const user = people.someone();
-      const end = people.ended();
-      await people.log(end - people.length(), null, user, people.onProject(user));
+      const { user, start, end, more } = people.work();
+      await people.log(start, null, user, more);
       await people.send(user, "PATCH", `/user/${user}/time-entries`, { end: iso(end) });
     },
   },
@@ -557,7 +658,7 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
     async run(people) {
       const { id: entryId, userId } = await people.recent();
       await people.send(userId, "DELETE", `/time-entries/${entryId}`);
-      await people.act("timeEntries.restore", entryId);
+      await people.act("timeEntries.restore", { timeEntryId: entryId });
     },
   },
   {
@@ -577,7 +678,7 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
       const { id: entryId, timeInterval } = await people.recent();
       const start = Date.parse(timeInterval.start);
       const half = Math.floor((Date.parse(timeInterval.end!) - start) / 2_000) * 1_000;
-      await people.act("timeEntries.split", entryId, { at: iso(start + half) });
+      await people.act("timeEntries.split", { timeEntryId: entryId, at: iso(start + half) });
     },
   },
   {
@@ -617,9 +718,10 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
       const { facts, world } = people;
       await people.down(async () => {
         // Without a scheduled job nothing tells the add-on what it missed, so only time passes.
+        // The job finds the entries when it reads four weeks again.
         if (facts.entries && facts.scheduled) {
-          const gone = await people.recent();
-          await people.recent();
+          const gone = await people.recent(undefined, 6);
+          await people.recent(undefined, 6);
           await people.send(gone.userId, "DELETE", `/time-entries/${gone.id}`);
         }
         await world.advance(21 * DAY);
@@ -648,7 +750,7 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
   ),
   {
     name: "a person logs an entry over midnight",
-    applies: (facts) => facts.entries && (!readsReports(facts) || NO_REPORT),
+    applies: onEntries,
     entry: true,
     async run(people) {
       const midnight = Math.floor(people.minute() / DAY) * DAY - DAY;
@@ -666,6 +768,63 @@ export const EVERYDAY_STEPS: readonly EverydayStep[] = [
           isPublic: true,
           hourlyRate: { amount },
         });
+    },
+  },
+  {
+    name: "a project loses its client, its task and its members",
+    applies: (facts) => facts.entries && facts.projects,
+    entry: true,
+    async run(people) {
+      const { clock } = people.world;
+      const { userId } = clock;
+      const send = (method: string, path: string, body?: Row) =>
+        people.send(userId, method, path, body);
+      // The clients of the suite are the ones that its rules are about.
+      const clients = clock.state.clients as readonly { id: string; archived?: boolean }[];
+      const own = clients.filter((client) => !client.archived && !seeded(client.id));
+      const form = { name: `Everyday project ${people.random.int(1e9)}`, isPublic: true };
+      const { id: projectId } = await send("POST", "/projects", {
+        ...form,
+        clientId: people.random.pick(own)?.id ?? CLIENT,
+      });
+      const { id: taskId } = await send("POST", `/projects/${projectId}/tasks`, { name: "Task" });
+      const { start, end } = people.work(userId);
+      const first = await people.log(start, end, userId, { projectId, taskId });
+      // Without this entry, the add-on has nothing of the project that only a job could correct.
+      await send("DELETE", `/time-entries/${first.id}`);
+      await send("PUT", `/projects/${projectId}`, { ...form, clientId: "" });
+      await send("PUT", `/projects/${projectId}/tasks/${taskId}`, { name: "Task", status: "DONE" });
+      await send("DELETE", `/projects/${projectId}/tasks/${taskId}`);
+      await send("PATCH", `/projects/${projectId}/memberships`, { memberships: [] });
+      const later = people.work(userId);
+      await people.log(later.start, later.end, userId, { projectId });
+    },
+  },
+  {
+    name: "a new member joins and logs time",
+    applies: ({ entries, operations, events }) =>
+      entries || [...operations, ...events].some((name) => /^users\.|^USER/.test(name)),
+    time: true,
+    async run(people) {
+      const { world, facts } = people;
+      const user = await people.join();
+      await world.advance(DAY);
+      if (!facts.entries) return;
+      const { start, end } = people.work(user);
+      await people.log(start, end, user);
+    },
+  },
+  {
+    name: "an admin saves the settings without a change",
+    applies: ({ settings }) => settings.size > 0,
+    async run({ world, settings }) {
+      const saved = { settings: [...settings.values()] };
+      try {
+        await world.clock.sendLifecycle("SETTINGS_UPDATED", saved);
+      } catch (error) {
+        // Clockify let the add-on wait. The settings are the ones that the add-on has, so nothing got lost.
+        if ((error as Error).name !== "TimeoutError") throw error;
+      }
     },
   },
   passes("a year passes", (now) =>

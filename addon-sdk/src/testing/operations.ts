@@ -1,7 +1,9 @@
 import type { Operation } from "@apet97/clockify115-sdk/operations";
 import { once } from "../shared/once";
 
-const loadOperations = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/operations"));
+export const loadOperations = /* @__PURE__ */ once(
+  () => import("@apet97/clockify115-sdk/operations"),
+);
 
 /** The path of an operation as a pattern for the end of a URL's path. Its groups have the names of the path parameters. */
 export const pathOf = ({ path }: Pick<Operation, "path">): RegExp =>

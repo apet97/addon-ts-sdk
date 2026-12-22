@@ -16,6 +16,7 @@ import {
   checkInvariants,
   defineInvariants,
   formatInvariantReport,
+  INVARIANT_OWN_CHANGE,
   INVARIANT_PAGES,
   INVARIANT_PERSON_EDIT,
   INVARIANT_REST,
@@ -23,7 +24,7 @@ import {
   type InvariantFault,
   type InvariantWorld,
 } from "../src/testing";
-import { bareWorld } from "./bare-world";
+import { bareWorld, worldWith } from "./bare-world";
 
 const base = { name: "Everyday", baseUrl: "https://everyday.example", store: "sqlite" } as const;
 const EVENTS = [
@@ -542,4 +543,250 @@ describe("a rule that had nothing to compare", { timeout: 60_000 }, () => {
     // Two runs with a check after the installation, after each of two steps and at the end.
     expect(report.compared).toEqual({ "a long entry is flagged": 24 });
   });
+});
+
+describe("a write that no run made", { timeout: 60_000 }, () => {
+  const WRITE = "webhooks.entries timeEntries.update";
+  /** An add-on that makes a new entry billable when it is as long as `minutes` says. */
+  const marker = (minutes: number) =>
+    defineAddon({
+      ...base,
+      key: "marker",
+      webhooks: {
+        entries: webhook({
+          events: ["NEW_TIME_ENTRY"],
+          uses: ["timeEntries.get", "timeEntries.update"],
+          async handler(ctx) {
+            const { id: timeEntryId } = ctx.payload as unknown as Entry;
+            await writeOnce(
+              (entry) =>
+                ctx.clockify.timeEntries.update({
+                  timeEntryId,
+                  body: timeEntryUpdate.body(entry as never, { billable: true }),
+                } as never),
+              {
+                async read() {
+                  const entry = await ctx.clockify.timeEntries.get({ timeEntryId });
+                  const { start, end } = entry.timeInterval;
+                  const long = Date.parse(end!) - Date.parse(start!) >= minutes * 60_000;
+                  return long ? entry : undefined;
+                },
+              },
+            );
+          },
+        }),
+      },
+    });
+  const check = (minutes: number, options: Partial<CheckInvariantsOptions> = {}) =>
+    checkInvariants({
+      ...worldWith("a person logs an entry"),
+      addon: marker(minutes),
+      setting: { plan: "PRO" },
+      invariants: [],
+      steps: [nothing],
+      runs: 2,
+      length: 2,
+      ...options,
+    });
+  const YEAR = 365 * 24 * 60;
+
+  it("fails the check and names its handler and what to do", async () => {
+    const report = await check(YEAR);
+    expect(report).toMatchObject({ ok: false, failures: [], untried: [WRITE] });
+    expect(formatInvariantReport(report)).toContain(
+      "webhooks.entries never made its write timeEntries.update in 2 runs, so no rule saw what it does.",
+    );
+  });
+
+  it("passes when the suite says why, and the report repeats the reason", async () => {
+    const reason = "Nobody works for a year without a break";
+    const report = await check(YEAR, { untriedWrites: { [WRITE]: reason } });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.leftOut).toContainEqual({ name: WRITE, reason });
+  });
+
+  it.each(["", "  "])("needs a reason in words, not %j", async (reason) => {
+    await expect(check(YEAR, { untriedWrites: { [WRITE]: reason } })).rejects.toThrow(
+      `untriedWrites: ${JSON.stringify(WRITE)} needs a reason in words.`,
+    );
+  });
+
+  it("is counted when Clockify took it, and then a reason against it is wrong", async () => {
+    const made = await check(0);
+    expect(made.ok, formatInvariantReport(made)).toBe(true);
+    expect(made.writes[WRITE]).toBeGreaterThan(0);
+    const report = await check(0, { untriedWrites: { [WRITE]: "The emulator has no answer" } });
+    expect(report.ok).toBe(false);
+    expect(formatInvariantReport(report)).toContain("Remove the line.");
+  });
+
+  it("is a write that Clockify refused each time", async () => {
+    const report = await check(0, {
+      transport: async (request, next) =>
+        request.method === "PUT"
+          ? Response.json({ message: "The entry is locked", code: 4030 }, { status: 403 })
+          : next(request),
+    });
+    expect(report.untried, formatInvariantReport(report)).toEqual([WRITE]);
+  });
+
+  it("needs the name of a write that a handler declares", async () => {
+    const untriedWrites = { "webhooks.entries tags.create": "The add-on has no tags" };
+    await expect(check(0, { untriedWrites })).rejects.toThrow(
+      /untriedWrites has no option "webhooks.entries tags.create"/,
+    );
+  });
+});
+
+describe("a change of the add-on", { timeout: 60_000 }, () => {
+  /** An add-on that gives each entry a number in its description. */
+  const numbering = (looks: boolean, handled: () => void = () => undefined) =>
+    defineAddon({
+      ...base,
+      key: "numbering",
+      webhooks: {
+        entries: webhook({
+          events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+          uses: ["timeEntries.get", "timeEntries.update"],
+          async handler(ctx) {
+            handled();
+            const { id: timeEntryId } = ctx.payload as unknown as Entry;
+            const number = `#${timeEntryId.slice(-4)}`;
+            await writeOnce(
+              (entry) =>
+                ctx.clockify.timeEntries.update({
+                  timeEntryId,
+                  body: timeEntryUpdate.body(entry as never, {
+                    description: `${number} ${entry.description}`,
+                  }),
+                } as never),
+              {
+                async read() {
+                  const entry = await ctx.clockify.timeEntries.get({ timeEntryId });
+                  return looks && entry.description?.startsWith(number) ? undefined : entry;
+                },
+              },
+            );
+          },
+        }),
+      },
+    });
+  const check = (addon: CompiledAddon, steps: CheckInvariantsOptions["steps"] = [nothing]) =>
+    checkInvariants({
+      ...worldWith("a person logs an entry"),
+      addon,
+      setting: { plan: "PRO" },
+      invariants: [],
+      steps,
+      runs: 1,
+      length: 2,
+    });
+
+  it("fails the check when its own delivery leads to the next one without end", async () => {
+    let handled = 0;
+    const report = await check(numbering(false, () => handled++));
+    expect(report.failures, formatInvariantReport(report)).toMatchObject([
+      { invariant: INVARIANT_OWN_CHANGE, phase: "step" },
+    ]);
+    expect(report.failures[0]!.message).toMatch(
+      /^The add-on got TIME_ENTRY_UPDATED for [0-9a-f]{24}, which it had changed itself, and changed something for it again, 20 times in a row\./,
+    );
+    // Each run of the search for the simplest world ends as early.
+    expect(handled).toBeLessThan(1_000);
+  });
+
+  it("passes when the add-on looks before it writes", async () => {
+    const report = await check(numbering(true));
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("passes when a person undoes it again and again", async () => {
+    const undo = {
+      name: "a person writes the same text 25 times",
+      async run(world: InvariantWorld) {
+        const entries = `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`;
+        const save = async (method: string, url: string) => {
+          const response = await world.userFetch()(url, {
+            method,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              start: "2026-01-05T08:00:00Z",
+              end: "2026-01-05T09:00:00Z",
+              description: "Lunch",
+            }),
+          });
+          expect(response.ok).toBe(true);
+          return (await response.json()) as Entry;
+        };
+        const { id } = await save("POST", entries);
+        for (let count = 0; count < 25; count++) await save("PUT", `${entries}/${id}`);
+        expect(entriesOf(world).find((entry) => entry.id === id)?.description).toMatch(
+          /^#.* Lunch$/,
+        );
+      },
+    };
+    const report = await check(numbering(true), [undo]);
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("passes when it makes many changes for one delivery", async () => {
+    const versions = defineAddon({
+      ...base,
+      key: "versions",
+      webhooks: {
+        entries: webhook({
+          events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+          uses: ["timeEntries.get", "timeEntries.update"],
+          async handler(ctx) {
+            if (ctx.event === "TIME_ENTRY_UPDATED") return;
+            const { id: timeEntryId } = ctx.payload as unknown as Entry;
+            const entry = await ctx.clockify.timeEntries.get({ timeEntryId });
+            for (let version = 1; version <= 25; version++)
+              await ctx.clockify.timeEntries.update({
+                timeEntryId,
+                body: timeEntryUpdate.body(entry as never, { description: `Version ${version}` }),
+              } as never);
+          },
+        }),
+      },
+    });
+    const report = await check(versions);
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.writes["webhooks.entries timeEntries.update"]).toBeGreaterThanOrEqual(25);
+  });
+});
+
+it("says that a step changed a record of the harness, when the emulator has no answer to it", async () => {
+  const report = await checkInvariants({
+    ...worldWith("the ordinary records of a workspace"),
+    addon: counter(),
+    invariants: [],
+    steps: [
+      {
+        name: "an admin saves a project",
+        async run(world) {
+          const projects = world.clock.state.projects as {
+            id: string;
+            name: string;
+            clientId?: string;
+          }[];
+          // Another project of the harness has the same name and no client.
+          const { id, name } = projects.find(({ id, clientId }) => clientId && world.everyday(id))!;
+          await world.userFetch()(
+            `${world.clock.url}/workspaces/${world.workspaceId}/projects/${id}`,
+            {
+              method: "PUT",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ name, clientId: "", isPublic: true }),
+            },
+          );
+        },
+      },
+    ],
+    runs: 1,
+    length: 1,
+  });
+  expect(report.failures[0]?.message).toMatch(
+    / got no answer\. The emulator cannot answer projects\.update .* The harness made (eda1[0-9a-f]{20})\. Choose a record of your own: world\.everyday\(id\) is false for it\./,
+  );
 });

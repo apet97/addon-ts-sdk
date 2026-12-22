@@ -77,11 +77,11 @@ Each week has one batch ID, the same for every attempt. The add-on posts the bat
 }
 ```
 
-The kit's `ctx.deliver` sends the batch and records the attempt before it sends. A 2xx answer exports it. A 3xx or
-4xx answer refuses it, and a payroll officer can try again. After a 429 or a refused connection nobody has the batch:
-it waits, and the next hourly run after that checks the time and sends it. A 5xx answer, a lost connection or a
-process that stops during the send may have exported it: the add-on asks `GET <address>/<batch ID>` instead of sending
-again. The payroll system answers 200 when it has the batch and 404 only when it never accepted it and
+The kit's `ctx.deliver` sends the batch and records the attempt before it sends. A 2xx answer exports it. An answer
+about the batch itself, such as 400 or 422, refuses it, and a payroll officer can try again. After a 429, a refused
+connection or an answer about the address, such as 401 or 404, nobody has the batch: it waits, and the next hourly run
+after that checks the time and sends it, ten times at most. A 5xx answer, a lost connection or a process that stops
+during the send may have exported it: the add-on asks `GET <address>/<batch ID>` instead of sending again. The payroll system answers 200 when it has the batch and 404 only when it never accepted it and
 will not accept it later. After a 404 the export counts as refused, and a payroll officer can try again. Until the
 payroll system answers, the page says that the export's answer was lost, and the hourly check asks again. It asks only
 at the address that the batch went to, because another system cannot say what the first one has. When an admin changes

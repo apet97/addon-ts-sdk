@@ -42,17 +42,17 @@ const unanswered = async (response: Response): Promise<string | undefined> =>
 
 /**
  * A person's fetch that throws when the emulator has no measured answer. Such a request changes nothing, so a step that
- * goes on checks less than its suite says.
+ * goes on checks less than its suite says. `about` adds what it knows about the record in the path.
  */
 export const answeredOnly =
-  (send: typeof fetch): typeof fetch =>
+  (send: typeof fetch, about = (_path: string) => ""): typeof fetch =>
   async (input, init) => {
     const request = new Request(input, init);
     const { method } = request;
     const { pathname } = new URL(request.url);
     const response = await send(request);
     const reason = await unanswered(response);
-    if (reason) throw new Error(`${method} ${pathname} got no answer. ${reason}`);
+    if (reason) throw new Error(`${method} ${pathname} got no answer. ${reason}${about(pathname)}`);
     return response;
   };
 

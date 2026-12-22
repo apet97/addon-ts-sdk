@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import {
   defineInvariants,
   type InvariantWorld,
+  type OutsideAnswer,
   type OutsideCall,
 } from "@apet97/clockify-addon-sdk/testing";
 
@@ -45,8 +46,14 @@ interface Done {
   readonly taken: OutsideCall[];
   /** Whether the receiver takes each message and answers with an error. */
   lost: boolean;
-  /** The status with which the receiver refuses each message, if it does. */
-  refuses: number | undefined;
+  /** What the receiver answers while it takes no message. */
+  refuses: OutsideAnswer | undefined;
+  /** The path of the address that the admin saved last. */
+  path: string;
+  /** What an admin does while the next message is on its way. */
+  meanwhile: (() => Promise<void>) | undefined;
+  /** Messages that went to an address which was not the saved one. */
+  readonly astray: string[];
   /** The time zone that the form offers before the first save. */
   readonly firstZone: string | undefined;
 }
@@ -74,18 +81,20 @@ async function act(world: InvariantWorld, path: string, body: object) {
     );
 }
 
-/** Save the settings, with other thresholds or with the present ones. */
+/** Save the settings, with other thresholds or another address or with the present ones. */
 async function configure(
   world: InvariantWorld,
   value = done(world).percents.at(-1)!.value,
+  path = done(world).path,
 ) {
   await act(world, "/actions/configure", {
     percents: value.join(", "),
-    destination: "https://hooks.example.com/clockify",
+    destination: `https://hooks.example.com${path}`,
     secret: SECRET,
     timeZone: done(world).timeZone,
   });
   done(world).percents.push({ at: world.now(), value });
+  done(world).path = path;
 }
 
 /** Set the limit of a project. 0 hours removes it. */
@@ -201,6 +210,15 @@ function monthEnd(world: InvariantWorld, instant = world.now()) {
 const toMonthEnd = (world: InvariantWorld) =>
   world.advance(Math.max(0, monthEnd(world) - HOUR / 2 - world.now()));
 
+/** On the first day of the next month, a project reaches each threshold at once, so the next check has several messages. */
+async function reachEach(world: InvariantWorld) {
+  const project = world.random.pick(PROJECTS)!;
+  await toMonthEnd(world);
+  await world.advance(DAY);
+  await setLimit(world, project, 6);
+  await logTime(world, world.now() - 6 * HOUR, 6, project);
+}
+
 export const invariants = defineInvariants({
   runs: 6,
   length: 8,
@@ -216,10 +234,18 @@ export const invariants = defineInvariants({
       taken: [],
       lost: false,
       refuses: undefined,
+      path: "/clockify",
+      meanwhile: undefined,
+      astray: [],
       firstZone: / name="timeZone"[^>]* value="([^"]*)"/.exec(page)?.[1],
     };
     runs.set(world.clock, state);
-    world.outside.answer = (call) => {
+    world.outside.answer = async (call) => {
+      if (call.path !== state.path)
+        state.astray.push(`${call.path}, not to ${state.path}`);
+      const { meanwhile } = state;
+      state.meanwhile = undefined;
+      await meanwhile?.();
       if (state.refuses) return state.refuses;
       state.taken.push(call);
       return state.lost ? 503 : 200;
@@ -238,7 +264,7 @@ export const invariants = defineInvariants({
     {
       name: "each threshold that is reached sends one message in a month",
       description:
-        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with the name of the project, these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none.",
+        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with the name of the project, these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none. After a wrong address, a save starts each message over.",
       async check(world) {
         const { due, taken } = done(world);
         world.compared(due.size, "a threshold that is reached");
@@ -260,6 +286,8 @@ export const invariants = defineInvariants({
         const page = await messages(world);
         for (const key of due.keys()) {
           const message = page.get(key) ?? "";
+          if (!done(world).refuses && message.includes("HTTP 404"))
+            return `An admin saved the address again, and the message for ${key} still waits: "${message}".`;
           const right = sent.has(key)
             ? /^(Delivered|Sent, without a confirmation)/
             : /^(Waits|Refused: The receiver answered HTTP 422|Sent, without a confirmation)/;
@@ -287,6 +315,16 @@ export const invariants = defineInvariants({
           if (signature !== `t=${time},v1=${mac}`)
             return `A message has the signature "${signature}".`;
         }
+      },
+    },
+    {
+      name: "each message goes to the address that is saved when it is sent",
+      description:
+        "An admin can save another address while the add-on sends. The messages after that go to the new one.",
+      check(world) {
+        const { taken, astray } = done(world);
+        world.compared(taken.length, "a message that the receiver has");
+        if (astray.length) return `A message went to ${astray[0]}.`;
       },
     },
     {
@@ -398,7 +436,8 @@ export const invariants = defineInvariants({
       },
     },
     {
-      name: "an admin lowers a limit after the month has ended",
+      name: "an admin lowers a limit and the thresholds after the month has ended",
+      weight: 2,
       async run(world) {
         const project = world.random.pick(PROJECTS)!;
         await setLimit(world, project, 100);
@@ -406,6 +445,7 @@ export const invariants = defineInvariants({
         await toMonthEnd(world);
         await check(world);
         await setLimit(world, project, 5);
+        await configure(world, [1, 50]);
         await check(world);
       },
     },
@@ -439,6 +479,15 @@ export const invariants = defineInvariants({
       },
     },
     {
+      name: "an admin saves another address while the messages go out",
+      async run(world) {
+        await reachEach(world);
+        done(world).meanwhile = () =>
+          configure(world, undefined, `/moved/${world.now()}`);
+        await check(world);
+      },
+    },
+    {
       name: "the receiver starts to lose its answers, or answers again",
       weight: 2,
       run(world) {
@@ -447,17 +496,27 @@ export const invariants = defineInvariants({
       },
     },
     {
-      name: "the receiver is busy, or its address is wrong until an admin saves it again",
-      weight: 2,
+      name: "the receiver is busy",
       async run(world) {
-        const state = done(world);
-        state.refuses = world.random.pick([429, 404])!;
-        await logTime(world, world.now() - 6 * HOUR, 6);
+        await reachEach(world);
+        done(world).refuses = 429;
         await check(world);
-        if (state.refuses === 404) await configure(world);
-        state.refuses = undefined;
+        done(world).refuses = undefined;
         // The message that was refused goes after those that were not tried yet.
         await check(world);
+        await check(world);
+      },
+    },
+    {
+      name: "the address is wrong until an admin saves it again",
+      weight: 2,
+      async run(world) {
+        await reachEach(world);
+        // The receiver also asks to wait, so only the save starts the message over before the next check.
+        done(world).refuses = { status: 404, retryAfter: 6 * 3_600 };
+        await check(world);
+        await configure(world);
+        done(world).refuses = undefined;
         await check(world);
       },
     },

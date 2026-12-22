@@ -139,6 +139,22 @@ export function packageCheck(packages) {
     : [];
 }
 
+/** The readiness line about the messages that no person can send again. */
+export function againCheck(messages) {
+  const stuck = messages
+    .filter(({ again }) => !again)
+    .map(({ job, service }) => `${job} to ${service}`);
+  return stuck.length
+    ? [
+        {
+          id: "messages.again",
+          status: "warn",
+          message: `Nobody can send the messages of these jobs again: ${list(stuck)}. After ten sends, for example with a wrong token, a message waits for a person, and then only another address or a higher \`attempt\` sends it. Give ctx.deliver an \`attempt\` that grows when a person saves the token or presses a button. The page send-message.md of the skill shows how.`,
+        },
+      ]
+    : [];
+}
+
 /** The readiness line about outside services: where data goes and which variables the operator sets. */
 export function outsideCheck({ outside, variables: own }, directory, wrangler) {
   if (!outside && !own) return [];

@@ -233,6 +233,9 @@ function watchWork(): () => void {
   };
 }
 
+/** A value that all asynchronous work sees which `run` started, however late it goes on. */
+export const followed = <T>() => new (builtin<Hooks>("node:async_hooks").AsyncLocalStorage)<T>();
+
 /** Replace the runtime's timers for code that runs on a clock. Other code gets the real ones through the same names. */
 function install() {
   const { AsyncLocalStorage } = builtin<Hooks>("node:async_hooks");
@@ -580,12 +583,20 @@ export async function virtualTime(emulator: DrivenClock): Promise<VirtualTime> {
   return clock;
 }
 
-/** The same database, whose calls are real work to the clock. */
-export function databaseOn(time: VirtualTime, db: SqlDatabase): SqlDatabase {
+/** The same database, whose calls are real work to the clock. `wait` can hold a call back. */
+export function databaseOn(
+  time: VirtualTime,
+  db: SqlDatabase,
+  wait: () => Promise<void> | undefined = () => undefined,
+): SqlDatabase {
+  const call = <T>(work: () => Promise<T>) => {
+    const over = wait();
+    return over ? over.then(() => time.outside(work)) : time.outside(work);
+  };
   return {
     dialect: db.dialect,
-    run: (statement) => time.outside(() => db.run(statement)),
-    atomic: (statements) => time.outside(() => db.atomic(statements)),
+    run: (statement) => call(() => db.run(statement)),
+    atomic: (statements) => call(() => db.atomic(statements)),
     ...(db.queries && { queries: db.queries }),
     ...(db.withMigrationLock && {
       withMigrationLock: (namespace, work) =>

@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import {
   OUTSIDE_LOCAL_ORIGIN,
+  OUTSIDE_SERVICE_HEADER,
   operatorVariables,
   type OutsideDeclarations,
   type VariableDeclarations,
@@ -8,6 +9,8 @@ import {
 
 /** A call of the add-on to an outside service, as the receiver got it. */
 export interface OutsideCall {
+  /** The ID of the service in `outside`. A call that the add-on did not make has none. */
+  readonly service?: string;
   readonly method: string;
   /** The path and query of the service's address, without its host. */
   readonly path: string;
@@ -39,7 +42,8 @@ export interface OutsideReceiver extends AsyncDisposable {
   answerNext(...answers: OutsideAnswer[]): void;
   /**
    * How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200
-   * with `{"ok":true}`, which is also what the Slack Web API says about a message that it took.
+   * with the example in `answers` of the service, or with `{"ok":true}`, which is also what the Slack Web API says about
+   * a message that it took.
    */
   answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
   /** Close the server and every connection that still waits. */
@@ -75,6 +79,20 @@ async function respond(response: ServerResponse, answer: OutsideAnswer) {
   }
 }
 
+/** The example answer that the declaration of the service has for this call. */
+function exampleAnswer(
+  { service = "", path }: OutsideCall,
+  outside: OutsideDeclarations = {},
+): Response {
+  const answers = new Map(Object.entries(outside)).get(service)?.answers ?? {};
+  const found = Object.entries(answers)
+    .filter(([part]) => path.includes(part))
+    .sort(([one], [other]) => other.length - one.length)
+    .at(0);
+  const body = found ? found[1] : { ok: true };
+  return typeof body === "string" ? new Response(body) : Response.json(body);
+}
+
 /** Stand in for every outside service of an add-on on this machine, so that a test sends nothing to the internet. `variables` are the declarations of the add-on's own variables. */
 export async function outsideReceiver(
   outside: OutsideDeclarations | undefined,
@@ -89,15 +107,19 @@ export async function outsideReceiver(
     void (async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
+      const headers = new Headers(
+        Object.entries(request.headers).map(([key, value]): [string, string] => [
+          key,
+          String(value),
+        ]),
+      );
+      const service = headers.get(OUTSIDE_SERVICE_HEADER) ?? undefined;
+      headers.delete(OUTSIDE_SERVICE_HEADER);
       const call = {
+        ...(service !== undefined && { service }),
         method: request.method ?? "GET",
         path: request.url ?? "/",
-        headers: new Headers(
-          Object.entries(request.headers).map(([key, value]): [string, string] => [
-            key,
-            String(value),
-          ]),
-        ),
+        headers,
         body: Buffer.concat(chunks).toString("utf8"),
       };
       calls.push(call);
@@ -125,7 +147,7 @@ export async function outsideReceiver(
     },
     calls,
     answerNext: (...answers) => void next.push(...answers),
-    answer: () => Response.json({ ok: true }),
+    answer: (call) => exampleAnswer(call, outside),
     close,
     [Symbol.asyncDispose]: close,
   };
