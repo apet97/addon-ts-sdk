@@ -261,22 +261,30 @@ export interface Unsent {
   readonly summary: Summary;
 }
 
-/** The reports that wait for a send, or for an admin who corrects the URL, oldest first. */
-export async function unsent(
+/**
+ * The reports that wait for a send, or for an admin who corrects the URL, oldest first. A report is read when its turn
+ * comes.
+ */
+export async function* unsent(
   db: SqlDatabase,
   installation: Installation,
-): Promise<Unsent[]> {
-  const rows = await db.run(
-    sql(
-      `SELECT first_day, report_id, summary FROM weekly_reports WHERE ${OF_INSTALLATION} AND status = 'ready' AND delivery IN ('pending', 'blocked') ORDER BY first_day`,
-      ids(installation),
-    ),
-  );
-  return rows.map((row) => ({
-    firstDay: sqlText(row.first_day, "first_day"),
-    reportId: sqlText(row.report_id, "report_id"),
-    summary: JSON.parse(sqlText(row.summary, "summary")) as Summary,
-  }));
+): AsyncGenerator<Unsent> {
+  for (let after = ""; ;) {
+    const row = await firstRow(
+      db,
+      sql(
+        `SELECT first_day, report_id, summary FROM weekly_reports WHERE ${OF_INSTALLATION} AND status = 'ready' AND delivery IN ('pending', 'blocked') AND first_day > ? ORDER BY first_day LIMIT 1`,
+        [...ids(installation), after],
+      ),
+    );
+    if (!row) return;
+    after = sqlText(row.first_day, "first_day");
+    yield {
+      firstDay: after,
+      reportId: sqlText(row.report_id, "report_id"),
+      summary: JSON.parse(sqlText(row.summary, "summary")) as Summary,
+    };
+  }
 }
 
 /** The state of a delivery after a run, or after the URL was removed. */

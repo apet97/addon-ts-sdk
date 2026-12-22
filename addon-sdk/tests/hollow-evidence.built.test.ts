@@ -14,7 +14,12 @@ const base = {
 const define = 'import { HttpError } from "@apet97/clockify-addon-sdk/define";\n';
 /** For an action that no page has: who calls it. */
 const calledBy = "A script of the team calls it.";
-const rates = { address: { url: "https://rates.example" }, reads: ["the exchange rates of today"] };
+/** Its example is no answer that the handlers can read. */
+const rates = {
+  address: { url: "https://rates.example" },
+  reads: ["the exchange rates of today"],
+  answers: { "": {} },
+};
 const files = (all: Record<string, string>) => async (at: At) => {
   for (const [name, text] of Object.entries(all)) await writeFile(at(name), text);
 };
@@ -206,7 +211,7 @@ it(
     expect(found("routes.success")).toMatchObject({
       status: "warn",
       message: expect.stringContaining(
-        "POST /actions/send (503 it needs a real answer of an outside service (POST /v1/messages), and got an empty one)",
+        "POST /actions/send (503 it needs a real answer of outside.mail (POST /v1/messages): give an example in `answers` of the service)",
       ),
     });
     expect(found("input.wrong")?.status).toBe("pass");
@@ -215,7 +220,7 @@ it(
     expect(found("webhooks")).toMatchObject({
       status: "warn",
       message: expect.stringContaining(
-        "PROJECT_UPDATED about a record that is gone (500): it needs a real answer of an outside service (GET /latest)",
+        "PROJECT_UPDATED about a record that is gone (500): it needs a real answer of outside.rates (GET /latest)",
       ),
     });
   },
@@ -257,7 +262,7 @@ it(
     expect(found("components.render")).toMatchObject({
       status: "warn",
       message: expect.stringContaining(
-        "/components/panel: it needs a real answer of an outside service (GET /latest)",
+        "/components/panel: it needs a real answer of outside.rates (GET /latest)",
       ),
     });
     expect(found("lifecycle.cleanup")).toMatchObject({

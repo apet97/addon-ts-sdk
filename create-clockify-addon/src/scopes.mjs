@@ -20,7 +20,11 @@ import { deliveryFindings } from "./delivery-check.mjs";
 import { expenseChecks } from "./expense-units.mjs";
 import { pageChecks } from "./first-pages.mjs";
 import { droppedStart, onSchedule } from "./job-starts.mjs";
-import { outsideFinding, outsideReader } from "./outside-calls.mjs";
+import {
+  outsideFinding,
+  outsideReader,
+  readFinding,
+} from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { replacingOperations, updateChecks } from "./partial-updates.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
@@ -1391,15 +1395,22 @@ function readHandler(
         services.add(service);
         if (seen.kind === "message" && id.startsWith("jobs.")) {
           const job = id.slice("jobs.".length);
-          messages.set(`${job} ${service}`, { job, service });
+          const key = `${job} ${service}`;
+          const again = seen.again || Boolean(messages.get(key)?.again);
+          messages.set(key, { job, service, again });
         }
       }
       if (seen.kind === "package") external.add(seen.name);
-      const finding = outsideFinding(id, seen, spec.outside);
-      const place = finding && `${finding.code} ${seen.at} ${seen.name ?? ""}`;
-      if (!finding || reported.has(place)) continue;
-      reported.add(place);
-      (finding.reason ? escapes : findings).push(finding);
+      for (const finding of [
+        outsideFinding(id, seen, spec.outside),
+        readFinding(id, seen, spec.outside),
+      ]) {
+        const place =
+          finding && `${finding.code} ${seen.at} ${seen.name ?? ""}`;
+        if (!finding || reported.has(place)) continue;
+        reported.add(place);
+        (finding.reason ? escapes : findings).push(finding);
+      }
     }
     for (const item of found?.timing ?? []) {
       if (item.applies && !item.applies(id, addon)) continue;

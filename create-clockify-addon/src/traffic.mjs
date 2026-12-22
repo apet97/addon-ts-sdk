@@ -249,19 +249,21 @@ function isAtLimit(error) {
 export function unmet(calls) {
   const unanswered = calls.find((call) => call.unanswered)?.unanswered;
   if (unanswered) return unanswered;
-  const outside = [
-    ...new Set(calls.flatMap((call) => call.outside ?? [])),
-  ].join(", ");
-  return (
-    outside && `it needs a real answer of ${outside}, and got an empty one`
-  );
+  const outside = calls.filter((call) => call.outside);
+  if (!outside.length) return "";
+  const names = [...new Set(outside.map((call) => call.outside))].join(", ");
+  return `it needs a real answer of ${names}${
+    outside.some((call) => call.declared)
+      ? ": give an example in `answers` of the service"
+      : ", and got an empty one"
+  }`;
 }
 
 /**
  * Keep a local run local: a request to an address outside this machine is not sent and gets an empty 200 answer.
  * A readiness check calls every action, and an action may mail or post something. The run that sent it remembers the
  * address, because an add-on that needs more than an empty answer is right to fail. A call to a declared outside
- * service goes to the receiver on this machine, which answers `{"ok":true}`, so the run remembers that one too.
+ * service goes to the receiver on this machine, which gives the example in the spec, so the run remembers that one too.
  */
 export function keepLocal() {
   const original = globalThis.fetch;
@@ -270,8 +272,13 @@ export function keepLocal() {
       input instanceof Request ? input.url : input,
     );
     if (/^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(hostname)) {
-      const method = init?.method ?? input.method ?? "GET";
-      note({ outside: `an outside service (${method} ${pathname})` });
+      // The kit names the service in this header, only for the receiver.
+      const service = new Headers(init?.headers).get("x-addon-outside-service");
+      if (service)
+        note({
+          outside: `outside.${service} (${init.method ?? "GET"} ${pathname})`,
+          declared: true,
+        });
       return original(input, init);
     }
     note({ outside: hostname });

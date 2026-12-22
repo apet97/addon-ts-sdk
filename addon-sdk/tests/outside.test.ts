@@ -214,6 +214,42 @@ describe("a call to an outside service", () => {
     expect((await services.chat.fetch("/x", { method: "POST" })).status).toBe(200);
   });
 
+  it("gets the example that the spec has for this service and this path", async () => {
+    const answers = { "": "no rates", "/latest": { EUR: 0.92 }, "/latest/week": [0.92, 0.93] };
+    const rates = {
+      address: { url: "https://rates.example.com/v1" },
+      reads: ["the rates"],
+      answers,
+    };
+    const { receiver, services } = await open({ chat: rates, hook });
+    for (const [path, body] of [
+      ["/latest?base=USD", '{"EUR":0.92}'],
+      ["/latest/week", "[0.92,0.93]"],
+      ["/other", "no rates"],
+    ] as const)
+      expect(await (await services.chat.fetch(path)).text()).toBe(body);
+    // A service without examples gets the answer of one that took a message, whatever the path.
+    const other = await services.hook.fetch("https://hooks.example.com/latest");
+    expect(await other.json()).toEqual({ ok: true });
+    expect(receiver.calls.map(({ service }) => service)).toEqual(["chat", "chat", "chat", "hook"]);
+    expect(receiver.calls.some(({ headers }) => headers.has("x-addon-outside-service"))).toBe(
+      false,
+    );
+  });
+
+  it("tells the name of the service to the local receiver only", async () => {
+    const sent = vi.fn<typeof fetch>(async () => new Response("{}"));
+    vi.stubGlobal("fetch", sent);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const { services } = await openOutside({ chat }, {});
+    await (services as { chat: OutsideService }).chat.fetch("/x", {
+      headers: { "x-kind": "rates" },
+    });
+    const [[address, init]] = sent.mock.calls as [Parameters<typeof fetch>];
+    expect(String(address)).toBe("https://chat.example.com/api/v2/x");
+    expect([...new Headers(init?.headers)]).toEqual([["x-kind", "rates"]]);
+  });
+
   it("ends a call after 10 seconds, or 30 for a GET, the lookup of the host name included", async () => {
     vi.useFakeTimers();
     onTestFinished(() => {

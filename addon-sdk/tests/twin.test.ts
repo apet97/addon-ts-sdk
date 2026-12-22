@@ -55,6 +55,18 @@ const addon = defineAddon({
       uses: ["tags.list"],
       handler: async (ctx) => json({ tags: (await ctx.clockify.tags.list()).length }),
     }),
+    patient: action({
+      uses: ["tags.list"],
+      async handler(ctx) {
+        for (;;)
+          try {
+            return json({ tags: (await ctx.clockify.tags.list()).length });
+          } catch {
+            // As long as Clockify asked for. The kit itself starts no wait that ends after the time of a request.
+            await new Promise((resolve) => setTimeout(resolve, 30_000));
+          }
+      },
+    }),
     tag: action({
       uses: ["tags.create"],
       handler: async (ctx) => json(await ctx.clockify.tags.create({ name: `Tag ${ctx.now()}` })),
@@ -285,8 +297,8 @@ describe("openTwin", { timeout: 60_000 }, () => {
       expect(error).toHaveProperty("name", "TimeoutError");
       return (error as Error).message;
     };
-    expect(await late("/actions/tags")).toBe(
-      "POST /actions/tags did not answer in 30 s. Clockify answered tags.list with HTTP 429 and Retry-After 30.",
+    expect(await late("/actions/patient")).toBe(
+      "POST /actions/patient did not answer in 30 s. Clockify answered tags.list with HTTP 429 and Retry-After 30.",
     );
     expect(await late("/actions/tags", { transport: () => new Promise(() => undefined) })).toBe(
       "POST /actions/tags did not answer in 30 s. Clockify did not answer tags.list.",

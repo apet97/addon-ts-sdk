@@ -33,11 +33,14 @@ Clockify hides amounts from the add-on, the report says so and shows no number.
 tries again in the next hour, at most 24 times, and the page shows the problem. When Clockify refuses the
 report, for example because of the plan, the page says so and the add-on does not try that week again.
 
-| Answer of the receiver                         | What happens                                     |
-| ---------------------------------------------- | ------------------------------------------------ |
-| 2xx                                            | delivered                                        |
-| 408, 425, 429, 5xx, or no answer in 10 seconds | sent again in the next hour, at most three sends |
-| another 3xx or 4xx                             | not delivered, and not sent again                |
+| Answer of the receiver                                           | What happens                                     |
+| ---------------------------------------------------------------- | ------------------------------------------------ |
+| 2xx                                                              | delivered                                        |
+| about the report itself, such as 400, 409, 413 or 422            | not delivered, and not sent again                |
+| any other, such as 401, 404, 429, 5xx or no answer in 10 seconds | sent again in the next hour, at most three sends |
+
+After three sends the page asks an admin to correct the webhook URL or to save the settings again. Then the add-on sends
+the report again.
 
 A receiver can get a report twice when its answer is lost. It can drop the repeat by the report ID.
 

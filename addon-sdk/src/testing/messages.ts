@@ -20,10 +20,11 @@ export interface JobMessage {
   readonly sent: boolean;
 }
 
-/** What a service answers to a message. `accept` gives the answer of a service that takes it. */
+/** What a service answers to a message with this body. `accept` gives the answer of a service that takes it. */
 export type MessageAnswer = (
   message: JobMessage,
   accept: () => Promise<OutsideAnswer>,
+  body: string,
 ) => OutsideAnswer | Promise<OutsideAnswer>;
 
 /** The first message that a run of a job sent to a service, when it had more for the service after it. */
@@ -43,7 +44,7 @@ export interface MessageSender {
   readonly service: string;
   /** Whether it had several in one run. */
   readonly several: boolean;
-  /** The first message of the first such run that can come again. */
+  /** The first message of the first such run that can come again. A run during which a person changed something cannot. */
   readonly first?: FirstMessage;
 }
 
@@ -52,6 +53,8 @@ export interface WatchedMessages {
   readonly addon: CompiledAddon;
   /** Answer the messages at this receiver. The result is the receiver for the test, which sets its own answers there. */
   attach(receiver: OutsideReceiver): OutsideReceiver;
+  /** A person changes something now. The change can give the runs at this time more messages, or fewer. */
+  changes(): void;
   /** Each job and service that had a message. A run that failed at its only message does not say how many it had. */
   senders(): MessageSender[];
   /** Whether the run whose first message was refused has ended. */
@@ -85,6 +88,7 @@ export function watchMessages(
     readonly messages: Noted[];
     ended: boolean;
     failed: boolean;
+    changed: boolean;
   }[] = [];
   const watched =
     <C extends Pick<AddonJobContext, "deliver" | "fence">>(
@@ -93,7 +97,13 @@ export function watchMessages(
     ) =>
     async (ctx: C) => {
       const run = runs.length;
-      const noted = { job, messages: [] as Noted[], ended: false, failed: false };
+      const noted = {
+        job,
+        messages: [] as Noted[],
+        ended: false,
+        failed: false,
+        changed: false,
+      };
       runs.push(noted);
       const deliver = (service: string, message: DeliveryMessage) => {
         const place = noted.messages.push({ job, run, service, id: message.id, sent: false }) - 1;
@@ -142,7 +152,7 @@ export function watchMessages(
         message.sent = true;
         const first = target();
         if (message.service === first?.service && message.id === first.id) return 422;
-        return first || scripted !== undefined ? accept() : answer(message, accept);
+        return first || scripted !== undefined ? accept() : answer(message, accept, call.body);
       };
       return Object.defineProperty(
         { ...receiver, answerNext: (...answers: OutsideAnswer[]) => void next.push(...answers) },
@@ -150,9 +160,12 @@ export function watchMessages(
         { get: () => own, set: (answers: typeof own) => void (own = answers) },
       );
     },
+    changes() {
+      for (const run of runs) if (!run.ended) run.changed = true;
+    },
     senders() {
       const found = new Map<string, MessageSender>();
-      for (const [run, { job, messages, ended, failed }] of runs.entries())
+      for (const [run, { job, messages, ended, failed, changed }] of runs.entries())
         for (const service of new Set(messages.map((message) => message.service))) {
           const key = `${job} ${service}`;
           const known = found.get(key);
@@ -160,7 +173,7 @@ export function watchMessages(
           const place = messages.findIndex(
             (message) => message.service === service && message.sent,
           );
-          const others = ended && place >= 0 ? othersAfter(messages, place) : 0;
+          const others = ended && !changed && place >= 0 ? othersAfter(messages, place) : 0;
           const first = known?.first ?? (others ? { job, service, run, place, others } : undefined);
           const several = known?.several || othersAfter(messages, given) > 0;
           if (failed && !several) continue;
@@ -195,6 +208,8 @@ interface Meeting {
   tell(what: string): void;
   /** Let the service answer HTTP 503 to this many messages after this one. */
   stayDown(messages: number): void;
+  /** Let a person change the entry that the message names, or another one, and say what they did. */
+  change(): Promise<string | undefined>;
 }
 
 /** What goes wrong at an outside service when a message of a job arrives. */
@@ -244,6 +259,18 @@ export const SERVICE_FAULTS: readonly ServiceFault[] = [
       return "drop" as const;
     },
   },
+  {
+    name: "a person changes an entry while an outside service answers",
+    // The message can be a picture of its time, so only an add-on that hears of the change has to do something about it.
+    applies: ({ messages, events }) =>
+      messages &&
+      ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"].every((name) => events.includes(name)),
+    async answer({ accept, tell, change }) {
+      const what = await change();
+      if (what) tell(`answers late, and meanwhile ${what}`);
+      return accept();
+    },
+  },
 ];
 
 /** The fault that plays a run once more: see `refused` of {@link watchMessages}. */
@@ -261,6 +288,7 @@ export function failingServices(
   randomOf: (run: number) => InvariantRandom,
   rate: number,
   met: (name: DefaultName, line: string) => void,
+  change: (random: InvariantRandom, about: string) => Promise<string | undefined>,
 ): { readonly answer: MessageAnswer; recover(): void; failAgain(): void } {
   /** The random source of each run without a fault so far. Runs at the same time do not change each other's. */
   const sources = new Map<number, InvariantRandom | undefined>();
@@ -268,7 +296,7 @@ export function failingServices(
   const down = new Map<string, number>();
   let failing = true;
   return {
-    async answer({ job, run, service, id }, accept) {
+    async answer({ job, run, service, id }, accept, body) {
       if (!failing) return accept();
       const left = down.get(service) ?? 0;
       if (left) {
@@ -289,6 +317,7 @@ export function failingServices(
             `${service} ${what}: the message ${JSON.stringify(id)} of the job ${job}`,
           ),
         stayDown: (messages) => void down.set(service, messages),
+        change: () => change(random, `${id} ${body}`),
       });
     },
     recover() {

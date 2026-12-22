@@ -1,8 +1,12 @@
+import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import { describe, expect, it, vi } from "vitest";
 import {
   defineAddon,
   job,
+  redefineAddon,
+  webhook,
   type AddonJobContext,
+  type CompiledAddon,
   type DeliveryResult,
   type WithOutside,
 } from "../src/define";
@@ -72,6 +76,28 @@ const hourly = {
 };
 const suite = (invariants: readonly AddonInvariant[] = []) =>
   defineInvariants({ ...failingWorld, steps: [hourly], invariants, runs: 4, length: 6 });
+
+const nobodyActs = () => Promise.resolve(undefined);
+
+/** The add-on, which also hears of each entry that a person changes. */
+const hearing = (addon: CompiledAddon, heard: () => void = () => undefined) =>
+  redefineAddon(addon, {
+    webhooks: {
+      entries: webhook<WebhookEventName>({
+        events: ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+        handler: heard,
+      }),
+    },
+  });
+/** A person changes an entry during the first message of each run. */
+const changing = {
+  ...worldWith(
+    "the ordinary records of a workspace",
+    "a person changes an entry while an outside service answers",
+    "an outside service refuses the first of several messages",
+  ),
+  faultRate: 1,
+};
 
 /** The lines that checkInvariants writes. */
 async function lines(run: () => Promise<unknown>) {
@@ -174,6 +200,26 @@ describe("a refused message", { timeout: 120_000 }, () => {
     expect(await lines(() => checkInvariants({ addon, ...suite() }))).toEqual([]);
   });
 
+  it("does not measure a job by a run that got more messages from a person's change", async () => {
+    // One message in each hour, and one for each change. The job also sends what comes while it sends.
+    const open: string[] = [];
+    let sent = 0;
+    let most = 0;
+    const addon = hearing(
+      hourlyJob(async (ctx) => {
+        open.push("an hour");
+        for (const _message of open)
+          await ctx.deliver("chat", { id: `message-${sent++}`, to: "messages", body: {} });
+        most = Math.max(most, open.length);
+        open.length = 0;
+      }),
+      () => void open.push("a change"),
+    );
+    const report = await checkInvariants({ addon, ...suite(), ...changing });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(most).toBe(2);
+  });
+
   it("does not judge a run that a crash cut off", async () => {
     let refused = () => {};
     const addon = reminders(async (send, ctx) => {
@@ -235,7 +281,9 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
       "The receiver did not answer.",
     ]);
     expect(waiting).toEqual([]);
-    for (const { name } of SERVICE_FAULTS) expect(report.faults[name], name).toBeGreaterThan(0);
+    for (const { name } of SERVICE_FAULTS)
+      // This add-on reads no entries that a person could change.
+      if (!name.startsWith("a person")) expect(report.faults[name], name).toBeGreaterThan(0);
     expect(report.faults["an outside service refuses the first of several messages"]).toBe(1);
   });
 
@@ -320,6 +368,39 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
     expect([...marks]).toEqual([]);
   });
 
+  it("answer late, and meanwhile a person changes the entry that the message names", async () => {
+    let world: InvariantWorld;
+    interface Entry {
+      readonly id: string;
+      readonly userId: string;
+      readonly timeInterval: { readonly end?: string | null };
+    }
+    const report = await checkInvariants({
+      addon: hearing(
+        hourlyJob(async (ctx) => {
+          // The harness changes only the entries that it made.
+          const { state, userId } = world.clock;
+          const mine = (state.entries as Entry[]).filter(
+            (entry) =>
+              world.everyday(entry.id) && entry.userId === userId && entry.timeInterval.end,
+          );
+          for (const { id } of mine.slice(-1))
+            await ctx.deliver("chat", { id: `${id}-${ctx.now()}`, to: "messages", body: { id } });
+        }),
+      ),
+      ...suite(),
+      ...changing,
+      setup: (now) => void (world = now),
+      settled: [{ name: "the end, for its trace", check: () => "Look at the trace." }],
+    });
+    const changes = report.failures[0]!.trace.flatMap((line) => {
+      const found = /meanwhile \w+ (?:halves|deletes) (\w+): the message "(\w+)-/.exec(line);
+      return found ? [{ changed: found[1], named: found[2] }] : [];
+    });
+    expect(changes.length).toBeGreaterThan(0);
+    for (const { changed, named } of changes) expect(changed).toBe(named);
+  });
+
   it("give the answers that a step scripts before their own", async () => {
     const statuses: string[] = [];
     const scripted = {
@@ -351,8 +432,12 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
     /** The answers to four messages in each of `runs`, one message of each run after the other. */
     const answers = async (...runs: number[]) => {
       const lines: string[] = [];
-      const services = failingServices(SERVICE_FAULTS, seededRandom, 0.5, (_name, line) =>
-        lines.push(line),
+      const services = failingServices(
+        SERVICE_FAULTS,
+        seededRandom,
+        0.5,
+        (_name, line) => lines.push(line),
+        nobodyActs,
       );
       const given: Record<number, unknown[]> = Object.fromEntries(runs.map((run) => [run, []]));
       for (const id of ["a", "b", "c", "d"])
@@ -361,6 +446,7 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
             await services.answer(
               { job: "remind", run, service: `chat${run}`, id: `${run}${id}`, sent: true },
               async () => 200,
+              "{}",
             ),
           );
       return { given, lines };
@@ -377,10 +463,11 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
     const outages = new Set<number>();
     for (let seed = 0; seed < 60; seed++) {
       const services = failingServices(
-        SERVICE_FAULTS,
+        SERVICE_FAULTS.filter(({ name }) => name === "an outside service is down"),
         () => seededRandom(seed),
         1,
         () => undefined,
+        nobodyActs,
       );
       const answers = [];
       for (const id of ["a", "b", "c", "d"])
@@ -388,6 +475,7 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
           await services.answer(
             { job: "remind", run: 0, service: "chat", id, sent: true },
             async () => 200,
+            "{}",
           ),
         );
       const down = answers.filter((answer) => answer === 503).length;

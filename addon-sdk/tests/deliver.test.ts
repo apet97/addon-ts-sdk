@@ -267,27 +267,40 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
       expect(it.receiver.calls).toHaveLength(1);
     });
 
-    it("keeps a message that a wrong address refused, and sends it to the corrected one", async () => {
+    it("keeps a message that a wrong address refused, for the corrected one or until the address works", async () => {
       const it = await bench("leave", store);
-      for (const [n, status] of [301, 401, 403, 404, 410].entries()) {
-        const id = `report-${n}`;
-        it.receiver.answerNext(status);
-        const waiting = {
-          status: "waiting",
-          reason: `The receiver answered HTTP ${status}.`,
-          until: null,
-          mayHaveArrived: false,
-        };
-        expect(await it.deliver({ id })).toMatchObject(waiting);
-        it.later(48 * HOUR);
-        expect(await it.deliver({ id })).toMatchObject(waiting);
-        expect(await it.deliver({ id, to: "https://hooks.example.com/right" })).toMatchObject({
-          status: "delivered",
-        });
-      }
+      for (const status of [301, 401, 403, 404, 410])
+        for (const path of ["/right", "/hook"]) {
+          const id = `report-${status}${path}`;
+          it.receiver.answerNext(status);
+          const waiting = {
+            status: "waiting",
+            reason: `The receiver answered HTTP ${status}.`,
+            until: it.now + FIRST_RETRY_MS,
+            mayHaveArrived: false,
+            sends: 1,
+          };
+          expect(await it.deliver({ id })).toEqual(waiting);
+          expect(await it.deliver({ id })).toEqual(waiting);
+          // A corrected address gets the message at once.
+          if (path === "/hook") it.later(FIRST_RETRY_MS);
+          expect(await it.deliver({ id, to: "https://hooks.example.com" + path })).toEqual({
+            status: "delivered",
+            sends: path === "/hook" ? 2 : 1,
+          });
+        }
       expect(it.receiver.calls.map(({ path }) => path)).toEqual(
-        Array.from({ length: 5 }, () => ["/hook", "/right"]).flat(),
+        Array.from({ length: 5 }, () => ["/hook", "/right", "/hook", "/hook"]).flat(),
       );
+      // It can be an answer about one message, so the others go, unless the service asks to wait.
+      it.receiver.answerNext(403, 200, { status: 403, retryAfter: 60 });
+      expect(await it.run({ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" })).toEqual([
+        "waiting",
+        "delivered",
+        "waiting",
+        "waiting",
+      ]);
+      expect(it.receiver.calls).toHaveLength(23);
     });
 
     it("starts over a refused message only for a higher attempt, with the body of that call", async () => {
@@ -305,6 +318,41 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
       });
       expect(await it.deliver({ attempt: 3 })).toMatchObject({ status: "delivered" });
       expect(it.receiver.calls.map(({ body }) => body)).toEqual(['{"hours":7.5}', '{"hours":8}']);
+    });
+
+    it("refuses a message of more than 1 MiB before it is sent, and goes on with the others", async () => {
+      const it = await bench("send-again", store);
+      const large = { lines: "x".repeat(1_048_576) };
+      expect(await it.run({ id: "large", body: large }, { id: "next" })).toEqual([
+        "refused",
+        "delivered",
+      ]);
+      const refused = {
+        status: "refused",
+        reason: "The message is too large: it has 1048588 bytes, and the most is 1048576.",
+        sends: 0,
+      };
+      // It is final as each refused message is: only a higher attempt starts it over.
+      expect(await it.deliver({ id: "large" })).toEqual(refused);
+      expect(await it.deliver({ id: "large", body: large, attempt: 2 })).toEqual(refused);
+      expect(it.receiver.calls).toHaveLength(1);
+      expect(await it.deliver({ id: "large", attempt: 3 })).toEqual({
+        status: "delivered",
+        sends: 1,
+      });
+      // A message that is stored goes on with its stored text, also one that may have arrived.
+      for (const [id, answer] of [["later", 429] as const, ["lost", 503] as const]) {
+        it.receiver.answerNext(answer);
+        await it.deliver({ id });
+        it.later(HOUR);
+        const attempt = id === "lost" ? 2 : 1;
+        expect(await it.deliver({ id, body: large, attempt }), id).toMatchObject({
+          status: "delivered",
+        });
+      }
+      expect(new Set(it.receiver.calls.map(({ body }) => body))).toEqual(
+        new Set(['{"hours":7.5}']),
+      );
     });
 
     it.each<[LostAnswer, OutsideAnswer]>([
@@ -370,19 +418,29 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
       );
     });
 
-    it("stops after ten sends unless the message says another limit, and counts per address", async () => {
-      const it = await bench("send-again", store, { answer: () => 503 });
-      for (let n = 0; n < DEFAULT_MAX_SENDS + 2; n++) {
-        await it.deliver();
-        it.later(DAY);
-      }
-      expect(it.receiver.calls).toHaveLength(10);
-      expect(await it.deliver({ to: "https://hooks.example.com/right" })).toMatchObject({
-        status: "waiting",
-        until: it.now + FIRST_RETRY_MS,
-        sends: 1,
-      });
-    });
+    it.each<[LostAnswer, number]>([
+      ["send-again", 503],
+      ["leave", 404],
+    ])(
+      "stops after ten sends unless the message says another limit, and counts per address: %s, %s",
+      async (choice, status) => {
+        const it = await bench(choice, store, { answer: () => status });
+        for (let n = 0; n < DEFAULT_MAX_SENDS + 2; n++) {
+          await it.deliver();
+          it.later(DAY);
+        }
+        expect(it.receiver.calls).toHaveLength(10);
+        expect(await it.deliver()).toMatchObject({
+          reason: `The receiver answered HTTP ${status}. The add-on stopped after 10 sends.`,
+          until: null,
+        });
+        expect(await it.deliver({ to: "https://hooks.example.com/right" })).toMatchObject({
+          status: "waiting",
+          until: it.now + FIRST_RETRY_MS,
+          sends: 1,
+        });
+      },
+    );
 
     it("doubles the wait up to half a day, and follows Retry-After up to a week", async () => {
       const it = await bench("send-again", store);
@@ -927,7 +985,11 @@ describe("ctx.deliver", () => {
     const elsewhere = (status: number) =>
       new Response(null, { status, headers: { location: it.receiver.origin + "/elsewhere" } });
     it.receiver.answerNext(elsewhere(307));
-    expect(await it.deliver()).toMatchObject({ status: "waiting", until: null });
+    expect(await it.deliver()).toMatchObject({
+      status: "waiting",
+      reason: "The receiver answered HTTP 307.",
+      until: it.now + FIRST_RETRY_MS,
+    });
     expect(it.receiver.calls.map(({ path }) => path)).toEqual(["/hook"]);
     // A redirected question has no answer either.
     it.receiver.answerNext(500, elsewhere(302));
@@ -978,10 +1040,14 @@ describe("ctx.deliver", () => {
       variables: { CHAT_API_URL: "https://chat.example.com" },
       resolveHost: () => Promise.resolve(["10.0.0.7"]),
     });
-    expect(await inside.deliver()).toMatchObject({
-      ...refused,
+    expect(await inside.deliver()).toEqual({
+      status: "waiting",
       reason: "The address is not allowed: the name of the host belongs to a private address.",
+      until: inside.now + FIRST_RETRY_MS,
+      mayHaveArrived: false,
+      sends: 1,
     });
+    expect(inside.receiver.calls).toEqual([]);
   });
 
   it("continues the address that the operator set, cannot leave it, and follows a corrected one", async () => {
@@ -989,8 +1055,9 @@ describe("ctx.deliver", () => {
     it.receiver.answerNext(404);
     const send = (fields: object = {}) =>
       it.deliver({ to: "/messages?draft=1", ...fields }, "chat");
-    expect(await send()).toMatchObject({ status: "waiting", until: null, sends: 1 });
-    expect(await send()).toMatchObject({ status: "waiting", until: null, sends: 1 });
+    const waiting = { status: "waiting", until: it.now + FIRST_RETRY_MS, sends: 1 };
+    expect(await send()).toMatchObject(waiting);
+    expect(await send()).toMatchObject(waiting);
     await it.restart({
       variables: { ...it.receiver.variables, CHAT_API_URL: "https://chat.example.com/api/v2" },
     });
@@ -1049,7 +1116,6 @@ describe("ctx.deliver", () => {
       { headers: { "bad header": "x" } },
       { sign: { header: "x-signature", secret: "" } },
       { body: undefined as never },
-      { body: ["x".repeat(1_048_577)] },
     ])
       expect(await failed(fields), JSON.stringify(fields).slice(0, 60)).toBe("failed");
     expect(await it.rows()).toEqual([]);

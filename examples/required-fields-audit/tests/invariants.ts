@@ -274,7 +274,7 @@ export const auditInvariants = defineInvariants({
   ],
   settled: [
     {
-      name: "the settings count the entries that Clockify holds without a required field",
+      name: "the settings count the last 30 days of entries without a required field, and at most all such entries",
       delivered: true,
       async check(world) {
         const page = await text(world, "/settings");

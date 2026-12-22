@@ -17,7 +17,7 @@ import {
   dropLate,
   duePeriods,
   evaluate,
-  openAlerts,
+  openAlert,
   saveBudgets,
   takeLate,
   type Budget,
@@ -158,7 +158,6 @@ const handler: Handler = async (ctx) => {
       [workspaceId, ...config.thresholds],
     ),
   ]);
-  if ((await openAlerts(db, workspaceId, 0, 1)).length)
-    await deliverAlerts(ctx.jobs);
+  if (await openAlert(db, workspaceId)) await deliverAlerts(ctx.jobs);
 };
 export default handler;
