@@ -1064,7 +1064,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   such as the Slack Web API: accepted, refused, or blocked by a wrong token or address. When nobody can read the answer,
   the message is `unknown` and is not sent again by itself. Without the function, each 2xx answer counts as delivered.
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer was lost. The
-  proposal asks it when the request names another service and the spec has a job, and the generated `addon.ts` carries it.
+  proposal asks it when the spec has a job, and either a service in `outside` gets data or the request names another
+  service. The generated `addon.ts` carries the answer.
 - `variables` in the spec declares an operator variable that belongs to no outside service. A handler reads it on
   `ctx.variables`.
 - `ctx.secrets` in every handler and job keeps the secrets that a person types in the add-on or that the add-on makes,
@@ -1184,6 +1185,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   that the changes are unknown. A record from before this version has none.
 - `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
+- The proposal lists as a risk each recorded answer that no rule and no step of the invariants tries, with the record
+  that is missing, such as an entry that still runs. `proposeAddon` returns them as `untested`, `--workflow propose`
+  prints them, and the readiness check `decisions.tested` warns while no test of the project has the record either.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
   spec contradict each other.
 - `create-clockify-addon --planted` (`npm run planted`, `checkPlantedBugs()`) finds tests that cannot

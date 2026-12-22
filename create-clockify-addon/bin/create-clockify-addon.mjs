@@ -243,6 +243,11 @@ async function workflow(values, positionals) {
             `Not asked, because the request has no word for them: ${result.notAsked.map(({ id }) => id).join(", ")}. If the add-on does one of these things, record the answer too.`,
           ]
         : []),
+      ...(result.untested.length
+        ? [
+            `No rule and no step tries ${result.untested.map(({ id, needs }) => `${id} (it needs ${needs})`).join(", ")}. Add it to workflow/invariants.ts before the approval, or to a test later.`,
+          ]
+        : []),
       ...(open.length
         ? [
             `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal shows each question with an example and the spec edit that answers it.`,

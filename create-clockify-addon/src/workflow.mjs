@@ -31,7 +31,8 @@ import {
   summarizeDecisions,
   unaskedDecisions,
 } from "./decisions.mjs";
-import { invariantHarness } from "./e2e.mjs";
+import { untestedDecisions, untestedRisks } from "./decision-proofs.mjs";
+import { invariantHarness, projectionTest } from "./e2e.mjs";
 import { returningEvents } from "./events.mjs";
 import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
@@ -485,6 +486,7 @@ function risks(parts) {
   const { spec, plan, effects, outline, decisions, directory, tables } = parts;
   const found = [
     ...decisionRisks(decisions, spec),
+    ...untestedRisks(parts.untested),
     ...recordRisks(spec),
     ...outsideRisks(spec.outside),
     ...overwriteRisks(spec, plan, effects),
@@ -658,6 +660,11 @@ async function draft(directory) {
   );
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan, asked);
+  const untested = untestedDecisions(typescriptFor(directory), spec, [
+    invariantsText,
+    // The generator writes this test for a projection, so the approval need not wait for one.
+    ...(spec.projections ? [projectionTest(spec)] : []),
+  ]);
   const content = specContent(spec);
   /** The proposal with this list of changes, and the digest that covers both. */
   const propose = async (changes) => {
@@ -670,6 +677,7 @@ async function draft(directory) {
         effects,
         outline,
         decisions,
+        untested,
         changes,
         directory,
         tables,
@@ -718,6 +726,7 @@ async function draft(directory) {
     spec,
     plan,
     decisions,
+    untested,
   };
 }
 
@@ -859,6 +868,7 @@ export async function proposeAddon({ directory = "." } = {}) {
     effects: result.effects,
     decisions: summarizeDecisions(result.decisions),
     notAsked: unaskedDecisions(result.decisions),
+    untested: result.untested,
     invariants: [
       ...result.outline.invariants,
       ...result.outline.settled,

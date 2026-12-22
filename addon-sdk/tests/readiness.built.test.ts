@@ -33,6 +33,7 @@ it(
       key: "pass",
       listing: "warn",
       decisions: "pass",
+      "decisions.tested": "pass",
       manifest: "pass",
       hsts: "pass",
       "auth.unsigned": "pass",
