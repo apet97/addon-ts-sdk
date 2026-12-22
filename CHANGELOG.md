@@ -582,8 +582,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
   left out of the total without a word.
 - A job on D1 costs far fewer queries, because Cloudflare ends a run after 1,000. One query now reserves the slot of a
-  request to Clockify and checks that the run still owns its job: 300 people's entries need fewer than 340 queries, not
-  918. The check comes after the wait in line, so a run that loses its job while a request waits no longer sends it.
+  request to Clockify and checks that the run still owns its job: 300 people's entries need fewer than 340 queries
+  instead of 918. The check comes after the wait in line, so a run that loses its job while a request waits no longer
+  sends it.
   `ctx.fencedAtomic` and `ctx.progress` cost one query each instead of two, and `ctx.sleep` checks the job every ten
   seconds and at the end instead of four times a second.
 - A stopped job leaves no row unknown that it never sent. `processRow` marks a row sent before the write, and the write
