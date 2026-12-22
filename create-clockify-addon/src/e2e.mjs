@@ -1,6 +1,6 @@
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
-function node(postgres, memory) {
+function node(postgres, memory, installs) {
   const observe = memory
     ? ""
     : `const jobs = server.addon.jobs.forInstallation(
@@ -53,7 +53,25 @@ function node(postgres, memory) {
       : "await finished(String(reply.subjectId),start.succeeded);",
     scheduled: memory
       ? ""
-      : `const started = await server.addon.runSchedules();
+      : installs
+        ? `// The installed handler may have started a scheduled job. Its run ends before the job is started again.
+      const waiting = new Map(schedules.map(job=>[job,"not started"]));
+      for (let poll=0; poll<jobPolls && waiting.size; poll++) {
+        for (const outcome of await server.addon.runSchedules()) {
+          if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);
+          else if (outcome.reason==="not-due") {
+            const state = (await jobs.status(outcome.job))?.state;
+            assert.ok(state!=="failed" && state!=="interrupted",outcome.job + " " + state);
+          } else {
+            waiting.set(outcome.job,outcome.reason);
+            continue;
+          }
+          waiting.delete(outcome.job);
+        }
+        if (waiting.size) await delay(pollMs);
+      }
+      assert.deepEqual([...waiting],[]);`
+        : `const started = await server.addon.runSchedules();
       assert.deepEqual(started.map(({job,status})=>[job,status]),schedules.map(job=>[job,"started"]));
       for (const outcome of started)
         if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);`,
@@ -123,12 +141,16 @@ function worker(d1) {
   };
 }
 
-export function e2e({ runtime, store }) {
+export function e2e({ runtime, store, lifecycle, jobs, projections }) {
   const memory = store === "memory";
+  const installs =
+    lifecycle?.installed !== undefined &&
+    (projections !== undefined ||
+      Object.values(jobs ?? {}).some(({ every }) => every));
   const local =
     runtime === "worker"
       ? worker(store === "d1")
-      : node(store === "postgres", memory);
+      : node(store === "postgres", memory, installs);
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";

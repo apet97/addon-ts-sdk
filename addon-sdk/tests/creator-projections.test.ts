@@ -228,6 +228,31 @@ export default handler;`,
   );
 
   it(
+    "passes the generated tests when the installed handler starts the first reconcile",
+    async () => {
+      const directory = await project({ ...declared, lifecycle: { installed: {} } });
+      for (const options of ["", "{ subjectId: job }"]) {
+        await writeFile(
+          join(directory, "src/handlers/lifecycle.installed.ts"),
+          await format(
+            `import type { LifecycleHandler } from "../generated/handlers.js";
+import { projections } from "../generated/projections.js";
+const handler: LifecycleHandler<"lifecycle.installed"> = async (ctx) => {
+  const { job } = projections.entries;
+  await ctx.jobs.start(job, ${options});
+};
+export default handler;`,
+            { parser: "typescript" },
+          ),
+        );
+        const verified = script(directory, "verify");
+        expect(verified.status, verified.output).toBe(0);
+      }
+    },
+    timeoutMs,
+  );
+
+  it(
     "keeps the table on a Worker with D1",
     async () => {
       const verified = script(
