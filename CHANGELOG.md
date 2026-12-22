@@ -1374,6 +1374,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   people. The owner and the admins stand in when nobody does, and `standIn` says so. `projectManagers`
   throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
   shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
+- `entryFingerprint` from `/define` gives a short text that changes with every field of an entry that a person can edit,
+  custom fields included. An action that deletes an entry compares it with what the person saw. The stub of a handler with
+  `timeEntries.delete` shows it.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
   follows a source outside it, such as a calendar. An event that moves is one update of its entry, also when its whole
   series moves, which changes every original start: `seriesOf` says which events belong together. When a person changed

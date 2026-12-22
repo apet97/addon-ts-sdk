@@ -175,6 +175,37 @@ const started = await writeOnce(
 For a stop, use `stopTimer`, which does the same. When such a write was refused, a job decides again in its next run, and
 a page action tells the person.
 
+A person who deletes or changes an entry decides from what a page showed. Somebody can change the entry before the click,
+for example a custom field that the page does not show. `entryFingerprint(entry)` is a short text that changes with every
+field that a person can edit. Put it into a hidden field beside the entry, and compare it in `read`, directly before the
+write:
+
+```ts
+import {
+  entryFingerprint,
+  recordOrGone,
+  writeOnce,
+} from "@apet97/clockify-addon-sdk/define";
+
+// The page has hidden({ id: "seen", value: await entryFingerprint(entry) }) beside the entry's ID.
+const { timeEntryId, seen } = ctx.body;
+const result = await writeOnce(
+  () => ctx.clockify.timeEntries.delete({ timeEntryId }),
+  {
+    read: async () => {
+      const entry = await recordOrGone(() =>
+        ctx.clockify.timeEntries.get({ timeEntryId }),
+      );
+      return entry && (await entryFingerprint(entry)) === seen
+        ? entry
+        : undefined;
+    },
+    extractId: false,
+  },
+);
+// "not-needed": the entry is gone, or somebody changed it after the person looked. Say so on the page.
+```
+
 A job needs `writeOnce` for each write that Clockify applies again when it comes again, such as a create or
 `balances.update`: the job runs again after an error, and a sent write whose answer was lost would happen twice. Store
 which writes were sent, so that the next run leaves them out. `--check` reports a job's write of this kind without a

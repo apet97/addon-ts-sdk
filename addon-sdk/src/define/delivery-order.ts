@@ -1,3 +1,4 @@
+import { digest } from "../shared/digest";
 import type { ClockifyWebhookEvent } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
 import type { AddonResponse } from "../shared/response";
@@ -67,11 +68,6 @@ export const deliveryId = ({ path, event, claims, payload }: Delivery) =>
  * that it waits for itself. Clockify does not send a replayed one again, so its owner names none.
  */
 export const turnOwner = (id = "") => `${id}:${crypto.randomUUID()}`;
-
-async function digest(text: string): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 export interface TurnOptions {
   readonly storage: WorkspaceData;
