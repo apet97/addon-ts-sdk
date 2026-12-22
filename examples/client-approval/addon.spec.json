@@ -11,7 +11,7 @@
       "type": "approvals.tab",
       "label": "Client approval",
       "accessLevel": "ADMINS",
-      "uses": ["users.getCurrentUser"]
+      "uses": ["users.getCurrentUser", "users.list"]
     }
   },
   "settings": { "kind": "hosted", "uses": ["clients.list"] },

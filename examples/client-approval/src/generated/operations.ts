@@ -14,7 +14,7 @@ export const operations = {
   "lifecycle.deleted": [],
   "actions.save": ["clients.list"],
   "actions.renew": [],
-  "components.reviews": ["users.getCurrentUser"],
+  "components.reviews": ["users.getCurrentUser", "users.list"],
   "webhooks.approvals": ["approvals.list", "approvals.updateStatus"],
   "webhooks.entries": ["approvals.list", "approvals.updateStatus"],
   settings: ["clients.list"],
