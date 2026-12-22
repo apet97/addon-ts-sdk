@@ -1,3 +1,4 @@
+import { deliveredEntry } from "@apet97/clockify-addon-sdk/define";
 import { sql, type SqlStatement } from "@apet97/clockify-addon-sdk/stores/sql";
 import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import type { WebhookHandler } from "../generated/handlers.js";
@@ -15,35 +16,23 @@ WHERE (entries.source <> 'webhook' OR entries.observed_at <= excluded.observed_a
 
 type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 
-/** What Clockify returns, or undefined when it refuses the read. A rate limit or a failure of Clockify throws. */
-async function read<T>(answer: PromiseLike<T>): Promise<T | undefined> {
-  try {
-    return await answer;
-  } catch (error) {
-    if (classifyClockifyError(error)?.retryable === false) return;
-    throw error;
-  }
-}
-
-async function observe(ctx: Context): Promise<Observed | undefined> {
-  const { event, payload } = ctx;
-  if (event === "TIME_ENTRY_DELETED")
+/** What an entry adds now. An entry that Clockify no longer has adds nothing. */
+async function observe(ctx: Context): Promise<Observed> {
+  const { payload } = ctx;
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  if (!entry)
     return {
       state: "deleted",
       projectId: payload.projectId,
       startedAt: Date.parse(payload.timeInterval.start),
       seconds: 0,
     };
-  const found = await read(
-    ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
-  );
-  if (!found) return;
-  const { start, end } = found.timeInterval;
+  const { start, end } = entry.timeInterval;
   if (!start) throw new TypeError("A time entry lacks its start.");
   const startedAt = Date.parse(start);
   return {
     state: end ? "finished" : "running",
-    projectId: found.projectId ?? null,
+    projectId: entry.projectId ?? null,
     startedAt,
     seconds: end ? Math.round((Date.parse(end) - startedAt) / 1000) : 0,
   };
@@ -51,13 +40,18 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
 
 /**
  * The statement that stores the client of the entry's project. The project is always read: the payload and the stored
- * client can both be old, so that they agree does not show that nothing changed.
+ * client can both be old, so that they agree does not show that nothing changed. When Clockify refuses the read, the
+ * stored client stays.
  */
 async function link(ctx: Context, projectId: string): Promise<SqlStatement[]> {
   const readAt = ctx.now();
-  const project = await read(ctx.clockify.projects.get({ projectId }));
-  if (!project) return [];
-  return [linkClient(ctx.workspaceId, projectId, project.clientId, readAt)];
+  try {
+    const { clientId } = await ctx.clockify.projects.get({ projectId });
+    return [linkClient(ctx.workspaceId, projectId, clientId, readAt)];
+  } catch (error) {
+    if (classifyClockifyError(error)?.retryable === false) return [];
+    throw error;
+  }
 }
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
@@ -65,7 +59,6 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const db = database(ctx.db);
   const readAt = ctx.now();
   const entry = await observe(ctx);
-  if (!entry) return;
   const links =
     entry.state !== "deleted" && entry.projectId
       ? await link(ctx, entry.projectId)

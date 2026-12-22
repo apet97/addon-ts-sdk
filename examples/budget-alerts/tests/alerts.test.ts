@@ -130,7 +130,8 @@ for (const store of stores) {
     await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 4));
     await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 5));
     await it.deliver("TIME_ENTRY_DELETED", entry(id(1), SITE, start, 5));
-    await it.late("NEW_TIME_ENTRY", entry(id(1), SITE, start, 8));
+    // Clockify can show a new entry late, so the add-on asks for this delivery again.
+    await it.late("NEW_TIME_ENTRY", entry(id(1), SITE, start, 8), 500);
     assert.deepEqual(
       summary(await it.alerts()),
       ["time 50/1", "time 50/2"],
@@ -143,6 +144,21 @@ for (const store of stores) {
       "time 50/3",
       "time 80/1",
     ]);
+    // A refusal of the add-on or a failure of Clockify says nothing about the entry, so the deletion must come again.
+    for (const kind of ["expired-token", "server-error"] as const) {
+      it.clock.inject({
+        kind,
+        operation: "timeEntries.get",
+        caller: "addon",
+        remaining: 100,
+      });
+      await it.late("TIME_ENTRY_DELETED", entry(id(1), SITE, start, 9), 500);
+      it.clock.clearFaults();
+    }
+    // An old deletion arrives again. Without the read, the use falls to 0 and the next change crosses 50 % anew.
+    await it.late("TIME_ENTRY_DELETED", entry(id(1), SITE, start, 9));
+    await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 8.5));
+    assert.equal((await it.alerts()).length, 4);
     await it.recompute();
     assert.equal((await it.alerts()).length, 4);
   });

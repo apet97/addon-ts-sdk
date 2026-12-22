@@ -127,7 +127,7 @@
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",
-      "reason": "A delete webhook removes the row at once. No restore webhook is received, so a restored entry returns at the next hourly reconcile."
+      "reason": "A delete webhook removes the row at once. A restored entry comes back with its own event."
     }
   }
 }

@@ -352,6 +352,7 @@ export function services(
     publicOrigin,
     onError,
     kit,
+    now,
     observe,
     outside,
     variables: variables as Readonly<Record<string, string>>,

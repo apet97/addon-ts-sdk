@@ -9322,6 +9322,8 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     reconcileLeases: {
         once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
         startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        /** Who holds the lease, also after it expired and until another owner takes it. */
+        reconcileOwner({ workspaceId, addonId, key, }: Pick<ReconcileLeaseInput, "workspaceId" | "addonId" | "key">): Promise<string | undefined>;
         finishReconcile({ workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput, finalPass?: boolean): Promise<"again" | "idle" | "lost">;
         clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
     };
@@ -9468,6 +9470,8 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     reconcileLeases: {
         once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
         startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        /** Who holds the lease, also after it expired and until another owner takes it. */
+        reconcileOwner({ workspaceId, addonId, key, }: Pick<ReconcileLeaseInput, "workspaceId" | "addonId" | "key">): Promise<string | undefined>;
         finishReconcile({ workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput, finalPass?: boolean): Promise<"again" | "idle" | "lost">;
         clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
     };
@@ -9617,6 +9621,8 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     reconcileLeases: {
         once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
         startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        /** Who holds the lease, also after it expired and until another owner takes it. */
+        reconcileOwner({ workspaceId, addonId, key, }: Pick<ReconcileLeaseInput, "workspaceId" | "addonId" | "key">): Promise<string | undefined>;
         finishReconcile({ workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput, finalPass?: boolean): Promise<"again" | "idle" | "lost">;
         clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
     };
@@ -10426,7 +10432,7 @@ export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
 export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
-export { currentRecord, deliveredEntry, type EntryDelivery } from "./deliveries.js";
+export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
 export { workedDays, workShifts, type WorkShift } from "./shifts.js";
 export { stopTimer, type StopTimerResult } from "./timers.js";
@@ -10852,9 +10858,14 @@ type EntryGetter<E> = {
         }): PromiseLike<E>;
     };
 };
-/** The parts of a time-entry delivery that say which entry to read: a webhook handler passes its whole `ctx`. */
-export interface EntryDelivery {
+/** What a delivery says about its record: a webhook handler passes its whole `ctx`. */
+export interface RecordDelivery {
     readonly event: string;
+    readonly receivedAt: number;
+    now(): number;
+}
+/** A time-entry delivery also names the entry. */
+export interface EntryDelivery extends RecordDelivery {
     readonly payload: {
         readonly id: string;
     };
@@ -10866,12 +10877,11 @@ export interface EntryDelivery {
  * Clockify says "not found" with HTTP 400 "Time entry doesn't belong to Workspace", or with 404. It can say the same for
  * a short time about a record that it has just created. So the read is repeated after a pause. A record that is still
  * not there is gone, except for an event that reports a new record: that failure is thrown, so that Clockify sends the
- * delivery again. A deletion is read once, without a pause: a person can undo it before its delivery arrives. Each other
- * failure is thrown too, because it does not say that the record is gone.
+ * delivery again. When the record is not there 15 seconds after the delivery arrived first, somebody deleted it, and a
+ * later attempt gets undefined. One read is enough then, and for a deletion: a person can undo it before its delivery
+ * arrives. Each other failure is thrown, because it does not say that the record is gone.
  */
-export declare function currentRecord<T>(delivery: {
-    readonly event: string;
-}, read: () => PromiseLike<T>): Promise<T | undefined>;
+export declare function currentRecord<T>(delivery: RecordDelivery, read: () => PromiseLike<T>): Promise<T | undefined>;
 /**
  * The time entry of a delivery as Clockify has it now: `const entry = await deliveredEntry(ctx.clockify, ctx)`. Store
  * it, not the payload, and remove what you keep for `ctx.payload.id` when it is undefined. See `currentRecord` for an
@@ -11320,6 +11330,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     publicOrigin: string;
     onError: AddonErrorReporter;
     kit: Kit;
+    now: () => number;
     observe: (event: AddonEvent) => void;
     outside: never;
     variables: Readonly<Record<string, string>>;
@@ -11516,7 +11527,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     /**
      * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
      * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
-     * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
+     * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as
+     * old as its request: to compare which state is newer, take the time before the read.
      */
     now(): number;
 }
@@ -11626,6 +11638,11 @@ type Delivery<E extends WebhookEventName> = {
     readonly payload: WebhookEventOf<E>;
     /** The event from the verified `clockify-webhook-event-type` header. */
     readonly event: E;
+    /**
+     * When the delivery arrived, on the clock of `now()`. Clockify sends a refused delivery again for up to 24 hours. When
+     * this handler failed for it before, this is the time of the first attempt that failed.
+     */
+    readonly receivedAt: number;
 };
 export type WebhookContext<E extends WebhookEventName, U extends Uses = never, S = Values> = HandlerContext<U, S> & ([E] extends [never] ? Delivery<E> : E extends WebhookEventName ? Delivery<E> : never);
 type Key<E extends WebhookEventName> = {
@@ -12737,13 +12754,17 @@ export interface JobProgress {
     readonly message?: string;
     readonly updatedAt: number;
 }
+/** A delivery that the add-on did not handle yet, whether Clockify still sends it again or not. */
 export interface WebhookFailure {
     readonly id: string;
     readonly path: string;
     readonly event: string;
     readonly payload: JsonValue;
+    /** The attempts that failed, those of `replayWebhooks` included. */
     readonly attempts: number;
+    /** The error of the last attempt. */
     readonly error: string;
+    /** When the first attempt that failed arrived. The payload is as old. */
     readonly failedAt: number;
 }
 export interface InstallMigrationContext {
@@ -12773,9 +12794,13 @@ export interface Kit {
     dataVersion(workspaceId: string, addonId: string): Promise<number>;
     /** Move the version only from `from`. Returns false when another process moved it. */
     setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
-    recordFailure(workspaceId: string, addonId: string, failure: Omit<WebhookFailure, "id" | "failedAt" | "attempts">, generation?: string): Promise<void>;
+    /** Keep a delivery that failed. A failure with the same ID counts one more attempt and keeps its `failedAt`. */
+    recordFailure(workspaceId: string, addonId: string, failure: Omit<WebhookFailure, "attempts">, generation?: string): Promise<void>;
     failures(workspaceId: string, addonId: string): Promise<WebhookFailure[]>;
-    retried(workspaceId: string, addonId: string, id: string, outcome: "done" | string): Promise<void>;
+    /** `failedAt` of the kept failure with this ID, or undefined without one. */
+    failedAt(workspaceId: string, addonId: string, id: string): Promise<number | undefined>;
+    /** Forget a failure, because a later attempt succeeded. */
+    settleFailure(workspaceId: string, addonId: string, id: string): Promise<void>;
     setProgress(workspaceId: string, addonId: string, subject: {
         id: string;
         generation: string;
@@ -12817,7 +12842,9 @@ import type { Services } from "./context.js";
 import type { Router } from "./lifecycle.js";
 import type { AddonStores } from "./storage.js";
 export declare const MAX_RECONCILE_PASSES: 3;
-export declare function reconcile(leases: AddonStores["reconcileLeases"], lease: ReconcileLeaseInput, work: () => Promise<AddonResponse>, report: (error: unknown) => void): Promise<AddonResponse>;
+export declare function reconcile(leases: AddonStores["reconcileLeases"], lease: ReconcileLeaseInput, work: () => Promise<AddonResponse>, report: (error: unknown) => void, 
+/** Store the delivery that finds the lease busy, so that the owner's next pass finds it. False when it must come again. */
+hold?: () => Promise<boolean>): Promise<AddonResponse>;
 export interface ReplayOutcome {
     readonly id: string;
     readonly event: string;

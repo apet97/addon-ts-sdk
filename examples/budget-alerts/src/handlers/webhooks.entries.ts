@@ -1,5 +1,5 @@
+import { deliveredEntry } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import type { WebhookHandler } from "../generated/handlers.js";
 import {
   budgets,
@@ -19,26 +19,11 @@ WHERE (entries.source <> 'webhook' OR entries.observed_at <= excluded.observed_a
 
 type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 
-async function observe(ctx: Context): Promise<Observed | undefined> {
-  const { event, payload } = ctx;
-  try {
-    const { projectId, billable, timeInterval } =
-      await ctx.clockify.timeEntries.get({ timeEntryId: payload.id });
-    const { start, end } = timeInterval;
-    if (!start) throw new TypeError("A time entry lacks its start.");
-    const startedAt = Date.parse(start);
-    return {
-      id: payload.id,
-      state: end ? "finished" : "running",
-      projectId: projectId ?? null,
-      billable: billable === true,
-      startedAt,
-      seconds: end ? Math.round((Date.parse(end) - startedAt) / 1000) : 0,
-    };
-  } catch (error) {
-    if (classifyClockifyError(error)?.retryable !== false) throw error;
-    // Only the event says that an entry was deleted: a new entry can be missing for a short time too.
-    if (event !== "TIME_ENTRY_DELETED") return;
+/** What an entry adds now. An entry that Clockify no longer has adds nothing to the project that the payload names. */
+async function observe(ctx: Context): Promise<Observed> {
+  const { payload } = ctx;
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  if (!entry)
     return {
       id: payload.id,
       state: "deleted",
@@ -47,7 +32,17 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
       startedAt: Date.parse(payload.timeInterval.start),
       seconds: 0,
     };
-  }
+  const { start, end } = entry.timeInterval;
+  if (!start) throw new TypeError("A time entry lacks its start.");
+  const startedAt = Date.parse(start);
+  return {
+    id: payload.id,
+    state: end ? "finished" : "running",
+    projectId: entry.projectId ?? null,
+    billable: entry.billable === true,
+    startedAt,
+    seconds: end ? Math.round((Date.parse(end) - startedAt) / 1000) : 0,
+  };
 }
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
@@ -55,7 +50,6 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const db = database(ctx.db);
   const now = ctx.now();
   const entry = await observe(ctx);
-  if (!entry) return;
   const before = (
     await db.run(
       sql(

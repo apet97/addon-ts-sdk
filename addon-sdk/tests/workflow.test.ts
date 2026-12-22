@@ -611,8 +611,8 @@ Object.defineProperty(invariants, "steps", {
       // A request without a measured answer, whose refusal the add-on hides.
       await edit(
         "src/handlers/webhooks.entries.ts",
-        "  let entry;",
-        "  await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id, hydrated: true }).catch(() => undefined);\n  let entry;",
+        "  const entry = await deliveredEntry(",
+        "  await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id, hydrated: true }).catch(() => undefined);\n  const entry = await deliveredEntry(",
       );
       for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
         await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");

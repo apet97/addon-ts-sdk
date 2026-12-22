@@ -20,14 +20,24 @@ const JOB_LEASE = { leaseMs: 1_000, renewIntervalMs: 100 };
 for (const store of stores) {
   describe(`${store}: Clockify lag`, () => {
     test("a list that trails a deletion does not bring the entry back", async () => {
-      const deleted = new Set<string>();
+      let deleted = false;
       await using run = await lab({
         store,
-        deleted,
         emulator: {
           ...workspace(),
           visibilityDelayMs: { timeEntries: LIST_LAG_MS },
         },
+        // The emulator delays every read. In the recordings a read by ID got this 400 at once after each deletion.
+        onAnswer: (url) =>
+          deleted && url.endsWith(`/time-entries/${FIXTURE_ENTRY_ID}`)
+            ? Response.json(
+                {
+                  code: 501,
+                  message: "Time entry doesn't belong to Workspace",
+                },
+                { status: 400 },
+              )
+            : undefined,
       });
       const { clock, db } = run;
       await run.backfill();
@@ -53,7 +63,7 @@ for (const store of stores) {
       const entry = await (
         await owner.fetch(`${workspaceUrl}/time-entries/${deletedId}`)
       ).json();
-      deleted.add(deletedId);
+      deleted = true;
       const removed = await owner.fetch(
         `${workspaceUrl}/time-entries/${deletedId}`,
         { method: "DELETE" },
@@ -77,6 +87,52 @@ for (const store of stores) {
       await run.backfill();
       assert.ok(!(await missing(db, clock.workspaceId)).has(deletedId));
       assert.deepEqual(await missingSeeded(db, clock.workspaceId), seededLacks);
+    });
+
+    test("a reading is as old as its request, so a backfill corrects one that arrived late", async () => {
+      let later = 0;
+      let onRead: (() => void) | undefined;
+      await using run = await lab({
+        store,
+        emulator: workspace(),
+        now: () => Date.now() + later,
+        onAnswer: (url) => {
+          if (url.endsWith(`/time-entries/${FIXTURE_ENTRY_ID}`)) onRead?.();
+          return undefined;
+        },
+      });
+      const { clock, db } = run;
+      const entry = clock.state.entries.find(
+        ({ id }) => id === FIXTURE_ENTRY_ID,
+      );
+      assert.ok(entry);
+      const { projectId } = clock.state.entries.find(
+        (other) => other.projectId,
+      )!;
+      onRead = () => {
+        // The answer takes 40 seconds, and the entry gets its project meanwhile, without a webhook.
+        onRead = undefined;
+        entry.projectId = projectId;
+        later += 40_000;
+      };
+      const { timeInterval, userId, description } = entry;
+      const sent = await clock.sendWebhook("NEW_TIME_ENTRY", {
+        workspaceId: clock.workspaceId,
+        id: FIXTURE_ENTRY_ID,
+        userId,
+        description,
+        billable: false,
+        projectId: null,
+        timeInterval,
+      });
+      assert.equal(sent.status, 204);
+      assert.equal(
+        (await missing(db, clock.workspaceId)).get(FIXTURE_ENTRY_ID),
+        "project",
+      );
+      later += 30_000;
+      await run.backfill();
+      assert.ok(!(await missing(db, clock.workspaceId)).has(FIXTURE_ENTRY_ID));
     });
 
     test("a slow Clockify keeps the job lease, and a second start waits for the first", async () => {

@@ -351,12 +351,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `migration-kit`: a row that repeats a row of an earlier import is not written when the file is imported again.
 - `migration-kit`: the CSV form has a name of the list, so a second file can use the IDs of the first. The final check
   does not pass while rows are held back because an earlier import wrote another row under their ID.
-- The examples `short-entries`, `long-entry-flag` and `time-ledger` read an entry again for every
-  webhook, a deletion included, and once more after each write. Before, a deletion that arrived
-  again after a restore, and an update that overlapped a deletion, left a wrong row. "Not found" for
-  a new entry is no longer taken for a deletion: the add-on asks again for 1.5 seconds. A read that
-  Clockify refuses for another reason, such as a missing permission, fails the delivery and removes
-  nothing.
+- The examples `short-entries`, `long-entry-flag`, `time-ledger`, `budget-alerts`, `retainer-pace` and
+  `approval-payroll` read the entry of every webhook with `deliveredEntry`, a deletion included. Before,
+  a deletion that arrived again after a restore, and an update that overlapped a deletion, left a wrong
+  row. The first "not found" for a new entry is no longer taken for a deletion. A read that Clockify
+  refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `time-ledger` counts a stopped timer, a restored entry and the first part of a split entry at
@@ -382,8 +381,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   says "Try again" only when a page of the member list was lost.
 - The `weekly-report` example rounds an amount of exactly half a cent up, and its page says that rounded lines can add up
   to a little more or less than the total.
-- The `retainer-pace` example reads the client of a project from Clockify for each webhook of an entry, except a
-  deletion, and an older read or report does not replace a newer one. Overlapping or late deliveries no longer take
+- The `retainer-pace` example reads the client of a project from Clockify for each webhook of an entry that still
+  exists, and an older read or report does not replace a newer one. Overlapping or late deliveries no longer take
   hours out of a client's total or add them to a client that the project left. Migration 2 adds the time of the read to
   `project_clients`.
 - The CSV time import names a row whose duration is too long for a date, such as a time stamp in the duration column.
@@ -435,6 +434,36 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   getting a 429 for ever, and a refused request of the add-on says why.
 - A failure of `checkInvariants` while the harness waits names that wait and its phase, not the step
   before it.
+- Webhook deliveries about one record of one installation run one after another, across events, webhooks
+  and processes. Before, only deliveries of one event and path joined: a `TIME_ENTRY_DELETED` that came
+  while the handler of `TIME_ENTRY_UPDATED` ran was handled at once, and the update then stored the
+  deleted entry again. A delivery that finds its record busy is stored and answered 202, and the running
+  delivery runs its handler next. When a stored delivery fails, the running one answers 503, so that
+  Clockify sends it again. A `once` webhook takes its turn too.
+- A webhook delivery that repeats a running one gets 503, in both modes. Before, it got 202: when the
+  process of the running one died, Clockify had an accepted answer and sent neither again. A `once`
+  delivery whose key is in progress gets 503 too. `reconcileLeases.reconcileOwner` says who holds a lease.
+- Each stored delivery runs with a whole webhook lease. Before, all of them shared one lease, so the next
+  delivery about the record could run beside them. A delivery that lost its turn runs no more of them.
+- When a stored delivery fails, `onError` hears it and `failedWebhooks` lists it. A running delivery that
+  gets 503 only because a stored one failed is not listed.
+- `failedWebhooks` lists a delivery once, with the number of its attempts and the time of the first one
+  that failed, until an attempt succeeds. Before, each attempt that failed was listed, and all of them
+  stayed after Clockify's next attempt succeeded, so `replayWebhooks` ran them again.
+- A webhook handler gets `ctx.receivedAt`, the time at which the delivery arrived, or its first attempt
+  that failed.
+- `BILLABLE_RATE_UPDATED` and `COST_RATE_UPDATED` take their record from the person and the project.
+  Before, overlapping rate changes of two members of one project counted as one change, and one was lost.
+- `ctx.now()` says how old a reading of Clockify is: as old as its request, so take the time before the
+  read. The `required-fields-audit` examples took it after the read of a new or changed entry, so an
+  answer that arrived late counted as newer than a change that came in between.
+- The first version of a webhook handler reads the record on a deletion too, when a person can restore it
+  (`TIME_ENTRY_DELETED`, `EXPENSE_DELETED`). Clockify can send an old deletion again after the restore.
+  The proposal lists a webhook that gets such a deletion and has no operation in `uses` that reads the
+  record as a risk.
+- A pass that follows an overlap runs with the last payload of each event to arrive. Before, it ran the handler
+  again with the first payload. The `retainer-pace` example reads a project's client from Clockify and not
+  from the payload.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
@@ -741,8 +770,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `deliveredEntry(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entry of a delivery
   as Clockify has it now, or `undefined` when it is gone. `currentRecord(ctx, read)` does the same for
   any record. Both read again when Clockify does not show a new record yet. When a `NEW_` event still
-  finds nothing, they throw, so that Clockify sends the delivery again. The webhook stub of a new add-on
-  starts with the one that fits its events and `uses`.
+  finds nothing, they throw, so that Clockify sends the delivery again. When a later attempt, 15 seconds
+  after the first or more, finds nothing either, they give `undefined`: somebody deleted the new record.
+  The webhook stub of a new add-on starts with the one that fits its events and `uses`.
 - `create-clockify-addon` refuses a webhook with `TIME_ENTRY_SPLIT` in an add-on without
   `NEW_TIME_ENTRY` (`E_SPLIT_WITHOUT_NEW_ENTRY`), because only `NEW_TIME_ENTRY` names the second part.
   The proposal names a webhook that follows time entries without a scheduled job that reads them again,
@@ -927,8 +957,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   at startup for existing installations, and `AddonInstance.migrateInstallations()`.
 - Job progress: `ctx.progress({ done, total, message })` in a job and `ctx.jobs.progress(subjectId)`.
 - Failed webhook deliveries (a throw or a 5xx answer) are kept with their verified claims and
-  payload. `AddonInstance.failedWebhooks(identity)` lists them and `replayWebhooks(identity)` runs
-  them again through the same deduplication, removing each that succeeds.
+  payload until an attempt succeeds. `AddonInstance.failedWebhooks(identity)` lists them and
+  `replayWebhooks(identity)` runs them again through the same deduplication.
 - Structured observability: `RuntimeEnv.observe` receives request, Clockify call, rate-limit,
   lifecycle, webhook, migration and uninstall events without tokens, query strings or bodies;
   `jsonLogger()` writes them as JSON lines and `AddonInstance.metrics()` returns counters.

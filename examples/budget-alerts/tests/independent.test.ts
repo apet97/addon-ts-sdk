@@ -532,8 +532,8 @@ test("Another reset day raises no alert again for use that is in both weeks", as
   assert.equal((await settled()).length, 1);
 });
 
-test("An edit that Clockify does not show yet keeps the hours that the add-on knows", async (t) => {
-  const { clock, track, edit, used, pass } = await office(t);
+test("An edit whose entry Clockify does not show for a moment counts with its new hours", async (t) => {
+  const { clock, track, edit, used } = await office(t);
   const work = { project: SITE, start: at(4, "08:00"), end: at(4, "10:00") };
   const id = await track(work);
   assert.equal(await used("Site"), "2.0 h (20 %)");
@@ -542,13 +542,11 @@ test("An edit that Clockify does not show yet keeps the hours that the add-on kn
     resource: "timeEntries",
     status: 404,
     caller: "addon",
-    remaining: 1,
+    remaining: 4,
   });
   await edit(id, { ...work, end: at(4, "11:00") });
+  assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
   assert.equal(clock.events.at(-1)?.status, "SUCCEEDED");
-  assert.equal(await used("Site"), "2.0 h (20 %)");
-  // The report shows the 3 h, once the 15 minutes in which a webhook outweighs it are over.
-  await pass(HOUR);
   assert.equal(await used("Site"), "3.0 h (30 %)");
 });
 
@@ -705,12 +703,16 @@ test("The hourly recompute settles an entry that Clockify refused to show and a 
     resource: "timeEntries",
     status: 400,
     caller: "addon",
-    remaining: 1,
+    remaining: 100,
   });
   const work = { project: SITE, start: at(4, "08:00"), end: at(4, "14:00") };
   const id = await track(work);
+  assert.equal(clock.events.at(-1)?.status, "RETRYING");
+  // Clockify sends the event again a minute later. An entry that it still does not show counts as deleted.
+  await pass(60_000);
   assert.equal(clock.events.at(-1)?.status, "SUCCEEDED");
   assert.equal(await used("Site"), "0.0 h (0 %)");
+  clock.clearFaults();
   await pass(HOUR);
   assert.equal(await used("Site"), "6.0 h (60 %)");
   assert.equal((await settled()).length, 1);

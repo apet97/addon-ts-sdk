@@ -751,10 +751,6 @@ function references(types, scripts, projects) {
   const margin = types.constant(schedules, "SCHEDULE_MARGIN_MS").value / 1_000;
   const expiry = types.constant(links, "DEFAULT_LINK_EXPIRY_SECONDS");
   const longest = types.constant(links, "MAX_LINK_EXPIRY_SECONDS");
-  const passes = types.constant(
-    "addon-sdk/src/define/webhooks.ts",
-    "MAX_RECONCILE_PASSES",
-  );
   const days = (seconds) => seconds / 86_400;
   const schedule = types
     .members(nodeRuntime, "ServeOptions")
@@ -786,7 +782,7 @@ function references(types, scripts, projects) {
     "webhook-handler.md": recipe("Add a webhook handler", [
       "Declare the subscription in `webhooks`. The generator adds `src/handlers/webhooks.<id>.ts`. The SDK checks the signature and the stored webhook token, decodes the payload of each declared event and calls the handler. See the [webhook fields](spec.md#webhook).",
       json("webhook"),
-      `Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. With \`reconcile\`, the default, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most ${passes.value} runs in all. So when the result depends on the order of the changes, read the entity again with an operation in \`uses\`, such as \`timeEntries.get\`, and keep what the read returns, not the payload. With \`once\`, identical payloads are one business event and the handler runs once for them.`,
+      `Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. Deliveries about one record, such as a time entry, never run side by side: a delivery that finds its record busy waits in the add-on's storage, and its own handler runs after the current one. With \`reconcile\`, the default, only the last waiting delivery of an event to arrive runs, with its payload. That payload can be old, because Clockify sends a refused delivery again later. So read the entity again with an operation in \`uses\`, such as \`timeEntries.get\`, and keep what the read returns, not the payload. Read it on a deletion too: a person can restore an entry or an expense before an old deletion arrives. With \`once\`, identical payloads are one business event and the handler runs once for them.`,
       `The handler type is \`WebhookHandler<"webhooks.<id>">\`. Each operation in \`uses\` is on \`ctx.clockify\`, bound to the workspace.\n\n${members(context("WebhookContext"))}`,
       "Call an operation with its parameters by name and without `workspaceId`, such as `ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id })`. The new handler stub lists the parameters of each operation in `uses`. A PUT replaces the whole entity, so build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`, keeps every field you do not change. Do not cast a request with `as never`: a cast hides a wrong parameter name until the call fails.",
       "For time entries, read through `deliveredEntry(ctx.clockify, ctx)`. A handler for another record uses `currentRecord(ctx, () => ctx.clockify.projects.get({ projectId: id }))` with the `id` of the payload. The generated stub starts with the one that fits.",
@@ -794,7 +790,7 @@ function references(types, scripts, projects) {
         "| What happens | What the handler gets | What to do |",
         "| --- | --- | --- |",
         "| The record is gone when the handler reads it | Clockify answers 400 `Time entry doesn't belong to Workspace`, or 404. Both helpers return `undefined`. Another failure is thrown, and Clockify sends the delivery again. | Remove what you keep for the ID. |",
-        "| A new record is not readable yet | Clockify can give the same answers right after a create: 17 of about 6,600 reads in one import. Both helpers read again after a pause, for up to 4 seconds. For an event that reports a new record they then throw, so Clockify sends it again. | Nothing. Do not catch the error: the record would be lost. |",
+        "| A new record is not readable yet | Clockify can give the same answers right after a create: 17 of about 6,600 reads in one import. Both helpers read again after a pause, for up to 4 seconds. For an event that reports a new record they then throw, so Clockify sends it again. When a later attempt does not find the record either, somebody deleted it, and they return `undefined`. | Nothing. Do not catch the error: the record would be lost. |",
         "| A person splits an entry | `TIME_ENTRY_UPDATED` for the first part, which keeps the ID, and `NEW_TIME_ENTRY` for the second. `TIME_ENTRY_SPLIT` names the first part again. | Follow `NEW_TIME_ENTRY` and `TIME_ENTRY_UPDATED`. `E_SPLIT_WITHOUT_NEW_ENTRY` refuses `TIME_ENTRY_SPLIT` without `NEW_TIME_ENTRY`. |",
         "| A person splits a running timer | The same three events and no `TIMER_STOPPED`. `NEW_TIME_ENTRY` names the part that still runs. | Follow `TIME_ENTRY_UPDATED` too, not only `TIMER_STOPPED`. Expect an entry without an end. |",
         "| A person undoes a deletion | `TIME_ENTRY_RESTORED` and `NEW_TIME_ENTRY`, both with the old ID. The delivery of the deletion can arrive after them, so both helpers read the record for a deletion too. | Store by ID. Do not count events, and do not remove a record because of the event name. |",

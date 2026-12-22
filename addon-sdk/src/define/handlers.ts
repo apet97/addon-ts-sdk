@@ -48,7 +48,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   /**
    * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
    * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
-   * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
+   * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as
+   * old as its request: to compare which state is newer, take the time before the read.
    */
   now(): number;
 }
@@ -221,6 +222,11 @@ type Delivery<E extends WebhookEventName> = {
   readonly payload: WebhookEventOf<E>;
   /** The event from the verified `clockify-webhook-event-type` header. */
   readonly event: E;
+  /**
+   * When the delivery arrived, on the clock of `now()`. Clockify sends a refused delivery again for up to 24 hours. When
+   * this handler failed for it before, this is the time of the first attempt that failed.
+   */
+  readonly receivedAt: number;
 };
 
 export type WebhookContext<
@@ -244,6 +250,7 @@ export type Webhook<
   readonly events: E | readonly E[];
   readonly path?: string;
   handler(ctx: WebhookContext<D, U, S>): Result<HandlerResponse>;
+  // Deliveries about one record run one after another. With `reconcile`, `key` names another record than the event does.
 } & (
     | { readonly mode: "once"; readonly key: Key<E>; readonly coalesceKey?: never }
     | { readonly mode?: "reconcile"; readonly key?: Key<E>; readonly coalesceKey?: never }

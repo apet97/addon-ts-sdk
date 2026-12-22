@@ -6,8 +6,9 @@ import { database, FOLLOWED, sync } from "../lib/reviews.js";
 
 const MAX_RECHECKS = policy.addon.entryRechecks;
 
-// A request with a decision is read again for every entry of its owner: an entry can also leave the period. One without
-// a decision is read only for an entry in its period, which can bring time for a client that has no link yet. Its links
+// Every event only starts a new check of the person's requests against Clockify, so a late deletion changes nothing. A
+// request with a decision is read again for every entry of its owner: an entry can also leave the period. One without a
+// decision is read only for an entry in its period, which can bring time for a client that has no link yet. Its links
 // read the entries again when they open.
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const start = Date.parse(ctx.payload.timeInterval.start);

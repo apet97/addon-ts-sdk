@@ -65,7 +65,8 @@ for (const store of stores) {
     );
     const deleted = entry(id(2), SITE, now - 5 * HOUR, now - 4 * HOUR);
     await it.deliver("TIME_ENTRY_DELETED", deleted);
-    await it.late("NEW_TIME_ENTRY", deleted);
+    // Clockify can show a new entry late, so the add-on asks for this delivery again.
+    await it.late("NEW_TIME_ENTRY", deleted, 500);
     assert.equal(
       await used(),
       3 * 3600,

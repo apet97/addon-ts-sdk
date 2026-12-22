@@ -1,7 +1,7 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, expect, it } from "vitest";
-import { action, defineAddon, json } from "../src/define";
+import { action, defineAddon, json, webhook } from "../src/define";
 import { REQUEST_BUDGET_TABLE_SQL, sqlRequestBudget } from "../src/define/shared-budget";
 import { createD1Database, sql } from "../src/stores/d1";
 import {
@@ -21,6 +21,7 @@ const mf = new Miniflare(
       CLEANUP: "clockify-kit-cleanup",
       STALE: "clockify-kit-stale",
       BUDGET: "clockify-kit-budget",
+      ORDER: "clockify-kit-order",
     },
   }),
 );
@@ -136,3 +137,62 @@ it("gives one request slot to one of two budgets sharing a D1 database", async (
   expect(takes.filter((wait) => wait === 50)).toHaveLength(9);
   expect(await sqlRequestBudget(a, () => 1_050).take("w", 50)).toBe(0);
 });
+
+it(
+  "runs the deliveries about one record one after another on D1",
+  { timeout: 30_000 },
+  async () => {
+    let open!: () => void;
+    let entered!: () => void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    const running = new Promise<void>((resolve) => (entered = resolve));
+    const seen: string[] = [];
+    const addon = defineAddon({
+      key: "order-d1",
+      name: "Order on D1",
+      baseUrl: "https://order.example",
+      runtime: "worker",
+      store: "d1",
+      webhooks: {
+        tags: webhook({
+          events: ["TAG_UPDATED", "TAG_DELETED"],
+          async handler({ event, payload }) {
+            if (!seen.length) {
+              entered();
+              await opened;
+            }
+            seen.push(`${event} ${payload.name}`);
+          },
+        }),
+      },
+    });
+    const { manifest } = await addon.compile();
+    const late: { app?: Awaited<ReturnType<typeof addon.instantiate>> } = {};
+    const emulator = emulateAddon({
+      manifest,
+      handler: (request) => late.app!.fetchHandler(request),
+    });
+    const app = (late.app = await addon.instantiate({
+      parentOrigin: "https://app.clockify.me",
+      publicKey: emulator.publicKeyPem,
+      fetch: emulator.fetch,
+      db: createD1Database(await mf.getD1Database("ORDER")),
+    }));
+    try {
+      expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      const { workspaceId } = emulator;
+      const send = async (event: string, name: string) =>
+        (await emulator.sendWebhook(event, { workspaceId, id: "tag", name })).status;
+      const first = send("TAG_UPDATED", "one");
+      await running;
+      expect(await send("TAG_UPDATED", "two")).toBe(202);
+      expect(await send("TAG_DELETED", "gone")).toBe(202);
+      open();
+      expect(await first).toBe(204);
+      expect(seen).toEqual(["TAG_UPDATED one", "TAG_UPDATED two", "TAG_DELETED gone"]);
+    } finally {
+      await app.shutdown();
+      await emulator.close();
+    }
+  },
+);

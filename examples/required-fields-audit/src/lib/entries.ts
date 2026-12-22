@@ -42,11 +42,12 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
 
 /** The entry that `get` reads for a delivery, or undefined when Clockify does not have it or does not show it yet. */
 export async function readEntry(
-  get: () => Promise<Partial<AuditedEntry>>,
+  get: () => Promise<Partial<AuditedEntry> | undefined>,
   reported: AuditedEntry,
 ): Promise<AuditedEntry | undefined> {
   try {
     const entry = await get();
+    if (!entry) return undefined;
     return {
       ...entry,
       id: reported.id,

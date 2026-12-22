@@ -59,13 +59,17 @@ export interface JobProgress {
   readonly updatedAt: number;
 }
 
+/** A delivery that the add-on did not handle yet, whether Clockify still sends it again or not. */
 export interface WebhookFailure {
   readonly id: string;
   readonly path: string;
   readonly event: string;
   readonly payload: JsonValue;
+  /** The attempts that failed, those of `replayWebhooks` included. */
   readonly attempts: number;
+  /** The error of the last attempt. */
   readonly error: string;
+  /** When the first attempt that failed arrived. The payload is as old. */
   readonly failedAt: number;
 }
 
@@ -229,19 +233,18 @@ export interface Kit {
   dataVersion(workspaceId: string, addonId: string): Promise<number>;
   /** Move the version only from `from`. Returns false when another process moved it. */
   setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
+  /** Keep a delivery that failed. A failure with the same ID counts one more attempt and keeps its `failedAt`. */
   recordFailure(
     workspaceId: string,
     addonId: string,
-    failure: Omit<WebhookFailure, "id" | "failedAt" | "attempts">,
+    failure: Omit<WebhookFailure, "attempts">,
     generation?: string,
   ): Promise<void>;
   failures(workspaceId: string, addonId: string): Promise<WebhookFailure[]>;
-  retried(
-    workspaceId: string,
-    addonId: string,
-    id: string,
-    outcome: "done" | string,
-  ): Promise<void>;
+  /** `failedAt` of the kept failure with this ID, or undefined without one. */
+  failedAt(workspaceId: string, addonId: string, id: string): Promise<number | undefined>;
+  /** Forget a failure, because a later attempt succeeded. */
+  settleFailure(workspaceId: string, addonId: string, id: string): Promise<void>;
   setProgress(
     workspaceId: string,
     addonId: string,
@@ -420,26 +423,18 @@ function memoryKit(
       return true;
     },
     async recordFailure(w, a, failure, generation) {
-      const current = await slot(w, a, false, generation);
-      if (!current) return;
-      const record = { ...failure, id: crypto.randomUUID(), attempts: 1, failedAt: now() };
-      current.failures.set(record.id, record);
+      const failures = (await slot(w, a, false, generation))?.failures;
+      const { attempts = 0, failedAt = failure.failedAt } = failures?.get(failure.id) ?? {};
+      failures?.set(failure.id, { ...failure, attempts: attempts + 1, failedAt });
     },
     async failures(w, a) {
       return [...((await slot(w, a))?.failures.values() ?? [])];
     },
-    async retried(w, a, failureId, outcome) {
-      const failures = (await slot(w, a))?.failures;
-      const record = failures?.get(failureId);
-      if (!record) return;
-      if (outcome === "done") failures!.delete(failureId);
-      else
-        failures!.set(failureId, {
-          ...record,
-          attempts: record.attempts + 1,
-          error: outcome,
-          failedAt: now(),
-        });
+    async failedAt(w, a, failureId) {
+      return (await slot(w, a))?.failures.get(failureId)?.failedAt;
+    },
+    async settleFailure(w, a, failureId) {
+      (await slot(w, a))?.failures.delete(failureId);
     },
     async setProgress(w, a, subject, progress, generation) {
       const current = await slot(w, a, true, generation);
@@ -747,24 +742,17 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
       await require(w, a);
       return false;
     },
-    async recordFailure(w, a, { path, event, payload, error }, generation) {
+    async recordFailure(w, a, { id, path, event, payload, error, failedAt }, generation) {
       const own = installed(w, a, generation);
       const rows = await db.run(
         sql(
-          `INSERT INTO clockify_addon_webhook_failures
+          `INSERT INTO clockify_addon_webhook_failures AS kept
             (id, workspace_id, addon_id, path, event, payload_json, attempts, error, failed_at)
-           SELECT ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${own.exists} RETURNING id`,
-          [
-            crypto.randomUUID(),
-            w,
-            a,
-            path,
-            event,
-            JSON.stringify(payload),
-            error,
-            now(),
-            ...own.params,
-          ],
+           SELECT ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${own.exists}
+           ON CONFLICT (id) DO UPDATE SET attempts = kept.attempts + 1, error = excluded.error
+             WHERE kept.workspace_id = excluded.workspace_id AND kept.addon_id = excluded.addon_id
+           RETURNING id`,
+          [id, w, a, path, event, JSON.stringify(payload), error, failedAt, ...own.params],
         ),
       );
       if (!rows.length && generation !== undefined) await require(w, a, generation);
@@ -787,19 +775,24 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         failedAt: sqlInt(row.failed_at, "failed_at"),
       }));
     },
-    async retried(w, a, failureId, outcome) {
+    async failedAt(w, a, failureId) {
+      const row = await firstRow(
+        db,
+        sql(`SELECT failed_at FROM clockify_addon_webhook_failures WHERE id = ? AND ${where}`, [
+          failureId,
+          w,
+          a,
+        ]),
+      );
+      return row && sqlInt(row.failed_at, "failed_at");
+    },
+    async settleFailure(w, a, failureId) {
       await db.run(
-        outcome === "done"
-          ? sql(`DELETE FROM clockify_addon_webhook_failures WHERE id = ? AND ${where}`, [
-              failureId,
-              w,
-              a,
-            ])
-          : sql(
-              `UPDATE clockify_addon_webhook_failures SET attempts = attempts + 1, error = ?, failed_at = ?
-               WHERE id = ? AND ${where}`,
-              [outcome, now(), failureId, w, a],
-            ),
+        sql(`DELETE FROM clockify_addon_webhook_failures WHERE id = ? AND ${where}`, [
+          failureId,
+          w,
+          a,
+        ]),
       );
     },
     async setProgress(w, a, subject, { done, total, message }, generation) {

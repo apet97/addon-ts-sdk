@@ -108,7 +108,14 @@ export async function expectStaleWritesRefused(installations: Installations) {
   await expect(kit.setProgress(W1, A1, job, { done: 1 }, old)).rejects.toBeInstanceOf(
     InstallationRemoved,
   );
-  const failure = { path: "/hook", event: "E", payload: "stale", error: "500" };
+  const failure = {
+    id: "stale",
+    path: "/hook",
+    event: "E",
+    payload: "stale",
+    error: "500",
+    failedAt: 1,
+  };
   await expect(kit.recordFailure(W1, A1, failure, old)).rejects.toBeInstanceOf(InstallationRemoved);
   expect(refused).toHaveLength(5);
   expect(refused[0]!.message).toMatch(/removed or reinstalled; its write was refused/);
@@ -135,10 +142,12 @@ export async function expectIsolated({ kit, settings, remove }: Installations) {
     const data = kit.data(w, a);
     for (const key of ["a", "x:1", "x:2"]) await data.put("rows", key, own(w, a)(key));
     await kit.recordFailure(w, a, {
+      id: own(w, a)("failure"),
       path: "/hook",
       event: "E",
       payload: own(w, a)("hook"),
       error: "500",
+      failedAt: 1,
     });
     await kit.setProgress(w, a, job, { done: w === W1 && a === A1 ? 1 : 7 });
   }
@@ -173,11 +182,12 @@ export async function expectIsolated({ kit, settings, remove }: Installations) {
     expect(await data.delete("rows", "x:2", { expectedRevision: 2 })).toBe(false);
     expect(await kit.dataVersion(w, a)).toBe(0);
     expect(await kit.progress(w, a, job)).toMatchObject({ done: 7 });
-    // Another installation cannot clear or count an attempt on W1/A1's kept delivery.
-    await kit.retried(w, a, failure!.id, "done");
-    await kit.retried(w, a, failure!.id, "TypeError");
+    // Another installation cannot see or clear W1/A1's kept delivery, or count an attempt on it.
+    expect(await kit.failedAt(w, a, failure!.id)).toBeUndefined();
+    await kit.recordFailure(w, a, { ...failure!, error: "TypeError" });
+    await kit.settleFailure(w, a, failure!.id);
   }
-  expect(await kit.failures(W1, A1)).toMatchObject([{ id: failure!.id, attempts: 1 }]);
+  expect(await kit.failures(W1, A1)).toEqual([failure]);
   expect(await kit.progress(W1, A1, job)).toMatchObject({ done: 1 });
 
   if (settings) {

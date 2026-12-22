@@ -357,13 +357,18 @@ test("a deleted entry leaves the page, and comes back when it is restored", asyn
 });
 
 test("a new entry that Clockify does not show yet is flagged", async (t) => {
-  for (const status of [404, 400] as const) {
+  // After five answers the delivery fails, and Clockify sends it again a minute later.
+  for (const [status, remaining, delivery] of [
+    [404, 1, "SUCCEEDED"],
+    [400, 1, "SUCCEEDED"],
+    [404, 5, "RETRYING"],
+  ] as const) {
     const { ana, apollo, ...at } = await office(t);
     at.clock.inject({
       kind: "not-visible",
       resource: "timeEntries",
       status,
-      remaining: 1,
+      remaining,
       caller: "addon",
     });
     const id = await at.anaSaves({
@@ -373,7 +378,13 @@ test("a new entry that Clockify does not show yet is flagged", async (t) => {
       end: "2026-11-03T18:00:00Z",
     });
     assert.equal(at.clock.clearFaults(), 0, "The add-on did not meet it.");
-    assert.deepEqual(await at.tags(id), ["long-entry"], String(status));
+    const created = at.clock.events.find(
+      ({ eventType }) => eventType === "NEW_TIME_ENTRY",
+    );
+    assert.equal(created?.status, delivery);
+    if (delivery === "RETRYING") await at.clock.advance(60_000);
+    const told = `${remaining} times ${status}`;
+    assert.deepEqual(await at.tags(id), ["long-entry"], told);
     assert.deepEqual((await at.page()).rows, [
       `${ana} · 2026-11-03 06:00 UTC · 12 h 0 min`,
     ]);
@@ -418,17 +429,26 @@ test("a late deletion that Clockify does not let the add-on check keeps the row"
   const deleted = at.clock.events.at(-1)!;
   await at.clock.act("timeEntries.restore", { timeEntryId: id });
   await at.clock.advance(0);
-  // Clockify answers 401 to the add-on's read.
-  at.clock.inject({ kind: "expired-token", remaining: 1, caller: "addon" });
-  const answer = await at.clock.sendWebhook(
-    "TIME_ENTRY_DELETED",
-    JSON.parse(deleted.requestBody) as object,
-  );
-  assert.equal(at.clock.clearFaults(), 0, "The add-on did not meet it.");
-  assert.equal(answer.ok, false);
-  assert.deepEqual((await at.page()).rows, [
-    `${ana} · 2026-11-03 06:00 UTC · 12 h 0 min`,
-  ]);
+  // Clockify answers 401 to the add-on's read, or fails. Neither says that the entry is gone.
+  for (const kind of ["expired-token", "server-error"] as const) {
+    at.clock.inject({
+      kind,
+      operation: "timeEntries.get",
+      remaining: 100,
+      caller: "addon",
+    });
+    const answer = await at.clock.sendWebhook(
+      "TIME_ENTRY_DELETED",
+      JSON.parse(deleted.requestBody) as object,
+    );
+    at.clock.clearFaults();
+    assert.equal(answer.status, 500, kind);
+    assert.deepEqual(
+      (await at.page()).rows,
+      [`${ana} · 2026-11-03 06:00 UTC · 12 h 0 min`],
+      kind,
+    );
+  }
 });
 
 test("an entry that became short leaves the page, also when Clockify refuses to take off its only tag", async (t) => {

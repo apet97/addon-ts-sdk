@@ -1,13 +1,15 @@
 import { isClockifyNotFound } from "../src/clockify115";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   currentRecord,
+  defineAddon,
   deliveredEntry,
   planImport,
   projectManagers,
   teamManagers,
   userNames,
+  webhook,
   type ImportedPiece,
 } from "../src/define";
 
@@ -24,10 +26,13 @@ async function refusal(statusCode: number, body: unknown) {
 }
 const gone = () => refusal(400, { code: 501, message: "Time entry doesn't belong to Workspace" });
 
+/** A delivery that arrived this many milliseconds ago. */
+const delivery = (event: string, age = 0) => ({ event, receivedAt: 1_000, now: () => 1_000 + age });
+
 describe("the entry of a delivery", () => {
   const payload = { id: "a" };
-  const read = (get: () => Promise<unknown>, event: string) =>
-    deliveredEntry({ timeEntries: { get } }, { event, payload });
+  const read = (get: () => Promise<unknown>, event: string, age?: number) =>
+    deliveredEntry({ timeEntries: { get } }, { ...delivery(event, age), payload });
 
   it("is the entry as Clockify has it now, also when a person undid the deletion", async () => {
     const get = vi.fn().mockResolvedValue(entry("a", "09:00", "10:00"));
@@ -64,12 +69,95 @@ describe("the entry of a delivery", () => {
         const lost = () => Promise.reject(error);
         expect(await read(lost, "TIME_ENTRY_UPDATED")).toBeUndefined();
         for (const event of ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "EXPENSE_CREATED"])
-          await expect(currentRecord({ event }, lost)).rejects.toBe(error);
+          await expect(currentRecord(delivery(event), lost)).rejects.toBe(error);
       }),
     );
     // Four reads that wait in full, one after the other. Clockify waits about 8 s for one delivery.
     expect((Date.now() - started) / 4).toBeLessThan(5_000);
   }, 60_000);
+
+  it("is gone, also a new one, when a later attempt of the delivery does not find it", async () => {
+    for (const event of ["NEW_TIME_ENTRY", "EXPENSE_CREATED", "TIME_ENTRY_UPDATED"]) {
+      const get = vi.fn().mockRejectedValue(await gone());
+      expect(await currentRecord(delivery(event, 15_000), get)).toBeUndefined();
+      expect(get).toHaveBeenCalledOnce();
+    }
+    // Clockify can still be late, so the first seconds prove nothing.
+    const get = vi.fn().mockRejectedValue(await gone());
+    await expect(read(get, "NEW_TIME_ENTRY", 14_999)).rejects.toMatchObject({ statusCode: 400 });
+    expect(get.mock.calls.length).toBeGreaterThan(1);
+  }, 30_000);
+
+  it("that a person deleted before its first delivery is gone at the second attempt, and no failure stays listed", async () => {
+    const kept = new Set<string>();
+    const addon = defineAddon({
+      key: "records",
+      name: "Records",
+      baseUrl: "https://records.example",
+      webhooks: {
+        entries: webhook({
+          events: ["NEW_TIME_ENTRY", "TIME_ENTRY_DELETED"],
+          uses: ["timeEntries.get"],
+          async handler(ctx) {
+            if (await deliveredEntry(ctx.clockify, ctx)) kept.add(ctx.payload.id);
+            else kept.delete(ctx.payload.id);
+          },
+        }),
+      },
+    });
+    const { manifest } = await addon.compile();
+    let app: Awaited<ReturnType<typeof addon.instantiate>> | undefined;
+    let down = false;
+    const clock = emulateAddon({
+      manifest,
+      handler: async (request) =>
+        down ? new Response(null, { status: 503 }) : app!.fetchHandler(request),
+    });
+    app = await addon.instantiate({
+      parentOrigin: "https://app.clockify.me",
+      publicKey: clock.publicKeyPem,
+      fetch: clock.fetch,
+      now: () => clock.now(),
+      onError: () => undefined,
+    });
+    onTestFinished(async () => {
+      await app!.shutdown();
+      await clock.close();
+    });
+    expect((await clock.sendLifecycle("INSTALLED")).ok).toBe(true);
+    const entries = `${clock.backendUrl}/workspaces/${clock.workspaceId}/time-entries`;
+    const save = async (method: string, path = "", body?: object) =>
+      clock.fetch(entries + path, {
+        method,
+        headers: { "content-type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+    down = true;
+    const work = { start: at("09:00"), end: at("10:00"), description: "Work" };
+    const created = (await (await save("POST", "", work)).json()) as { id: string };
+    expect((await save("DELETE", "/" + created.id)).ok).toBe(true);
+    down = false;
+    // Clockify sends a refused delivery again after 1 minute, and once more after another 11.
+    const answers = () =>
+      clock.events.map(({ eventType, attempts }) => [
+        eventType,
+        ...attempts.map(({ statusCode }) => statusCode),
+      ]);
+    const ids = { workspaceId: clock.workspaceId, addonId: clock.addonId };
+    await clock.advance(60_000);
+    expect(answers()).toEqual([
+      ["NEW_TIME_ENTRY", 503, 500],
+      ["TIME_ENTRY_DELETED", 503, 204],
+    ]);
+    expect(await app.failedWebhooks(ids)).toMatchObject([{ event: "NEW_TIME_ENTRY", attempts: 1 }]);
+    await clock.advance(660_000);
+    expect(answers()).toEqual([
+      ["NEW_TIME_ENTRY", 503, 500, 204],
+      ["TIME_ENTRY_DELETED", 503, 204],
+    ]);
+    expect([...kept]).toEqual([]);
+    expect(await app.failedWebhooks(ids)).toEqual([]);
+  }, 30_000);
 
   it("throws any other failure", async () => {
     for (const error of [

@@ -11,11 +11,11 @@ order, so the add-on does not store its payload:
 
 - For every event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the time the
   read started. A stored entry changes only for a read that started later.
-- When Clockify refuses the read, for example with 400, 403 or 404, a `TIME_ENTRY_DELETED` event marks the entry
-  deleted. For every other event the entry stays as it is, and the next delivery for it or the next recompute settles
-  it. So a late deletion event does not remove an entry that was restored.
-- When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the
-  event again.
+- When Clockify says that it does not have the entry, the add-on marks the entry deleted. An old deletion that arrives
+  after the entry was restored finds the entry and changes nothing.
+- When Clockify does not show a new entry within a few seconds, the webhook answers 500 and Clockify sends the event
+  again. If the entry is still missing then, somebody deleted it.
+- When the read fails for any other reason, the webhook answers 500 too and Clockify sends the event again.
 - A second delivery of an identical payload reads the entry again and counts it once (`"mode": "reconcile"`). `once`
   would drop an edit back to an earlier value, because its payload equals the payload of the earlier edit.
 - When a person splits an entry, Clockify reports the first part as updated and the second as new, so both count at once.

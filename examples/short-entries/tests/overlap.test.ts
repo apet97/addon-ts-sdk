@@ -1,126 +1,122 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { ClockifyApiError } from "@apet97/clockify115-sdk";
+import { test, type TestContext } from "node:test";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
-import spec from "../addon.spec.json" with { type: "json" };
-import handler from "../src/handlers/webhooks.entries.js";
+import { startTwin } from "./twin.js";
 
-/** Clockify's recorded answer for an entry that was deleted. */
-const gone = () =>
-  new ClockifyApiError({
-    statusCode: 400,
-    body: { code: 501, message: "TIMEENTRY doesn't belong to Workspace" },
-  });
+const ENTRY = {
+  start: "2026-11-02T09:00:00Z",
+  end: "2026-11-02T09:03:00Z",
+  description: "Work",
+};
 
-const refusal = (statusCode: number, code: number, message: string) =>
-  new ClockifyApiError({ statusCode, body: { code, message } });
-
-/**
- * One entry and the add-on's handler. `during` runs while the add-on holds the answer of its first read, as another
- * delivery that Clockify sends at the same time does. `refuse` gives the error of a read of the delivery, counted from
- * 1. The emulator cannot hold a read, so the test calls the handler.
- */
-async function office() {
-  const db = createSqliteDatabase(":memory:");
-  for (const { statements } of spec.migrations)
-    for (const statement of statements) await db.run(sql(statement, []));
-  const entry = {
-    id: "e1",
-    userId: "u1",
-    projectId: null,
-    tagIds: [] as string[],
-    timeInterval: {
-      start: "2026-11-02T09:00:00Z",
-      end: "2026-11-02T09:03:00Z",
-    },
-  };
-  let exists = true;
-  let refuse: (read: number) => Error | undefined = () => undefined;
-  const deliver = async (event: string, during?: () => Promise<void>) => {
-    let reads = 0;
-    const get = async () => {
-      const answer = exists && structuredClone(entry);
-      if (++reads === 1) await during?.();
-      const refused = refuse(reads);
-      if (refused) throw refused;
-      if (!answer) throw gone();
-      return answer;
-    };
-    await handler({
-      db,
-      clockify: { timeEntries: { get } },
-      event,
-      workspaceId: "w1",
-      payload: { id: "e1", userId: "u1" },
-      settings: { minimumMinutes: 5 },
-    } as unknown as Parameters<typeof handler>[0]);
-  };
-  return {
-    deliver,
-    set exists(value: boolean) {
-      exists = value;
-    },
-    set refuse(value: typeof refuse) {
-      refuse = value;
-    },
-    rows: async () =>
-      (await db.run(sql("SELECT entry_id FROM entry_lengths", []))).length,
-  };
+/** A refusal of Clockify that says nothing about the entry. */
+interface Refusal {
+  readonly status: number;
+  readonly code: number;
+  readonly message: string;
 }
 
-test("an update that overlaps the deletion of its entry does not bring the entry back", async () => {
-  const at = await office();
-  await at.deliver("TIME_ENTRY_UPDATED", async () => {
-    at.exists = false;
-    await at.deliver("TIME_ENTRY_DELETED");
-    assert.equal(await at.rows(), 0);
+/**
+ * A short entry that the add-on lists. `meanwhile` runs once, between Clockify's next answer about the entry and the
+ * moment the add-on gets it: the webhook of the change that it makes arrives while the handler of another one still
+ * runs. `refusal` answers the add-on's reads of the entry in place of Clockify.
+ */
+async function office(t: TestContext) {
+  const at: { meanwhile?: () => Promise<unknown>; refusal?: Refusal } = {};
+  const twin = await startTwin(t, {
+    now: "2026-11-02T22:00:00Z",
+    async transport(request, next) {
+      const { pathname } = new URL(request.url);
+      if (request.method !== "GET" || !/\/time-entries\/\w+$/.test(pathname))
+        return next(request);
+      if (at.refusal) {
+        const { status, ...body } = at.refusal;
+        return Response.json(body, { status });
+      }
+      const answer = await next(request);
+      const { meanwhile } = at;
+      at.meanwhile = undefined;
+      await meanwhile?.();
+      return answer;
+    },
   });
+  const { clock } = twin;
+  const save = async (method: string, path: string, body?: object) => {
+    const reply = await twin.user(method, path, body);
+    assert.ok(reply.status < 300, `${method}: ${JSON.stringify(reply.body)}`);
+    return reply.body;
+  };
+  const { id } = await save("POST", "/time-entries", ENTRY);
+  const path = `/time-entries/${id}`;
+  const payload = JSON.parse(clock.events[0]!.requestBody) as object;
+  const before = clock.events.length;
+  return Object.assign(at, {
+    edit: async () => {
+      const { tagIds } = (await twin.user("GET", path)).body;
+      return save("PUT", path, { ...ENTRY, tagIds, description: "Changed" });
+    },
+    remove: () => save("DELETE", path),
+    restore: () => clock.act("timeEntries.restore", { timeEntryId: id }),
+    /** Send a webhook about the entry and return what the add-on answers. */
+    deliver: async (event: string) =>
+      (await clock.sendWebhook(event, payload)).status,
+    /** Each webhook of the test and the add-on's last answer. 202: the entry was busy, so the webhook waited. */
+    webhooks: () =>
+      clock.events
+        .slice(before)
+        .map(({ eventType, attempts }) => [
+          eventType,
+          attempts.at(-1)?.statusCode,
+        ]),
+    rows: async () =>
+      (await twin.db!.run(sql("SELECT entry_id FROM entry_lengths", [])))
+        .length,
+  });
+}
+
+test("an update that overlaps the deletion of its entry does not bring the entry back", async (t) => {
+  const at = await office(t);
+  assert.equal(await at.rows(), 1);
+  at.meanwhile = at.remove;
+  await at.edit();
+  assert.deepEqual(at.webhooks(), [
+    ["TIME_ENTRY_UPDATED", 204],
+    ["TIME_ENTRY_DELETED", 202],
+  ]);
   assert.equal(await at.rows(), 0);
 });
 
-test("a deletion that overlaps the restoring of its entry does not take the entry out", async () => {
-  const at = await office();
-  at.exists = false;
-  await at.deliver("TIME_ENTRY_DELETED", async () => {
-    at.exists = true;
-    await at.deliver("TIME_ENTRY_RESTORED");
-    assert.equal(await at.rows(), 1);
-  });
+test("a deletion that overlaps the restoring of its entry does not take the entry out", async (t) => {
+  const at = await office(t);
+  at.meanwhile = at.restore;
+  await at.remove();
+  assert.deepEqual(at.webhooks(), [
+    ["TIME_ENTRY_DELETED", 204],
+    ["TIME_ENTRY_RESTORED", 202],
+  ]);
   assert.equal(await at.rows(), 1);
 });
 
-test("a refused read is no proof of a deletion: the delivery fails and the entry stays", async () => {
-  const at = await office();
-  await at.deliver("NEW_TIME_ENTRY");
-  for (const error of [
-    refusal(401, 4017, "Token is not valid"),
-    refusal(401, 401, "Addon with id a1 does not have permission X."),
-    refusal(403, 403, "Forbidden"),
-    refusal(400, 501, "Something else"),
+test("a refused read is no proof of a deletion: the delivery fails and the entry stays", async (t) => {
+  const at = await office(t);
+  for (const refusal of [
+    { status: 401, code: 4017, message: "Token is not valid" },
+    {
+      status: 401,
+      code: 401,
+      message: "Addon with id a1 does not have permission X.",
+    },
+    { status: 403, code: 403, message: "Forbidden" },
+    { status: 400, code: 501, message: "Something else" },
   ])
-    for (const [event, from] of [
-      ["TIME_ENTRY_UPDATED", 1],
-      ["TIME_ENTRY_UPDATED", 2],
-      ["TIME_ENTRY_DELETED", 1],
-    ] as const) {
-      at.refuse = (read) => (read >= from ? error : undefined);
-      await assert.rejects(at.deliver(event), error);
-      assert.equal(await at.rows(), 1, `${event}, read ${from}: ${error}`);
+    for (const event of ["TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"]) {
+      at.refusal = refusal;
+      const told = `${event}: ${refusal.status} ${refusal.message}`;
+      assert.equal(await at.deliver(event), 500, told);
+      assert.equal(await at.rows(), 1, told);
     }
-});
-
-test("an entry that Clockify does not find for a moment after a read found it stays", async () => {
-  const at = await office();
-  at.refuse = (read) => (read === 2 || read === 3 ? gone() : undefined);
-  await at.deliver("NEW_TIME_ENTRY");
-  assert.equal(await at.rows(), 1);
-});
-
-test("an update whose entry Clockify never finds removes nothing", async () => {
-  const at = await office();
-  await at.deliver("NEW_TIME_ENTRY");
-  at.refuse = gone;
-  await at.deliver("TIME_ENTRY_UPDATED");
+  // The same delivery passes when Clockify answers.
+  at.refusal = undefined;
+  assert.equal(await at.deliver("TIME_ENTRY_DELETED"), 204);
   assert.equal(await at.rows(), 1);
 });

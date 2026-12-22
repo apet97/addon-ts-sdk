@@ -23,6 +23,7 @@ import {
   summarizeDecisions,
   unaskedDecisions,
 } from "./decisions.mjs";
+import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
   isWorkerSecret,
   operatorVariables,
@@ -502,6 +503,7 @@ function risks(parts) {
       found.push(
         `${code("webhooks." + id)} uses reconcile mode but calls no operation to read the current state. Use mode once if the payload is enough.`,
       );
+  found.push(...lateDeletionRisks(spec.webhooks));
   const listing = listingRule(plan.manifest);
   if (listing.status !== "pass")
     found.push(

@@ -51,12 +51,57 @@ of 500 or greater. Other results complete the key. If both `work` and cleanup fa
 preserves the `work` error. A failed release after a retryable response propagates once.
 
 With `defineAddon`, use `once` for a stable business event and `reconcile` for changes to the
-same entity. The modes have separate keys even if the application supplies the same string.
-A reconciliation pass uses the original event to identify the entity. Read its current state on
-each pass. Overlapping deliveries return 202 and request another pass. An earlier exception goes
-to `onError`. A successful later pass can complete the request. If a third pass also overlaps,
-the SDK releases the key and returns 503 so the sender can retry. SQL acquisitions that expire
-while waiting for the database fail before the handler runs.
+same entity.
+
+Deliveries about one record of one installation run one after another, in both modes, across every
+event, webhook and process of the add-on. The record is the one that the event names: every event of
+a time entry names the entry, and so do those of an approval, an expense, an assignment and a
+time-off request. A changed rate names a person and a project, and both together are the record. A
+`key` on a `reconcile` webhook replaces the record. Deliveries with the same key then share one turn.
+
+A delivery that finds its record busy is stored, and Clockify gets 202 at once. The delivery that has
+the turn then runs the handler of each stored one:
+
+- Each event gets its own handler. Of several deliveries of one event, `reconcile` runs only the last
+  one to arrive, with its payload. That can be an old one that Clockify sent again, because a delivery
+  has nothing that orders it. `once` runs each distinct one.
+- A stored delivery stays until its handler accepts it. When it fails, the running delivery answers
+  HTTP 503. Clockify sends that one again, and the stored one runs with it. So for up to 24 hours,
+  each delivery about that record gets 503 while a stored one fails, and its own handler, which
+  accepted it, runs again with each attempt. After 24 hours the stored one is dropped, and
+  `failedWebhooks` still lists it.
+- `onError` hears each failure of a stored delivery. `failedWebhooks` lists it, also after an answer of
+  4xx. It does not list the running delivery when its own handler accepted it.
+- After three passes that all found new deliveries, the running delivery answers 503 too.
+- When Clockify sends the running delivery again, that repeat gets 503 and is not stored. So when the
+  process that has the turn dies or answers too late, Clockify still sends its delivery again. That
+  one runs the stored deliveries too. In the recordings Clockify tried again after 18 to 61 seconds,
+  then 11 minutes later, then 31 minutes later.
+- While `replayWebhooks` has the turn, a new delivery gets 503, because Clockify does not send a
+  replayed one again.
+
+An error of an earlier pass goes to `onError`. SQL acquisitions that expire while waiting for the
+database fail before the handler runs.
+
+`failedWebhooks` lists each delivery that failed, once, with the number of its attempts and the time of
+the first one that failed. It goes off the list when an attempt succeeds, or when a newer delivery of the
+same event took its place before it ran. `ctx.receivedAt` in the handler is that time too, or the time at
+which the delivery arrived when no attempt has failed.
+
+A payload can still be old, because Clockify sends a refused delivery again later. Read the current
+state in the handler, also for `TIME_ENTRY_DELETED` and `EXPENSE_DELETED`: a person can restore the
+record before an old deletion arrives. `deliveredEntry(ctx.clockify, ctx)` reads the time entry of a
+delivery, and `currentRecord(ctx, read)` any other record. Both give `undefined` when the record is gone:
+
+- Clockify says "not found" with HTTP 404 or with the recorded 400 "Time entry doesn't belong to
+  Workspace". It can say the same for a short time about a record that it has just created, so both read
+  again for up to 3.75 seconds. For a deletion they read once.
+- An event that reports a new record then fails, so that Clockify sends it again. When an attempt 15
+  seconds later or more does not find the record either, somebody deleted it.
+- Every other refusal, such as 401 or 403, says nothing about the record. It fails the delivery, and
+  Clockify sends it again.
+
+A reading is as old as its request, so to compare which state is newer, take `ctx.now()` before the read.
 
 ## What your application must do
 

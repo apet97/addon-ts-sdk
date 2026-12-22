@@ -691,12 +691,17 @@ async function overlapping(r, signed, app, dialect, event, control) {
     ]);
     r.equal("handler admitted", steps, entered, true);
     if (!entered) return;
-    const overlap = await Promise.all([deliver(), deliver()]);
+    // The first one repeats the running delivery, so Clockify must send it again. The second one is another change.
+    const changed = { ...delivery(event), name: "Changed" };
+    const overlap = await Promise.all([
+      deliver(),
+      signed.deliver(app, event, changed),
+    ]);
     r.equal(
-      "overlap returns accepted without parallel work",
+      "overlap accepts only another delivery, without parallel work",
       steps,
       [overlap, control.calls],
-      [[202, 202], 1],
+      [[503, 202], 1],
     );
   } finally {
     control.release.resolve();

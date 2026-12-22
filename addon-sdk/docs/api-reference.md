@@ -61,10 +61,10 @@ console.log(plan.manifest.scopes);
 This handler requires `WORKSPACE_READ`. Explicit `scopes` must match the derived set exactly.
 The manifest allows one sidebar and up to
 20 webhook subscriptions. Only widgets accept `width` and `height`. Choose managed fields or
-`hostedSettings` for an admin page at `/settings`. A `reconcile` webhook coalesces overlapping work.
-Each pass must read the latest entity state. The SDK uses the first payload for up to three passes.
-If work is still pending, it releases the lease and returns 503. A delivery that overlaps a live
-owner gets 202. In both modes, a SQL claim that returns at or after the running lease’s deadline
+`hostedSettings` for an admin page at `/settings`. Deliveries about one record run one after another.
+A delivery that overlaps a live owner is stored and gets 202. A repeat of the owner's own delivery
+gets 503. The owner runs the handler of each stored delivery, in up to three passes. A `reconcile` webhook runs only the last delivery of an event to arrive. If
+work is still pending, the owner releases the lease and returns 503. In both modes, a SQL claim that returns at or after the running lease’s deadline
 throws `WebhookLeaseExpiredError`. The route returns 503 for redelivery.
 
 SQL reconciliation uses the last confirmed deadline until the owner publishes a new one and
@@ -73,7 +73,7 @@ the key dirty again, even if the owner is still waiting for the database reply. 
 returns 503. If a pass throws or returns 429 or 5xx, the SDK reports that failure to `onError`
 when it runs another pass or loses the lease.
 
-For reconciliation, choose either `coalesceKey` or `key`, or omit both to use the entity key.
+For reconciliation, choose either `coalesceKey` or `key`, or omit both to use the record that the event names.
 Use `once` with a stable `key` to retain successful completion for the configured interval.
 A `once` webhook rejects `coalesceKey`.
 Throws, 429 and 5xx responses release that lease. See the [delivery guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).

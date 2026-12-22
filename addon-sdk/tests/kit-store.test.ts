@@ -132,23 +132,24 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
     expect(await kit.setDataVersion(W, A, 1, 2)).toBe(true);
     expect(await kit.dataVersion(W, A)).toBe(2);
 
-    await kit.recordFailure(W, A, {
+    const failure = {
+      id: "delivery",
       path: "/hook",
       event: "NEW_PROJECT",
       payload: { id: 1 },
       error: "HTTP 500",
-    });
-    const [failure] = await kit.failures(W, A);
-    expect(failure).toMatchObject({
-      path: "/hook",
-      event: "NEW_PROJECT",
-      payload: { id: 1 },
-      attempts: 1,
-    });
-    await kit.retried(W, A, failure.id, "TypeError");
-    expect(await kit.failures(W, A)).toMatchObject([{ attempts: 2, error: "TypeError" }]);
-    await kit.retried(W, A, "unknown", "done");
-    await kit.retried(W, A, failure.id, "done");
+      failedAt: 5,
+    };
+    expect(await kit.failedAt(W, A, failure.id)).toBeUndefined();
+    await kit.recordFailure(W, A, failure);
+    expect(await kit.failures(W, A)).toEqual([{ ...failure, attempts: 1 }]);
+    // A later attempt of the same delivery: one row, with the time of the first one.
+    await kit.recordFailure(W, A, { ...failure, error: "TypeError", failedAt: 9 });
+    expect(await kit.failures(W, A)).toEqual([{ ...failure, attempts: 2, error: "TypeError" }]);
+    expect(await kit.failedAt(W, A, failure.id)).toBe(5);
+    await kit.settleFailure(W, A, "unknown");
+    expect(await kit.failures(W, A)).toHaveLength(1);
+    await kit.settleFailure(W, A, failure.id);
     expect(await kit.failures(W, A)).toEqual([]);
 
     await kit.setProgress(W, A, subject, { done: 1 });
@@ -176,14 +177,15 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
     const data = kit.data(W, A);
     await data.put("rows", "k", 1);
     await kit.setProgress(W, A, subject, { done: 1 });
-    await kit.recordFailure(W, A, { path: "/hook", event: "E", payload: null, error: "HTTP 503" });
+    const failure = { id: "f", path: "/hook", event: "E", payload: null, error: "", failedAt: 1 };
+    await kit.recordFailure(W, A, failure);
     expect(Object.keys(await kit.residual(W, A)).length).toBeGreaterThan(0);
 
     await remove();
     await expect(data.put("rows", "k", 2)).rejects.toThrow(InstallationRemoved);
     await expect(kit.setDataVersion(W, A, 0, 1)).rejects.toThrow(InstallationRemoved);
     await expect(kit.setProgress(W, A, subject, { done: 2 })).rejects.toThrow(InstallationRemoved);
-    await kit.recordFailure(W, A, { path: "/hook", event: "E", payload: null, error: "late" });
+    await kit.recordFailure(W, A, { ...failure, id: "late" });
     await kit.purge(W, A);
     expect(await kit.residual(W, A)).toEqual({});
     expect(await kit.purge(W, A)).toBe(0);

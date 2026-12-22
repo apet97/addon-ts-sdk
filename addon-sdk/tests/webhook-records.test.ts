@@ -85,6 +85,8 @@ describe("the generated webhook stub", () => {
               uses: ["projects.get"],
             },
             tags: { events: ["TAG_UPDATED"], uses: ["tags.get"] },
+            expenses: { events: ["EXPENSE_CREATED", "EXPENSE_RESTORED"], uses: ["expenses.get"] },
+            refunds: { events: ["EXPENSE_DELETED"], uses: ["expenses.get"] },
             clients: { events: ["CLIENT_DELETED"], uses: ["clients.get"] },
             mixed: { events: ["NEW_TASK", "NEW_TAG"], uses: ["tags.get"] },
           },
@@ -101,6 +103,9 @@ describe("the generated webhook stub", () => {
       for (const [id, call] of [
         ["projects", "projects.get({ projectId: id })"],
         ["tags", "tags.get({ tagId: id })"],
+        ["expenses", "expenses.get({ expenseId: id })"],
+        // A person can restore an expense too. Nobody can restore a client, so the stub of its deletion has no read.
+        ["refunds", "expenses.get({ expenseId: id })"],
       ] as const) {
         const text = await handler(id);
         expect(text).toContain("await currentRecord(ctx, () =>");

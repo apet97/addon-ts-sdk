@@ -310,20 +310,31 @@ test("A webhook without a person's name keeps the name it had, or shows the user
 });
 
 test("A new entry that Clockify does not show yet is listed", async (t) => {
-  for (const status of [404, 400] as const) {
+  // After five answers the delivery fails, and Clockify sends it again a minute later.
+  for (const [status, remaining, delivery] of [
+    [404, 1, "SUCCEEDED"],
+    [400, 1, "SUCCEEDED"],
+    [404, 5, "RETRYING"],
+  ] as const) {
     const twin = await start(t);
     const { clock } = twin;
     clock.inject({
       kind: "not-visible",
       resource: "timeEntries",
       status,
-      remaining: 1,
+      remaining,
       caller: "addon",
     });
     const owner = person(twin, clock.fetch);
     await owner.add("2026-11-02T09:00:00Z", "2026-11-02T09:03:00Z");
     assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
-    assert.deepEqual(await listed(twin), ["3 min 0 s"], String(status));
+    assert.equal(clock.events[0]!.status, delivery);
+    if (delivery === "RETRYING") await clock.advance(MINUTE);
+    assert.deepEqual(
+      await listed(twin),
+      ["3 min 0 s"],
+      `${remaining} times ${status}`,
+    );
   }
 });
 
@@ -351,13 +362,20 @@ test("A late deletion that Clockify does not let the add-on check leaves the ent
   const deleted = clock.events.at(-1)!;
   await clock.act("timeEntries.restore", { timeEntryId: id });
   assert.deepEqual(await listed(twin), ["3 min 0 s"]);
-  // Clockify answers 401 to the add-on's read.
-  clock.inject({ kind: "expired-token", remaining: 1, caller: "addon" });
   const body = JSON.parse(deleted.requestBody) as object;
-  const answer = await clock.sendWebhook("TIME_ENTRY_DELETED", body);
-  assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
-  assert.equal(answer.ok, false);
-  assert.deepEqual(await listed(twin), ["3 min 0 s"]);
+  // Clockify answers 401 to the add-on's read, or fails. Neither says that the entry is gone.
+  for (const kind of ["expired-token", "server-error"] as const) {
+    clock.inject({
+      kind,
+      operation: "timeEntries.get",
+      remaining: 100,
+      caller: "addon",
+    });
+    const answer = await clock.sendWebhook("TIME_ENTRY_DELETED", body);
+    clock.clearFaults();
+    assert.equal(answer.status, 500, kind);
+    assert.deepEqual(await listed(twin), ["3 min 0 s"], kind);
+  }
 });
 
 test("A split corrects the first part and lists the new part", async (t) => {

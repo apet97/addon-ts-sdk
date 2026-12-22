@@ -284,7 +284,7 @@ export async function lab(
       });
   }
 
-  async function send(event: string, payload: Payload) {
+  async function send(event: string, payload: Payload, status = 204) {
     const { timeInterval, ...rest } = payload;
     const delivery = await clock.sendWebhook(event, {
       ...rest,
@@ -304,7 +304,7 @@ export async function lab(
             : `PT${(Date.parse(timeInterval.end) - Date.parse(timeInterval.start)) / 1000}S`,
       },
     });
-    assert.equal(delivery.status, 204, event);
+    assert.equal(delivery.status, status, event);
   }
 
   return {

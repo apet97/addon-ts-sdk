@@ -100,6 +100,8 @@ test("a webhook that an uninstall overtakes leaves no row", async () => {
       },
     },
     event: "NEW_TIME_ENTRY",
+    receivedAt: Date.now(),
+    now: Date.now,
     workspaceId: "w1",
     payload: { id: "e-u1", userId: "u1" },
   } as unknown as Parameters<typeof entries>[0]);

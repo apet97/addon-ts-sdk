@@ -18,13 +18,14 @@ full-feature example: its spec uses every kind of declaration the generator supp
 ## What each path guarantees
 
 **Webhooks.** A delivery names the entry, and the handler records it as Clockify has it now, or removes it when it was
-deleted, is still running or is shorter than the minimum. It reads the entry again after each write, so a late, reordered
-or overlapping delivery does not bring an older version back. The total moves by the difference to what the ledger held,
-in the same transaction, so a repeated delivery counts once. Three cases wait for the next reconcile:
+deleted, is still running or is shorter than the minimum. The deliveries of an entry run one after another, and each reads
+the entry, so a late, reordered or overlapping delivery does not bring an older version back. The total moves by the
+difference to what the ledger held, in the same transaction, so a repeated delivery counts once. Two cases wait for the
+next reconcile:
 
-- Clockify can answer "not found" for an entry that was just created. The add-on asks again for 1.5 seconds, and does not
-  take the answer for a deletion.
-- An entry that Clockify shows and then does not find for 1.5 seconds counts as deleted.
+- Clockify can answer "not found" for an entry that was just created. The add-on asks again for up to 4 seconds, and once
+  more when Clockify sends the webhook again. An entry that is not there by then counts as deleted. So does an edited
+  entry that Clockify does not find for 4 seconds.
 - A reconcile or a backfill can write the list that it read just before a webhook changed the same entry.
 
 **Reconcile and backfill.** Both walk every user's entries page by page. A walk that meets a repeated or skipped
@@ -56,7 +57,8 @@ deliveries injected, an upgrade from migration 1 with stored data, and removal.
 - Removal deletes the installation and the add-on's rows (built in).
 
 [`tests/removal.test.ts`](tests/removal.test.ts) stops a backfill, and lets an uninstall overtake a backfill and a
-webhook. [`tests/overlap.test.ts`](tests/overlap.test.ts) runs overlapping deliveries and reads that Clockify refuses.
+webhook. [`tests/overlap.test.ts`](tests/overlap.test.ts) changes an entry while the add-on still handles its last
+webhook, and refuses the add-on's reads.
 
 [`tests/planted.test.ts`](tests/planted.test.ts) plants nine bugs in a copy of `src` and shows that each breaks a
 named invariant.

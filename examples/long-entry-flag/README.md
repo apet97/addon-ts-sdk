@@ -11,7 +11,8 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
   stopped. The add-on never flags a running timer. An entry of exactly the threshold is not flagged.
 - An edit decides again. An entry that is now short loses the tag and its row, and a long entry whose tag a person
   removed gets it back.
-- A repeated, late or overlapping webhook changes nothing: the add-on reads the entry before and after each decision.
+- A repeated, late or overlapping webhook changes nothing: the add-on handles the webhooks of an entry one after another,
+  and reads the entry for each.
 - The length is the time that passed, also when the clocks change. A week runs from Monday to Sunday in UTC, for every
   admin, and an entry belongs to the week in which it starts.
 
@@ -23,10 +24,9 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 - When someone splits an entry, Clockify reports each part in an event of its own: the old entry with its new end, and
   the rest as a new entry. The add-on checks each part by its own length.
 - A timer that someone starts with the tag keeps it while it runs. The next edit or the stop decides.
-- Clockify can answer "not found" for an entry that was just created. The add-on asks again for 1.5 seconds. An entry that
-  is not there by then is checked when it is next saved.
-- An entry that Clockify shows and then does not find for 1.5 seconds counts as deleted. It comes back when it is next
-  saved.
+- Clockify can answer "not found" for an entry that was just created. The add-on asks again for up to 4 seconds, and once
+  more when Clockify sends the webhook again. An entry that is not there by then counts as deleted. So does an edited
+  entry that Clockify does not find for 4 seconds. The entry is checked again when it is next saved.
 - Clockify has no request that changes only the tags. The add-on saves the whole entry with the values that it read just
   before, so it can undo an edit that a person saves in the same moment.
 - When Clockify refuses to save the entry, the entry keeps the tags that it has and is not listed. So a long entry can
@@ -39,8 +39,8 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 
 - [`tests/independent.test.ts`](tests/independent.test.ts) checks the promises above as a person would, with two people
   and two projects.
-- [`tests/overlap.test.ts`](tests/overlap.test.ts) runs two deliveries of one entry at the same time, and
-  deliveries whose reads Clockify refuses.
+- [`tests/overlap.test.ts`](tests/overlap.test.ts) changes an entry while the add-on still handles its last webhook, and
+  refuses the add-on's reads.
 - [`tests/page.test.ts`](tests/page.test.ts) checks the page with more than 1000 entries.
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the approved invariants against the Clockify twin with
   repeated deliveries.

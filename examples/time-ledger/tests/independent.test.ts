@@ -248,12 +248,19 @@ test("A late deletion that Clockify does not let the add-on check leaves the ent
   const deleted = delivered("TIME_ENTRY_DELETED");
   await clock.act("timeEntries.restore", { timeEntryId: id });
   await clock.advance(0);
-  // Clockify answers 401 to the add-on's read.
-  clock.inject({ kind: "expired-token", remaining: 1, caller: "addon" });
-  const answer = await clock.sendWebhook("TIME_ENTRY_DELETED", deleted);
-  assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
-  assert.equal(answer.ok, false);
-  assert.equal(await sidebar(), "1 entries, 2.00 hours");
+  // Clockify answers 401 to the add-on's read, or fails. Neither says that the entry is gone.
+  for (const kind of ["expired-token", "server-error"] as const) {
+    clock.inject({
+      kind,
+      operation: "timeEntries.get",
+      remaining: 100,
+      caller: "addon",
+    });
+    const answer = await clock.sendWebhook("TIME_ENTRY_DELETED", deleted);
+    clock.clearFaults();
+    assert.equal(answer.status, 500, kind);
+    assert.equal(await sidebar(), "1 entries, 2.00 hours", kind);
+  }
 });
 
 test("A split corrects the first part and adds the new part, before the hourly job", async (t) => {
@@ -289,23 +296,31 @@ test("A new entry that Clockify does not show yet joins the ledger with its webh
     assert.equal(await sidebar(), "1 entries, 2.00 hours", String(status));
     t.mock.timers.reset();
   }
-  // Clockify does not show the entry for all five reads of the delivery.
-  const { clock, save, sidebar, runDueJobs } = await start(t);
-  clock.inject({
-    kind: "not-visible",
-    resource: "timeEntries",
-    remaining: 5,
-    caller: "addon",
-  });
-  await save(
-    "POST",
-    "/time-entries",
-    entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
-  );
-  assert.equal(clock.clearFaults(), 0);
-  assert.equal(await sidebar(), "0 entries, 0.00 hours");
-  assert.deepEqual(await runDueJobs(), ["succeeded"]);
-  assert.equal(await sidebar(), "3 entries, 4.00 hours");
+  // Clockify does not show the entry for all five reads of the delivery, so it sends the delivery again a minute later.
+  // The job can run before that.
+  for (const next of ["webhook", "job"] as const) {
+    const { clock, save, sidebar, runDueJobs } = await start(t);
+    clock.inject({
+      kind: "not-visible",
+      resource: "timeEntries",
+      remaining: 5,
+      caller: "addon",
+    });
+    await save(
+      "POST",
+      "/time-entries",
+      entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+    );
+    assert.equal(clock.clearFaults(), 0);
+    assert.equal(await sidebar(), "0 entries, 0.00 hours");
+    if (next === "webhook") {
+      await clock.advance(60_000);
+      assert.equal(await sidebar(), "1 entries, 2.00 hours");
+    }
+    assert.deepEqual(await runDueJobs(), ["succeeded"]);
+    assert.equal(await sidebar(), "3 entries, 4.00 hours");
+    t.mock.timers.reset();
+  }
 });
 
 test("A repeated delivery counts once", async (t) => {

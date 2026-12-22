@@ -1922,6 +1922,25 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(report).toHaveBeenCalledTimes(2);
   });
 
+  it("takes the lease when its owner finishes before the overlapping delivery is stored", async () => {
+    const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
+      db: store === "sqlite" ? sqlite() : undefined,
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const leases = app.stores.reconcileLeases;
+    const lease = { ...ids, key: "race", owner: "B", leaseMs: 10000 };
+    const owner = { ...lease, owner: "A" };
+    expect(await leases.startReconcile(owner)).toBe("acquired");
+    const work = vi.fn(async () => ({ status: 204 }));
+    const hold = async () => {
+      expect(await leases.finishReconcile(owner)).toBe("again");
+      expect(await leases.finishReconcile(owner)).toBe("idle");
+      return true;
+    };
+    expect(await reconcile(leases, lease, work, vi.fn(), hold)).toEqual({ status: 204 });
+    expect(work).toHaveBeenCalledOnce();
+  });
+
   it("reports a third failed dirty pass once and returns 503", async () => {
     const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
       db: store === "sqlite" ? sqlite() : undefined,
@@ -1989,8 +2008,10 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(calls).toBe(0);
     const first = deliver();
     await entered.ready;
-    const overlapping = await Promise.all([deliver(), deliver(), deliver()]);
-    expect(overlapping.map((r) => r.status)).toEqual([202, 202, 202]);
+    const change = (description: string) => deliver({ ...body, description });
+    const overlapping = await Promise.all([change("a"), change("b"), deliver()]);
+    // The last one is the running delivery again.
+    expect(overlapping.map((r) => r.status)).toEqual([202, 202, 503]);
     expect(calls).toBe(1);
     finish.release();
     expect((await first).status).toBe(204);
@@ -2139,7 +2160,7 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect((await send()).status).toBe(429);
     const accepted = send();
     await entered.ready;
-    expect((await send()).status).toBe(202);
+    expect((await send()).status).toBe(503);
     release.release();
     expect((await accepted).status).toBe(200);
     expect((await send()).status).toBe(204);

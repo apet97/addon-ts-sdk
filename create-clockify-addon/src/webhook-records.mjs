@@ -1,3 +1,4 @@
+import { undoableDeletions } from "./late-deletions.mjs";
 import { refuse } from "./schema.mjs";
 
 // What a webhook handler must know about the record of an event: it can be gone, or not readable yet, when the handler
@@ -16,6 +17,7 @@ const records = [
   { name: "project", id: "projectId", read: "projects.get" },
   { name: "client", id: "clientId", read: "clients.get" },
   { name: "tag", id: "tagId", read: "tags.get" },
+  { name: "expense", id: "expenseId", read: "expenses.get" },
 ];
 
 const eventsOf = (hook) => [hook.events].flat();
@@ -58,7 +60,10 @@ const about = (name, events) => {
     name === "entry"
       ? entryEvent
       : new RegExp(
-          "^(?:NEW_X|X_UPDATED|X_DELETED)$".replaceAll("X", name.toUpperCase()),
+          "^(?:NEW_X|X_(?:CREATED|UPDATED|DELETED|RESTORED))$".replaceAll(
+            "X",
+            name.toUpperCase(),
+          ),
         );
   return events.every((event) => pattern.test(event));
 };
@@ -66,10 +71,11 @@ const about = (name, events) => {
 /** The first version of a webhook handler that reads its record again, or undefined when the SDK names no such read. */
 export function webhookStub(descriptor, uses = []) {
   const events = eventsOf(descriptor);
-  // A person can undo the deletion of an entry. Each other record stays deleted, so its deletion needs no read.
+  // A record whose deletion nobody can undo stays deleted, so its deletion needs no read.
   if (
     events.every(
-      (event) => event.endsWith("_DELETED") && event !== "TIME_ENTRY_DELETED",
+      (event) =>
+        event.endsWith("_DELETED") && !undoableDeletions.includes(event),
     )
   )
     return undefined;
