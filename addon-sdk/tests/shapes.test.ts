@@ -148,7 +148,7 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
     });
   });
 
-  // The generator writes the access level again for each view, and the other text once for the whole add-on.
+  // The generator writes the access level of each page and view, and the other text once for the whole add-on.
   const extensions: [
     shape: ShapeName,
     change: string,
@@ -161,7 +161,7 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
       "team-report",
       "a second view for admins",
       ({ components }) => components.report,
-      { views: { people: { uses: ["users.list"] } } },
+      { views: { people: { accessLevel: "ADMINS", uses: ["users.list"] } } },
       'accessLevel: "ADMINS"',
       2,
     ],
