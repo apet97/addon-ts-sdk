@@ -200,7 +200,8 @@ async function bodiesOf(request: Request, ids: Json) {
  */
 export function watchUpdates(clock: TwinEmulator): UpdateLog {
   const send = clock.fetch;
-  const lost = new Map<string, string>();
+  const lost: string[] = [];
+  const reported = new Set<string>();
   let compared = 0;
   let loading: ReturnType<typeof replacingOperations> | undefined;
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -234,13 +235,13 @@ export function watchUpdates(clock: TwinEmulator): UpdateLog {
         compared++;
         const changes = unnamed(was, is, sent);
         const key = [operation.name, ...changes.map(({ field }) => field)].join(" ");
-        if (changes.length && !lost.has(key))
-          lost.set(
-            key,
-            `E_PARTIAL_UPDATE ${operation.name} changed ${changes.map(({ field, was: before, is: after }) => `${field} from ${shown(before)} to ${shown(after)}`).join(", ")} ` +
-              `in the record ${id}${typeof was.name === "string" ? ` (${shown(was.name)})` : ""}, and its body does not name ${changes.length === 1 ? "this field" : "these fields"}. Clockify resets what an update leaves out. ` +
-              `Read the record first (current), and send ${operation.body} from "@apet97/clockify115-sdk/updates". To reset a field on purpose, name it in the body.`,
-          );
+        if (!changes.length || reported.has(key)) continue;
+        reported.add(key);
+        lost.push(
+          `E_PARTIAL_UPDATE ${operation.name} changed ${changes.map(({ field, was: before, is: after }) => `${field} from ${shown(before)} to ${shown(after)}`).join(", ")} ` +
+            `in the record ${id}${typeof was.name === "string" ? ` (${shown(was.name)})` : ""}, and its body does not name ${changes.length === 1 ? "this field" : "these fields"}. Clockify resets what an update leaves out. ` +
+            `Read the record first (current), and send ${operation.body} from "@apet97/clockify115-sdk/updates". To reset a field on purpose, name it in the body.`,
+        );
       }
     }
   };
@@ -249,8 +250,6 @@ export function watchUpdates(clock: TwinEmulator): UpdateLog {
     get compared() {
       return compared;
     },
-    get lost() {
-      return [...lost.values()];
-    },
+    lost,
   };
 }
