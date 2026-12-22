@@ -142,6 +142,8 @@ interface Calendar {
   userId: string;
   timeZone: string;
   occurrences: Occurrence[];
+  /** An admin undid the import. The job then takes back its own entries, and creates none until this is gone. */
+  undone?: boolean;
 }
 interface Entry {
   start: string;
@@ -181,9 +183,21 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   const calendar = (await ctx.storage.get<Calendar>("source", "calendar"))
     ?.value;
   if (!calendar) return { status: "no calendar" };
-  const { userId, timeZone } = calendar;
-  const from = dayIn(ctx.now(), timeZone);
-  const to = dayIn(ctx.now() + DAYS_AHEAD * DAY_MS, timeZone);
+  const { userId, timeZone, undone } = calendar;
+  const [rows = []] = await ctx.fencedAtomic([
+    sql(
+      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ? ORDER BY piece_day",
+      [ctx.workspaceId],
+    ),
+  ]);
+  const today = dayIn(ctx.now(), timeZone);
+  let from = today;
+  let to = dayIn(ctx.now() + DAYS_AHEAD * DAY_MS, timeZone);
+  if (undone) {
+    // An undo covers every day that has a stored piece, the past ones too.
+    from = sqlText(rows.at(0)?.piece_day ?? today, "piece_day");
+    to = sqlText(rows.at(-1)?.piece_day ?? today, "piece_day");
+  }
 
   const current = new Map<string, Entry>();
   const window = dayWindow(from, to, timeZone);
@@ -221,12 +235,6 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
       ),
     ]);
 
-  const [rows = []] = await ctx.fencedAtomic([
-    sql(
-      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ?",
-      [ctx.workspaceId],
-    ),
-  ]);
   const linked = new Set(rows.map((row) => row.entry_id));
   /** An entry with this content that no stored piece has. */
   const equalTo = (text: string) =>
@@ -255,8 +263,10 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   }
   const plan = planImport({
     window: { from, to },
-    // Every day of each event, also the days before the window: they show whether an event moved.
-    source: calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
+    // Every day of each event, also the days before the window: they show whether an event moved. An undo wants none.
+    source: undone
+      ? []
+      : calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
     stored,
     current,
     fingerprint,

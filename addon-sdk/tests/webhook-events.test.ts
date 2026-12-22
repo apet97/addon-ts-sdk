@@ -149,6 +149,12 @@ describe("the events that a spec must receive", () => {
           code: "E_WEBHOOK_EVENTS",
           item: `webhooks.w.without.${Object.keys(without)[0]}`,
         });
+      expect(
+        refusal({ w: { events: "NEW_TIME_ENTRY", without: { TIMER_STOPED: reason } } }),
+      ).toMatchObject({
+        code: "E_WEBHOOK_EVENT_UNKNOWN",
+        item: "$.webhooks.w.without.TIMER_STOPED",
+      });
       // The last one is the placeholder of the advice, copied as it is.
       const [, copied] = /"TIMER_STOPPED": "(<.*>)"/.exec(
         refusal({ w: { events: "NEW_TIME_ENTRY" } })!.reason,

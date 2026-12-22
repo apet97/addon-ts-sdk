@@ -78,15 +78,28 @@ type Route = Hook & {
   readonly path?: string;
   readonly accessLevel?: "EVERYONE" | "ADMINS";
 };
+type InputKind =
+  "string" | "date" | "number" | "integer" | "boolean" | "string[]";
+/** The fields that a caller sends, by name, with the kind of each. A `?` marks one that can be missing. */
+type Inputs = Named<InputKind | `${InputKind}?`>;
 type Pages = {
   readonly actions?: Named<
     Route & {
+      readonly query?: Inputs;
+      readonly body?: Inputs;
       readonly start?: string;
       /** Who calls the action when no page of the add-on does. The proposal shows it. */
       readonly calledBy?: string;
     }
   >;
-  readonly views?: Named<Route>;
+  readonly views?: Named<Route & { readonly query?: Inputs }>;
+};
+/** A page that anyone with its address can open, without a Clockify token. */
+type Link = Hook & {
+  readonly title?: string;
+  readonly path?: string;
+  readonly submit?: boolean;
+  readonly feed?: boolean;
 };
 type Component = Route &
   Pages & {
@@ -213,7 +226,8 @@ type Setting = Readonly<
   } & (
     | { type: "NUMBER"; value: number; fractions?: boolean }
     | { type: "CHECKBOX"; value: boolean }
-    | { type: "TXT" | "LINK" | "USER_DROPDOWN_SINGLE"; value: string }
+    | { type: "TXT" | "LINK"; value?: string }
+    | { type: "USER_DROPDOWN_SINGLE"; value: string }
     | { type: "USER_DROPDOWN_MULTIPLE"; value: List<string> }
     | { type: "DROPDOWN_SINGLE"; value: string; allowedValues: List<string> }
     | {
@@ -247,6 +261,9 @@ interface Spec extends Pages {
   readonly minimalSubscriptionPlan?: CreateClockifyAddonOptions["plan"];
   readonly description?: string;
   readonly iconPath?: string;
+  /** An SVG file in the project. The add-on serves it at `iconPath`. */
+  readonly icon?: string;
+  readonly links?: Named<Link>;
   readonly scopes?: readonly string[];
   readonly acceptUnverifiedOperations?: readonly string[];
   /** The answers to the questions that the request leaves open, by decision ID. See `decisionPoints`. */

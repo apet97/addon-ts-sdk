@@ -201,8 +201,10 @@ async function office(t: TestContext) {
   const entries = () => clock.state.entries
     .map((entry) => { const { start, end } = entry.timeInterval as { start: string; end: string }; return [entry.description, start.slice(5, 16), end.slice(5, 16)].join(" "); }).sort();
   /** Set the calendar and run the job, as the schedule does an hour later. */
-  const follow = async (...occurrences: Occurrence[]) => {
-    const calendar = JSON.stringify({ userId: clock.userId, timeZone: "UTC", occurrences });
+  const follow = (...occurrences: Occurrence[]) => run({ occurrences });
+  const undo = () => run({ occurrences: [third, fifth], undone: true });
+  const run = async (source: { occurrences: Occurrence[]; undone?: boolean }) => {
+    const calendar = JSON.stringify({ userId: clock.userId, timeZone: "UTC", ...source });
     // What ctx.storage.put("source", "calendar", …) writes.
     await server.addon.stores.db!.run(sql("INSERT INTO clockify_addon_data (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at) VALUES (?, ?, 'source', 'calendar', ?, 1, 0) ON CONFLICT DO UPDATE SET value_json = excluded.value_json", [clock.workspaceId, clock.addonId, calendar]));
     t.mock.timers.setTime(Date.parse(NOW) + ++read * 65 * 60_000);
@@ -218,7 +220,7 @@ async function office(t: TestContext) {
     const { ok, status } = await clock.fetch(workspace + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     assert.ok(ok, String(status));
   };
-  return { clock, entries, follow, find, person };
+  return { clock, entries, follow, undo, find, person };
 }
 
 test("the entries follow the calendar", async (t) => {
@@ -305,6 +307,31 @@ test("an entry whose create lost its answer is found again and followed", async 
   assert.equal(entries().length, 1);
   assert.equal((await follow()).removed, 1);
   assert.deepEqual(entries(), []);
+});
+
+test("an undo takes back what the add-on made, and nothing that a person changed, deleted or made", async (t) => {
+  const { clock, entries, follow, undo, find, person } = await office(t);
+  const today = event("early", "2026-11-02T09:00:00Z", "2026-11-02T10:00:00Z");
+  const other = { ...fifth, uid: "call", title: "call" };
+  const lost = { ...fifth, uid: "lost", title: "lost" };
+  await follow(today, third, fifth, other);
+  // The day of the first entry is over when the undo runs. An entry whose create lost its answer belongs to the import too.
+  for (let hour = 0; hour < 24; hour++) await follow(today, third, fifth, other);
+  clock.inject({ kind: "disconnect-after-write", operation: "timeEntries.createForUser", remaining: 1 });
+  await follow(today, third, fifth, other, lost);
+  await person("PUT", "/" + find("mtg", "-03T"), { start: third.start, end: third.end, description: "mtg with Acme" });
+  await person("DELETE", "/" + find("call"));
+  await person("POST", "", { start: fifth.start, end: fifth.end, description: "mtg" });
+  assert.equal(entries().length, 5);
+  const theirs = ["mtg 11-05T09:00 11-05T10:00", "mtg with Acme 11-03T09:00 11-03T10:00"];
+  const { created, removed, left } = await undo();
+  assert.deepEqual({ created, removed, left }, { created: 0, removed: 3, left: 2 });
+  assert.deepEqual(entries(), theirs);
+  assert.equal((await undo()).removed, 0);
+  assert.deepEqual(entries(), theirs);
+  // The import starts again: the entries that a person changed or deleted do not come back.
+  assert.deepEqual((await follow(third, other, lost)).left, 2);
+  assert.deepEqual(entries(), ["lost 11-05T09:00 11-05T10:00", ...theirs]);
 });
 
 test("a source time with milliseconds is not a change by the person", async (t) => {

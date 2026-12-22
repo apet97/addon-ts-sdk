@@ -816,6 +816,15 @@ export function loadTypes(projects) {
             fail(`${name} has no kind.`),
         )
         .types.map((item) => item.value),
+    /** The kinds of a union type whose member has no such option. */
+    kindsWithout: (file, name, option) =>
+      type(file, name)
+        .types.filter((member) => !checker.getPropertyOfType(member, option))
+        .map(
+          (member) =>
+            checker.getTypeOfSymbol(checker.getPropertyOfType(member, "kind"))
+              .value,
+        ),
     variablesRead,
   };
 }
@@ -890,7 +899,7 @@ function typeOf(node) {
   if (node.anyOf) return node.anyOf.map(typeOf).join(" or ");
   if (node.type === "array") return "list of " + typeOf(node.items);
   if (node.patternProperties)
-    return "map of ID to " + typeOf(Object.values(node.patternProperties)[0]);
+    return `map of ${node.propertyNames ? "event" : "ID"} to ${typeOf(Object.values(node.patternProperties)[0])}`;
   if (node.type === "object") {
     const section = sections.find(([, value]) => value === node);
     if (section) return `[object](#${anchor(section[0])})`;
@@ -1006,6 +1015,11 @@ function references(types, scripts, projects) {
       fail(`Describe failure reports without onError in ${type}.`);
   const emulator = types.members(testkit + "index.d.mts", "AddonEmulator");
   const faults = types.kinds(testkit + "emulator.d.mts", "EmulatorFault");
+  const unaimed = types.kindsWithout(
+    testkit + "emulator.d.mts",
+    "EmulatorFault",
+    "operation",
+  );
   return {
     "spec.md": specReference(),
     "webhook-handler.md": recipe("Add a webhook handler", [
@@ -1234,7 +1248,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
 // Run the job, then read twin.outside.calls: method, path, headers and body of each call.`,
       ),
     ]),
-    "import-in-step.md": recipe("Import from outside and keep in step", [
+    "import-in-step.md": recipe("Import from outside, keep in step, and undo", [
       "Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).",
       "Give each event an `occurrence`. It must stay the same in every read of the source, also after the event moves:",
       [
@@ -1261,6 +1275,18 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
       json("sync"),
       "The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read there. Before each send of a change or a delete, it reads the entry again (`read` of `writeOnce`). Before each create, it stores a row, so a run that stopped after a create finds its own entry again. An equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.",
       stub("sync", "jobs.sync"),
+      "## Undo the import",
+      "An add-on undoes only its own change. The stored pieces say which entries it made, and `written` says what it wrote. An undo is therefore the same plan with an empty source, for all days that have a stored piece:",
+      [
+        "| The entry now | The undo |",
+        "| --- | --- |",
+        "| It is as the add-on wrote it | `remove`: delete the entry, then its row. |",
+        "| A person changed it | `left`, by `changed`. The entry stays with all its fields. Name it on the page, so that a person can delete it. |",
+        "| A person deleted it, or moved it out of these days | `left`, by `deleted`. Nothing to do. |",
+        "| No stored piece has it | The add-on did not make it. Do not touch it, also when it looks equal. |",
+      ].join("\n"),
+      "Do not delete by description, tag or time: a person can have an equal entry. Do not undo from a list that the page sends: read the stored pieces.",
+      "Run the undo in the job that imports. A second job could delete while the import still creates. In the job above, an action for admins stores `undone: true` with the calendar and starts the job. Keep the rows in `left`. When a person takes the import up again without `undone`, the job then creates the removed entries again, and leaves alone what the person changed or deleted.",
       "Test these cases:",
       [
         "- a second run, which changes nothing",
@@ -1270,6 +1296,8 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "- an entry that a person changed, and then a move of its event",
         "- an entry that a person deleted, and then a move of its event",
         "- an equal entry that a person made first",
+        "- an undo with an entry that a person changed, one that a person deleted and one that a person made",
+        "- an undo of a past day, and the import after an undo",
       ].join("\n"),
     ]),
     "people.md": recipe("Find people: who works here, who left, who manages", [
@@ -1405,7 +1433,7 @@ assert.equal(entry.description, "General work");`,
       'For a view or an action, call it as the page\'s script does: `clock.sendFromComponent("/api/report?from=2026-11-01")` for a GET, or with `{ method: "POST", body }`, and read the JSON reply.',
       `\`emulateAddon({ manifest, role, handler, now })\` returns the emulator.\n\n${members(emulator, "It has")}`,
       "The emulator has its own clock. It starts at `now`, an ISO date or a timestamp with an offset. Without `now`, it starts at a fixed instant, not at the current time. Only `advance(ms)` moves it. Seeded time entries, approval requests and time-off requests are relative to the UTC day of `now`. For example, the seeded time entries are on the day before. Under `startTwin`, `checkInvariants` and the local host, `ctx.now()` is the emulator clock. In the end-to-end test it is the real clock. When you start the add-on yourself, pass `now: () => clock.now()` to it: `ctx.sleep` then fails and says so, because nothing moves that clock while it waits, and the emulator refuses the 51st request in one second of its clock until you advance it. Prefer `startTwin`. Calculate the expected dates from `now`. Do not compare seeded data with a fixed date.",
-      `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}. By default, a fault takes the next matching request from any caller. Set \`caller: "addon"\` to hit only the add-on's own requests, which send \`X-Addon-Token\`. Set \`caller: "user"\` to hit only a person's requests. Then the simulated users of a test never get a fault meant for the add-on. \`checkInvariants\` aims its faults at the add-on unless a fault sets \`caller\`.`,
+      `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}. By default, a fault takes the next matching request from any caller. Set \`caller: "addon"\` to hit only the add-on's own requests, which send \`X-Addon-Token\`. Set \`caller: "user"\` to hit only a person's requests. Then the simulated users of a test never get a fault meant for the add-on. Set \`operation\` to hit only requests of one Clockify operation, by its name in \`uses\`, such as \`operation: "timeEntries.update"\`. Without it, a fault for a write can hit another request than the one that the test means. The kinds ${list(unaimed)} do not take \`operation\`. \`checkInvariants\` aims its faults at the add-on unless a fault sets \`caller\`.`,
       "To check business rules, declare invariants with `defineInvariants` from `@apet97/clockify-addon-sdk/testing`. Pass them to `checkInvariants({ addon, invariants, steps, faults, upgrade })`. It runs seeded random steps against the emulator, with faults, an upgrade from an earlier migration with stored data, and removal. It reports the first broken invariant and the seed that replays it. Each run's seed also chooses the installing user's time zone (UTC, America/New_York, America/Los_Angeles, Europe/Belgrade, Asia/Kolkata or Pacific/Chatham) and starts the twin's clock near a Monday 00:00 UTC or a daylight-saving change of that zone, so a time window sent as UTC instants fails on some seeds. The seed chooses the rest of the world too: the installing user's role (owner or admin), the plan (at or above `minimalSubscriptionPlan`), the currency (USD, EUR or JPY), the first day of the user's week and of the workspace's week, and the time zone of the add-on's process. A rule reads them from `world.setting`. On a plan that refuses a value, the add-on must say so and must not show a wrong number. The failure names the simplest world that still fails and the parts it needs. Set `setting: { plan: \"PRO\" }` to hold a part at one value. Set `emulator: { timeZone, now }` in `defineInvariants` to pin the zone or the clock, or give a function `(seed, drawn) => options` to date the seeded records around `drawn.now`. A handler's `ctx.now()` is the twin's clock: it starts where the seed says, `world.runSchedules()` moves it an hour and `world.advance(ms)` moves it further. A rule reads the same clock from `world.now()`. A pause of the add-on moves that clock too and takes no real time. A misspelled option of the suite, a rule, a step or a call is an error.",
       "| Step or hook | Does |\n| --- | --- |\n| `world.action(path, body, { user })` | Acts as another person, with the role from the workspace. |\n| `world.restart` | Restarts or crashes the process. |\n| `world.advance` | Lets time pass. |\n| `setup` | Prepares each run. |\n| `transport` | Stands between the add-on and Clockify. |\n| `removed` | Checks what removal leaves. |",
       "The harness checks the rules after the world settles. After each step, it lets virtual time pass until the twin made every webhook redelivery that it scheduled. Clockify sends a refused delivery again. The twin default follows the measured gaps: 60 s, 11 min and 31 min after a refused attempt. Clockify keeps redelivering for up to 24 hours after the first attempt and then stops (owner-stated, not measured); how often it redelivers inside that window is unknown, so the twin repeats the 31-minute gap as its own choice. So a webhook handler can throw on a 429 and rely on the redelivery. A queued 429 fault whose `retryAfter` has passed is dropped before the redelivery, because a rate limit does not last half a minute. A sustained fault, such as `server-error`, is not dropped. A handler that answers 2xx and drops the work still breaks the rules. The trace names each delivery that the twin gave up on. The harness also fails when a handler asks `jobs.progress` only for IDs that no job reported. It opens each page at the end of a run. When a page shows progress only while a job runs, open it in a step at that time. Set `immediate: true` on a rule that must also hold directly after a step, before any redelivery. The SDK repository has a complete example: `examples/time-ledger/tests/invariants.ts`.",

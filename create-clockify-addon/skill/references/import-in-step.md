@@ -1,4 +1,4 @@
-# Import from outside and keep in step
+# Import from outside, keep in step, and undo
 
 Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).
 
@@ -78,6 +78,8 @@ interface Calendar {
   userId: string;
   timeZone: string;
   occurrences: Occurrence[];
+  /** An admin undid the import. The job then takes back its own entries, and creates none until this is gone. */
+  undone?: boolean;
 }
 interface Entry {
   start: string;
@@ -117,9 +119,21 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   const calendar = (await ctx.storage.get<Calendar>("source", "calendar"))
     ?.value;
   if (!calendar) return { status: "no calendar" };
-  const { userId, timeZone } = calendar;
-  const from = dayIn(ctx.now(), timeZone);
-  const to = dayIn(ctx.now() + DAYS_AHEAD * DAY_MS, timeZone);
+  const { userId, timeZone, undone } = calendar;
+  const [rows = []] = await ctx.fencedAtomic([
+    sql(
+      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ? ORDER BY piece_day",
+      [ctx.workspaceId],
+    ),
+  ]);
+  const today = dayIn(ctx.now(), timeZone);
+  let from = today;
+  let to = dayIn(ctx.now() + DAYS_AHEAD * DAY_MS, timeZone);
+  if (undone) {
+    // An undo covers every day that has a stored piece, the past ones too.
+    from = sqlText(rows.at(0)?.piece_day ?? today, "piece_day");
+    to = sqlText(rows.at(-1)?.piece_day ?? today, "piece_day");
+  }
 
   const current = new Map<string, Entry>();
   const window = dayWindow(from, to, timeZone);
@@ -160,12 +174,6 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
       ),
     ]);
 
-  const [rows = []] = await ctx.fencedAtomic([
-    sql(
-      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ?",
-      [ctx.workspaceId],
-    ),
-  ]);
   const linked = new Set(rows.map((row) => row.entry_id));
   /** An entry with this content that no stored piece has. */
   const equalTo = (text: string) =>
@@ -194,8 +202,10 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   }
   const plan = planImport({
     window: { from, to },
-    // Every day of each event, also the days before the window: they show whether an event moved.
-    source: calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
+    // Every day of each event, also the days before the window: they show whether an event moved. An undo wants none.
+    source: undone
+      ? []
+      : calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
     stored,
     current,
     fingerprint,
@@ -278,6 +288,21 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
 export default handler;
 ```
 
+## Undo the import
+
+An add-on undoes only its own change. The stored pieces say which entries it made, and `written` says what it wrote. An undo is therefore the same plan with an empty source, for all days that have a stored piece:
+
+| The entry now                                      | The undo                                                                                                        |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| It is as the add-on wrote it                       | `remove`: delete the entry, then its row.                                                                       |
+| A person changed it                                | `left`, by `changed`. The entry stays with all its fields. Name it on the page, so that a person can delete it. |
+| A person deleted it, or moved it out of these days | `left`, by `deleted`. Nothing to do.                                                                            |
+| No stored piece has it                             | The add-on did not make it. Do not touch it, also when it looks equal.                                          |
+
+Do not delete by description, tag or time: a person can have an equal entry. Do not undo from a list that the page sends: read the stored pieces.
+
+Run the undo in the job that imports. A second job could delete while the import still creates. In the job above, an action for admins stores `undone: true` with the calendar and starts the job. Keep the rows in `left`. When a person takes the import up again without `undone`, the job then creates the removed entries again, and leaves alone what the person changed or deleted.
+
 Test these cases:
 
 - a second run, which changes nothing
@@ -287,3 +312,5 @@ Test these cases:
 - an entry that a person changed, and then a move of its event
 - an entry that a person deleted, and then a move of its event
 - an equal entry that a person made first
+- an undo with an entry that a person changed, one that a person deleted and one that a person made
+- an undo of a past day, and the import after an undo

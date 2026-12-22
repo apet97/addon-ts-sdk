@@ -21,6 +21,11 @@ export interface MigrateOptions {
   readonly namespace: string;
   readonly migrations: readonly SqlMigration[];
   readonly now?: () => number;
+  /**
+   * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+   * while another migration alters the table.
+   */
+  readonly statementsMayChange?: boolean;
 }
 
 export interface SqlDatabase {
@@ -43,6 +48,14 @@ export const CLOCKIFY_MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clockif
   namespace TEXT NOT NULL,
   version INTEGER NOT NULL,
   applied_at BIGINT NOT NULL,
+  PRIMARY KEY (namespace, version)
+)`;
+
+/** The digest of the statements that each version ran. A version without one ran before the kit stored digests. */
+const MIGRATION_DIGESTS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clockify_migration_digests (
+  namespace TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  digest TEXT NOT NULL,
   PRIMARY KEY (namespace, version)
 )`;
 
@@ -181,42 +194,90 @@ function validateMigrations(
   }));
 }
 
+/** A new layout of a statement is no change, so white space outside quotes and comments counts as one space. */
+function sameLayout(text: string): string {
+  return text
+    .replace(
+      /'(?:''|[^'])*'|"(?:""|[^"])*"|`[^`]*`|\$(\w*)\$[^]*?\$\1\$|--.*\n?|\/\*[^]*?\*\/|\s+/g,
+      (part) => (part.trim() ? part : " "),
+    )
+    .trim();
+}
+
+async function digestOf(statements: readonly SqlStatement[]): Promise<string> {
+  const text = JSON.stringify(statements.map(({ sql, params }) => [sameLayout(sql), params]));
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export async function migrate(
   db: SqlDatabase,
   options: MigrateOptions,
 ): Promise<readonly number[]> {
-  const migrations = validateMigrations(db.dialect, options.namespace, options.migrations);
+  const { namespace } = options;
+  const migrations = await Promise.all(
+    validateMigrations(db.dialect, namespace, options.migrations).map(async (migration) => ({
+      ...migration,
+      digest: await digestOf(migration.statements),
+    })),
+  );
   const now = options.now ?? Date.now;
   if (!migrations.length) return [];
 
+  const keepDigest = (version: number, digest: string) =>
+    sql(
+      "INSERT INTO clockify_migration_digests (namespace, version, digest) VALUES (?, ?, ?) ON CONFLICT (namespace, version) DO NOTHING",
+      [namespace, version, digest],
+    );
+
   const applyWithDb = async (target: SqlDatabase): Promise<number[]> => {
     await target.run(sql(CLOCKIFY_MIGRATIONS_TABLE_SQL));
-    const existingRows = await target.run(
-      sql("SELECT version FROM clockify_migrations WHERE namespace = ? ORDER BY version ASC", [
-        options.namespace,
-      ]),
+    await target.run(sql(MIGRATION_DIGESTS_TABLE_SQL));
+    const rows = await target.run(
+      sql(
+        "SELECT m.version, d.digest FROM clockify_migrations m LEFT JOIN clockify_migration_digests d ON d.namespace = m.namespace AND d.version = m.version WHERE m.namespace = ? ORDER BY m.version ASC",
+        [namespace],
+      ),
     );
-    const applied = new Set(existingRows.map((row) => sqlInt(row.version, "version")));
+    const applied = new Map(
+      rows.map((row) => [sqlInt(row.version, "version"), sqlOptionalText(row.digest, "digest")]),
+    );
+    const undigested: SqlStatement[] = [];
+    for (const { version, digest } of migrations) {
+      if (!applied.has(version)) continue;
+      const stored = applied.get(version);
+      if (stored === undefined) undigested.push(keepDigest(version, digest));
+      else if (stored !== digest && !options.statementsMayChange)
+        throw new Error(
+          `Migration ${version} of ${namespace} ran in this database with other statements, so the new ones would never run. Put back the statements of version ${version} that ran, and give the change a new version above ${Math.max(...applied.keys(), migrations.at(-1)!.version)}. A database that holds only test data can be deleted instead.`,
+        );
+    }
+    if (undigested.length) await target.atomic(undigested);
     const newlyApplied: number[] = [];
 
-    for (const migration of migrations) {
-      if (applied.has(migration.version)) continue;
-      const statements = [
-        ...migration.statements,
+    for (const { version, statements, digest } of migrations) {
+      if (applied.has(version)) continue;
+      await target.atomic([
+        ...statements,
         sql(
           "INSERT INTO clockify_migrations (namespace, version, applied_at) VALUES (?, ?, ?) ON CONFLICT (namespace, version) DO NOTHING",
-          [options.namespace, migration.version, now()],
+          [namespace, version, now()],
         ),
-      ];
-      await target.atomic(statements);
-      newlyApplied.push(migration.version);
+        keepDigest(version, digest),
+      ]);
+      newlyApplied.push(version);
     }
     return newlyApplied;
   };
 
   let newlyApplied: number[] = [];
   if (db.withMigrationLock) {
-    await db.withMigrationLock(options.namespace, async (lockedDb) => {
+    await db.withMigrationLock(namespace, async (lockedDb) => {
       newlyApplied = await applyWithDb(lockedDb);
     });
   } else {
