@@ -259,11 +259,40 @@ test("the entries follow the calendar", async (t) => {
 const third = event("mtg", "2026-11-03T09:00:00Z", "2026-11-03T10:00:00Z");
 const fifth = event("mtg", "2026-11-05T09:00:00Z", "2026-11-05T10:00:00Z");
 
-test("an event that nobody changed moves to another day", async (t) => {
-  const { entries, follow } = await office(t);
+test("an event that nobody changed moves to another day with its entry", async (t) => {
+  const { clock, entries, follow, find } = await office(t);
   await follow(third);
+  const id = find("mtg");
+  const entry = clock.state.entries.find((held) => held.id === id)!;
+  entry.billable = true;
   await follow(fifth);
   assert.deepEqual(entries(), ["mtg 11-05T09:00 11-05T10:00"]);
+  assert.deepEqual([find("mtg"), clock.state.entries[0]!.billable], [id, true]);
+  // The piece is stored at its new place.
+  assert.equal((await follow()).removed, 1);
+  assert.deepEqual(entries(), []);
+});
+
+test("a series that moves is not booked twice, also when a person changed or deleted an entry of it", async (t) => {
+  const { entries, follow, find, person } = await office(t);
+  const at = (day: string, hour = "09") => {
+    const start = \`2026-11-\${day}T\${hour}\`;
+    return event("standup", start + ":00:00Z", start + ":30:00Z", start + ":00:00Z");
+  };
+  await follow(at("03"), at("05"), at("07"), at("09"));
+  await person("PUT", "/" + find("standup", "-05T"), { start: "2026-11-05T09:00:00Z", end: "2026-11-05T09:10:00Z", description: "standup" });
+  await person("DELETE", "/" + find("standup", "-07T"));
+  const theirs = "standup 11-05T09:00 11-05T09:10";
+  // The whole series moves to another hour. Then all but the first event move to the next day.
+  for (const [source, own] of [
+    [[at("03", "14"), at("05", "14"), at("07", "14"), at("09", "14")], ["standup 11-03T14:00 11-03T14:30", theirs, "standup 11-09T14:00 11-09T14:30"]],
+    [[at("03", "14"), at("06", "14"), at("08", "14"), at("10", "14")], ["standup 11-03T14:00 11-03T14:30", theirs, "standup 11-10T14:00 11-10T14:30"]],
+  ] as const)
+    for (let run = 0; run < 2; run++) {
+      const { created, removed, left, deleted, held } = await follow(...source);
+      assert.deepEqual({ created, removed, left, deleted, held }, { created: 0, removed: 0, left: 2, deleted: 1, held: 0 });
+      assert.deepEqual(entries(), own);
+    }
 });
 
 test("an event is not booked twice when it moves away from an entry that a person changed or deleted", async (t) => {
@@ -274,7 +303,7 @@ test("an event is not booked twice when it moves away from an entry that a perso
   await person("DELETE", "/" + find("call"));
   for (let run = 0; run < 2; run++) {
     const { created, left, held } = await follow(fifth, { ...fifth, uid: "call", title: "call" });
-    assert.deepEqual({ created, left, held }, { created: 0, left: 2, held: 2 });
+    assert.deepEqual({ created, left, held }, { created: 0, left: 2, held: 0 });
   }
   assert.deepEqual(entries(), ["mtg with Acme 11-03T09:00 11-03T10:00"]);
 });
