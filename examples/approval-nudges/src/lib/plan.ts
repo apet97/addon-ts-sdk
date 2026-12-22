@@ -1,10 +1,13 @@
-import { isWorkspaceAdmin } from "@apet97/clockify-addon-sdk/define";
+import {
+  isWorkspaceAdmin,
+  type WorkingPerson,
+} from "@apet97/clockify-addon-sdk/define";
 import type { LocalPeriod } from "@apet97/clockify115-sdk/dates";
 import { DAYS_OF_WEEK } from "@apet97/clockify115-sdk/requests";
 import type { Context } from "../generated/context.js";
-import { dayOff, type Schedule } from "./absence.js";
+import { reasonOff } from "./absence.js";
 import {
-  readAbsences,
+  readDaysOff,
   readPeople,
   readProfile,
   readRules,
@@ -19,6 +22,7 @@ import {
   morningOf,
   reminderDays,
   sevenDays,
+  type Weekday,
 } from "./days.js";
 import { database, readKnown, storePlan, type Turn } from "./store.js";
 
@@ -65,25 +69,18 @@ export interface Plan {
   readonly mornings: readonly Morning[];
 }
 
-/** The milliseconds of a duration such as PT7H30M. */
-function duration(text: string): number {
-  const [, hours = 0, minutes = 0] =
-    /^PT(?:(\d+)H)?(?:(\d+)M)?$/.exec(text) ?? [];
-  return (Number(hours) * 60 + Number(minutes)) * 60_000;
-}
-
 /** When a person works. The settings of the workspace count for what the person's own profile leaves open. */
 const scheduleOf = (
   { id, timeZone }: Person,
   profile: Profile,
   rules: WorkspaceRules,
-): Schedule => ({
+): WorkingPerson & { readonly weekStart: Weekday } => ({
   id,
   timeZone,
   weekStart: profile.weekStart ?? rules.weekStart ?? "MONDAY",
   workingDays:
     profile.workingDays ?? rules.workingDays ?? DAYS_OF_WEEK.slice(0, 5),
-  capacity: duration(profile.workCapacity ?? rules.workCapacity ?? "PT8H"),
+  workCapacity: profile.workCapacity ?? rules.workCapacity ?? "PT8H",
 });
 
 /**
@@ -96,11 +93,11 @@ export async function makePlan(ctx: Reader, profiles: number): Promise<Plan> {
   const db = database(ctx.db);
   const now = ctx.now();
   const { monday, wednesday } = reminderDays(now);
-  const [users, rules, absences, known] = await Promise.all([
+  const [users, rules, daysOff, known] = await Promise.all([
     readPeople(ctx.clockify),
     readRules(ctx.clockify),
     // The last week of somebody can begin 13 days before the Monday, and a day more in another time zone.
-    readAbsences(
+    readDaysOff(
       ctx.clockify,
       `${addDays(monday, -14)}T00:00:00Z`,
       `${addDays(wednesday, 1)}T23:59:59Z`,
@@ -150,7 +147,7 @@ export async function makePlan(ctx: Reader, profiles: number): Promise<Plan> {
     if (profile?.refused) return without("Clockify refused the profile");
     if (!profile) return without(UNREAD);
     const schedule = scheduleOf(person, profile, rules);
-    const off = (on: string) => dayOff(on, schedule, absences);
+    const off = (on: string) => reasonOff(on, schedule, daysOff);
     const today = off(day);
     if (today || day !== monday) return without(today);
     const week = lastWeek(day, schedule);

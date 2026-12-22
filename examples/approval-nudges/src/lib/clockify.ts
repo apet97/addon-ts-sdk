@@ -1,5 +1,5 @@
 import { classifyClockifyFailure } from "@apet97/clockify-addon-sdk/clockify115";
-import { listAll } from "@apet97/clockify-addon-sdk/define";
+import { listAll, type DaysOff } from "@apet97/clockify-addon-sdk/define";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import {
   iterPages,
@@ -8,7 +8,6 @@ import {
 } from "@apet97/clockify115-sdk/iter";
 import type { ClockifyApi } from "@apet97/clockify115-sdk/requests";
 import type { Context } from "../generated/context.js";
-import type { Absences } from "./absence.js";
 import type { Weekday } from "./days.js";
 
 type Clockify = Context["webhooks.timeOff"]["clockify"];
@@ -54,12 +53,12 @@ export const readRules = async (clockify: Clockify): Promise<WorkspaceRules> =>
   (await clockify.workspaces.get()).workspaceSettings ?? {};
 
 /** Everybody's days off from one instant to another. */
-export async function readAbsences(
+export async function readDaysOff(
   clockify: Clockify,
   start: string,
   end: string,
-): Promise<Absences> {
-  const [requests, holidays] = await Promise.all([
+): Promise<DaysOff> {
+  const [timeOff, holidays] = await Promise.all([
     // Clockify compares both instants with the days off, whatever its reference says about the time of the booking.
     listAll(({ page, "page-size": pageSize }: PaginatedRequest) =>
       mapPage(
@@ -76,20 +75,10 @@ export async function readAbsences(
     // One whole list: this request has no pages.
     clockify.holidays.list({}),
   ]);
-  const timeOff = new Map<string, (typeof requests)[number][]>();
-  for (const request of requests)
-    timeOff.set(request.userId ?? "", [
-      ...(timeOff.get(request.userId ?? "") ?? []),
-      request,
-    ]);
   const groups = holidays.some(({ userGroupIds }) => userGroupIds?.length)
     ? await listAll(clockify.userGroups.list)
     : [];
-  return {
-    timeOff,
-    holidays,
-    groups: new Map(groups.map(({ id = "", userIds = [] }) => [id, userIds])),
-  };
+  return { timeOff, holidays, groups };
 }
 
 /** The profile of one person. Undefined when Clockify did not answer, so a later run asks again. */

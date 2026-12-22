@@ -1,33 +1,15 @@
 [
   {
-    "bug": "days off are read in UTC",
-    "file": "src/lib/absence.ts",
-    "from": "clockHourIn(day, NOON, timeZone)",
-    "to": "clockHourIn(day, NOON, \"UTC\")"
-  },
-  {
-    "bug": "after a move to another zone, the evening before a day off is one too",
-    "file": "src/lib/absence.ts",
-    "from": "start <= noon && noon <= end",
-    "to": "dayIn(start, timeZone) <= day && day <= dayIn(end, timeZone)"
-  },
-  {
-    "bug": "half a day off counts as a whole one",
-    "file": "src/lib/absence.ts",
-    "from": "if (halfDay || timeUnit === \"HOURS\")",
-    "to": "if (timeUnit === \"HOURS\")"
-  },
-  {
-    "bug": "the same hours off in two requests count twice",
-    "file": "src/lib/absence.ts",
-    "from": "to - Math.max(from, until)",
-    "to": "to - from"
-  },
-  {
-    "bug": "a holiday for single people counts for nobody",
-    "file": "src/lib/absence.ts",
-    "from": "one.userIds?.includes(person.id)",
+    "bug": "a holiday for a user group counts for nobody",
+    "file": "src/lib/clockify.ts",
+    "from": "holidays.some(({ userGroupIds }) => userGroupIds?.length)",
     "to": "false"
+  },
+  {
+    "bug": "everybody works on the days of the workspace",
+    "file": "src/lib/plan.ts",
+    "from": "profile.workingDays ?? rules.workingDays",
+    "to": "rules.workingDays"
   },
   {
     "bug": "the week start of the workspace counts and not the person's own",

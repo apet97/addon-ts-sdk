@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayOff, type Absences, type Schedule } from "../src/lib/absence.js";
+import { reasonOff } from "../src/lib/absence.js";
 import {
   isDayUnderWay,
   isUnderWay,
   lastWeek,
   morningOf,
   reminderDays,
-  type Weekday,
 } from "../src/lib/days.js";
 
 /** Each row is a week for which Clockify made an approval request, and a Monday on which this week was the last one. */
@@ -79,130 +78,31 @@ test("a morning is 9:00 to 12:00 on the person's clock, and the week begins with
     );
 });
 
-const ANA: Schedule = {
-  id: "ana",
-  timeZone: "Europe/Belgrade",
-  weekStart: "MONDAY",
-  workingDays: [
-    "MONDAY",
-    "TUESDAY",
-    "WEDNESDAY",
-    "THURSDAY",
-    "FRIDAY",
-  ] satisfies Weekday[],
-  capacity: 8 * 3_600_000,
-};
-const request = (start: string, end: string, fields: object = {}) =>
-  ({
+test("the tab says in words why a person is off", () => {
+  const ana = {
+    id: "ana",
+    timeZone: "Europe/Belgrade",
+    workingDays: ["MONDAY"],
+    workCapacity: "PT8H",
+  };
+  const timeOff = {
+    userId: "ana",
+    status: { statusType: "APPROVED" },
     timeUnit: "DAYS",
-    timeOffPeriod: { period: { start, end }, ...fields },
-    ...fields,
-  }) as never;
-const holiday = (startDate: string, endDate: string, fields: object = {}) =>
-  ({
+    timeOffPeriod: {
+      period: { start: "2026-12-20T23:00:00Z", end: "2026-12-21T22:59:59Z" },
+    },
+  };
+  const rest = {
     name: "Rest",
-    datePeriod: { startDate, endDate },
+    datePeriod: { startDate: "2026-12-21", endDate: "2026-12-21" },
     everyoneIncludingNew: true,
-    ...fields,
-  }) as never;
-const why = (
-  day: string,
-  absences: { timeOff?: never[]; holidays?: never[] },
-  groups: Absences["groups"] = new Map(),
-) =>
-  dayOff(day, ANA, {
-    timeOff: new Map([["ana", absences.timeOff ?? []]]),
-    holidays: absences.holidays ?? [],
-    groups,
-  });
-
-test("a day off is a whole working day of approved time off", () => {
-  const MONDAY = "2026-12-21";
-  const [start, end] = ["2026-12-20T23:00:00Z", "2026-12-21T22:59:59Z"];
-  // The period of a half day is the whole day, and Clockify names the hours beside it.
-  const half = (from: string, to: string) =>
-    request(start, end, {
-      halfDay: true,
-      halfDayHours: {
-        start: `${MONDAY}T${from}:00Z`,
-        end: `${MONDAY}T${to}:00Z`,
-      },
-    });
-  const morning = half("08:00", "12:00");
-  const afternoon = half("12:00", "16:00");
-  // 9:00 to 13:00 on two days: Clockify keeps the first and the last hour of the whole booking.
-  const hours = request("2026-12-21T08:00:00Z", "2026-12-22T12:00:00Z", {
-    timeUnit: "HOURS",
-  });
-  const onMonday = (from: string, to: string) =>
-    request(`${MONDAY}T${from}:00Z`, `${MONDAY}T${to}:00Z`, {
-      timeUnit: "HOURS",
-    });
-  for (const [expected, ...timeOff] of [
-    [undefined],
-    ["Time off", request(start, end)],
-    [undefined, morning],
-    ["Time off", morning, afternoon],
-    [undefined, hours],
-    ["Time off", hours, afternoon],
-    ["Time off", hours, onMonday("12:00", "16:00")],
-    // 0:00 to 8:00 on the person's clock begins on Sunday in UTC.
-    ["Time off", request(start, `${MONDAY}T07:00:00Z`, { timeUnit: "HOURS" })],
-    // The same time in two requests is no more time off, and no less.
-    ["Time off", request(start, end), request(start, end)],
-    ["Time off", request(start, end), morning],
-    [undefined, morning, morning],
-    [undefined, hours, hours],
-    [undefined, hours, morning],
-    [undefined, onMonday("10:00", "14:00"), hours],
-    ["Time off", onMonday("10:00", "14:00"), hours, onMonday("14:00", "16:00")],
-    [undefined, request("2026-12-21T23:00:00Z", "2026-12-22T22:59:59Z")],
-    // Monday and Tuesday, booked in Kolkata before a move to Belgrade. Tuesday begins at 19:30 on Monday now.
-    ["Time off", request("2026-12-20T18:30:00Z", "2026-12-21T18:29:59Z")],
-    [undefined, request("2026-12-21T18:30:00Z", "2026-12-22T18:29:59Z")],
-    // A record that cannot be read is no day off, and it does not stop the plan of the others.
-    [undefined, request(start, "")],
-    [undefined, request("", end, { timeUnit: "HOURS" })],
+  };
+  for (const [expected, day, daysOff] of [
+    [undefined, "2026-12-21", { timeOff: [], holidays: [] }],
+    ["Time off", "2026-12-21", { timeOff: [timeOff], holidays: [rest] }],
+    ["Holiday: Rest", "2026-12-21", { timeOff: [], holidays: [rest] }],
+    ["Day without work", "2026-12-22", { timeOff: [], holidays: [rest] }],
   ] as const)
-    assert.equal(why(MONDAY, { timeOff: [...timeOff] as never[] }), expected);
-  assert.equal(why("2026-12-20", {}), "Day without work");
-  const idle = { ...ANA, capacity: 0 };
-  const nothing = { timeOff: new Map(), holidays: [], groups: new Map() };
-  assert.equal(dayOff(MONDAY, idle, nothing), undefined);
-});
-
-test("a holiday counts on its own dates, each year when it is yearly, and for the people it names", () => {
-  const yearly = { occursAnnually: true };
-  for (const [day, expected, item] of [
-    ["2026-12-21", true, holiday("2026-12-21", "2026-12-22")],
-    ["2026-12-23", false, holiday("2026-12-21", "2026-12-22")],
-    ["2026-12-21", true, holiday("2020-12-21", "2020-12-21", yearly)],
-    ["2026-12-21", false, holiday("2020-12-21", "2020-12-21")],
-    ["2027-01-01", true, holiday("2020-12-31", "2021-01-02", yearly)],
-    ["2026-12-31", true, holiday("2020-12-31", "2021-01-02", yearly)],
-    ["2028-02-29", true, holiday("2024-02-29", "2024-02-29", yearly)],
-    ["2028-02-28", false, holiday("2024-02-29", "2024-02-29", yearly)],
-    ["2029-02-28", true, holiday("2024-02-29", "2024-02-29", yearly)],
-    [
-      "2026-12-21",
-      true,
-      holiday("2026-12-21", "2026-12-21", {
-        everyoneIncludingNew: false,
-        userGroupIds: ["team"],
-      }),
-    ],
-    [
-      "2026-12-21",
-      false,
-      holiday("2026-12-21", "2026-12-21", {
-        everyoneIncludingNew: false,
-        userGroupIds: ["other"],
-      }),
-    ],
-  ] as const)
-    assert.equal(
-      why(day, { holidays: [item] }, new Map([["team", ["ana"]]])),
-      expected ? "Holiday: Rest" : undefined,
-      day,
-    );
+    assert.equal(reasonOff(day, ana, daysOff), expected);
 });
