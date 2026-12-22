@@ -124,5 +124,11 @@
     "file": "src/lib/read.ts",
     "from": "end: startOfDayIn(nextDay(question.to), timeZone),",
     "to": "end: startOfDayIn(nextDay(\"2026-03-10\"), timeZone),"
+  },
+  {
+    "bug": "a list of reads that shows the ID of a project instead of its name",
+    "file": "src/lib/read.ts",
+    "from": "`project ${name}`",
+    "to": "`project ${projectId}`"
   }
 ]

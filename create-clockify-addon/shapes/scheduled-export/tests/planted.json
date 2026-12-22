@@ -28,5 +28,11 @@
     "file": "src/lib/rows.ts",
     "from": "types: [\"REGULAR\"],",
     "to": "types: \"all\","
+  },
+  {
+    "bug": "an add-on that shows the user ID of the admin who made an export",
+    "file": "src/handlers/components.exports.ts",
+    "from": "names.get(owner) ??",
+    "to": "owner ??"
   }
 ]
