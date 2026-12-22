@@ -636,11 +636,11 @@ test("a corrected address gets the summary, and the mail goes out once", async (
   outside.answer = ({ path }) => (path === "/old" ? 404 : 200);
   await nextRun();
   await nextRun();
-  assert.deepEqual(summaries(), ["/messages", "/old"]);
+  assert.deepEqual(summaries(), ["/messages", "/old", "/old"]);
   assert.equal(await connect("https://chat.example.com/new"), 200);
   await nextRun();
   await nextRun();
-  assert.deepEqual(summaries(), ["/messages", "/old", "/new"]);
+  assert.deepEqual(summaries(), ["/messages", "/old", "/old", "/new"]);
 });`,
     );
     await passes(directory);

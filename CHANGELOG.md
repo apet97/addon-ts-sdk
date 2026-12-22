@@ -1264,9 +1264,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   query in the declared address stays in each call. A service without `sends` takes no body and no message.
 - `ctx.deliver` stores the exact body before the first send and posts the same text again under the same ID, signs it,
   follows `Retry-After` without waiting in the job, holds the other messages to an address that hangs and sends them
-  before the one that failed, keeps a message whose address was wrong until the address changes, limits the sends, and
-  reads a send that a restart cut off as a lost answer. With `send-again`, a person can start a message over after the
-  limit. `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
+  before the one that failed, sends a message again after a wrong address or wrong credentials, and at once when the
+  address changes, limits the sends, and reads a send that a restart cut off as a lost answer. A message that is too
+  large is refused and stops no other one. With `send-again`, a person can start a message over after the limit.
+  `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
   migration 4).
 - `readAnswer` of a message says what the body of a 2xx answer means, for a service that answers 200 for a failure too,
   such as the Slack Web API: accepted, refused, or `later`, after a fault of the service or with a wrong token. When

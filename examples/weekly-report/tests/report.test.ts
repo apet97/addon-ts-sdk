@@ -268,22 +268,32 @@ for (const store of stores) {
     assert.equal(new Set(run.receiver.calls.map(({ body }) => body)).size, 1);
   });
 
-  test(`${store}: a URL that answers 4xx gets the report once, and the corrected URL gets the same text`, async () => {
+  test(`${store}: a URL that answers 410 gets the report again, and the corrected URL gets the same text at once`, async () => {
     await using run = await lab({ store });
-    run.receiver.answerNext(410);
+    run.receiver.answer = ({ path }) => (path === "/reports" ? 410 : 200);
     assert.equal(
       (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
       200,
     );
     await run.run();
-    await nextHour(run);
-    assert.equal(run.receiver.calls.length, 1);
+    assert.match(
+      await run.page(),
+      /The receiver answered HTTP 410\. The add-on sends again in one hour\./,
+    );
+    for (let hour = 0; hour < MAX_SENDS; hour++) await nextHour(run);
+    assert.equal(run.receiver.calls.length, MAX_SENDS);
     assert.deepEqual(await deliveries(run), [
-      ["2026-12-06", "ready", "blocked", 1, "The receiver answered HTTP 410."],
+      [
+        "2026-12-06",
+        "ready",
+        "blocked",
+        MAX_SENDS,
+        `The receiver answered HTTP 410. The add-on stopped after ${MAX_SENDS} sends.`,
+      ],
     ]);
     assert.match(
       await run.page(),
-      /Not delivered\. The receiver answered HTTP 410\. Correct the webhook URL/,
+      /Not delivered\. The receiver answered HTTP 410\. .* Correct the webhook URL/,
     );
     const destination = run.receiver.origin + "/moved";
     assert.equal((await run.save({ ...TOKYO, destination })).code, 200);
@@ -291,24 +301,27 @@ for (const store of stores) {
     assert.deepEqual(await deliveries(run), [
       ["2026-12-06", "ready", "delivered", 1, null],
     ]);
-    const [first, second] = run.receiver.calls;
-    assert.ok(first && second);
-    assert.equal(second.path, "/moved");
-    assert.equal(second.body, first.body);
+    assert.deepEqual(
+      run.receiver.calls.map(({ path }) => path),
+      [...Array<string>(MAX_SENDS).fill("/reports"), "/moved"],
+    );
+    assert.equal(new Set(run.receiver.calls.map(({ body }) => body)).size, 1);
   });
 
   test(`${store}: saving the same settings again sends a report that the URL refused`, async () => {
     await using run = await lab({ store });
-    run.receiver.answerNext(404);
+    run.receiver.answer = () => 404;
     const settings = { ...TOKYO, destination: run.receiver.url };
     assert.equal((await run.save(settings)).code, 200);
     await run.run();
+    for (let hour = 0; hour < MAX_SENDS; hour++) await nextHour(run);
+    run.receiver.answer = () => 200;
     await nextHour(run);
-    assert.equal(run.receiver.calls.length, 1);
+    assert.equal(run.receiver.calls.length, MAX_SENDS);
     assert.equal((await run.save(settings)).code, 200);
     await nextHour(run);
     await nextHour(run);
-    assert.equal(run.receiver.calls.length, 2);
+    assert.equal(run.receiver.calls.length, MAX_SENDS + 1);
     assert.deepEqual(await deliveries(run), [
       ["2026-12-06", "ready", "delivered", 1, null],
     ]);

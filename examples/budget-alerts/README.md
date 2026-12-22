@@ -59,9 +59,10 @@ sends it and keeps its state:
 
 - A 2xx answer delivers the alert.
 - After a 429, or when nobody listens at the address, the alert waits, as long as the receiver asks. The next hourly
-  run after that posts the same text.
-- A redirect, 401, 404 or another answer about the address blocks the alert, and the page says so. It goes out after
-  an admin corrects the webhook URL or saves the settings again.
+  run after that posts the same text. The same happens after a redirect, 401, 404 or another answer about the address.
+  The page shows the answer.
+- After ten sends the add-on stops, and the page says so. When an admin corrects the webhook URL or saves the settings
+  again, an alert that waits goes out at once.
 - An answer about the alert itself, such as 422, refuses it for good.
 - A 5xx answer or a lost connection may have delivered it, so it is not sent again. The page shows it as sent without
   a confirmation.

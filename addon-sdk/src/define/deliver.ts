@@ -45,7 +45,10 @@ export interface DeliveryMessage {
    * declared address (`""` is the address itself). Read a typed address again for each call, so that a corrected one counts.
    */
   readonly to: string;
-  /** The body, sent as JSON. The first call stores its exact text, and each send posts that text, whatever a later call gives. */
+  /**
+   * The body, sent as JSON of at most 1 MiB: a larger message is `refused`. The first call stores its exact text, and
+   * each send posts that text, whatever a later call gives.
+   */
   readonly body: object;
   /** More request headers, such as `authorization`. */
   readonly headers?: Readonly<Record<string, string>>;
@@ -80,12 +83,16 @@ export interface DeliveryMessage {
 export type DeliveryResult =
   /** The receiver answered 2xx, or it has the message. Final. */
   | { readonly status: "delivered"; readonly sends: number }
-  /** The receiver refused this message for good, and it does not have it. Only a higher `attempt` sends it again. */
+  /**
+   * The receiver refused this message for good, or it is too large to send. The receiver does not have it. Only a
+   * higher `attempt` sends it again.
+   */
   | { readonly status: "refused"; readonly reason: string; readonly sends: number }
   /**
    * Not delivered yet. Keep the message and call `ctx.deliver` for it in each later run: the call sends it when it is
-   * due. `until` is the time of the next send. `null` waits for a person: the address or a repeat was refused, or the
-   * limit of sends is reached. Correct the address or raise `attempt`.
+   * due, or at once when its address changed. `until` is the time of the next send. `null` waits for a person: a typed
+   * address is not allowed, the receiver refused a repeat, or the limit of sends is reached. Correct the address or
+   * raise `attempt`.
    */
   | {
       readonly status: "waiting";
@@ -158,8 +165,6 @@ const messageId = /^[\x21-\x7e]{1,200}$/;
 
 /** Answers that speak about this message: the same message gets the same answer at this address. */
 const REFUSES_MESSAGE = new Set([400, 409, 411, 412, 413, 415, 417, 422, 428, 431]);
-/** Answers that come before the receiver takes the message. */
-const TRY_LATER = new Set([408, 425, 429]);
 /** Error codes of a request that never reached the receiver: no address, no connection or no valid certificate. */
 const NEVER_CONNECTED =
   /^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_\w+|CERT_\w+|ERR_TLS_CERT_ALTNAME_INVALID)$/;
@@ -167,7 +172,7 @@ const NEVER_CONNECTED =
 type Outcome =
   | { readonly kind: "delivered" }
   | { readonly kind: "refused"; readonly reason: string }
-  | { readonly kind: "address"; readonly reason: string }
+  /** The receiver does not have this send, and the same text can go later. */
   | {
       readonly kind: "later";
       readonly reason: string;
@@ -338,7 +343,7 @@ async function exchange(target: OutsideTarget, init: RequestInit, judge?: Judge)
 
 function classify(answer: Answer): Outcome {
   if (answer.status === undefined && answer.error instanceof OutsideAddressError)
-    return { kind: "address", reason: answer.error.message };
+    return { kind: "later", reason: answer.error.message, hold: false };
   if (answer.status === undefined)
     return !answer.sent || neverConnected(answer.error)
       ? { kind: "later", reason: "The receiver could not be reached.", hold: true }
@@ -351,11 +356,11 @@ function classify(answer: Answer): Outcome {
   const { status, wait } = answer;
   const reason = `The receiver answered HTTP ${status}.`;
   if (status >= 200 && status < 300) return answer.says ?? { kind: "delivered" };
-  if (TRY_LATER.has(status)) return { kind: "later", reason, wait, hold: status === 429 };
   if (REFUSES_MESSAGE.has(status)) return { kind: "refused", reason };
-  // A redirect, or an answer about the address or the credentials, such as 401 or 404.
-  if (status < 500) return { kind: "address", reason };
-  return { kind: "lost", reason, wait, hold: wait !== undefined };
+  const asksToWait = status === 429 || wait !== undefined;
+  // The rest below 500 is a redirect, or speaks about the time, the address or the credentials, as 429, 401 and 404 do.
+  // A person can correct them, and an outage of the service can give such an answer too.
+  return { kind: status < 500 ? "later" : "lost", reason, wait, hold: asksToWait };
 }
 
 /** Ask the message's own function what a 2xx answer means. It gets data from outside, so it can fail. */
@@ -419,6 +424,8 @@ export function deliveries({
 }): Deliver {
   const scope = [workspaceId, addonId];
   const WHERE = "workspace_id = ? AND addon_id = ? AND service = ? AND message_id = ?";
+  /** A person asks for the message again and nobody has it, so the body of the call takes the place of the stored one. */
+  const anew = "attempt < ? AND may_have_arrived = 0";
   /**
    * For each service, the messages that rest: they ended or wait for a person, so no time moves them. The first one that a
    * run meets makes it read the others too. D1 counts the queries of a run, and these need none of their own.
@@ -467,8 +474,18 @@ export function deliveries({
     if (typeof content !== "object" || content === null)
       throw new TypeError("Give the message a body that is an object or an array.");
     const text = JSON.stringify(content);
-    if (bytes(text).byteLength > MAX_BODY_BYTES)
-      throw new RangeError(`A message must be at most ${MAX_BODY_BYTES} bytes of JSON.`);
+    const size = bytes(text).byteLength;
+    // The data makes a message too large, not the code. An error here would end the run before the other messages.
+    const first =
+      size > MAX_BODY_BYTES
+        ? {
+            state: "refused",
+            body: null,
+            // Nothing moves it but a higher attempt.
+            due: null,
+            reason: `The message is too large: it has ${size} bytes, and the most is ${MAX_BODY_BYTES}.`,
+          }
+        : { state: "waiting", body: text, reason: null, due: now() };
     const key = [...scope, service, id];
     // The address can hold a token, as a Slack webhook URL does, so the table keeps only its digest.
     const address = hex(await crypto.subtle.digest("SHA-256", bytes(receiver.address)));
@@ -483,23 +500,29 @@ export function deliveries({
       const results = await atomic([
         sql(
           `INSERT INTO clockify_addon_deliveries
-            (workspace_id, addon_id, service, message_id, attempt, address, body, state, sends, may_have_arrived, due_at, hold_until, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', 0, 0, ?, 0, ?)
+            (workspace_id, addon_id, service, message_id, attempt, address, body, state, reason, sends, may_have_arrived, due_at, hold_until, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?)
            ON CONFLICT (workspace_id, addon_id, service, message_id) DO NOTHING`,
-          [...key, attempt, address, text, time, time],
+          [...key, attempt, address, first.body, first.state, first.reason, first.due, time],
         ),
         // A body that may have arrived never changes. Another body is safe only when nobody has the message.
         // After a 2xx answer that nobody could read, only a person may repeat the message, and only if the spec allows
         // a repeat. The receiver answers first when it can be asked about the address that got the message.
         sql(
           `UPDATE clockify_addon_deliveries SET
-             body = CASE WHEN attempt < ? AND may_have_arrived = 0 THEN ? ELSE body END,
-             attempt = CASE WHEN attempt < ? THEN ? ELSE attempt END, address = ?, state = 'waiting', sends = 0,
-             unread = 0, reason = NULL, due_at = ?, hold_until = 0, tried_at = NULL, updated_at = ?
+             body = CASE WHEN ${anew} THEN ? ELSE body END, state = CASE WHEN ${anew} THEN ? ELSE 'waiting' END,
+             reason = CASE WHEN ${anew} THEN ? ELSE NULL END,
+             due_at = CASE WHEN ${anew} THEN CAST(? AS BIGINT) ELSE ? END,
+             attempt = CASE WHEN attempt < ? THEN ? ELSE attempt END, address = ?, sends = 0,
+             unread = 0, hold_until = 0, tried_at = NULL, updated_at = ?
            WHERE ${WHERE} AND ((address <> ? AND state = 'waiting') OR (attempt < ? AND (state IN ('waiting', 'refused')
              OR (state = 'unknown' AND unread = 1 AND ? = 1 AND address <> ?))))`,
           [
-            ...[attempt, text, attempt, attempt, address, time, time, ...key],
+            ...[first.body, first.state, first.reason, first.due].flatMap((value) => [
+              attempt,
+              value,
+            ]),
+            ...[time, attempt, attempt, address, time, ...key],
             ...[address, attempt, lostAnswer === "send-again" ? 1 : 0, readBack ? address : ""],
           ],
         ),
@@ -681,8 +704,6 @@ export function deliveries({
             reason: outcome.reason,
             mayHaveArrived,
           });
-        case "address":
-          return settle(claim, { state: "waiting", reason: outcome.reason, mayHaveArrived });
         case "later": {
           const wait = backoff(sends, outcome.wait);
           const last = sends >= maxSends;

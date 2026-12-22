@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import {
   defineInvariants,
   type InvariantWorld,
+  type OutsideAnswer,
   type OutsideCall,
 } from "@apet97/clockify-addon-sdk/testing";
 
@@ -45,8 +46,8 @@ interface Done {
   readonly taken: OutsideCall[];
   /** Whether the receiver takes each message and answers with an error. */
   lost: boolean;
-  /** The status with which the receiver refuses each message, if it does. */
-  refuses: number | undefined;
+  /** What the receiver answers while it takes no message. */
+  refuses: OutsideAnswer | undefined;
   /** The time zone that the form offers before the first save. */
   readonly firstZone: string | undefined;
 }
@@ -201,6 +202,15 @@ function monthEnd(world: InvariantWorld, instant = world.now()) {
 const toMonthEnd = (world: InvariantWorld) =>
   world.advance(Math.max(0, monthEnd(world) - HOUR / 2 - world.now()));
 
+/** On the first day of the next month, a project reaches each threshold at once, so the next check has several messages. */
+async function reachEach(world: InvariantWorld) {
+  const project = world.random.pick(PROJECTS)!;
+  await toMonthEnd(world);
+  await world.advance(DAY);
+  await setLimit(world, project, 6);
+  await logTime(world, world.now() - 6 * HOUR, 6, project);
+}
+
 export const invariants = defineInvariants({
   runs: 6,
   length: 8,
@@ -238,7 +248,7 @@ export const invariants = defineInvariants({
     {
       name: "each threshold that is reached sends one message in a month",
       description:
-        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with the name of the project, these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none.",
+        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with the name of the project, these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none. After a wrong address, a save starts each message over.",
       async check(world) {
         const { due, taken } = done(world);
         world.compared(due.size, "a threshold that is reached");
@@ -260,6 +270,8 @@ export const invariants = defineInvariants({
         const page = await messages(world);
         for (const key of due.keys()) {
           const message = page.get(key) ?? "";
+          if (!done(world).refuses && message.includes("HTTP 404"))
+            return `An admin saved the address again, and the message for ${key} still waits: "${message}".`;
           const right = sent.has(key)
             ? /^(Delivered|Sent, without a confirmation)/
             : /^(Waits|Refused: The receiver answered HTTP 422|Sent, without a confirmation)/;
@@ -449,17 +461,27 @@ export const invariants = defineInvariants({
       },
     },
     {
-      name: "the receiver is busy, or its address is wrong until an admin saves it again",
-      weight: 2,
+      name: "the receiver is busy",
       async run(world) {
-        const state = done(world);
-        state.refuses = world.random.pick([429, 404])!;
-        await logTime(world, world.now() - 6 * HOUR, 6);
+        await reachEach(world);
+        done(world).refuses = 429;
         await check(world);
-        if (state.refuses === 404) await configure(world);
-        state.refuses = undefined;
+        done(world).refuses = undefined;
         // The message that was refused goes after those that were not tried yet.
         await check(world);
+        await check(world);
+      },
+    },
+    {
+      name: "the address is wrong until an admin saves it again",
+      weight: 2,
+      async run(world) {
+        await reachEach(world);
+        // The receiver also asks to wait, so only the save starts the message over before the next check.
+        done(world).refuses = { status: 404, retryAfter: 6 * 3_600 };
+        await check(world);
+        await configure(world);
+        done(world).refuses = undefined;
         await check(world);
       },
     },

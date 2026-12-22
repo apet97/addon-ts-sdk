@@ -135,12 +135,9 @@ for (const store of stores) {
     await run.run();
     assert.deepEqual(received(run), ["2026-11-22", "2026-11-29", "2026-12-06"]);
     assert.ok(!(await readable(run, SECRET)), "No table shows the secret.");
-    const states = (await deliveries(run)).slice(5).map(([, state]) => state);
-    assert.deepEqual(
-      states,
-      ["pending", "blocked", "delivered"],
-      "The tables hold a state that release 1 did not have.",
-    );
+    const states = async () =>
+      (await deliveries(run)).slice(5).map(([, state]) => state);
+    assert.deepEqual(await states(), ["pending", "pending", "delivered"]);
     const page = await run.page();
     for (const text of [
       "Not sent: no webhook URL",
@@ -151,12 +148,22 @@ for (const store of stores) {
     ])
       assert.ok(page.includes(text), `The page shows: ${text}`);
 
+    run.receiver.answerNext(503, 404, 503, 404);
+    for (let hour = 0; hour < 2; hour++) {
+      await run.clock.advance(HOUR_MS);
+      await run.run();
+    }
+    assert.deepEqual(
+      await states(),
+      ["blocked", "blocked", "delivered"],
+      "The tables hold a state that release 1 did not have.",
+    );
     const settings = { ...TOKYO, destination: run.receiver.url };
     assert.equal((await run.save(settings)).code, 200);
     assert.equal(secretOf(await run.page("/settings")), SECRET);
     await run.clock.advance(HOUR_MS);
     await run.run();
-    assert.deepEqual(received(run).slice(3), ["2026-11-22", "2026-11-29"]);
+    assert.deepEqual(received(run).slice(7), ["2026-11-22", "2026-11-29"]);
     assert.deepEqual((await deliveries(run)).slice(0, 5), [
       ...OLDER,
       ...READY.slice(0, 3),
