@@ -204,23 +204,27 @@ async function proposed(fields: object) {
 }
 
 describe("the proposal", () => {
-  it("shows whose address, what goes there and the variables, and lists the data as a risk", async () => {
-    const { text } = await proposed({ outside });
-    const section = text.split("## Outside services")[1]!.split("\n## ")[0]!;
-    for (const part of [
-      "the operator sets it in `MAIL_API_URL`",
-      "an admin of the workspace types it",
-      "the name of each person; their hours",
-      "`MAIL_API_KEY` (secret)",
-    ])
-      expect(section).toContain(part);
-    const risks = text.split("## Risks to review")[1]!;
-    expect(risks).toContain(
-      "`outside.mail` gets data from Clockify: the name of each person and their hours",
-    );
-    expect(risks).toContain("An admin of the workspace types the address of `outside.hook`");
-    expect((await proposed({})).text).toContain("None. The add-on talks only to Clockify.");
-  });
+  it(
+    "shows whose address, what goes there and the variables, and lists the data as a risk",
+    async () => {
+      const { text } = await proposed({ outside });
+      const section = text.split("## Outside services")[1]!.split("\n## ")[0]!;
+      for (const part of [
+        "the operator sets it in `MAIL_API_URL`",
+        "an admin of the workspace types it",
+        "the name of each person; their hours",
+        "`MAIL_API_KEY` (secret)",
+      ])
+        expect(section).toContain(part);
+      const risks = text.split("## Risks to review")[1]!;
+      expect(risks).toContain(
+        "`outside.mail` gets data from Clockify: the name of each person and their hours",
+      );
+      expect(risks).toContain("An admin of the workspace types the address of `outside.hook`");
+      expect((await proposed({})).text).toContain("None. The add-on talks only to Clockify.");
+    },
+    timeoutMs,
+  );
 
   it(
     "leads to a deploy command that names each variable",

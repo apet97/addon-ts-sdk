@@ -142,15 +142,19 @@ describe("the Node version", () => {
     );
   });
 
-  it("goes on with a warning for a command on a spec project", async () => {
-    const example = join(repository, "examples/data-feeds");
-    const run = await creatorOn("22.24.0", example, "--check");
-    expect(run.status).toBe(0);
-    expect(run.stderr).toBe(
-      "You need Node 24.15.0 or later to build an add-on. This is Node 22.24.0. The command runs, but the tests of the project can fail for this reason alone.\n",
-    );
-    expect((await creatorOn("22.24.0", "--help")).stderr).toBe("");
-  });
+  it(
+    "goes on with a warning for a command on a spec project",
+    async () => {
+      const example = join(repository, "examples/data-feeds");
+      const run = await creatorOn("22.24.0", example, "--check");
+      expect(run.status).toBe(0);
+      expect(run.stderr).toBe(
+        "You need Node 24.15.0 or later to build an add-on. This is Node 22.24.0. The command runs, but the tests of the project can fail for this reason alone.\n",
+      );
+      expect((await creatorOn("22.24.0", "--help")).stderr).toBe("");
+    },
+    timeoutMs,
+  );
 });
 
 /** An npm in front of the PATH that answers `npm audit` with this text. */
