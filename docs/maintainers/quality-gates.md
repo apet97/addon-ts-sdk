@@ -103,30 +103,31 @@ consumer, audit, or live-schema checks.
 
 The full `npm run ci:verify` sequence runs in this order.
 
-1. **`npm run build`** — emits the ESM and CJS outputs with type declarations. `ci:verify` runs
-   it once. Each Node 24.x job in CI runs it before its part.
-2. **`npm run proofs:check`** — checks that the proof list in `package.json` has at least one
+1. **`npm run proofs:check`** — checks that the proof list in `package.json` has at least one
    entry and that each entry names an npm script and explains its purpose. It also runs the
    tests for this check. Use `npm run proofs` to list the commands.
-3. **`npm run ship:test`** — runs `scripts/ship.sh` (the push to `main` that then follows CI)
+2. **`npm run ship:test`** — runs `scripts/ship.sh` (the push to `main` that then follows CI)
    against a disposable remote and a stand-in for the GitHub CLI.
-4. **`npm run bench:agents:test`** — tests the agent benchmark's statistics and scoring, and
+3. **`npm run bench:agents:test`** — tests the agent benchmark's statistics and scoring, and
    that a run that times out or is interrupted leaves no process.
-5. **`npm run verify:deps`** — `npm ls --workspaces --depth=0`. Confirms the workspace dependency
+4. **`npm run verify:deps`** — `npm ls --workspaces --depth=0`. Confirms the workspace dependency
    tree resolves before the heavier package checks run.
-6. **`npm run type-check`** — `tsc -p tsconfig.typecheck.json` compiles `src`, the generator and
+5. **`npm run type-check`** — `tsc -p tsconfig.typecheck.json` compiles `src`, the generator and
    `snippets`. `tsc -p tsconfig.tests.json` compiles every file under `tests` as ESM, as Vitest
    runs it, including the type probes under `tests/types/*.probe.ts`. `tests/typecheck-gate.test.ts`
    checks the compiler's file list. A weakened handler, job, UI or bridge type must fail its
    negative probes.
-7. **`npm run verify:generated`** — verifies schema provenance, generates fresh output in a temporary
+6. **`npm run verify:generated`** — verifies schema provenance, generates fresh output in a temporary
    directory, compares it with committed `src/clockify/generated/**`, and removes the temporary files
    before exit.
-8. **`npm run verify:marketplace-docs`** — verifies the captured Marketplace files against their provenance.
-9. **`npm run verify:docs`** — checks active authored Markdown links and anchors, required builder
+7. **`npm run verify:marketplace-docs`** — verifies the captured Marketplace files against their provenance.
+8. **`npm run verify:docs`** — checks active authored Markdown links and anchors, required builder
    navigation, the `@AGENTS.md` pointer in `CLAUDE.md` to the canonical instructions, and configured stale claims. Captured
    upstream snapshots, generated evidence, historical plans, archives, and ignored local execution
    notes remain outside the active-doc set.
+9. **`npm run build`** — emits the ESM and CJS outputs with type declarations. It also writes
+   `src/clockify/generated/**` and `helper-operations.json` again. So `npm run verify:generated` must
+   come first: after a build it compares new files with new files and misses a stale committed file.
 10. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
     excluding generated files, declarations and `src/testing/`. The aggregate floors are
     97% statements, 92% branches, 98% functions, and 98% lines. The Vitest project `built`,
@@ -305,7 +306,8 @@ Makefile shortcuts:
 
 GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/**`, pull requests,
 and manual dispatches. Its jobs run at the same time. Each job runs one named script of
-`package.json`, so `npm run build` and then `npm run <script>` repeat a red job here.
+`package.json`. `ci:sdk` checks the committed generated files and then builds. The other Node 24.x
+jobs build first, so `npm run build` and then `npm run <script>` repeat a red job here.
 
 | Job | Node | What it runs |
 | --- | --- | --- |
@@ -315,10 +317,10 @@ and manual dispatches. Its jobs run at the same time. Each job runs one named sc
 | `verify:formal` | 24.x | The formal checks. Only this job installs TLC. |
 | `ci:minimum` | 22.13.0 | `npm run type-check`, then `npm run test:minimum` |
 
-`ci:verify` is the build and then the Node 24.x scripts in this order. `ci:minimum` repeats a part of
+`ci:verify` is the Node 24.x scripts in this order. `ci:minimum` repeats a part of
 the suite on the oldest Node, so `ci:verify` leaves it out. `addon-sdk/tests/ci-workflow.test.ts`
-fails when a step of `ci:verify` runs in no job or in two jobs, and when an example is in no shard or
-in two shards.
+fails when a step of `ci:verify` runs in no job or in two jobs, when a build comes before
+`verify:generated`, and when an example is in no shard or in two shards.
 
 The workflow has no `concurrency` setting, as in `clockify-ts-sdk`. So a newer push cancels no run,
 and each pushed commit gets its own result.

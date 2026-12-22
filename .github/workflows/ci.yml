@@ -97,9 +97,10 @@ jobs:
           [ -x /usr/bin/java ] || sudo ln -s "$JAVA_HOME/bin/java" /usr/bin/java
           /usr/bin/java -version
 
-      # ci:minimum type-checks without a build and then builds.
+      # The build writes the generated files again. So ci:sdk checks the committed files first and then
+      # builds. ci:minimum type-checks without a build and then builds.
       - name: Build the SDK
-        if: matrix.script != 'ci:minimum'
+        if: matrix.script != 'ci:sdk' && matrix.script != 'ci:minimum'
         run: npm run build
 
       - name: Verify
