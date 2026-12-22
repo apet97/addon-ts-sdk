@@ -5,12 +5,13 @@ import {
   formatInvariantReport,
 } from "@apet97/clockify-addon-sdk/testing";
 import { addon } from "../src/generated/addon.js";
-import { ledgerInvariants } from "./invariants.js";
+import { ledgerInvariants, ledgerUpgrade } from "./invariants.js";
 
-test("the ledger's invariants hold across seeded runs with faults, an upgrade with data, and removal", async () => {
+test("the projection and the page equal Clockify after changes, faults and an upgrade with data", async () => {
   const report = await checkInvariants({
     addon,
     ...ledgerInvariants,
+    upgrade: ledgerUpgrade,
     runs: 30,
   });
   assert.ok(report.ok, formatInvariantReport(report));

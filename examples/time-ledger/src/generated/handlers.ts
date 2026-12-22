@@ -6,20 +6,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { Context } from "./context.js";
 import { settings } from "./settings.js";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
-export function deliveryKey(payload: unknown) {
-  const text = JSON.stringify(payload, (_, value: unknown) =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.entries(value).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : value,
-  );
-  return bytesToHex(sha256(new TextEncoder().encode(text)));
-}
+
 export function startJob(job: string) {
   return async ({ jobs }: { readonly jobs: AddonJobs }) => {
     const started = await jobs.start(job);
@@ -39,9 +26,3 @@ export type LifecycleHandler<
 export type ComponentHandler<K extends "components.ledger"> = (
   ctx: Context[K],
 ) => HandlerResponse | Promise<HandlerResponse>;
-export type WebhookHandler<K extends "webhooks.entries"> = (
-  ctx: Context[K],
-) => HandlerResponse | Promise<HandlerResponse>;
-export type JobHandler<K extends "jobs.reconcile" | "jobs.backfill"> = (
-  ctx: Context[K],
-) => unknown;

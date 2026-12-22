@@ -7,8 +7,54 @@ export const webhookExamples: readonly {
 }[] = [
   {
     event: "NEW_TIME_ENTRY",
-    path: "/webhooks/new-time-entry",
-    once: true,
+    path: "/projections/entries/new-time-entry",
+    once: false,
+    payload: {
+      id: "00000000000000006974656d",
+      userId: "000000000000000075736572",
+      projectId: null,
+      taskId: null,
+      tagIds: [],
+      description: "Test",
+      timeInterval: {
+        start: "2026-01-01T00:00:00Z",
+        end: null,
+        duration: null,
+      },
+      billable: false,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+    },
+  },
+  {
+    event: "NEW_TIMER_STARTED",
+    path: "/projections/entries/new-timer-started",
+    once: false,
+    payload: {
+      id: "00000000000000006974656d",
+      userId: "000000000000000075736572",
+      projectId: null,
+      taskId: null,
+      tagIds: [],
+      description: "Test",
+      timeInterval: {
+        start: "2026-01-01T00:00:00Z",
+        end: null,
+        duration: null,
+      },
+      billable: false,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+    },
+  },
+  {
+    event: "TIMER_STOPPED",
+    path: "/projections/entries/timer-stopped",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -30,8 +76,8 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_UPDATED",
-    path: "/webhooks/time-entry-updated",
-    once: true,
+    path: "/projections/entries/time-entry-updated",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -53,8 +99,31 @@ export const webhookExamples: readonly {
   },
   {
     event: "TIME_ENTRY_DELETED",
-    path: "/webhooks/time-entry-deleted",
-    once: true,
+    path: "/projections/entries/time-entry-deleted",
+    once: false,
+    payload: {
+      id: "00000000000000006974656d",
+      userId: "000000000000000075736572",
+      projectId: null,
+      taskId: null,
+      tagIds: [],
+      description: "Test",
+      timeInterval: {
+        start: "2026-01-01T00:00:00Z",
+        end: null,
+        duration: null,
+      },
+      billable: false,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+    },
+  },
+  {
+    event: "TIME_ENTRY_RESTORED",
+    path: "/projections/entries/time-entry-restored",
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -88,7 +157,7 @@ export const routes: readonly {
     path: "/actions/backfill",
     method: "POST",
     admin: true,
-    start: { job: "backfill", succeeded: "succeeded" },
+    start: { job: "projection.entries", succeeded: "succeeded" },
   },
 ];
-export const schedules: readonly string[] = ["reconcile"];
+export const schedules: readonly string[] = ["projection.entries"];

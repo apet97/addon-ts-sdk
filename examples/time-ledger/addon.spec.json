@@ -2,7 +2,7 @@
   "specVersion": 2,
   "key": "time-ledger",
   "name": "Time ledger",
-  "description": "Keeps a ledger of every finished time entry with workspace totals. Webhooks feed it, an hourly job reconciles it and an admin can start a resumable backfill.",
+  "description": "Keeps a ledger of every finished time entry with workspace totals. A projection keeps it, and an admin can start the reconcile now.",
   "icon": "icon.svg",
   "runtime": "node",
   "store": "sqlite",
@@ -12,7 +12,7 @@
       "label": "Time ledger",
       "accessLevel": "ADMINS",
       "actions": {
-        "backfill": { "accessLevel": "ADMINS", "start": "backfill" }
+        "backfill": { "accessLevel": "ADMINS", "start": "projection.entries" }
       }
     }
   },
@@ -33,23 +33,7 @@
       }
     ]
   },
-  "webhooks": {
-    "entries": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
-      "mode": "once"
-    }
-  },
-  "jobs": {
-    "reconcile": {
-      "concurrency": "one-per-workspace",
-      "every": "hour",
-      "uses": ["users.list", "timeEntries.listForUser"]
-    },
-    "backfill": {
-      "concurrency": "one-per-workspace",
-      "uses": ["users.list", "timeEntries.listForUser"]
-    }
-  },
+  "projections": { "entries": { "source": "timeEntries", "running": false } },
   "lifecycle": {
     "installed": { "uses": ["workspaces.get"] },
     "statusChanged": {},
@@ -70,6 +54,14 @@
       "statements": [
         "ALTER TABLE ledger_entries ADD COLUMN minutes BIGINT NOT NULL DEFAULT 0",
         "UPDATE ledger_entries SET minutes = (seconds + 59) / 60"
+      ]
+    },
+    {
+      "version": 3,
+      "statements": [
+        "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, observed_at, gone) SELECT workspace_id, entry_id, user_id, 0, seconds * 1000, 0, 0 FROM ledger_entries",
+        "DROP TABLE ledger_entries",
+        "DROP TABLE ledger_totals"
       ]
     }
   ],

@@ -3,7 +3,7 @@ export const metadata = {
   key: "time-ledger",
   name: "Time ledger",
   description:
-    "Keeps a ledger of every finished time entry with workspace totals. Webhooks feed it, an hourly job reconciles it and an admin can start a resumable backfill.",
+    "Keeps a ledger of every finished time entry with workspace totals. A projection keeps it, and an admin can start the reconcile now.",
   iconPath: "/icon.svg",
   schemaVersion: "1.6",
   minimalSubscriptionPlan: "FREE",
@@ -17,7 +17,4 @@ export const operations = {
   "lifecycle.settingsUpdated": [],
   "lifecycle.deleted": [],
   "components.ledger": [],
-  "webhooks.entries": [],
-  "jobs.reconcile": ["users.list", "timeEntries.listForUser"],
-  "jobs.backfill": ["users.list", "timeEntries.listForUser"],
 } as const;

@@ -1,75 +1,53 @@
 # Time ledger
 
-This add-on keeps a ledger of every finished time entry in a workspace, with the workspace total, and shows the total
-in a sidebar. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json). It is the platform's
-full-feature example: its spec uses every kind of declaration the generator supports.
+This add-on keeps a copy of every finished time entry in a workspace and shows the count and the hours in a sidebar.
+`create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json). It is the smallest example of a
+projection: it has no webhook, job or sync code of its own.
 
-| Spec feature           | Here                                                                                                                       |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Component              | `components.ledger`, an admin sidebar with a `backfill` action that starts a job                                           |
-| Settings               | Managed settings with one number, `minimumMinutes`                                                                         |
-| Storage and migrations | Three tables in migration 1; migration 2 adds `minutes` and fills it from `seconds`                                        |
-| Scheduled job          | `jobs.reconcile`, every hour                                                                                               |
-| Long-running job       | `jobs.backfill`, one user at a time, resuming after the last user it finished                                              |
-| Webhooks               | `NEW_TIME_ENTRY`, `TIME_ENTRY_UPDATED` and `TIME_ENTRY_DELETED`, each delivery handled once                                |
-| Lifecycle              | `installed` (reads the workspace name), `statusChanged`, `settingsUpdated` and `deleted` (removes every row)               |
-| Upgrade                | Migration 2 runs on a database that release 1 filled; [`tests/invariants.ts`](tests/invariants.ts) proves the rows survive |
+| Spec feature           | Here                                                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Projection             | `entries`: finished time entries. The SDK owns the table, the webhooks, the hourly job and the deletes     |
+| Component              | `components.ledger`, an admin sidebar with a `backfill` action that starts the projection's job            |
+| Settings               | Managed settings with one number, `minimumMinutes`                                                         |
+| Storage and migrations | Migrations 1 and 2 hold the ledger of the first releases. Migration 3 moves it into the projection         |
+| Lifecycle              | `installed` (reads the workspace name), `statusChanged`, `settingsUpdated` and `deleted` (removes the row) |
+
+[`csv-time-import`](../csv-time-import/addon.spec.json) shows a job that resumes.
 
 ## What each path guarantees
 
-**Webhooks.** A delivery records the entry from its payload, or removes it when it was deleted, is still running or is
-shorter than the minimum. The total moves by the difference to what the ledger held, in the same transaction, so a
-repeated delivery counts once.
+**The copy.** The SDK keeps the projection equal to Clockify after late, repeated, reordered and lost deliveries.
+[Projections](../../docs/maintainers/projections.md) has the rules.
 
-**Reconcile and backfill.** Both walk every user's entries page by page. A walk that meets a repeated, skipped or
-partial page stops and the job fails, so a partial list never removes rows; the next hour tries again. A complete
-walk makes the user's rows equal to Clockify's finished entries.
+**The page.** It counts the entries of the copy that are not shorter than the minimum, in one query. So a new minimum
+applies at once, and no stored total can go stale.
 
-**Removal.** `DELETED` removes the workspace's rows from all three tables.
+**Upgrade.** Migration 3 copies the old ledger, which had no start times, so the count and hours are right before the
+first reconcile. The first reconcile adds the start times.
+
+**Removal.** `DELETED` removes the workspace's rows.
 
 ## Invariants
 
-[`tests/invariants.ts`](tests/invariants.ts) declares the business rules with `defineInvariants` from
-`@apet97/clockify-addon-sdk/testing`, and [`tests/invariants.test.ts`](tests/invariants.test.ts) checks them with
-`checkInvariants`: seeded runs against the Clockify twin, with rate limits, repeated pages, lost and repeated
-deliveries injected, an upgrade from migration 1 with stored data, and removal.
+`checkInvariants` adds the rule that the projection equals Clockify's entries.
+[`tests/invariants.ts`](tests/invariants.ts) declares the rules of this add-on, and
+[`tests/projections.test.ts`](tests/projections.test.ts) checks them in seeded runs against the Clockify twin, with
+rate limits, repeated pages, lost and repeated deliveries, an upgrade from migration 2 with stored data, and removal.
 
-- The total equals the sum of the ledger.
-- A source entry is counted once.
-- Minutes round each entry up.
-- After a reconcile, the ledger matches Clockify: each entry's person and seconds.
 - The page shows Clockify's finished entries and hours.
-- An upgrade keeps every stored entry.
+- An upgrade keeps every stored entry: the page is right before the first reconcile.
 - Removal deletes the installation and the add-on's rows (built in).
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants nine bugs in a copy of `src` and shows that each breaks a
-named invariant.
+[`tests/planted.test.ts`](tests/planted.test.ts) plants six bugs in a copy of `src` and shows that each breaks a named
+invariant.
 
-## Output coverage
-
-| Output       | Field                 | Compared with                                                     | Where                         | Planted                                                |
-| ------------ | --------------------- | ----------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------ |
-| Sidebar page | entry count           | the twin's finished entries at or above the minimum               | page invariant (settled)      | one entry too many                                     |
-|              | hours                 | the twin's entries' seconds, summed in the test                   | page invariant (settled)      | hours rounded down                                     |
-| Ledger rows  | `entry_id`, `seconds` | the twin's finished entries; a running timer is seeded            | match-with-Clockify invariant | reconcile never removes; running entry recorded as 0 s |
-|              | `user_id`             | the twin entry's user                                             | match-with-Clockify invariant | wrong person                                           |
-|              | `minutes`             | `ceil(seconds / 60)`; steps save whole seconds, not whole minutes | minutes invariant             | minutes rounded to nearest                             |
-| Totals row   | `seconds`, `entries`  | the sum and count of the rows                                     | total invariant               | removal keeps the total                                |
-| Uninstall    | every row             | none left                                                         | built-in cleanup invariant    | removal only marks inactive                            |
-
-## Input coverage
-
-Every input the app's `src` reads, the values the runs give it, and the planted change that ignores it and must
-fail.
-
-| Input                                | Values varied                                | Where                                      | Planted                                          |
-| ------------------------------------ | -------------------------------------------- | ------------------------------------------ | ------------------------------------------------ |
-| Entry `timeInterval.start`, `end`    | 1 s to 4 h in whole seconds; changed lengths | minutes and match-with-Clockify invariants | minutes rounded to nearest                       |
-| Running entry (`end` null)           | a seeded running timer                       | match-with-Clockify invariant              | running entry recorded as 0 s                    |
-| Entry `userId`, users list           | every member of the twin                     | match-with-Clockify invariant              | wrong person                                     |
-| Entry `id`, webhook event            | created, changed, deleted; delivered or lost | total and match-with-Clockify invariants   | reconcile never removes; removal keeps the total |
-| Setting `minimumMinutes`             | 0, 5, 30                                     | match-with-Clockify and page invariants    | minimum ignored                                  |
-| Workspace `name`, lifecycle `status` | stored only; no output reads them            | —                                          | —                                                |
+| Output or input          | Values in the runs                                  | Planted bug                                 |
+| ------------------------ | --------------------------------------------------- | ------------------------------------------- |
+| Page: entry count        | the twin's finished entries at or above the minimum | one entry too many; deleted entries counted |
+| Page: hours              | the twin's seconds, summed in the test              | hours rounded down                          |
+| Setting `minimumMinutes` | 0, 5, 30                                            | minimum ignored                             |
+| Ledger of release 2      | the twin's finished entries                         | upgrade without the copy                    |
+| Uninstall                | no row left                                         | removal only marks inactive                 |
 
 ## Commands
 

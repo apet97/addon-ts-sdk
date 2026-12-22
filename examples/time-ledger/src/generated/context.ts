@@ -25,11 +25,4 @@ export interface Context {
     Uses<"components.ledger">,
     Settings
   >;
-  "webhooks.entries": SDK.WebhookContext<
-    "NEW_TIME_ENTRY" | "TIME_ENTRY_UPDATED" | "TIME_ENTRY_DELETED",
-    Uses<"webhooks.entries">,
-    Settings
-  >;
-  "jobs.reconcile": SDK.AddonJobContext<Uses<"jobs.reconcile">, Settings>;
-  "jobs.backfill": SDK.AddonJobContext<Uses<"jobs.backfill">, Settings>;
 }
