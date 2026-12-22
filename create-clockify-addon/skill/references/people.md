@@ -8,11 +8,11 @@
 | Who manages this project?  | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`.                                                                    |
 | Who manages this person?   | `teamManagers(ctx.clockify, userId)`. It needs the STANDARD plan.                                                                 |
 
-Do not use `userNames` as a list of employees: a reminder for people without entries then goes to those who left. Do not use the active people as the list for a total: the hours of a person who left in the middle of the month are then missing. The answer to `people.inactiveUsers` in `decisions` says which one the request means.
+Do not use `userNames` as the list of employees: a reminder to people without entries then also goes to people who left. Do not use the list of active people for a total: it misses the hours of a person who left in the middle of the month. The answer to `people.inactiveUsers` in `decisions` tells which list the request means.
 
-Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a name that two people share, so that a table shows two rows.
+Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows.
 
-Clockify documents that the list leaves out limited and deleted accounts, also with `status: "ALL"`. An entry of such a person has a `userId` that no list names: show it with `names.get(id) ?? id`, and do not drop the row. To read their entries, pass their `userIds` to `timeEntriesIn`.
+Clockify documents that the user list omits limited and deleted accounts, also with `status: "ALL"`. No list names the `userId` in an entry of such a person. Show it with `names.get(id) ?? id`, and do not drop the row. To read the entries of such a person, give the ID in `userIds` to `timeEntriesIn`.
 
 ## The manager of a project or of a person
 
@@ -53,9 +53,11 @@ const handler: WebhookHandler<"webhooks.timers"> = async (ctx) => {
 export default handler;
 ```
 
-`people` is never empty. The official API text says that the role list has the projects of each project manager. No recording shows their form, so check it in a developer workspace first. `projectManagers` reads `entities: [{ id }]`, the form of the emulator, and throws when a project manager has no such list. A project without an active manager gets the owner and the admins, and `standIn` is true, so the message can say why they got it. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when nobody has the role.
+`people` is never empty. For a project or person without an active manager, it holds the owner and the admins, and `standIn` is true. Say this in the message. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when no active manager exists.
 
-In a test, give the people their roles before the add-on reads them. The emulator starts without a manager:
+`projectManagers` reads the projects in `entities` of the role. Clockify gives the people of a team manager in this form (measured). No recording shows a project manager, so check one in a developer workspace first. The helper throws when a project manager comes without this list.
+
+The emulator starts without a manager. In a test, give people their roles before the add-on reads them:
 
 ```ts
 const { clock } = await startTwin(t);
@@ -68,4 +70,4 @@ Object.assign(other!, {
 });
 ```
 
-Test a project with two managers, one without a manager, and one whose manager was deactivated.
+Test a project with two managers, a project without a manager and a project whose manager is deactivated.

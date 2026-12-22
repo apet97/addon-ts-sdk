@@ -1,23 +1,28 @@
 # Import from outside and keep in step
 
-Use this when Clockify follows a source that changes, such as a calendar: events move, become shorter or longer, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`).
+Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`).
 
-Give each event an `occurrence` that stays the same in every read of the source, also after the event moves. For an event that does not repeat, take its own ID alone, because its start changes when it moves. All occurrences of a series share the event ID, so add the original start there: in an iCal file `RECURRENCE-ID`, or the start that the rule gives for an occurrence that nobody moved. An event of several days is one piece for each day. Do not match by day or by row number: an event that moves by a day is then booked twice.
+Give each event an `occurrence`. It must stay the same in every read of the source, also after the event moves:
 
-Store for each piece the occurrence, the day, the entry ID and a fingerprint of what the add-on wrote. `planImport` from `@apet97/clockify-addon-sdk/define` compares the source, the stored pieces and the entries that Clockify has now:
+- For an event that does not repeat, take its ID alone. Its start changes when it moves.
+- For an occurrence of a series, take the event ID and the original start, because all occurrences share the ID. In an iCal file, the original start is `RECURRENCE-ID`, or the start that the rule gives for an occurrence that nobody moved.
+- An event of several days is one piece for each day.
+- Do not match by day or by row number. An event that moves by one day is then booked twice.
 
-| What happened                                                                 | The plan                                                                                         |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| The source has a new piece, or an event covers one more day                   | `create`                                                                                         |
-| The piece moved inside its day, or its title or length changed                | `update` of the same entry                                                                       |
-| The event moved to another day                                                | `create` on the new day and `remove` on the old day                                              |
-| The event became shorter and lost a day, or the source lost it                | `remove`                                                                                         |
-| A person changed the entry in Clockify                                        | `left`, by `changed`. Their version wins, also when the source changes or loses the piece later. |
-| A person deleted the entry in Clockify                                        | `left`, by `deleted`. Keep the stored row, or the next run creates the entry again.              |
-| The event moved to another day, and a person changed or deleted the old entry | `held` for the new day, `left` for the old one. A second entry would book the event twice.       |
-| The event moved to another day, and the old day is before the window          | `held` for the new day. The old entry stays.                                                     |
-| A stored piece is outside the window                                          | Nothing.                                                                                         |
-| An event has two pieces on one day                                            | It throws. The occurrence lacks the original start.                                              |
+For each piece, store the occurrence, the day, the entry ID and a fingerprint of what the add-on wrote. `planImport` from `@apet97/clockify-addon-sdk/define` compares the source, the stored pieces and the current Clockify entries:
+
+| What happened                                                                 | The plan                                                                                                     |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| The source has a new piece, or an event covers one more day                   | `create`                                                                                                     |
+| The piece moved inside its day, or its title or length changed                | `update` of the same entry                                                                                   |
+| The event moved to another day                                                | `create` on the new day and `remove` on the old day                                                          |
+| The event lost a day, or the source lost the piece                            | `remove`                                                                                                     |
+| A person changed the entry in Clockify                                        | `left`, by `changed`. The version of the person wins, also when the source changes or loses the piece later. |
+| A person deleted the entry in Clockify                                        | `left`, by `deleted`. Keep the stored row, or the next run creates the entry again.                          |
+| The event moved to another day, and a person changed or deleted the old entry | `held` for the new day, `left` for the old one. A second entry would book the event twice.                   |
+| The event moved to another day, and the old day is before the window          | `held` for the new day. The old entry stays.                                                                 |
+| A stored piece is outside the window                                          | Nothing.                                                                                                     |
+| An event has two pieces on one day                                            | It throws. The occurrence lacks the original start.                                                          |
 
 ```json
 {
@@ -44,7 +49,7 @@ Store for each piece the occurrence, the day, the entry ID and a fingerprint of 
 }
 ```
 
-The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`; put your own read there. It checks each entry again right before it changes or deletes it. It stores a row before each create. So a run that stopped after a create finds its own entry again, and an equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.
+The job below keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read there. Before each send of a change or a delete, it reads the entry again (`read` of `writeOnce`). Before each create, it stores a row, so a run that stopped after a create finds its own entry again. An equal entry without such a row belongs to the person: the job adds no second one, and never changes or deletes theirs. Show `left` and `held` on a page, because a person must decide about them.
 
 ```ts
 import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
@@ -273,4 +278,12 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
 export default handler;
 ```
 
-Test it with a second run that changes nothing, a moved event, an event that lost a day, two occurrences of a series on one day, an entry that a person changed, one that a person deleted, a move after each of these, and an equal entry that a person made first.
+Test these cases:
+
+- a second run, which changes nothing
+- a moved event
+- an event that lost a day
+- two occurrences of a series on one day
+- an entry that a person changed, and then a move of its event
+- an entry that a person deleted, and then a move of its event
+- an equal entry that a person made first
