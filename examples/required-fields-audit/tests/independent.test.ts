@@ -373,12 +373,12 @@ test("a deletion that Clockify delivers late or again does not hide an entry tha
   // Late: the second attempt of the refused deletion.
   await app.pass(61_000);
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
-  // Again: the same body once more. The 503 asks Clockify for the delivery again.
+  // Again: the same body once more.
   const again = await app.clock.sendWebhook(
     "TIME_ENTRY_DELETED",
     JSON.parse(deletion.requestBody),
   );
-  assert.equal(again.status, 503);
+  assert.equal(again.status, 204);
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
   await app.save("DELETE", SEEDED_ENTRY);
   assert.deepEqual(await app.missing(), []);

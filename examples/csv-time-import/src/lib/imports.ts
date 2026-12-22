@@ -226,30 +226,51 @@ export async function shownRows(
   });
 }
 
+interface RowChange {
+  readonly attempt?: number;
+  readonly entryId?: string;
+  readonly problem?: string;
+}
+
+function rowOutcome(
+  ref: ImportRef,
+  row: WriteRow,
+  outcome: Outcome,
+  change: RowChange,
+): SqlStatement {
+  return sql(
+    `UPDATE csv_import_rows SET outcome = ?, attempt = ?, entry_id = ?, problem = ? WHERE ${OF_IMPORT} AND row_number = ? AND attempt = ? AND outcome IN ('pending', 'uncertain')`,
+    [
+      outcome,
+      change.attempt ?? row.attempt,
+      change.entryId ?? null,
+      change.problem ?? null,
+      ...ids(ref),
+      row.rowNumber,
+      row.attempt,
+    ],
+  );
+}
+
 /** Record the outcome of the attempt that the job made. A row that another run moved on stays as it is. */
 export async function recordRow(
   db: SqlDatabase,
   ref: ImportRef,
   row: WriteRow,
   outcome: Outcome,
-  change: {
-    readonly attempt?: number;
-    readonly entryId?: string;
-    readonly problem?: string;
-  } = {},
+  change: RowChange = {},
 ): Promise<void> {
-  await db.run(
-    sql(
-      `UPDATE csv_import_rows SET outcome = ?, attempt = ?, entry_id = ?, problem = ? WHERE ${OF_IMPORT} AND row_number = ? AND attempt = ? AND outcome IN ('pending', 'uncertain')`,
-      [
-        outcome,
-        change.attempt ?? row.attempt,
-        change.entryId ?? null,
-        change.problem ?? null,
-        ...ids(ref),
-        row.rowNumber,
-        row.attempt,
-      ],
-    ),
+  await db.run(rowOutcome(ref, row, outcome, change));
+}
+
+/** Record the rows whose entry is already in Clockify, in one transaction. */
+export async function recordExisting(
+  db: SqlDatabase,
+  ref: ImportRef,
+  rows: readonly { readonly row: WriteRow; readonly entryId: string }[],
+): Promise<void> {
+  if (!rows.length) return;
+  await db.atomic(
+    rows.map(({ row, entryId }) => rowOutcome(ref, row, "exists", { entryId })),
   );
 }

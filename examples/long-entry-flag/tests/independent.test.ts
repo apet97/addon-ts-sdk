@@ -112,6 +112,8 @@ async function office(t: TestContext, now = WEDNESDAY, timeZone = "UTC") {
           // Only this event has the two IDs.
           ...(event === "TIME_ENTRY_SPLIT" && { taskId, tagIds }),
         };
+        // Without this second, the requests of all deliveries fall into one rate limit window.
+        await clock.advance(1_000);
         const response = await clock.sendWebhook(event, body);
         assert.ok(response.ok, `${event} answered ${response.status}`);
       };

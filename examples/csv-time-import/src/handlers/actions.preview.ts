@@ -1,9 +1,8 @@
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { ActionHandler } from "../generated/handlers.js";
 import {
-  entriesIn,
+  existingEntries,
   failureText,
-  listedKey,
   readDirectory,
 } from "../lib/clockify.js";
 import { parseCsv } from "../lib/csv.js";
@@ -38,28 +37,16 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
       `The file has more than ${MAX_ROWS} rows. Split it into smaller files.`,
     );
   const read: ReadRow[] = [];
-  const existing = new Map<string, string>();
+  let existing: ReadonlyMap<string, string>;
   try {
     const directory = await readDirectory(ctx.clockify);
     const seen = new Map<string, number>();
     for (const { row, cells } of data)
       read.push(await readRow(row, cells, columns, directory, seen));
-    const spans = new Map<string, { first: number; last: number }>();
-    for (const row of read) {
-      if (row.outcome === "invalid") continue;
-      const start = Date.parse(row.entry.start);
-      const span = spans.get(row.entry.userId) ?? { first: start, last: start };
-      spans.set(row.entry.userId, {
-        first: Math.min(span.first, start),
-        last: Math.max(span.last, start),
-      });
-    }
-    for (const [userId, { first, last }] of spans)
-      for await (const entry of entriesIn(ctx.clockify.timeEntries, userId, {
-        start: new Date(first).toISOString(),
-        end: new Date(last + 1_000).toISOString(),
-      }))
-        existing.set(listedKey(userId, entry), entry.id);
+    existing = await existingEntries(
+      ctx.clockify.timeEntries,
+      read.flatMap((row) => (row.outcome === "invalid" ? [] : [row.entry])),
+    );
   } catch (error) {
     const message = await failureText(error);
     if (message === undefined) throw error;

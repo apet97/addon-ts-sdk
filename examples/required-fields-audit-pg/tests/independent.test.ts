@@ -305,12 +305,11 @@ test("A deletion that arrives late or again does not hide an entry that was rest
   await twin.clock.act("timeEntries.restore", { timeEntryId: entry.id });
   await twin.clock.advance(61_000);
   assert.deepEqual(await twin.listed(), ["Call: project"]);
-  // The 503 asks Clockify for the delivery again.
   const again = await twin.clock.sendWebhook(
     "TIME_ENTRY_DELETED",
     JSON.parse(deletion.requestBody),
   );
-  assert.equal(again.status, 503);
+  assert.equal(again.status, 204);
   assert.deepEqual(await twin.listed(), ["Call: project"]);
   await twin.remove(entry);
   assert.deepEqual(await twin.listed(), []);

@@ -17,9 +17,8 @@ const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
     () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
     payload,
   );
-  if (ctx.event === "TIME_ENTRY_DELETED") {
-    // The entry was restored, or the read trails the deletion. Clockify sends a delivery with this answer again later.
-    if (entry) return new Response(null, { status: 503 });
+  // A deletion whose entry Clockify still returns was undone: record the entry as it is now.
+  if (ctx.event === "TIME_ENTRY_DELETED" && !entry) {
     await db.atomic([
       recordEntry(workspaceId, [], payload, { kind: "deleted", at }),
       pruneReports(workspaceId, at),

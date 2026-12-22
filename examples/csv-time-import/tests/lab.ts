@@ -41,8 +41,11 @@ const PUMP_MS = 500;
  * limit a slow database uses up the time in which the job looks for an entry. An entry is due for the next look after 5 s.
  */
 const STEP_MS = 10_000;
-/** The import job reads the status at the start of each step. */
-const STEP_STARTS = "SELECT status FROM csv_imports";
+/** The import job reads the status at the start of each step. It writes the status before it waits for the last time. */
+const STEP_STARTS = [
+  "SELECT status FROM csv_imports",
+  "UPDATE csv_imports SET status",
+];
 const POLLS = 2_000;
 const POLL_MS = 10;
 /** The job lease in virtual time. Leases renew often in real time, because the status polls move the clock fast. */
@@ -168,7 +171,7 @@ export interface PreviewReply {
 export interface Reply {
   readonly status: string;
   readonly reason?: string;
-  readonly subjectId?: string;
+  readonly importId?: string;
   readonly message?: string;
 }
 
@@ -214,7 +217,12 @@ export async function lab(options: LabOptions): Promise<Lab> {
   let stepMs = 0;
   const watched = (own: SqlDatabase): SqlDatabase => {
     const watch = (statements: readonly SqlStatement[]) => {
-      if (statements.some(({ sql }) => sql.startsWith(STEP_STARTS))) stepMs = 0;
+      if (
+        statements.some(({ sql }) =>
+          STEP_STARTS.some((start) => sql.startsWith(start)),
+        )
+      )
+        stepMs = 0;
     };
     return {
       dialect: own.dialect,

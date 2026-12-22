@@ -9,7 +9,7 @@ Lists finished time entries that miss a project, task, tag or description when t
   in the last 30 days.
 - After that, webhooks for created, edited, deleted and restored entries update the list. For each delivery, the add-on
   reads the entry as Clockify has it now, so a repeated or late delivery does not bring back an older state. When Clockify
-  still returns an entry that a delivery calls deleted, the entry stays listed, and the add-on asks for the delivery again.
+  still returns an entry that a delivery calls deleted, a person restored it, and the add-on lists the entry as it is now.
 
 ## What it does not do
 
