@@ -459,6 +459,8 @@ interface Point extends Omit<ProjectionReconciled, "users"> {
   readonly after: string;
   /** How many reads failed so far. */
   readonly failed: number;
+  /** How many stored rows that no list has this pass left as they are, for want of a read by ID. */
+  readonly unconfirmed: number;
 }
 
 /**
@@ -492,13 +494,13 @@ export async function reconcileProjection(
     entries: listedEntries,
     corrected,
     failed,
-  } = point ?? { after: "", entries: 0, corrected: 0, failed: 0 };
+    unconfirmed,
+  } = point ?? { after: "", entries: 0, corrected: 0, failed: 0, unconfirmed: 0 };
   let failure: unknown;
   let silent = 0;
   // Reads that stopped the run before this one at the same place do not stop this one: others wait behind them.
   let again = point !== undefined;
   let confirmed = 0;
-  let unconfirmed = 0;
 
   const storedWhere = async (condition: string, params: readonly SqlValue[]) =>
     new Map(
@@ -546,6 +548,7 @@ export async function reconcileProjection(
         entries: listedEntries,
         corrected: corrected + statements.length,
         failed,
+        unconfirmed,
       };
       statements.push(
         sql(
@@ -686,7 +689,7 @@ export async function reconcileProjection(
     );
   if (unconfirmed)
     throw new Error(
-      `Projection ${projection.name}: no list has ${confirmed + unconfirmed} stored entries, and one run reads ${MAX_CONFIRMED} of them again. The next run reads the other ${unconfirmed}.`,
+      `Projection ${projection.name}: one run reads at most ${MAX_CONFIRMED} of the stored entries that no list has, and ${unconfirmed} are left. The next run reads them.`,
     );
   return { users: users.length, entries: listedEntries, corrected };
 }

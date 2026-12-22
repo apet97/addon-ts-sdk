@@ -208,7 +208,8 @@ older than the start of the run, the rows that started before the window, and th
   requests and not one for each user. The next run goes on at the point. When it meets eight more at the same place, it
   passes over them, because they can be about these users only and others wait behind them.
 - **Many missing entries.** One run reads at most 1,000 entries by ID. When more rows are in no list, the run keeps
-  them, ends as failed and names their number, and the next run reads the next 1,000.
+  them, ends as failed and names their number, and the next run reads the next 1,000. The point keeps that number and the
+  number of refused reads, so a run that goes on after another one ends as failed too.
 - **The first run is the backfill.** It starts at the first schedule tick after `INSTALLED`.
 - **Requests:** one for each 200 users, and for each user one for each 200 entries in the window, each hour. Without
   `since` this is the whole history each hour. Each row that a list does not have costs one request more.

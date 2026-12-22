@@ -598,8 +598,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   people and an answer of Clockify after 150 ms, the first copy takes 9 seconds and 431 D1 queries, not 45 seconds and
   2,121: Cloudflare ends a run after 1,000. Each group of eight stores how far the copy came, so the next run goes on
   there after a restart or a limit. When Clockify refuses one person's entries, their rows stay and the others are still
-  read. The run then ends as failed, as before. After eight reads in a row without an answer of Clockify, the run ends at
-  once. [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) has the numbers.
+  read. The run then ends as failed, as before, also when it went on after a run that ended early. After eight reads in
+  a row without an answer of Clockify, the run ends at once.
+  [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) has the numbers.
 - A stopped job leaves no row unknown that it never sent. `processRow` marks a row sent before the write, and the write
   can still wait in line when the process stops or the run loses its job. Now that mark is taken back, and the next run
   sends the row. Before, an import showed such rows as unknown for ever. `JobFenceError.notSent` says that the write did

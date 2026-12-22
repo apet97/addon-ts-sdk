@@ -612,6 +612,15 @@ describe("a projection applies webhook deliveries", () => {
   });
 });
 
+/** Rows of a person that no list has, as after deletions that sent no event. */
+const unlisted = (count: number, userId: string) =>
+  Array.from({ length: count }, (_, index) =>
+    sql(
+      "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) VALUES ('workspace-a', ?, ?, 0, 1000, NULL, 0, 0, 0)",
+      [idOf(0x1000 + index), userId],
+    ),
+  );
+
 describe("a projection reconciles with complete lists", () => {
   it("adds missed entries, corrects changed ones and removes deleted ones", async () => {
     const { held, deliver, reconcile, rows } = await workspace();
@@ -685,14 +694,7 @@ describe("a projection reconciles with complete lists", () => {
 
   it("reads at most 1,000 missing entries in one run, and the next run reads the rest", async () => {
     const { db, clockify, reconcile, rows } = await workspace();
-    await db.atomic(
-      Array.from({ length: 1_003 }, (_, index) =>
-        sql(
-          "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) VALUES ('workspace-a', ?, ?, 0, 1000, NULL, 0, 0, 0)",
-          [idOf(index), USER],
-        ),
-      ),
-    );
+    await db.atomic(unlisted(1_003, USER));
     const read = clockify.timeEntries.get;
     let reads = 0;
     clockify.timeEntries.get = (request) => {
@@ -700,7 +702,7 @@ describe("a projection reconciles with complete lists", () => {
       return read(request);
     };
     clockAt(NOW);
-    await expect(reconcile()).rejects.toThrow("The next run reads the other 3.");
+    await expect(reconcile()).rejects.toThrow("and 3 are left. The next run reads them.");
     expect(reads).toBe(1_000);
     expect(await rows()).toHaveLength(3);
     clockAt(NOW + 60_000);
@@ -853,6 +855,20 @@ describe("a projection reconciles with complete lists", () => {
       expect((await run()).result).toMatch(/an earlier run could not read all entries/);
       clockAt(NOW + 7_200_000);
       expect((await run()).result).toEqual({ users: 20, entries: 20, corrected: 1 });
+    });
+
+    it("ends as failed when an earlier run of the pass left missing entries for the next one", async () => {
+      const { db, failures, run, rows } = await crowd();
+      await db.atomic(unlisted(1_003, people[0]!));
+      failures.set(people[9]!, () => new JobFenceError("shutting-down"));
+      expect((await run()).result).toBe("shutting-down");
+      failures.clear();
+      clockAt(NOW + 3_600_000);
+      expect((await run()).result).toMatch(/and 3 are left. The next run reads them\.$/);
+      expect(await rows()).toHaveLength(23);
+      clockAt(NOW + 7_200_000);
+      expect((await run()).result).toEqual({ users: 20, entries: 20, corrected: 3 });
+      expect(await rows()).toHaveLength(20);
     });
   });
 
