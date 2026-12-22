@@ -666,7 +666,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The first version of a webhook handler reads the record on a deletion too, when a person can restore it
   (`TIME_ENTRY_DELETED`, `EXPENSE_DELETED`). Clockify can send an old deletion again after the restore.
   The proposal lists a webhook that gets such a deletion and has no operation in `uses` that reads the
-  record as a risk.
+  record as a risk. It names no risk when a job of the add-on reads the records, because the webhook can start that job.
 - A pass that follows an overlap runs with the last payload of each event to arrive. Before, it ran the handler
   again with the first payload. The `retainer-pace` example reads a project's client from Clockify and not
   from the payload.
@@ -1127,12 +1127,22 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   The digest covers the list. For an approved add-on without a change it prints one line. The approval record keeps
   a copy of what it approved, with a hash that finds an edit of the record. Without an intact copy the proposal says
   that the changes are unknown. A record from before this version has none.
+- `--workflow propose` prints the open questions, each with its options and the edit of the spec, before
+  `workflow/invariants.ts` has a rule or a step. Before, it asked for a rule first, so an author needed an empty rule
+  to see them.
+- `--workflow propose` refuses `workflow/invariants.ts` when it imports code of the project other than `src/generated`
+  (`E_INVARIANTS_IMPORT`). The approval covers no such file, so a change there changed the approved rules unseen.
+- `--workflow propose` runs `setup()` of the invariants in each seeded world, up to the point where it needs the add-on
+  (`E_INVARIANTS_SETUP`). Before, an error in it showed only after the approval.
+- `--workflow verify` says when `workflow/invariants.ts` declares no fault. Before, it always reported runs "with faults".
 - A project with a page or a job gets `tests/twin.ts` too, and `tests/routes.test.ts` has a test for each page. Before, a
   project with only a page had no helper to test it.
 - An item of `body` in `defineComponent` can be `false`, `null` or `undefined` and shows nothing, as in `html`. So
   `people.length > 1 && html` with a template is an item. Before, the type refused it.
 - `npm run local:new` refuses to start a project when `addon-sdk/dist` is not the build of the source beside it, and says
   to run `npm run build`. Before, the project used the old build, and no error named it.
+- The proposal advises a new version for a changed migration only for an add-on that is deployed. A draft can change its
+  version 1.
 - `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same

@@ -383,7 +383,7 @@ export const generated = [decisions[${key}], addon, tokenCodec];`;
     );
     expect(
       await refused(spec, suite({ before: 'import { goal } from "../src/lib/goal.js"; goal();' })),
-    ).toMatch(/TS2307 .*Move other code to workflow\/\./);
+    ).toMatch(/TS2307 .*Put other code into workflow\/invariants\.ts\./);
   });
 
   it("refuses a step that calls a part which the spec does not have", async () => {

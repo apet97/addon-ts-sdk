@@ -658,6 +658,8 @@ The findings are:
 | `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
 | `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                      |
 | `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
+| `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                      |
+| `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                               |
 | `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                        |
 | `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has. |
 | `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                            |
@@ -668,8 +670,9 @@ the arguments of a helper in the file. It cannot read a variable that is assigne
 object that other code gets, a value from another file or the result of a function. It reports nothing
 for those, and a wrong name then fails the invariants test.
 
-The invariants can import packages, files in `workflow/` and the files that `generate` writes to
-`src/generated`, also before `generate` runs.
+The invariants can import packages, types, and the files that `generate` writes to `src/generated`, also
+before `generate` runs. Other code goes into `workflow/invariants.ts` itself, because the approval covers
+no other file.
 
 These checks load `typescript`, `tsx`, `eslint`, `typescript-eslint` and `@apet97/clockify115-testkit` from the project, from beside
 the creator or from the folder that the command runs in. Before `generate`, do not run `npm install`

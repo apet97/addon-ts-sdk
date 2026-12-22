@@ -518,7 +518,7 @@ function risks(parts) {
       found.push(
         `${code("webhooks." + id)} calls no operation to read the current state, so it can only use the payload, which can be late or out of order. ${returningEvents(hook).length ? "Add an operation that reads the record to its uses." : "Use mode once if the payload is enough."}`,
       );
-  found.push(...lateDeletionRisks(spec.webhooks));
+  found.push(...lateDeletionRisks(spec));
   const listing = listingRule(plan.manifest);
   if (listing.status !== "pass")
     found.push(
@@ -637,17 +637,19 @@ async function draft(directory) {
       workflowFiles.invariants,
       "Export the suite as `export const invariants = defineInvariants({...})`.",
     );
-  if (!outline.invariants.length && !outline.settled.length)
+  const asked = request.replace(/^# Request\s*/, "").trim();
+  const decisions = decisionsOf(spec, plan, asked);
+  // The answers belong in the rules, so the questions come before the rules exist.
+  const unwritten =
+    !outline.invariants.length && !outline.settled.length
+      ? "Declare at least one business invariant, with a name, that the request implies."
+      : !outline.steps.length &&
+        "Declare at least one step that exercises the add-on.";
+  if (unwritten)
     refuse(
       "E_WORKFLOW",
       workflowFiles.invariants,
-      "Declare at least one business invariant, with a name, that the request implies.",
-    );
-  if (!outline.steps.length)
-    refuse(
-      "E_WORKFLOW",
-      workflowFiles.invariants,
-      "Declare at least one step that exercises the add-on.",
+      [unwritten, unanswered(decisions)].filter(Boolean).join(" "),
     );
   const effects = effectRows(plan, catalog);
   const tables = storedTables(
@@ -655,8 +657,6 @@ async function draft(directory) {
     peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
     plan.kept,
   );
-  const asked = request.replace(/^# Request\s*/, "").trim();
-  const decisions = decisionsOf(spec, plan, asked);
   const content = specContent(spec);
   /** The proposal with this list of changes, and the digest that covers both. */
   const propose = async (changes) => {
@@ -812,14 +812,24 @@ async function requireNoFindings(directory, result) {
   );
 }
 
-/** Refuse while a question that the spec raises has no entry in its `decisions` block. */
-function requireDecisions(decisions) {
+/** Each question without an answer, with its options and the edit of the spec. Undefined when all have one. */
+function unanswered(decisions) {
   const open = decisions.filter((state) => state.open);
   if (open.length)
+    return `The request leaves ${open.length === 1 ? "this question" : `these ${open.length} questions`} open. Ask the requester, write each answer in addon.spec.json, then propose again.\n\n${open.map(describeOpenDecision).join("\n\n")}`;
+}
+
+/** Refuse while a question that the spec raises has no entry in its `decisions` block. */
+function requireDecisions(decisions) {
+  const questions = unanswered(decisions);
+  if (questions)
     refuse(
       "E_WORKFLOW_UNDECIDED",
-      open.map(({ point }) => point.id).join(", "),
-      `The request leaves ${open.length === 1 ? "this question" : `these ${open.length} questions`} open. Ask the requester, write each answer in addon.spec.json, then propose again.\n\n${open.map(describeOpenDecision).join("\n\n")}`,
+      decisions
+        .filter((state) => state.open)
+        .map(({ point }) => point.id)
+        .join(", "),
+      questions,
     );
 }
 
@@ -1197,7 +1207,7 @@ async function approvedInvariants(directory, state) {
       refusals: refusalLines(result.output),
       message:
         result.code === 0
-          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with faults and removal.`
+          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal and ${state.current.outline.faults.length ? "faults" : "no fault, because the file declares none"}.`
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
