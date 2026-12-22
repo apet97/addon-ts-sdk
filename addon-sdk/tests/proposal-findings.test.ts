@@ -185,7 +185,9 @@ const kinds = ["save"] as const;`,
     );
     // A projection calls its handlers with the same token as a webhook or a job.
     expect(
-      on("FREE", { projections: { entries: { source: "timeEntries", changed: { uses } } } }),
+      on("FREE", {
+        projections: { entries: { source: "timeEntries", running: false, changed: { uses } } },
+      }),
     ).toMatchObject({
       status: "fail",
       message: expect.stringContaining("projections.entries.changed acts for the whole workspace."),

@@ -349,6 +349,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and the generated `tests/addon.e2e.test.ts` use it. Each watches the twin itself, so a `transport`
   that answers in its place hides no refusal, and leaves out requests without an add-on token, which
   are a person's.
+- `world.userFetch` of `checkInvariants` throws when the twin has no measured answer (HTTP 501), so the run fails
+  and names the request. Before, a step that went on after a 501 changed nothing, and nobody saw that its suite
+  checked less. Change such a step to a request that Clockify's recordings cover.
 - `create-clockify-addon --ready` has two new checks. `invariants` runs the project's
   `tests/invariants.test.ts`, and warns when the project has none. `twin.refusals` fails when the
   Clockify twin refused a request of the add-on with 501, in the runtime checks or in the invariants.
@@ -447,6 +450,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
+  `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
+  answer is lost, the audit trail says that the decision is applied.
 - `client-approval`: a list that Clockify sends in part closes no review. Before, a request that was missing from such a
   list counted as withdrawn, its link ended, and the approver could not decide. The settings page fails instead of
   showing only some of the clients.

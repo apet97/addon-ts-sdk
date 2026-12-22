@@ -428,7 +428,12 @@ export function sources(plan) {
   const files = {
     "addon.ts": addonSource(plan, managed),
     "operations.ts": `export const metadata = ${literal(metadata)} as const;
-      export const operations = ${literal(operations)} as const;`,
+      export const operations = ${
+        // An empty object says nothing about its values, and the generated test reads them as names of operations.
+        handled.length
+          ? `${literal(operations)} as const`
+          : "{} as Readonly<Record<string, readonly string[]>>"
+      };`,
     "fixtures.ts": `export const webhookExamples: readonly {event:string; path:string; payload:object; once:boolean}[] = ${literal(examples)};
       export const routes: readonly {path:string; method:"GET"|"POST"; admin:boolean; url?:string; params?:boolean; body?:object; start?:{job:string; succeeded:string}}[] = ${literal(routes)};
       export const schedules: readonly string[] = ${literal(plan.schedules)};`,
