@@ -30,6 +30,9 @@ export default defineConfig({
   test: {
     environment: "node",
     sequence: { sequencer: ByTime },
+    // A busy machine slows a test several times over. The limits only have to catch a hang.
+    testTimeout: 30_000,
+    expect: { poll: { timeout: 10_000 } },
     projects: [
       {
         extends: true,
@@ -39,8 +42,7 @@ export default defineConfig({
           exclude: [...configDefaults.exclude, workerd, built, ...creator],
         },
       },
-      // These tests run the creator, tsc and whole add-ons, and a busy machine slows them several times over. The limit
-      // only has to catch a hang.
+      // These tests run the creator, tsc and whole add-ons.
       { extends: true, test: { name: "creator", include: creator, testTimeout: 60_000 } },
       { extends: true, test: { name: "workerd", include: [workerd] } },
       { extends: true, test: { name: "built", include: [built], testTimeout: 60_000 } },
