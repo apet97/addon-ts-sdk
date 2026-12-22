@@ -10,6 +10,8 @@ import { startTwin as startSweep } from "../../benchmark/solutions/t28-billable-
  */
 
 const timeoutMs = 60_000;
+/** The fixture is JavaScript with defaults, so its inferred type needs each field. */
+type EntryFields = Parameters<typeof entry>[0];
 type Row = Record<string, unknown>;
 interface Twin {
   user(method: string, path: string, body?: unknown): Promise<{ status: number; body: Row }>;
@@ -89,7 +91,7 @@ describe("t28: a person changes an entry while the sweep writes the one before i
     "keeps the entry's %s",
     async (_name, edit, billable) => {
       const entries = ["2026-11-02", "2026-11-03"].map((date) =>
-        entry({ start: `${date}T09:00:00Z`, hours: 1, description: "Design" }),
+        entry({ start: `${date}T09:00:00Z`, hours: 1, description: "Design" } as EntryFields),
       );
       const at = during("PUT", /\/time-entries\//);
       let id: string | undefined;
