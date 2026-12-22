@@ -24,7 +24,10 @@ const betweenRequestsMs = 2_000;
 /** Signals after which a local add-on process closes its store before it ends. */
 export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
-/** A local budget for one request in the emulator. Marketplace guidance asks for timely answers without a number. */
+/**
+ * A local budget for the add-on's own work on one request, with its pauses. Marketplace guidance asks for timely answers
+ * without a number.
+ */
 export const responseBudgetMs = 2_000;
 
 /** Time each request that the emulator sends to the add-on. */
@@ -295,16 +298,19 @@ export async function main(load, output, again) {
     return timedEmulator(emulator, timed);
   };
   const traffic = watchTraffic(() => emulator.requests, isPaged);
-  /** Time a request: the time that this machine works on it, and the add-on's pauses, which pass on the twin's clock. */
+  /**
+   * Time a request: how long this machine works on it, without the emulator's part, and the add-on's pauses, which pass
+   * on the twin's clock. A pause also stands for the rate limit of Clockify.
+   */
   const timed = async (label, request) => {
     await twin?.advance(betweenRequestsMs);
     const clock = () => twin?.now() ?? emulator.now();
     const paused = clock();
-    const started = process.hrtime.bigint();
+    const started = traffic.workMs();
     try {
       return (await traffic.during(label, request)).value;
     } finally {
-      const worked = Number(process.hrtime.bigint() - started) / 1e6;
+      const worked = traffic.workMs() - started;
       if (traffic.counts("time"))
         timings.push({ label, ms: worked + clock() - paused });
     }
