@@ -328,6 +328,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `npm run regenerate` takes such a button away from a page that has one.
 - The error for a `body` that declares `<field>:clear` says how an action reads the box that clears a secret.
 - `--ready` says at its end that it did not run `npm run verify`.
+- `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
+  date that the action needs.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
   other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the

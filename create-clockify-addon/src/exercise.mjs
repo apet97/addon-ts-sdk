@@ -1,14 +1,13 @@
-import { tableTexts } from "./cleanup.mjs";
 import { actionsScript } from "./compile.mjs";
 import { openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
 import { asks } from "./page-forms.mjs";
 import { pageUse, personIn, recordNames } from "./page-use.mjs";
 import { handlerFile } from "./scopes.mjs";
-import { saveSecrets } from "./secret-fields.mjs";
 import { untouchedRoutes } from "./stubs.mjs";
 import { fits, routesCheck } from "./tested-routes.mjs";
 import { unmet } from "./traffic.mjs";
+import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
 import { workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
@@ -251,6 +250,7 @@ export function createExercise(options) {
     return reply?.status === "started";
   }
   const world = personIn(clock, typed);
+  const secrets = watchSecrets(storage.db, typed);
   const use = pageUse({
     pages,
     world,
@@ -290,6 +290,7 @@ export function createExercise(options) {
       if (guessed.size && calls.some(({ unanswered }) => unanswered))
         for (const error of errors.slice(from)) error.expected = true;
       const ok = await did(slot, response);
+      await secrets.sent(form, ok);
       if (!sent.has(name)) sent.set(name, []);
       sent
         .get(name)
@@ -822,52 +823,6 @@ export function createExercise(options) {
     return taken;
   }
 
-  /** Type a secret into each field that a page has for one, and look for it in every table. */
-  async function typedSecrets() {
-    const { db } = storage;
-    const shown = [];
-    for (const { path } of pages) {
-      const { value: page } = await expecting(() => visit(path));
-      shown.push(await page.text());
-    }
-    const inPlain = new Set();
-    const { saved, refused } = await saveSecrets(
-      shown,
-      async (path, body) => {
-        const { value: run } = await expecting(() =>
-          runs.during(`POST ${path}`, () =>
-            answered(() => options.sendRoute(path, { method: "POST", body })),
-          ),
-        );
-        // After each form, because the next one may replace what this one stored.
-        if (db)
-          for (const [table, text] of await tableTexts(db))
-            if (text.includes(typed)) inPlain.add(table);
-        return run.value.ok;
-      },
-      typed,
-    );
-    const fields = join([...saved, ...refused]);
-    if (!db || !fields) return;
-    checks.push({
-      id: "secrets.stored",
-      ...(inPlain.size
-        ? {
-            status: "fail",
-            message: `A secret that a person types (${fields}) is stored in plain text in ${join([...inPlain])}. Keep it with ctx.secrets.put(name, value), read it with ctx.secrets.get(name), and take it out of the table.`,
-          }
-        : refused.length
-          ? {
-              status: "warn",
-              message: `Not checked: the add-on did not accept an example secret in ${join(refused)}. Check that it keeps the secret with ctx.secrets and in no table.`,
-            }
-          : {
-              status: "pass",
-              message: `No table holds a typed secret in plain text (${fields}).`,
-            }),
-    });
-  }
-
   /** Let a second workspace use the add-on, and then open every page and view of the first one again. */
   async function secondWorkspace() {
     await expecting(() =>
@@ -889,9 +844,11 @@ export function createExercise(options) {
     });
   }
 
-  /** The forms gave the add-on an address and a secret, so the next runs of its jobs can send messages. */
+  /** Give the add-on an address and a secret again, so that the next runs of its jobs can send messages. */
   async function messages() {
     if (!options.sends) return;
+    use.again();
+    await expecting(() => use.walk());
     await clock.advance(nextScheduleMs);
     await runSchedules();
   }
@@ -916,7 +873,8 @@ export function createExercise(options) {
       lists();
       await wrongInput();
       await outage();
-      await typedSecrets();
+      const stored = secrets.check();
+      if (stored) checks.push(stored);
       await messages();
       await runs.settle();
       await access();

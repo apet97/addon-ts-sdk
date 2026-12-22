@@ -524,10 +524,9 @@ that a tool can read. The checks are:
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
 - `secrets.stored`: no table holds a secret that a person types in plain text.
-  The check opens each page, types an example into each `secret` form field and
-  into each empty address field, and submits the form. The jobs run after that. It
-  is a warning when the action does not accept the example.
-  Keep such a secret with `ctx.secrets`.
+  When the check fills in a form with a `secret` field, it types an example there
+  and looks for it in every table. It is a warning when the action does not accept
+  the form. Keep such a secret with `ctx.secrets`.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
   catalogue, not from the spec, so a table keyed by another column name fails

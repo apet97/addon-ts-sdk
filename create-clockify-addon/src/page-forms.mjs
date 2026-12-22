@@ -308,9 +308,12 @@ function valuesOf(kind, { now, email, address }, { name = "", label = "" }) {
   }
 }
 
-/** The example that a text gives, such as Europe/Berlin in "An IANA time zone, such as Europe/Berlin." */
+/**
+ * The example that a text gives, such as Europe/Berlin in "An IANA time zone, such as Europe/Berlin." Without quotes it
+ * has a digit, a capital or a sign in it: "such as the last month" gives none.
+ */
 const example =
-  /(?:\bfor example|\bsuch as|\be\.g\.|\bexample:)[\s,:]*(?:"([^"]+)"|“([^”]+)”|(\S*[\dA-Z@/:_-]\S*))/i;
+  /\b(?:[Ff]or example|[Ss]uch as|[Ee]\.g\.|[Ee]xample:)[\s,:]*(?:"([^"]+)"|“([^”]+)”|(\S*[\dA-Z@/:_-]\S*))/;
 /** Three dots, or a format such as YYYY-MM, are no value. */
 const unfinished = /…|\.\.\.|Y{4}|\bHH\b/;
 
