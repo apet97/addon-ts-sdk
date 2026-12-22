@@ -39,6 +39,7 @@ import type { Values } from "./settings";
 import { once } from "../shared/once";
 
 const loadDates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/dates"));
+const loadIter = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/iter"));
 
 /**
  * The deliveries that tell a time-entry projection to read one entry again. A split sends TIME_ENTRY_UPDATED for its
@@ -430,7 +431,7 @@ async function listEntries(
   userId: string,
   scope: ProjectionScope,
 ): Promise<Map<string, EntryRow>> {
-  const { iterAll } = await import("@apet97/clockify115-sdk/iter");
+  const { iterAll } = await loadIter();
   const list = (sent: object) =>
     ctx.clockify.timeEntries.listForUser(sent as never) as Promise<readonly unknown[]>;
   let request: { userId: string; start?: string } = { userId };

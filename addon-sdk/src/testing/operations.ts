@@ -1,4 +1,7 @@
 import type { Operation } from "@apet97/clockify115-sdk/operations";
+import { once } from "../shared/once";
+
+const loadOperations = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/operations"));
 
 /** The path of an operation as a pattern for the end of a URL's path. Its groups have the names of the path parameters. */
 export const pathOf = ({ path }: Pick<Operation, "path">): RegExp =>
@@ -9,7 +12,7 @@ export async function operationAt(
   method: string,
   pathname: string,
 ): Promise<Operation | undefined> {
-  const { operations } = await import("@apet97/clockify115-sdk/operations");
+  const { operations } = await loadOperations();
   const parameters = ({ path }: Operation) => path.split("{").length;
   return [...operations().values()]
     .filter((operation) => operation.method === method && pathOf(operation).test(pathname))
