@@ -27,6 +27,10 @@ interface Named {
 const dayOf = (instant: number, timeZone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone }).format(instant);
 
+/** Clockify keeps the start and the end of an entry in whole seconds. */
+const iso = (at: number) =>
+  new Date(Math.floor(at / 1000) * 1000).toISOString();
+
 /** The page for a range of days, as text without markup, with one line for each table row. */
 async function read(world: InvariantWorld, from: string, to: string) {
   const response = await world.clock.sendComponent(
@@ -144,10 +148,8 @@ export const invariants = defineInvariants({
           world.random.int(5 * 24) * HOUR;
         const project = world.random.pick([undefined, ...projects]);
         await save(world, user, {
-          start: new Date(start).toISOString(),
-          end: new Date(
-            start + (1 + world.random.int(180)) * 60_000,
-          ).toISOString(),
+          start: iso(start),
+          end: iso(start + (1 + world.random.int(180)) * 60_000),
           description: "Work",
           ...(project && { projectId: project.id }),
         });
@@ -157,7 +159,7 @@ export const invariants = defineInvariants({
       name: "a person starts a timer",
       run: (world) =>
         save(world, undefined, {
-          start: new Date(world.now() - HOUR).toISOString(),
+          start: iso(world.now() - HOUR),
           description: "Running",
         }),
     },

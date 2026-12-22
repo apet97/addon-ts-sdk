@@ -124,6 +124,10 @@ async function check(world: InvariantWorld) {
   Object.assign(done(world), { checkedAt: now, seen: saw });
 }
 
+/** Clockify keeps the start and the end of an entry in whole seconds. */
+const iso = (at: number) =>
+  new Date(Math.floor(at / 1000) * 1000).toISOString();
+
 /** A person saves an entry of some hours that starts at an instant. */
 async function logTime(
   world: InvariantWorld,
@@ -138,8 +142,8 @@ async function logTime(
         method: "POST",
         headers: { "x-api-key": "local", "content-type": "application/json" },
         body: JSON.stringify({
-          start: new Date(start).toISOString(),
-          end: new Date(start + hours * HOUR).toISOString(),
+          start: iso(start),
+          end: iso(start + hours * HOUR),
           description: "Work",
           projectId: project,
         }),
