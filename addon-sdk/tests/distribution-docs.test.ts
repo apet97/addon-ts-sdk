@@ -308,28 +308,32 @@ describe("published distribution docs", () => {
   });
 
   it("says at the first npm command of a page that npm has an older version, until the release", () => {
-    // The release gives the version its heading in the changelog. From then on no page may say it.
-    const changelog = readFileSync(resolve(repoRoot, "CHANGELOG.md"), "utf8");
-    const released = /^## 2\.0\.0\b/m.test(changelog);
-    const says = (page: string) => {
-      const text = readFileSync(resolve(repoRoot, page), "utf8");
+    const read = (page: string) => readFileSync(resolve(repoRoot, page), "utf8");
+    const note = /version 2\b[^.]*\bon npm\b/i;
+    const near = (page: string) => {
       const command =
         /npm create clockify-addon|npm install @apet97\/clockify-addon-sdk|npx -p create-clockify-addon/;
+      const text = read(page);
       const start = text.search(command);
       expect(start, page).toBeGreaterThan(0);
       const before = text.slice(0, text.indexOf("\n", start));
       const introduction = before.slice(0, before.indexOf("\n## "));
-      const section = before.slice(before.lastIndexOf("\n#"));
-      return /version 2\b[^.]*\bon npm\b/i.test(introduction + section);
+      return introduction + before.slice(before.lastIndexOf("\n#"));
     };
-    const wrong = [
+    const pages = [
       "README.md",
       "addon-sdk/README.md",
       "create-clockify-addon/README.md",
       "create-clockify-addon/skill/SKILL.md",
       "docs/getting-started.md",
       "docs/quick-start.md",
-    ].filter((page) => says(page) === released);
+    ];
+    const guides = ["docs/guides/local-host.md", "docs/guides/request-to-addon.md"];
+    // The release gives the version its heading in the changelog. From then on no page may have the note.
+    const released = /^## 2\.0\.0\b/m.test(read("CHANGELOG.md"));
+    const wrong = released
+      ? [...pages, ...guides].filter((page) => note.test(read(page)))
+      : pages.filter((page) => !note.test(near(page)));
     expect(wrong).toEqual([]);
   });
 
