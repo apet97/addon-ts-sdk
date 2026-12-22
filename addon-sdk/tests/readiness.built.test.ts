@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import pg from "pg";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
 import { excerpt } from "../../create-clockify-addon/src/ready.mjs";
@@ -8,6 +7,7 @@ import {
   auditHandler,
   auditPage,
   generated,
+  ownDatabase,
   project,
   ready,
   readinessTimeoutMs,
@@ -245,15 +245,7 @@ it("leaves out Node warnings, with or without a code, and their hint whatever th
 it.runIf(postgres)(
   "stops the runtime checks when the signal aborts and drops the schema they made",
   async () => {
-    const pool = new pg.Pool({ connectionString: postgres });
-    onTestFinished(() => pool.end());
-    const schemas = async () =>
-      (
-        await pool.query<{ name: string }>(
-          "SELECT schema_name AS name FROM information_schema.schemata WHERE schema_name LIKE 'ready\\_%'",
-        )
-      ).rows.map(({ name }) => name);
-    const before = await schemas();
+    const schemas = await ownDatabase(postgres!);
     const { directory } = await generated({ ...project, store: "postgres" });
     const controller = new AbortController();
     const outcome = checkAddonReadiness({
@@ -264,17 +256,13 @@ it.runIf(postgres)(
       () => undefined,
       (error: Error) => error,
     );
-    let made: string | undefined;
-    await vi.waitFor(
-      async () => {
-        made = (await schemas()).find((name) => !before.includes(name));
-        expect(made).toBeDefined();
-      },
-      { timeout: readinessTimeoutMs, interval: pollMs },
-    );
+    await vi.waitFor(async () => expect(await schemas()).not.toEqual([]), {
+      timeout: readinessTimeoutMs,
+      interval: pollMs,
+    });
     controller.abort();
     expect(await outcome).toMatchObject({ name: "AbortError" });
-    expect(await schemas()).not.toContain(made);
+    expect(await schemas()).toEqual([]);
   },
   readinessTimeoutMs,
 );
