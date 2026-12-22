@@ -103,6 +103,12 @@ for (const [why, file, original, replacement] of [
     'log("workspaces.get", "workspace settings", 2)',
   ],
   [
+    "the ID of a project instead of its name",
+    "lib/read.ts",
+    "`project ${name}`",
+    "`project ${projectId}`",
+  ],
+  [
     "a message that is not the answer",
     "handlers/actions.diagnose.ts",
     "return { message: diagnosis.answer,",
