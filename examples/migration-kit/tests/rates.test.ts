@@ -21,9 +21,8 @@ import type { SourceEntry } from "../src/lib/source.js";
 import type { Migration } from "../src/lib/store.js";
 
 /**
- * Historical rates against a model of Clockify's rate rule: a new billable entry takes its project member's hourly rate
- * and every entry its cost rate. The twin does not admit billable entries or rate writes for members other than the
- * owner, so these tests run the same engine against this small model.
+ * A model of Clockify's rate rule: a new billable entry takes its project member's hourly rate, and every entry its cost
+ * rate. It records each write of the engine in order.
  */
 function rateModel(project: DestProject) {
   const members = new Map(project.members.map((m) => [m.userId, { ...m }]));
@@ -315,10 +314,9 @@ test("rates on a project without the member block the preview", () => {
 });
 
 /**
- * The final check reads each written entry back from Clockify: person, times, billable flag and hourly rate. The twin
- * only admits non-billable rows, so here the rate model's entries are read back, first as written, then with one
- * field of the January entry changed in Clockify, against totals worked out by hand: 4 h, and 1 h each at 50, 60 and
- * 50 per hour billable.
+ * The final check reads each written entry back from Clockify: person, times, billable flag and hourly rate. Here the
+ * rate model's entries are read back, first as written, then with one field of the January entry changed in Clockify,
+ * against totals worked out by hand: 4 h, and 1 h each at 50, 60 and 50 per hour billable.
  */
 async function checkFinal(reconcileWith: typeof reconcile) {
   const done = await run(PROJECT);

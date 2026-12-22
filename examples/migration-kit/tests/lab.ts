@@ -39,7 +39,7 @@ export const OWNER = {
   id: "000000000000000000000002",
   email: "mock@example.com",
 };
-/** The other member, whose time the twin takes on a public project. */
+/** The other member. */
 export const MEMBER = {
   id: "0000000000000000000000b2",
   name: "Other User",
@@ -49,6 +49,11 @@ export const MEMBER = {
 export const PUBLIC_PROJECT = {
   id: "000000000000000000000a03",
   name: "Public Project",
+};
+/** A private project with both people as members, so both can have a rate in it. */
+export const JOINED_PROJECT = {
+  id: "000000000000000000000a01",
+  name: "Joined Project",
 };
 const PUMP_MS = 500;
 const POLLS = 4_000;
@@ -464,8 +469,8 @@ function zonedMinute(day: string, minutes: number, timeZone: string) {
 }
 
 /**
- * Rows of the CSV adapter in the two shapes the twin admits for an owner: the owner's own time without a project, and
- * the other member's non-billable time on the public project.
+ * Rows of the CSV adapter: the owner's own time without a project, and the other member's time, which is billable on the
+ * joined project and not billable on the public one. No two billable rows have the same rate.
  */
 export function csvRows(
   count: number,
@@ -477,28 +482,34 @@ export function csvRows(
 ): { csv: string; names: string[]; facts: SourceFact[] } {
   const names: string[] = [];
   const facts: SourceFact[] = [];
-  const lines = ["id,person,email,project,notes,start,end,billable"];
+  const lines = [
+    "id,person,email,project,notes,start,end,billable,billable_rate",
+  ];
   for (let index = 0; index < count; index++) {
     const start = DAY + index * 3_600_000;
     const end = start + (20 + 8 * (index % 5)) * MINUTE;
     const name = `${prefix} ${index + 1}`;
     const own = index % 2 === 0;
+    const hourlyCents = index % 4 === 1 ? 4_000 + 250 * index : null;
+    const project = own
+      ? null
+      : (hourlyCents === null ? PUBLIC_PROJECT : JOINED_PROJECT).name;
     names.push(name);
     facts.push({
       name,
       userId: own ? OWNER.id : MEMBER.id,
       start,
       end,
-      project: own ? null : PUBLIC_PROJECT.name,
-      billable: false,
-      hourlyCents: null,
+      project,
+      billable: hourlyCents !== null,
+      hourlyCents,
     });
     const time = (ms: number) =>
       index % 3 === 1 ? wallText(ms, timeZone) : instant(ms);
     lines.push(
       own
-        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${time(start)},${time(end)},no`
-        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${PUBLIC_PROJECT.name},${name},${time(start)},${time(end)},no`,
+        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${time(start)},${time(end)},no,`
+        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${project},${name},${time(start)},${time(end)},${hourlyCents === null ? "no," : `yes,${hourlyCents / 100}`}`,
     );
   }
   return { csv: lines.join("\n") + "\n", names, facts };
