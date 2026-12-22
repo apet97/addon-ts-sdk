@@ -60,4 +60,47 @@ const handler: JobHandler<"jobs.digest"> = () => undefined;
 export default handler;
 ```
 
+## Once for each day, week or month
+
+Store where the next period begins, and let each run go through every period that has ended since, the oldest first. A job that looks only at the newest finished month loses one when no process ran for two months, or when each run failed. `checkInvariants` stops the add-on for ten weeks to try this.
+
+```ts
+import {
+  entryMilliseconds,
+  timeEntriesIn,
+} from "@apet97/clockify-addon-sdk/define";
+import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
+import type { JobHandler } from "../generated/handlers.js";
+
+/** The zone and the period that the request names. */
+const PERIOD = { timeZone: "Europe/Belgrade", period: "month" } as const;
+
+const handler: JobHandler<"jobs.report"> = async (ctx) => {
+  const { timeZone } = PERIOD;
+  const current = localPeriod(dayIn(ctx.now(), timeZone), PERIOD);
+  // The first run begins with the month that ended last.
+  let day =
+    (await ctx.storage.get<string>("report", "next"))?.value ??
+    dayIn(Date.parse(current.start) - 1, timeZone);
+  while (day < current.from) {
+    const month = localPeriod(day, PERIOD);
+    let milliseconds = 0;
+    for await (const entry of timeEntriesIn(ctx.clockify, month, {
+      types: ["REGULAR"],
+    }))
+      milliseconds += entryMilliseconds(entry);
+    // The month is the key, so a run that stopped here writes the same report again and not a second one.
+    await ctx.storage.put("reports", month.from.slice(0, 7), {
+      seconds: milliseconds / 1000,
+    });
+    // Only now is the month done. The next one begins on the day after its last.
+    day = dayIn(month.end, timeZone);
+    await ctx.storage.put("report", "next", day);
+  }
+};
+export default handler;
+```
+
+When only the newest period is of use, such as for a weekly mail, skip the others on purpose, and say so in the README. For the days of a user, see `local-time.md`.
+
 The signed test runs each scheduled job and checks that it succeeds. `npm run studio` starts due jobs, or starts them as if a period had passed. For a long job, read `background-job.md`.
