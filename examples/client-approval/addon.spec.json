@@ -73,6 +73,11 @@
       "by": "defaulted",
       "reason": "Only admins open the reviews page. The holder of a review link sees one client's entries of one period and approves them."
     },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "The audit trail reads the names of users with status ALL, so it still names a deactivated manager who made a new link. Only a person who was removed from the workspace has no name there."
+    },
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",
