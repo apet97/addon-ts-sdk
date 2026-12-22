@@ -11,6 +11,7 @@ import {
   peer,
   sdk,
 } from "./compile.mjs";
+import { compilerHost } from "./compiler-host.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
@@ -108,6 +109,15 @@ const memberName = (ts, node) =>
 const elementName = (ts, element) =>
   nameText(ts, element.propertyName ?? element.name);
 
+/** Ask a question about a file or a type once. The walk through the code asks the same ones again for each name. */
+function once(answer) {
+  const answers = new Map();
+  return (item) => {
+    if (!answers.has(item)) answers.set(item, answer(item));
+    return answers.get(item);
+  };
+}
+
 /**
  * Find the Clockify operations that code in src reaches, through helpers, aliases and casts.
  * Walks the TypeScript program from a node and follows each declaration in src that it references. A call of
@@ -158,6 +168,7 @@ function analyse(ts, directory, catalog, library = false) {
       resolve(name).startsWith(src),
     ),
     options,
+    host: compilerHost(ts, directory, options),
   });
   const checker = program.getTypeChecker();
   const known = new Set(catalog.map((row) => row.operation));
@@ -167,10 +178,10 @@ function analyse(ts, directory, catalog, library = false) {
   const methods = new Set(
     [...known].map((operation) => operation.split(".")[1]),
   );
-  const own = (node) => {
-    const file = resolve(node.getSourceFile().fileName);
-    return file.startsWith(src) && !node.getSourceFile().isDeclarationFile;
-  };
+  const ownFile = once(
+    (file) => resolve(file.fileName).startsWith(src) && !file.isDeclarationFile,
+  );
+  const own = (node) => ownFile(node.getSourceFile());
   const where = (node) => {
     const file = node.getSourceFile();
     const { line } = file.getLineAndCharacterOfPosition(node.getStart());
@@ -185,12 +196,11 @@ function analyse(ts, directory, catalog, library = false) {
     const property = type?.getProperty(name);
     return property && checker.getTypeOfSymbolAtLocation(property, node);
   };
-  const isResource = (type, node) =>
+  const isResource = once((type) =>
     type
       .getProperties()
-      .some((property) =>
-        isClientFn(checker.getTypeOfSymbolAtLocation(property, node)),
-      );
+      .some((property) => isClientFn(checker.getTypeOfSymbol(property))),
+  );
   /** Whether a type is a resource of the client: its own type, `Pick` and such of it, or a choice of several. */
   const isClientResource = (type, node) =>
     type.isUnion()
@@ -236,7 +246,7 @@ function analyse(ts, directory, catalog, library = false) {
         key,
         node,
       );
-      if (type && isResource(type, node)) return one(key, type, node);
+      if (type && isResource(type)) return one(key, type, node);
       // A cast or a narrower type hides the resource. The name still says which operation runs.
       return isWorkspace(node.expression)
         ? one(key, undefined, node)
@@ -248,7 +258,7 @@ function analyse(ts, directory, catalog, library = false) {
     const declaration = declarationOf(node);
     if (!declaration) return unnamed(node);
     const found = checker.getTypeAtLocation(node);
-    const type = isResource(found, node) ? found : undefined;
+    const type = isResource(found) ? found : undefined;
     const typed = ({ named, ...held }) => ({
       ...held,
       named: named.map(({ name }) => ({ name, type })),
@@ -320,11 +330,7 @@ function analyse(ts, directory, catalog, library = false) {
         : unnamed(pattern);
     if (!ts.isObjectBindingPattern(owner.parent)) return unnamed(pattern);
     const type = checker.getTypeAtLocation(pattern);
-    return elementOf(
-      owner,
-      isResource(type, pattern) ? type : undefined,
-      pattern,
-    );
+    return elementOf(owner, isResource(type) ? type : undefined, pattern);
   }
   /** The declaration of the variable, parameter or pattern element that a name stands for. */
   function declarationOf(name) {
@@ -333,20 +339,20 @@ function analyse(ts, directory, catalog, library = false) {
       : checker.getSymbolAtLocation(name);
     return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
   }
-  const isWorkspaceType = (type, node) =>
-    /\bBridgeWorkspace</.test(checker.typeToString(type)) ||
-    type
-      .getProperties()
-      .some((property) =>
-        isResource(checker.getTypeOfSymbolAtLocation(property, node), node),
-      );
+  const isWorkspaceType = once(
+    (type) =>
+      /\bBridgeWorkspace</.test(checker.typeToString(type)) ||
+      type
+        .getProperties()
+        .some((property) => isResource(checker.getTypeOfSymbol(property))),
+  );
   function isWorkspace(node) {
     const target = bare(ts, node);
     const declaration = ts.isIdentifier(target)
       ? declarationOf(target)
       : undefined;
     return (
-      isWorkspaceType(checker.getTypeAtLocation(target), node) ||
+      isWorkspaceType(checker.getTypeAtLocation(target)) ||
       (declaration !== undefined &&
         ts.isParameter(declaration) &&
         (library || flow.isClient(declaration)))
@@ -357,7 +363,7 @@ function analyse(ts, directory, catalog, library = false) {
     ts.isVariableDeclaration(parent) && parent.initializer
       ? isWorkspace(parent.initializer)
       : (ts.isParameter(parent) && flow.isClient(parent)) ||
-        isWorkspaceType(checker.getTypeAtLocation(parent.name), parent.name);
+        isWorkspaceType(checker.getTypeAtLocation(parent.name));
   const packages = new Map();
   /** The name of the package that holds a file. */
   const packageOf = (file) => {
