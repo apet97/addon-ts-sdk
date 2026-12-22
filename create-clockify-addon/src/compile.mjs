@@ -563,7 +563,7 @@ export const helperExamples = {
   ],
   workspaceCurrency: [
     "const currency = await workspaceCurrency(ctx.clockify);",
-    `workspaceCurrency comes from "${sdk}/define". It gives the default currency code, such as "USD". Clockify amounts are in its minor units.`,
+    `workspaceCurrency comes from "${sdk}/define". It gives the default currency code, such as "USD", or "" when there is none. An hourlyRate names its own currency, which can be another one.`,
   ],
 };
 

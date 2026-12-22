@@ -272,8 +272,9 @@ export async function projectNames(clockify: {
 }
 
 /**
- * The workspace's default currency code, such as "USD" (`workspaces.get` in `uses`). Clockify amounts such as
- * `hourlyRate.amount` are in minor units of it: 5000 is 50.00.
+ * The workspace's default currency code, such as "USD" (`workspaces.get` in `uses`), or "" when the workspace names none.
+ * An amount can have another currency, because a client can have its own: an `hourlyRate` names its `currency` beside
+ * the `amount`, which is in minor units (5000 is 50.00). Use this code only for an amount that names none.
  */
 export async function workspaceCurrency(clockify: {
   readonly workspaces: { get(request?: never): PromiseLike<unknown> };
@@ -286,7 +287,7 @@ export async function workspaceCurrency(clockify: {
     workspace.currencies?.find((currency) => currency.isDefault)?.code ??
     workspace.hourlyRate?.currency ??
     workspace.currencies?.[0]?.code ??
-    "USD"
+    ""
   );
 }
 

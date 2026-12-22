@@ -139,6 +139,7 @@ describe("the names and the currency of a workspace", () => {
       "USD",
     ],
     ["the first currency", { currencies: [{ code: "EUR" }, { code: "CHF" }] }, "EUR"],
+    ["an empty text when the workspace names no currency", {}, ""],
   ])("takes %s", async (_, workspace, code) => {
     expect(await workspaceCurrency({ workspaces: { get: async () => workspace } })).toBe(code);
   });
