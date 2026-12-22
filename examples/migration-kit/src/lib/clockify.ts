@@ -1,12 +1,9 @@
 import {
   classifyClockifyFailure,
+  isClockifyNotFound,
   type ClockifyFailure,
 } from "@apet97/clockify-addon-sdk/clockify115";
 import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
-import {
-  clockifyErrorDetail,
-  isClockifyApiError,
-} from "@apet97/clockify115-sdk/errors";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import {
   resendRefusedWrite,
@@ -313,14 +310,7 @@ export async function readEntry(
   try {
     return await clockify.timeEntries.get({ timeEntryId: id });
   } catch (error) {
-    // Clockify answers 400 "doesn't belong to Workspace" for an entry ID it does not have, as for a deleted entry.
-    if (
-      isClockifyApiError(error) &&
-      (error.statusCode === 404 ||
-        (error.statusCode === 400 &&
-          clockifyErrorDetail(error).includes("doesn't belong to Workspace")))
-    )
-      return "missing";
+    if (await isClockifyNotFound(error)) return "missing";
     throw error;
   }
 }

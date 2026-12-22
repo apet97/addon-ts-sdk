@@ -1,5 +1,7 @@
-import { hoursToMilliseconds } from "@apet97/clockify-addon-sdk/define";
-import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
+import {
+  deliveredEntry,
+  hoursToMilliseconds,
+} from "@apet97/clockify-addon-sdk/define";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { WebhookHandler } from "../generated/handlers.js";
 
@@ -9,14 +11,8 @@ import type { WebhookHandler } from "../generated/handlers.js";
  */
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const timeEntryId = ctx.payload.id;
-  let entry;
-  try {
-    entry = await ctx.clockify.timeEntries.get({ timeEntryId });
-  } catch (error) {
-    // The record was deleted before this delivery arrived.
-    if (classifyClockifyError(error)?.code === "not_found") return;
-    throw error;
-  }
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  if (!entry) return;
   const { start, end } = entry.timeInterval;
   const longest = hoursToMilliseconds(ctx.settings.maxHours);
   if (!end || !(longest > 0)) return;

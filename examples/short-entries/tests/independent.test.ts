@@ -59,6 +59,32 @@ function person({ clock }: Twin, send: Send) {
   };
 }
 
+/**
+ * Split an entry. Clockify reports both parts: the first as updated, the second as new (measured 2026-12-22). The emulator
+ * reports only the first, so the test sends the delivery about the second.
+ */
+async function split(clock: Twin["clock"], id: string, at: string) {
+  const { record } = await clock.act("timeEntries.split", {
+    timeEntryId: id,
+    at,
+  });
+  await clock.advance(0);
+  const [, second] = record as Record<string, unknown>[];
+  // A delivery holds the task and the tags as objects, and neither `taskId` nor `tagIds`.
+  const { taskId, tagIds, ...part } = second!;
+  assert.ok(!taskId && ![tagIds].flat().filter(Boolean).length);
+  const response = await clock.sendWebhook("NEW_TIME_ENTRY", {
+    ...part,
+    task: null,
+    tags: [],
+    hourlyRate: null,
+    costRate: null,
+    customFieldValues: [],
+    isLocked: false,
+  });
+  assert.ok(response.ok, `NEW_TIME_ENTRY answered ${response.status}`);
+}
+
 /** The rows of the page as an admin sees them. */
 async function rowsOf({ clock }: Twin): Promise<string[]> {
   const response = await clock.sendComponent("/components/review", {
@@ -334,7 +360,7 @@ test("A late deletion that Clockify does not let the add-on check leaves the ent
   assert.deepEqual(await listed(twin), ["3 min 0 s"]);
 });
 
-test("A split corrects the entry that Clockify names, and the new part is listed when it is next saved", async (t) => {
+test("A split corrects the first part and lists the new part", async (t) => {
   const twin = await start(t);
   const { clock } = twin;
   const owner = person(twin, clock.fetch);
@@ -342,19 +368,9 @@ test("A split corrects the entry that Clockify names, and the new part is listed
   const long = await owner.add("2026-11-02T09:00:00Z", "2026-11-02T10:00:00Z");
   assert.deepEqual(await listed(twin), ["4 min 0 s"]);
   // 4 minutes become 1 + 3, and an hour becomes 3 + 57.
-  const { record } = await clock.act("timeEntries.split", {
-    timeEntryId: short,
-    at: "2026-11-02T11:01:00Z",
-  });
-  await clock.act("timeEntries.split", {
-    timeEntryId: long,
-    at: "2026-11-02T09:03:00Z",
-  });
-  await clock.advance(0);
+  await split(clock, short, "2026-11-02T11:01:00Z");
   assert.deepEqual(await listed(twin), ["1 min 0 s", "3 min 0 s"]);
-  // The part from 11:01 to 11:04 is short too. The emulator reports only the first part.
-  const [, part] = record as { id: string }[];
-  await owner.edit(part!.id, "2026-11-02T11:01:00Z", "2026-11-02T11:04:00Z");
+  await split(clock, long, "2026-11-02T09:03:00Z");
   assert.deepEqual(await listed(twin), ["1 min 0 s", "3 min 0 s", "3 min 0 s"]);
 });
 

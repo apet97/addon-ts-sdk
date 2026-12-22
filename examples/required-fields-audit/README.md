@@ -20,7 +20,6 @@ these fields when an entry is saved, so entries from before the requirement can 
   the workspace no longer requires a field, it leaves the list at once.
 - For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the
   backfill a minute after the last edit.
-- When a person splits an entry, the new part is not listed until it changes or a backfill runs.
 - When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it
   does not know, and keeps what it has for an entry that it knows. So a restored entry can stay off the list. The next
   change of the entry or a backfill corrects this.

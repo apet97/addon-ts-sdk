@@ -1,5 +1,4 @@
-import { listAll } from "@apet97/clockify-addon-sdk/define";
-import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
+import { currentRecord, listAll } from "@apet97/clockify-addon-sdk/define";
 import type { WebhookHandler } from "../generated/handlers.js";
 
 /**
@@ -9,14 +8,10 @@ import type { WebhookHandler } from "../generated/handlers.js";
 const handler: WebhookHandler<"webhooks.clients"> = async (ctx) => {
   const clientId = ctx.payload.id;
   if (!clientId) return;
-  let client;
-  try {
-    client = await ctx.clockify.clients.get({ clientId });
-  } catch (error) {
-    // The record was deleted before this delivery arrived.
-    if (classifyClockifyError(error)?.code === "not_found") return;
-    throw error;
-  }
+  const client = await currentRecord(ctx, () =>
+    ctx.clockify.clients.get({ clientId }),
+  );
+  if (!client) return;
   const name = `client: ${client.name}`;
   const tags = await listAll(ctx.clockify.tags.list, {
     name,

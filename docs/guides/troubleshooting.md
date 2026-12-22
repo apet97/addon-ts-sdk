@@ -1,94 +1,49 @@
 # Troubleshooting
 
-## Mental model
+Find the first boundary that failed: configuration, routing and body, credential verification, application setup, iframe policy, storage or idempotency. An HTTP status is not enough: find out whether your handler ran before you change code or a security check.
 
-Troubleshoot the first boundary that failed: configuration, routing/body adaptation, credential
-verification, application setup, iframe policy, storage, or idempotent processing. HTTP status alone
-is not enough; determine whether the application handler ran before changing code or weakening a
-security check.
+## Find the failure
 
-## What Clockify sends
+1. Start the application with an explicit `PUBLIC_BASE_URL` and inspect `GET /manifest`.
+2. Confirm that the failing request's pathname and method match a declared descriptor.
+3. Confirm the token location and the expected installation and event context. Do not print the value.
+4. Find out whether the wrapper returned `401` before your handler, or the handler chain returned `503` for incomplete setup.
+5. Check body-limit ownership, then iframe origin and CSP, then durable store state, then lease state.
+6. Run the focused test and the same request in a developer workspace again.
 
-The important request shapes are:
+Record a non-secret correlation ID, the runtime, method, pathname without query, status, whether the handler ran and a redacted error category. Never log or paste full URLs, headers, bodies, tokens, signatures or stored records. Reproduce on the same runtime and store topology as production: a single-process test does not prove distributed leases or durable storage.
 
-| Boundary  | Expected shape                                                                   |
-| --------- | -------------------------------------------------------------------------------- |
-| Manifest  | `GET /manifest`                                                                  |
-| Component | `GET <component-path>?auth_token=<signed-user-context>`                          |
-| Lifecycle | `POST <lifecycle-path>` with `X-Addon-Lifecycle-Token` and a lifecycle body      |
-| Webhook   | `POST <webhook-path>` with signature/event headers and the event body            |
-| Outbound  | Your server calls a verified Clockify origin with a stored `X-Addon-Token` value |
+[How an add-on works](../how-an-addon-works.md#routes-and-credentials) shows each request and its credential.
 
-Do not paste real values from any credential-bearing location into an issue, log query, or test
-fixture.
+## Symptoms
 
-## What the SDK does
-
-The router distinguishes unknown paths (`404`) from known paths using the wrong method (`405`).
-Node and Fetch adapters reject malformed or oversized bodies before dispatch. Verification wrappers
-return `401` before the application handler when credentials, event type, installation context, or
-stored webhook-token comparison fails.
-
-Generated `503` responses are application setup guards after verification, not authentication
-failures. The SDK also returns contained `500` responses for unexpected handler/router/adapter
-throws; redacted `onError` hooks provide the diagnostic seam.
-
-## What your application must do
-
-Capture a non-secret correlation ID, runtime, method, pathname without query, response status,
-whether the handler was reached, and redacted error category. Compare the deployed manifest with
-the registered routes and the exact environment configuration. Do not log whole URLs, headers,
-bodies, tokens, signatures, or stored records.
-
-Reproduce against the same runtime and store topology as production. A passing in-memory or
-single-process test does not prove distributed lease or durable installation behavior.
-
-## Smallest correct path
-
-Use this order so later symptoms do not hide the first failure:
-
-1. Start the application with explicit `PUBLIC_BASE_URL` and inspect `GET /manifest`.
-2. Confirm the failing request's pathname and method exactly match a declared descriptor.
-3. Confirm the relevant token location and expected installation/event context without printing the
-   value.
-4. Determine whether the wrapper returned `401` before the handler or the verified handler returned
-   `503` because setup is incomplete.
-5. Check body-limit ownership, iframe origin/CSP, durable store state, then lease state.
-6. Re-run the focused regression and the same request in a developer workspace.
-
-## Failure behavior
-
-| Symptom                                         | Meaning and checks                                                                                                                                                              | Corrective action                                                                                                                                       |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Startup/request creation fails with no manifest | `PUBLIC_BASE_URL` is missing, malformed, credential-bearing, or not HTTPS. Request-derived origins also fail unless local opt-in uses a canonical loopback URL.                 | Configure the real HTTPS public origin. Use `ALLOW_LOCAL_REQUEST_ORIGIN=true` only for explicit loopback development with a request URL.                |
-| Component returns `401`                         | `auth_token` is missing, duplicated, expired, invalid, signed for another manifest key, or mismatched to expected context. The component handler did not run.                   | Fix the request/environment or expected context. Never bypass verification or persist the query token.                                                  |
-| Lifecycle returns `401`                         | `X-Addon-Lifecycle-Token` failed verification, the payload shape is wrong, or payload `workspaceId`/`addonId` does not match signed claims.                                     | Verify header forwarding, token expiration/key, payload shape, and the installation IDs before persistence.                                             |
-| Webhook returns `401`                           | Signature/event/context verification failed, or `getExpectedWebhookAuthToken` returned no matching stored token.                                                                | Look up the token by verified workspace/add-on/event and route. Missing expected webhook storage is `401`, not `503`.                                   |
-| Unknown route returns `404`                     | No handler exists for the normalized path: no exact path and no registered path with `:name` segments matches. Prefix and wildcard matching are not supported.                  | Compare the served manifest and the registered path; route prefix or wildcard paths in the host before SDK dispatch.                                    |
-| Known route returns `405`                       | The path exists but the method is wrong. The `Allow` header shows accepted methods, including derived `HEAD`/`OPTIONS` behavior for GET routes.                                 | Send the descriptor's method or correct the registration; do not add a second route only to hide a caller error.                                        |
-| Request returns `413`                           | The Node/Fetch body exceeded `maxBodyBytes` before routing. Express limits belong to the host parser.                                                                           | Confirm payload size and the single body owner. Raise the limit only after an explicit resource/safety review.                                          |
-| Verified route returns `503`                    | The parent origin, installation store, or webhook processing dependency is missing, or another attempt still holds the webhook lease.                                           | Complete the wiring. Distinguish this post-verification setup guard from wrapper `401`; do not convert invalid credentials into `503`.                  |
-| Iframe is refused or bridge messages disappear  | `CLOCKIFY_PARENT_ORIGIN`, CSP `frame-ancestors`, actual parent origin, or message source does not match exactly. A path, wildcard, wrong environment, or insecure origin fails. | Configure the exact Clockify origin for that environment and use the same origin in `createClockifyHtmlResponse` and `createClockifyBridge`.            |
-| Webhook reports `duplicate`                     | Another owner holds an unexpired lease or the event key is already completed. The callback was not invoked.                                                                     | Keep the same event key. With `distinguishInProgress` and `claimState`, retry an active duplicate and acknowledge completed work.                       |
-| Webhook keeps retrying after failure            | The callback threw or returned 429 or 5xx, so `runClockifyIdempotentWebhook` called `release`. The lease can also expire before completion.                                     | Fix the business failure, size the lease, and prove owner-conditional atomic store operations. A successful retry should complete the same stable key.  |
-| Delete returns `stale`                          | A trusted caller-supplied `installedAt` does not match the current record, so a newer installation was preserved.                                                               | Leave the newer record intact and investigate event/generation correlation; do not retry the stale qualified delete as an unconditional one.            |
-| Newer installation vanished during cleanup      | The real `DELETED` payload has no `installedAt`; deletion using only that payload is unqualified and unconditional for the workspace/add-on key.                                | Do not fabricate a generation. Use a trusted application-owned correlation if available, otherwise reconcile/reinstall and document the platform limit. |
-
-If a syntactically invalid parent origin reaches `createClockifyHtmlResponse`, the security helper
-throws and the router returns `500`; validate configuration at startup to separate that from an
-ordinary iframe mismatch.
+| Symptom                                | Cause                                                                                                                                                           | Action                                                                                                                        |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Startup or manifest fails              | `PUBLIC_BASE_URL` is missing, malformed, has credentials or is not HTTPS. A request-derived origin needs a local opt-in and a canonical loopback URL.           | Set the real HTTPS origin. Use `ALLOW_LOCAL_REQUEST_ORIGIN=true` only for loopback development.                               |
+| Component `401`                        | `auth_token` is missing, duplicated, expired, invalid, for another manifest key or for another context. Your handler did not run.                               | Fix the request or the expected context. Do not bypass verification or store the query token.                                 |
+| Lifecycle `401`                        | `X-Addon-Lifecycle-Token` failed, the payload shape is wrong, or its `workspaceId` or `addonId` differs from the claims                                         | Check header forwarding, expiration, key, payload shape and IDs before you store anything                                     |
+| Webhook `401`                          | Signature, event or context failed, or `getExpectedWebhookAuthToken` found no token                                                                             | Look up the token by verified workspace, add-on, event and route. Missing token storage is `401`, not `503`.                  |
+| `404`                                  | No exact path and no `:name` path matches. There are no prefix or wildcard routes.                                                                              | Compare the served manifest with the registered paths. Route prefixes in the host.                                            |
+| `405`                                  | The path exists, the method is wrong. `Allow` lists the accepted methods.                                                                                       | Send the descriptor's method or fix the registration. Do not add a route to hide a caller error.                              |
+| `413`                                  | A Node or Fetch body exceeded `maxBodyBytes`. Express limits belong to the host parser.                                                                         | Check the payload size and the one body owner. Raise the limit only after a safety review.                                    |
+| `500`                                  | A handler, router or adapter threw, or an invalid parent origin reached `createClockifyHtmlResponse`                                                            | Read the redacted `onError` report. Validate configuration at startup.                                                        |
+| `503` on a verified route              | Parent origin, installation store or webhook processing is missing, or another attempt holds the webhook lease                                                  | Complete the wiring. Keep invalid credentials at `401`.                                                                       |
+| Iframe refused or bridge messages lost | `CLOCKIFY_PARENT_ORIGIN`, `frame-ancestors`, the real parent origin or the message source differ. A path, wildcard, wrong environment or insecure origin fails. | Use the exact Clockify origin in `createClockifyHtmlResponse` and `createClockifyBridge`                                      |
+| Webhook reports `duplicate`            | Another owner holds the lease, or the key is completed. Your callback did not run.                                                                              | Keep the event key. With `distinguishInProgress` and `claimState`, retry an active duplicate and acknowledge a completed one. |
+| Webhook keeps retrying                 | The callback threw or returned 429 or 5xx, so `runClockifyIdempotentWebhook` released the lease. The lease can also expire first.                               | Fix the failure, size the lease, and prove owner-conditional atomic store operations                                          |
+| Delete returns `stale`                 | Your `installedAt` does not match, so a newer installation stays                                                                                                | Keep the newer record. Do not retry it as an unconditional delete.                                                            |
+| A newer installation vanished          | The `DELETED` payload has no `installedAt`, so deletion is unconditional                                                                                        | Do not invent a generation. Use a trusted correlation, else reconcile or reinstall and document the limit.                    |
 
 ## Prove it
 
-Replay the documented local request shapes and run the focused boundaries:
+Replay the local request shapes and run the focused tests:
 
 ```bash
 npm run test:replay
 npm test -w @apet97/clockify-addon-sdk -- tests/router.test.ts tests/request-verification.test.ts tests/adapters.test.ts tests/installation-store.test.ts tests/webhook-idempotency.test.ts
 ```
 
-For a deployed failure, repeat only with sanitized inputs in a Clockify developer workspace and
-record the source SHA, runtime, manifest response, status sequence, and whether the handler ran.
+For a deployed failure, repeat with sanitized inputs in a developer workspace. Record the source SHA, runtime, manifest response, status sequence and whether the handler ran.
 
 ## Reference
 

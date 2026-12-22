@@ -1,23 +1,35 @@
 # Java to TypeScript Migration Guide
 
-This guide maps features, classes, and code patterns directly from the Clockify Java Addon SDK to
-the published `@apet97/clockify-addon-sdk` package. New TypeScript add-ons should use the schema 1.5
-default. The TypeScript builders retain schemas 1.2-1.4 for compatibility and Java parity. They
-also provide schema 1.6 for its additive webhook and component values.
+This guide maps the Clockify Java Addon SDK to `@apet97/clockify-addon-sdk`. Use schema 1.5 for a new add-on. The builders for schemas 1.2-1.4 give compatibility and Java parity. Schema 1.6 adds webhook and component values. Import from the package and its subpaths, not from `src/**`.
 
-## API Comparison
+## Core runtime
 
-| Java Addon SDK                   | TypeScript Addon SDK                                                     |
-| -------------------------------- | ------------------------------------------------------------------------ |
-| `ClockifyManifest.v1_4Builder()` | `ClockifyManifest.v1_5Builder()` for the current main path               |
-| `ClockifyComponent.builder()`    | `ClockifyComponent.v1_5Builder()` with versioned compatibility factories |
-| `RequestHandler<HttpRequest>`    | `async (request: AddonRequest) => AddonResponse`                         |
-| `AddonServlet`                   | `createExpressAddonHandler` or `handleFetchRequest`                      |
-| `EmbeddedServer`                 | `createNodeHttpAddonServer`                                              |
-| `ClockifySignatureParser`        | `ClockifySignatureParser` / `createClockifySignatureParser()`            |
-| `Filter` / `FilterChain`         | `AddonMiddleware`                                                        |
+| Java                          | TypeScript                                                                                           |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `Addon<M>`                    | `Addon<M>`, an abstract class of the package root                                                    |
+| `AddonServlet`                | `createExpressAddonHandler` from `/adapters/express`, or `handleFetchRequest` from `/adapters/fetch` |
+| `EmbeddedServer`              | `createNodeHttpAddonServer` from `/adapters/node`                                                    |
+| `RequestHandler<HttpRequest>` | `RequestHandler`: `async (request: AddonRequest) => AddonResponse`                                   |
+| `Filter` / `FilterChain`      | `AddonMiddleware`                                                                                    |
+| `Addon.Request`               | `AddonRequest`                                                                                       |
+| `HttpResponse`                | `AddonResponse`                                                                                      |
 
-## Java vs TypeScript Hook Registration
+## Clockify layer
+
+| Java                                                 | TypeScript                                                                        |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `ClockifyAddon`                                      | `ClockifyAddon`                                                                   |
+| `ClockifyManifest`, `ClockifyManifest.v1_4Builder()` | `ClockifyManifest` with versioned builders. Use `ClockifyManifest.v1_5Builder()`. |
+| `ClockifyComponent.builder()`                        | `ClockifyComponent.v1_5Builder()`, and a factory for each other schema version    |
+| `ClockifyResource`                                   | `ClockifyResource`                                                                |
+| `ClockifySignatureParser`                            | `ClockifySignatureParser` or `createClockifySignatureParser()`                    |
+| `ClockifySignatureParser.CLAIM_*`                    | The `ClockifySignatureClaims` const object                                        |
+| `ClockifySignatureParser.ISSUER`                     | `CLOCKIFY_JWT_ISSUER`                                                             |
+| `ClockifySignatureParser.ADDON`                      | `CLOCKIFY_JWT_ADDON_TYPE`                                                         |
+
+The TypeScript package also has helpers that Java does not have: [`ClockifyAddonClient`](./api-reference.md#entry-points), verification wrappers, installation-store encryption, webhook idempotency leases, runtime manifest validation and the browser-only `/ui` entry point.
+
+## Component registration
 
 ### Java
 
@@ -73,8 +85,4 @@ addon.registerComponent(
 );
 ```
 
-Import framework-neutral runtime and Clockify symbols from the package root. Import host adapters
-from `/adapters/node`, `/adapters/express`, or `/adapters/fetch`; the root entrypoint remains
-runtime-neutral. For current package landmarks, see the [API reference](./api-reference.md) and the
-[Java-to-TypeScript surface map](./porting/java-to-ts-api-map.md). Maintainer parity evidence lives
-in the repository's [evidence map](https://github.com/apet97/addon-ts-sdk/blob/main/docs/maintainers/java-parity/evidence-map.md).
+See also the [API reference](./api-reference.md), the generated [public API snapshot](https://github.com/apet97/addon-ts-sdk/blob/main/addon-sdk/public-api.snapshot.md) and the maintainer [Java parity evidence map](https://github.com/apet97/addon-ts-sdk/blob/main/docs/maintainers/java-parity/evidence-map.md).

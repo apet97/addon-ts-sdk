@@ -1,57 +1,15 @@
 # Manifest and Registration
 
-## Mental model
+A component, lifecycle event or webhook works only when the manifest has its descriptor and a handler is bound to its exact path and method. Register descriptors with `registerComponent`, `registerLifecycleEvent` and `registerWebhook`: build the base manifest, and let these calls add each descriptor as they bind its route.
 
-The manifest is Clockify's contract with the running add-on. A component, lifecycle event, or
-webhook is usable only when the same descriptor appears in the manifest and an executable handler
-is bound to its exact path and method. Prefer register-only descriptors: build the base manifest,
-then let `registerComponent`, `registerLifecycleEvent`, and `registerWebhook` add each descriptor as
-they bind its route.
+Clockify first requests `GET /manifest` from the public base URL that you submit in the developer workspace. Then it calls the declared paths: components with `GET`, lifecycle events and webhooks with `POST`.
 
-## What Clockify sends
+## Register and validate
 
-Clockify first requests `GET /manifest` from the public base URL submitted in the developer
-workspace. It then calls the component, lifecycle, and webhook paths declared in that response.
-Those requests use the method owned by the descriptor: components are `GET`; lifecycle events and
-webhooks are `POST`.
-
-## What the SDK does
-
-`ClockifyManifest.v1_5Builder()` and the matching `v1_5Builder()` descriptor factories produce
-schema 1.5 objects. `createValidatedClockifyAddon()` validates the base manifest against the
-embedded draft-04 schema and automatically registers `GET /manifest`.
-
-Across the six schemas from 1.2 through 1.6, use matching manifest and descriptor factories.
-`ClockifyManifest.v1_5_1Builder()` and `generated.v1_5_1` add the webhook event
-`TIME_OFF_REQUEST_STARTED`. Choose 1.6 for `timeentries.action.uiblocks`. For imported JSON
-with an omitted version, `normalizeClockifyManifestSchemaVersion(manifest, version)` returns a
-copy tagged with the selected version and rejects an existing conflicting version.
-
-Registration is atomic with respect to the manifest and router:
-
-- A descriptor absent from the manifest is appended only after its route binds successfully.
-- An identical predeclared descriptor binds its handler without adding a duplicate.
-- A different descriptor already using the same path is rejected before either the route or the
-  manifest is mutated.
-
-The router matches registered paths, not prefixes or wildcards. A registered path can name
-segments, such as `/api/sweeps/:jobId`, and an exact path wins over it. The router trims one
-trailing slash from an incoming request, but `/hooks/item` does not match a handler registered at
-`/hooks`.
-
-## What your application must do
-
-Resolve an explicit production origin from `PUBLIC_BASE_URL`, use the same schema version for the
-manifest and every descriptor, and register every handler before serving traffic. Registered paths
-must begin with `/` and must not end with `/`. Do not maintain a second hand-written list of
-descriptors unless you are deliberately binding handlers to identical predeclared entries.
-
-Treat a manifest change as an API change: inspect the served JSON, validate it, and confirm that the
-public deployment exposes every declared route.
-
-## Smallest correct path
-
-Register the verified component, then validate the manifest that will be served:
+1. Take the production origin from `PUBLIC_BASE_URL`.
+2. Use one schema version for the manifest and every descriptor.
+3. Register every handler before you serve traffic.
+4. Call `finalizeClockifyAddon(addon)` after the last registration.
 
 ```typescript
 import {
@@ -88,44 +46,47 @@ export function createAddon(environment: {
 }
 ```
 
-Use `validateClockifyMarketplaceRules(manifest)` when you need individual issue paths, for
-example when presenting validation errors in a manifest editor. The check validates the schema,
-the 20-webhook and one-sidebar limits, and structured settings. Final validation belongs after
-the last registration, before startup.
+`ClockifyManifest.v1_5Builder()` and the matching descriptor factories give schema 1.5 objects. `createValidatedClockifyAddon()` validates the base manifest against the embedded draft-04 schema and registers `GET /manifest`. See [Manifest builders](../../addon-sdk/docs/manifest-builders.md) for the other schema versions.
+
+For imported JSON without a version, `normalizeClockifyManifestSchemaVersion(manifest, version)` returns a tagged copy and rejects a conflicting existing version. `validateClockifyMarketplaceRules(manifest)` returns issue paths, for example for a manifest editor. It checks the schema, the 20-webhook and one-sidebar limits, and structured settings.
+
+## Registration rules
+
+- A descriptor that is not in the manifest is added only after its route binds.
+- An identical predeclared descriptor binds its handler and is not added twice.
+- A different descriptor on a used path is rejected before the route or the manifest changes.
+- Do not keep a second hand-written list of descriptors, unless you bind handlers to identical predeclared entries.
+
+Paths match exactly. See [Routing](../../addon-sdk/docs/routing.md) for path rules, named segments, `404` and `405`.
 
 ## Failure behavior
 
-- Missing or invalid `PUBLIC_BASE_URL` fails configuration instead of inventing a production
-  origin.
-- A schema-invalid base manifest makes `createValidatedClockifyAddon()` throw before the runtime is
-  created.
-- Invalid paths and duplicate method/path registrations throw during setup.
-- Conflicting predeclared descriptors throw without leaving a partial route or manifest entry.
-- An unknown path returns `404`; a known path with the wrong method returns `405` and an `Allow`
-  header.
+| Condition                                 | Result                                                 |
+| ----------------------------------------- | ------------------------------------------------------ |
+| Missing or invalid `PUBLIC_BASE_URL`      | Configuration fails. No production origin is invented. |
+| Schema-invalid base manifest              | `createValidatedClockifyAddon()` throws                |
+| Invalid path or duplicate method and path | Setup throws                                           |
+| Conflicting predeclared descriptor        | Throws, and leaves no partial route or manifest entry  |
+
+Treat a manifest change as an API change: inspect the served JSON, validate it and confirm that the public deployment has every declared route.
 
 ## Prove it
-
-With the application running, inspect the actual contract:
 
 ```bash
 curl --fail-with-body "${PUBLIC_BASE_URL}/manifest"
 ```
 
-In this repository, the focused registration proof is:
+In this repository:
 
 ```bash
 npm test -w @apet97/clockify-addon-sdk -- tests/clockify.test.ts tests/router.test.ts tests/perfect-foundations.test.ts
 ```
 
-For a generated project, run `npm run typecheck` and then exercise `/manifest` through the public
-origin, not only through localhost.
+In a generated project, run `npm run typecheck`, then request `/manifest` through the public origin, not only through localhost.
 
 ## Reference
 
 - [Getting started](../getting-started.md)
 - [How an add-on works](../how-an-addon-works.md)
-- [Manifest builders](../../addon-sdk/docs/manifest-builders.md)
-- [Routing and middleware](../../addon-sdk/docs/routing.md)
 - [`ClockifyAddon` registration source](../../addon-sdk/src/clockify/clockify-addon.ts)
 - [Runtime manifest validation](../../addon-sdk/src/clockify/clockify-manifest-validation.ts)

@@ -1,11 +1,6 @@
 # Marketplace Coverage Matrix
 
-This maintainer evidence map connects captured upstream Marketplace material to current SDK
-behavior and recorded proof. It is not a builder tutorial or a claim of fresh Marketplace
-acceptance.
-
-This matrix maps the vendored `MARKETPLACE_DOCS` snapshot to SDK behavior. A row marked
-"application responsibility" is deliberately not hidden behind an SDK success response.
+This matrix maps the vendored `MARKETPLACE_DOCS` snapshot to SDK behavior and recorded proof. It is not a claim of fresh Marketplace acceptance. "Application responsibility" means that no SDK success response stands for the work.
 
 | Marketplace area         | SDK coverage                                                                                                                            | Proof                                               |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
@@ -23,14 +18,9 @@ This matrix maps the vendored `MARKETPLACE_DOCS` snapshot to SDK behavior. A row
 | Publishing and privacy   | Security and release checklists; no automatic Marketplace submission                                                                    | release-readiness and SECURITY                      |
 | Private add-ons          | Same manifest/runtime contract; workspace whitelisting remains a portal responsibility                                                  | deployment guide                                    |
 
-The source URLs and capture markers remain in each vendored document. Network-dependent schema and
-documentation freshness checks run separately from the root CI gate.
+Each vendored document keeps its source URL and capture marker. Network checks of schema and documentation freshness run outside the root CI gate.
 
-Clockify's real `DELETED` payload contains `addonId`, `workspaceId`, and `asUser`, but no
-installation generation. `ClockifyInstallationStore.delete()` rejects a stale generation only when
-the caller supplies `installedAt`; omitting it intentionally performs unconditional matching-record
-cleanup. The generated development scaffold keeps that normal uninstall cleanup and therefore does
-not claim protection from delayed events belonging to an earlier installation.
+Clockify's real `DELETED` payload has `addonId`, `workspaceId` and `asUser`, but no installation generation. `ClockifyInstallationStore.delete()` rejects a stale generation only when the caller supplies `installedAt`. Without it, the delete is unconditional. The generated scaffold does that, so it does not claim protection from late events of an earlier installation.
 
 ## Evidence boundaries
 

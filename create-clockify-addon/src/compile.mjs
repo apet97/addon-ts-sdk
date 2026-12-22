@@ -452,9 +452,9 @@ const helperExamples = {
     "const { timeZone, weekStart, assumed } = await viewerCalendar(ctx.clockify, ctx.claims);",
     `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start, and the page still opens when Clockify does not answer.`,
   ],
-  deliveredEntries: [
-    "for (const { id, entry } of await deliveredEntries(ctx.clockify, ctx)) …",
-    `deliveredEntries comes from "${sdk}/define", for a webhook of time entries. It gives each entry of the delivery as Clockify has it now, or undefined for one that is gone. For a split it gives both parts and needs timeEntries.listForUser in uses.`,
+  deliveredEntry: [
+    "const entry = await deliveredEntry(ctx.clockify, ctx);",
+    `deliveredEntry comes from "${sdk}/define", for a webhook of time entries. It gives the entry of the delivery as Clockify has it now, or undefined when it is gone.`,
   ],
   timeEntriesIn: [
     'for await (const entry of timeEntriesIn(ctx.clockify, dayWindow("2026-01-05", "2026-01-11", "Europe/Belgrade"), { userId, types: ["REGULAR"] })) …',
