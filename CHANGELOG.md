@@ -214,9 +214,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   column". A database without digests gets them at the next start. A new layout of a statement is no change: line breaks,
   comments, the last semicolon, and white space beside a bracket or a comma.
 - New projects set `noUncheckedIndexedAccess` in `tsconfig.json`, with and without a spec. A match
-  or a list item that can be missing has `undefined` in its type, so the lint rule
-  `no-unnecessary-condition` accepts the guard. An existing project keeps its `tsconfig.json`; add
-  the option there.
+  or a list item that can be missing has `undefined` in its type. An existing project keeps its
+  `tsconfig.json`; add the option there.
+- The `eslint.config.mjs` of a new spec project no longer has the rule `no-unnecessary-condition`. The
+  rule failed `npm run verify` on a guard such as `entry.timeInterval?.start`, because the types call
+  the field never null. The types were wrong about some fields, in which Clockify sends null, so such
+  a guard is no mistake. `switch-exhaustiveness-check` stays. In an existing project
+  `npm run regenerate` removes the rule from a file that you did not edit. An edited file stays as it
+  is, so delete the rule there.
 - Every generated spec project has `engines.node` `>=24.15.0`, a Worker project too. On an older Node
   a creator command for a spec project prints which version it needs. The creator stops below 22.13,
   where it cannot run.
