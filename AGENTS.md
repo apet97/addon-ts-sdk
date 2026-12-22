@@ -70,7 +70,7 @@ Read [the Clockify facts that the SDK relies on](docs/maintainers/architecture.m
 
 - `AGENTS.md`: the repository instructions. The first line of `CLAUDE.md` is `@AGENTS.md`. Keep that pointer.
 - `docs/getting-started.md`, `docs/how-an-addon-works.md`, `docs/guides/**`: the builder journey. Keep it task-oriented and application-facing.
-- `addon-sdk/README.md`, `addon-sdk/docs/**`, `create-clockify-addon/README.md`: package and API reference. The template in `create-clockify-addon/src/index.mjs` owns the README of a created project.
+- `addon-sdk/README.md`, `addon-sdk/docs/**`, `create-clockify-addon/README.md`: package and API reference.
 - `docs/maintainers/**`: architecture, product boundaries, quality gates, publication records, live Marketplace evidence, migration and Java-parity evidence. Only `docs/maintainers/release-readiness.md` states exact published versions.
 - `MARKETPLACE_DOCS/**`: captured upstream material with provenance. The numbered snapshots are not builder documentation.
 - `addon-sdk/src/clockify/generated/**`, `addon-sdk/public-api.snapshot.md`: generated evidence. Change the inputs or run the update command. Never edit the output.
@@ -80,7 +80,6 @@ Read [the Clockify facts that the SDK relies on](docs/maintainers/architecture.m
 
 Also:
 
-- Keep the tested default SDK dependency range in the creator README equal to its template.
 - Ignored local files, such as `.superpowers/**`, `GOAL.md` and `verification_report.md`, are execution notes, not documentation.
 - `scripts/verify-docs.mjs` holds the exclusion list: `SKIP_DIRECTORIES`, `excluded()` and `STALE_CLAIMS`. If this file and the gate disagree, the gate is correct.
 
@@ -103,4 +102,4 @@ Also:
 - A green local gate does not prove an npm publish, a live Clockify check or a Marketplace submission. Record that evidence only in the maintainer documents, after the live check.
 - The maintainer pushes to `main` with `scripts/ship.sh`. It pushes without force, only when `origin/main` is an ancestor of the commit. It waits for every CI run of the commit and prints what failed. Run it again to follow a rerun.
 - Publish only with explicit npm-owner approval. Follow "Future release checklist" and "Publish boundary" in [release readiness](docs/maintainers/release-readiness.md). Run `npm run release:verify` for unpublished versions only.
-- For a release, update both workspace versions and the lockfile together. `tests/creator.test.ts` fails when the default `sdkSpec` literal in `create-clockify-addon/src/index.mjs` differs from the SDK version.
+- For a release, update both workspace versions and the lockfile together. `tests/creator.test.ts` fails when `peerDependencies` in `create-clockify-addon/package.json` does not fit the SDK version.
