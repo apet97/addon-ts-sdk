@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkAddonScopes } from "../../create-clockify-addon/src/index.mjs";
 import { generated, handlerFile, ready, readinessTimeoutMs } from "./readiness-projects";
@@ -46,7 +46,7 @@ describe("an add-on that does nothing", () => {
       const spec = {
         ...base,
         components: { panel: { type: "sidebar" }, menu: { type: "widget", actions: { go: {} } } },
-        actions: { save: {} },
+        actions: { save: { calledBy } },
         views: { total: {} },
         webhooks: { projects: { events: "NEW_PROJECT" } },
         jobs: { nightly: { concurrency: "one-per-workspace", every: "day" } },
@@ -87,6 +87,43 @@ describe("an add-on that does nothing", () => {
 
       await writeFile(save, handlerFile("Action", "actions.save", "return { at: ctx.now() };"));
       expect(await stubs()).not.toContain("actions.save");
+    },
+    readinessTimeoutMs,
+  );
+
+  it(
+    "fails on a page that shows only its title, also with a view of its own, and on none with a form or a button",
+    async () => {
+      const titleOnly = async (directory: string) =>
+        (await checkAddonScopes({ directory }))!.findings
+          .filter(({ code, item }) => code === "E_HANDLER_STUB" && /^components\.\w+$/.test(item!))
+          .map(({ message }) => message);
+      const { directory, at } = await generated({
+        ...base,
+        components: {
+          panel: { type: "sidebar", accessLevel: "ADMINS", views: { total: {} } },
+          empty: { type: "sidebar", uses: ["workspaces.get"] },
+          button: { type: "widget", actions: { go: {} } },
+          form: { type: "widget", actions: { save: { body: { name: "string" } } } },
+        },
+      });
+      const text = (id: string) =>
+        `components.${id} shows only its title, because src/handlers/components.${id}.ts is still the generated stub. Write the page, or remove it from components in addon.spec.json when only the route is needed: a view and an action work without a page.`;
+      expect(await titleOnly(directory)).toEqual([
+        `${text("panel")} Its own views and actions then move to \`views\` and \`actions\` at the top of the spec, each with the accessLevel of the page.`,
+        text("empty"),
+      ]);
+      await writeFile(at(panel), pageHandler("", "ctx.now()"));
+      expect(await titleOnly(directory)).toEqual([text("empty")]);
+
+      // The generated page draws the form of an action that belongs to no page.
+      const { directory: other } = await generated({
+        ...base,
+        components: { panel: { type: "sidebar" } },
+        actions: { save: { body: { name: "string" } } },
+      });
+      expect(await readFile(join(other, panel), "utf8")).toContain("form({");
+      expect(await titleOnly(other)).toEqual([]);
     },
     readinessTimeoutMs,
   );

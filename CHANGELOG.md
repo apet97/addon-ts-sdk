@@ -364,7 +364,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `callAction` and `callView` add it to the message of the error that they throw.
 - `create-clockify-addon --check --strict` (and so `npm run verify`) fails with `E_HANDLER_STUB` on every
   webhook, job, action, view and link handler and every projection handler that is still the generated stub, also
-  without `uses`, and on a page with nothing on it. A stub with an edited comment is still a stub.
+  without `uses`, and on a page that shows only its title, also when a view belongs to it. A generated form or button on
+  the page is enough. The message says that a view and an action work without a page. A stub with an edited comment is
+  still a stub.
   `--workflow complete` uses the same rule. A plain `--check` lists them as pending.
 - `--ready` uses the add-on in a workspace with records in it, and has new checks. `routes.success` fails when a
   view or action answers HTTP 500 to example values, or refuses them while no test that somebody wrote calls it.
