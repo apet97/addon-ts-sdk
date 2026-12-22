@@ -7,6 +7,7 @@ import { jobFenceErrorOf } from "../jobs/fence";
 import { findCause } from "../shared/cause";
 import { sleepOrAbort } from "../shared/retry";
 import { once } from "../shared/once";
+import { learnTime, type RequestTime } from "./request-time";
 
 const loadLag = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/lag"));
 const loadWriteOutcome = /* @__PURE__ */ once(
@@ -35,17 +36,12 @@ export interface WriteOnceOptions<T> {
    * is ignored, so a job's `ctx.fence` fits.
    */
   readonly beforeResend?: () => unknown;
-  /**
-   * Epoch milliseconds on the real clock: a resend whose pause would end at or after it is not sent, and the outcome is
-   * `rate-limited`. Use it where a caller waits, as Clockify does for a webhook delivery.
-   */
-  readonly deadline?: number;
   /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
   readonly signal?: AbortSignal;
   /**
    * The waits before and between looks, from `createClockifyLag` in `@apet97/clockify115-sdk/lag`. By default the
-   * read-back waits 5 s, and 30 s more before a second look when the first finds nothing. In a page or view, pass
-   * `createClockifyLag({ scale: 0 })` to look once at once.
+   * read-back waits 5 s, and 30 s more before a second look when the first finds nothing. A request leaves out a wait
+   * for which it has no time, and looks at once.
    */
   readonly lag?: ClockifyLag;
   /** The ID of the answer. Defaults to its `id` string; `false` for a write that answers without a record. */
@@ -133,6 +129,11 @@ function rethrowOwn(error: unknown, unsafeUpdate: typeof UnsafeUpdateError): voi
  * a growing pause. Any other answer that does not settle the write, a 429 with another body included, runs
  * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
  *
+ * A job waits as long as Clockify asks. In a request somebody waits for the answer: a person 25 s for a page, view,
+ * action or link, Clockify 7 s for a webhook or a lifecycle call. A wait that would end too late for that is not
+ * started, and the outcome comes at once: `rate-limited`, `not-sent` or `unresolved`. For an outcome that the handler
+ * of a request cannot use, throw its `error`: the kit then answers how much is saved and when to try again.
+ *
  * ```ts
  * const get = () => ctx.clockify.timeEntries.get({ timeEntryId });
  * const result = await writeOnce(
@@ -172,26 +173,37 @@ async function send<T, R>(
   write: (current: R) => Promise<T>,
   options: WriteOnceOptions<T> & Partial<FreshRead<R>>,
 ): Promise<WriteOnceResult<T>> {
-  const { readBack, signal, lag, extractId, beforeResend, deadline, read } = options;
+  const { readBack, signal, lag, extractId, beforeResend, read } = options;
   const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
   if (!Number.isSafeInteger(attempts) || attempts < 1)
     throw new RangeError("attempts must be a whole number of at least 1.");
   // The optional peer loads here, not at import, so `/define` starts without it.
   const [{ createClockifyLag }, { resolveUncertainWrite, runWrite }, { UnsafeUpdateError }] =
     await Promise.all([loadLag(), loadWriteOutcome(), loadUpdates()]);
+  /** The time of the request that sends the write. A job has none. */
+  let time: RequestTime | undefined;
+  const asking = <A>(call: () => A) =>
+    learnTime((found) => {
+      time = found;
+    }, call);
+  const left = () => time?.left() ?? Infinity;
+  const signals = signal ? [signal] : [];
   let current: R | undefined;
   const refresh = async () => {
     if (!read) return;
-    current = await read();
+    current = await asking(read);
     if (current === undefined) throw new NotNeeded();
   };
   for (let attempt = 1; ; attempt++) {
     signal?.throwIfAborted();
     await refresh();
-    const outcome = await runWrite(() => write(current as R), {
+    const outcome = await runWrite(() => asking(() => write(current as R)), {
       ...(extractId === undefined ? {} : { extractId }),
       ...(signal ? { signal } : {}),
-      ...(deadline === undefined ? {} : { deadline }),
+      // `runWrite` reads it before each pause, when the send has said whose time it is.
+      get deadline() {
+        return Date.now() + left();
+      },
       async beforeResend() {
         await beforeResend?.();
         await refresh();
@@ -212,12 +224,10 @@ async function send<T, R>(
     const message = inputRefusalOf(outcome.error);
     if (message !== undefined) return { status: "refused", message, error: outcome.error };
     if (outcome.status === "refused") {
-      if (attempt >= attempts)
+      const pause = Math.min(FIRST_PAUSE_MS * 2 ** (attempt - 1), MAX_PAUSE_MS);
+      if (attempt >= attempts || pause > left())
         return { status: "not-sent", attempts: attempt, error: outcome.error };
-      await sleepOrAbort(
-        Math.min(FIRST_PAUSE_MS * 2 ** (attempt - 1), MAX_PAUSE_MS),
-        signal ? [signal] : [],
-      );
+      await sleepOrAbort(pause, signals);
       continue;
     }
     const { cause, statusCode, retryAfterMs, error } = outcome;
@@ -237,7 +247,14 @@ async function send<T, R>(
         return value === undefined ? { status: "absent" } : { status: "found", value };
       },
       {
-        lag: lag ?? createClockifyLag(signal ? { signal } : {}),
+        lag:
+          lag ??
+          createClockifyLag({
+            ...(signal ? { signal } : {}),
+            sleep: async (ms) => {
+              if (ms <= left()) await sleepOrAbort(ms, signals);
+            },
+          }),
         ...(extractId === undefined ? {} : { extractId }),
       },
     );

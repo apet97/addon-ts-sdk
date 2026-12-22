@@ -287,8 +287,8 @@ export interface BridgeGuardOptions {
   /** Throws a `JobFenceError` only for a request that it did not send. */
   readonly fetch?: typeof fetch;
   readonly writeFence?: () => Promise<void> | void;
-  /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. */
-  readonly writes?: { count: number };
+  /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. `saved` counts those of them that Clockify answered with success. */
+  readonly writes?: { count: number; saved?: number };
   /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`. Every repeat, by this guard or the SDK, spends the call's one budget: its maxRetries, or `policy.addon.waits` when it sets none (generated from the paired SDK model). The fence runs before each repeat, and a failed fence ends the call. A write is never sent again. Without a fence, the guard sends each request once. */
   readonly repeatFence?: () => Promise<void>;
 }
@@ -321,6 +321,14 @@ async function isRateLimitRefusal(response: Response): Promise<boolean> {
   return (
     typeof message === "string" &&
     OWN_LIMIT.some(({ pattern, flags }) => new RegExp(pattern, flags).test(message))
+  );
+}
+
+/** Clockify's own rate-limit refusal, for a call that the kit does not send because of an earlier one. */
+export function rateLimitRefusal(retryAfterMs: number): Response {
+  return Response.json(
+    { message: OWN_LIMIT[0]!.sample, code: 429 },
+    { status: 429, headers: { "retry-after": String(Math.ceil(retryAfterMs / 1000)) } },
   );
 }
 
@@ -402,7 +410,10 @@ export function createBridgeGuard({
           if (jobFenceErrorOf(error)) budget.limit = budget.spent;
           throw error;
         }
-        if (route.write && writes && (await isRefusal(res))) writes.count--;
+        if (route.write && writes) {
+          if (res.ok) writes.saved = (writes.saved ?? 0) + 1;
+          else if (await isRefusal(res)) writes.count--;
+        }
         if (res.status === 206) {
           res.body?.cancel().catch(() => {});
           throw new IncompleteResponseError("Clockify returned a partial response.");

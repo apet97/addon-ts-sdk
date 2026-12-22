@@ -12,6 +12,7 @@ import type { QueryValue } from "./handlers";
 import { assetTypes } from "./compile";
 import type { Services } from "./context";
 import { answerFailure } from "./failures";
+import { requestTime } from "./request-time";
 import { response } from "./responses";
 import type { Router } from "./lifecycle";
 
@@ -100,10 +101,11 @@ export function registerPages(router: Router, services: Services) {
       if (admin && !isClockifyAdminRole(workspaceRole)) return { status: 403 };
       if ((await stores.installations.getStatus(workspaceId, addonId)) !== "ACTIVE")
         return { status: 403 };
-      const writes = { count: 0 };
+      const writes = { count: 0, saved: 0 };
       const ctx = await context(request, { ...result.claims, workspaceId, addonId }, spec, {
         viewer: token,
         writes,
+        time: requestTime("person", request),
         route: path,
       });
       let body = request.body;

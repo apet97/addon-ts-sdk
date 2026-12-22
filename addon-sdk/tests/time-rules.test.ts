@@ -245,12 +245,6 @@ describe("a write that waits", () => {
     expect(order).toEqual(["read", "fence", "read"]);
     expect(write).toHaveBeenCalledOnce();
   });
-
-  it("starts no resend after the deadline", async () => {
-    const write = vi.fn(() => Promise.reject(refused()));
-    const result = await writeOnce(write, { deadline: Date.now() - 1 });
-    expect(result).toMatchObject({ status: "rate-limited", sends: 1 });
-  });
 });
 
 describe("the calendar of the viewer", () => {

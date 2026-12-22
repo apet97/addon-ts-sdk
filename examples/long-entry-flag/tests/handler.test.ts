@@ -6,6 +6,7 @@ import { RateLimitError } from "@apet97/clockify115-sdk/errors";
 import spec from "../addon.spec.json" with { type: "json" };
 import handler from "../src/handlers/webhooks.entries.js";
 import { TAG, isLong } from "../src/lib/flags.js";
+import { startTwin } from "./twin.js";
 
 /** Clockify's own rate-limit refusal, which it answers before applying the write. Retry-After 0 keeps the test fast. */
 const refusal = () =>
@@ -81,56 +82,28 @@ test("the tag create and the entry update Clockify refused for its own rate limi
   await db.close();
 });
 
-test("a refusal whose pause would outlive the delivery's deadline fails the delivery", async () => {
-  const db = createSqliteDatabase(":memory:");
-  for (const { statements } of spec.migrations)
-    for (const statement of statements) await db.run(sql(statement, []));
-  let creates = 0;
-  const clockify = {
-    tags: {
-      list: async () => [],
-      create: async () => {
-        creates++;
-        throw new RateLimitError({
-          statusCode: 429,
-          body: { message: "Too many requests!", code: 429 },
-          rawResponse: new Response(null, {
-            status: 429,
-            headers: { "Retry-After": "60" },
-          }),
-        });
-      },
-    },
-    timeEntries: {
-      get: async () => ({
-        id: "e1",
-        userId: "u1",
-        tagIds: [],
-        timeInterval: {
-          start: "2026-12-14T08:00:00Z",
-          end: "2026-12-14T20:00:00Z",
-        },
-      }),
-    },
-  };
-  const started = Date.now();
-  await assert.rejects(
-    async () =>
-      handler({
-        db,
-        clockify,
-        event: "TIME_ENTRY_UPDATED",
-        receivedAt: Date.now(),
-        now: Date.now,
-        workspaceId: "w1",
-        payload: { id: "e1" },
-        settings: { thresholdHours: 10 },
-      } as unknown as Parameters<typeof handler>[0]),
-    RateLimitError,
-  );
-  assert.equal(creates, 1);
-  assert.ok(Date.now() - started < 15_000);
-  await db.close();
+test("a pause for which Clockify does not wait fails the delivery, and the next one flags the entry", async (t) => {
+  const twin = await startTwin(t, { now: "2026-12-14T21:00:00Z" });
+  twin.clock.inject({
+    kind: "clockify-429",
+    operation: "tags.create",
+    retryAfter: 30,
+    remaining: 1,
+  });
+  const { id } = (
+    await twin.user("POST", "/time-entries", {
+      start: "2026-12-14T08:00:00Z",
+      end: "2026-12-14T20:00:00Z",
+      description: "Night shift",
+    })
+  ).body;
+  const tagged = async () =>
+    (await twin.user("GET", `/time-entries/${id}`)).body.tagIds.length;
+  assert.equal(twin.errors.length, 1);
+  assert.equal(await tagged(), 0);
+  await twin.advance(3_600_000);
+  assert.equal(await tagged(), 1);
+  assert.equal(twin.errors.length, 1);
 });
 
 test("an edit that a person makes while the tag waits for a rate limit stays", async () => {
