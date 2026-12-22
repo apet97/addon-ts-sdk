@@ -104,8 +104,8 @@
   {
     "bug": "a history listed oldest first",
     "file": "src/handlers/components.payroll.ts",
-    "from": "order: (a, b) => b.at - a.at,",
-    "to": "order: (a, b) => a.at - b.at,"
+    "from": "=> b.at - a.at;",
+    "to": "=> a.at - b.at;"
   },
   {
     "bug": "an approval answer that reports another stage",

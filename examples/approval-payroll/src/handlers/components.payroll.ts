@@ -40,6 +40,9 @@ function shares(lines: Period["lines"]): Map<string, number> {
   );
 }
 
+/** The order of the history. It also decides which steps are in the first part of a long one. */
+const newestFirst = (a: { at: number }, b: { at: number }) => b.at - a.at;
+
 function status(period: Period, config: People): string {
   const flag = period.changedAfterExport
     ? " The time changed after the export was sent: correct it in the payroll system."
@@ -178,7 +181,7 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
         start: period.start,
       })),
     )
-    .sort((a, b) => b.at - a.at);
+    .sort(newestFirst);
   const lastWeek = periodOf(ctx.now() - PERIOD_MS);
   return defineComponent({
     ...page("components.payroll"),
@@ -223,7 +226,7 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
           label,
           items,
           key: (item) => item.key,
-          order: (a, b) => b.at - a.at,
+          order: newestFirst,
           empty: "Nothing happened yet.",
           value: (item) =>
             `${new Date(item.at).toISOString()}: week ${item.start}, ${item.event} by ${nameOf(config, item.by)}${item.detail ? ` (${item.detail})` : ""}`,

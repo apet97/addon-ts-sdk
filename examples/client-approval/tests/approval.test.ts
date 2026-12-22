@@ -730,6 +730,13 @@ for (const store of stores) {
     }
   });
 
+  test(`${store}: a new timesheet is read once, and again only when the clients of a request changed`, async (t) => {
+    const it = await lab(t, store, { beta: "Ben Roe", without: ["beta"] });
+    await it.deliver();
+    assert.deepEqual(await it.phases(), [`${ACME}:open`]);
+    assert.equal(it.standIn.reads, 1);
+  });
+
   test(`${store}: the reviews page shows its times in the profile's zone when the token names none, and names the zone`, async (t) => {
     const it = await lab(t, store);
     await it.deliver();
@@ -748,6 +755,15 @@ for (const store of stores) {
   test(`${store}: the settings page names one approver for each client`, async (t) => {
     const it = await lab(t, store);
     const html = await it.page("/settings");
+    const { clients } = it.clock.state as unknown as {
+      clients: { id: string }[];
+    };
+    assert.deepEqual(
+      [...html.matchAll(/id="approvers-client-(\w+)"/g)]
+        .map(([, id]) => id)
+        .toSorted(),
+      clients.map(({ id }) => id).toSorted(),
+    );
     assert.match(
       html,
       new RegExp(`<label for="approvers-client-${ACME}">Acme</label>`),
