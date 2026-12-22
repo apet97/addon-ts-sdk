@@ -312,6 +312,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `approval-payroll`: the settings page lists every active person, and people with a duty who are no longer active. Before,
+  it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
+  such a person. Two people with the same name now show their email address.
 - `migration-kit`: Start, Close and Save mapping act on the source whose rows the page shows. Before, Start imported the
   newest preview, also when another admin had made it from another file after the page was opened.
 - `migration-kit`: the page shows how many rows of the running import are done. Before, it asked for the progress under

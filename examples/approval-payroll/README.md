@@ -8,7 +8,7 @@ webhooks for one entry, the request budget and uninstall cleanup. It has no tabl
 ## Flow
 
 1. An admin opens the settings and ticks the managers and the payroll officers, and enters the payroll system's
-   address.
+   address. The page lists everyone who is active in the workspace, and everyone else who has a duty.
 2. A manager prepares a week (Monday to Sunday, UTC) after it ends. A job reads every person's time entries in
    that week and stores a line per person, with a digest of the entries behind it.
 3. A manager approves the lines they see on the **Payroll** sidebar page. The approval names the digest of those
@@ -141,23 +141,23 @@ proves the comparison catches a wrong value.
 Every input the app's `src` reads, the values the tests give it, and the planted change that ignores it and must
 fail.
 
-| Input                                  | Values varied                                                          | Where                                                      | Planted                                |
-| -------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------- |
-| Entry `timeInterval.start`             | Mon, Wed and Sun of two weeks; Mon 00:30, Sun 23:30 UTC; moved a week  | approved-value and export invariants                       | week without Sunday; Monday to Monday  |
-| The installing user's time zone        | six zones by seed; America/New_York in `workflow.test.ts`              | approved-value invariant, `workflow.test.ts`               | week sent as two UTC instants          |
-| Entry `timeInterval.end`               | 3 h and 8 h; changed by −1, +1.25 or +2 h                              | approved-value invariant (seconds from the twin's entries) | changed time ignored                   |
-| Running entry (`end` null)             | a timer running since Friday of the second week; it counts 0 s         | approved-value and export invariants                       | running timer counted up to now        |
-| Entry `billable`                       | Wednesday's entries non-billable; a 2 h change flips it                | approved-value and export invariants                       | only billable time paid                |
-| Entry `id`                             | one per entry, in the digest                                           | approved-value invariant                                   | changed time ignored                   |
-| Entry `userId`, user `id`, `name`      | three people with time, six named people                               | export invariant (each line, Clockify's name)              | first line dropped                     |
-| Setting: managers, payroll officers    | two managers, two officers (one also a manager), others without a duty | authorised-person invariant, `workflow.test.ts`            | approver confirms                      |
-| Setting: export address                | the test payroll system; `http://` and private addresses refused       | once invariant; settings check in `planted.test.ts`        | 5xx as refusal; any address accepted   |
-| Action `period`                        | both weeks; a running week and a non-Monday refused                    | invariants, `workflow.test.ts`                             | prepare form suggests the running week |
-| Action `digest`                        | the week's digest or a stale one                                       | approved-value invariant, `workflow.test.ts`, `page.ts`    | another digest on the confirm form     |
-| The person acting (`ctx.userId`)       | managers, officers, an outsider                                        | authorised-person invariant                                | approver confirms                      |
-| Webhook `userId`, `timeInterval.start` | delivered, repeated or lost changes in either week                     | approved-value invariant                                   | changed time ignored                   |
-| Webhook `id`                           | an entry moved again before the first webhook is done; an unknown ID   | `independent.test.ts`                                      | —                                      |
-| Payroll system answers                 | 201, 503 before or after keeping, dropped connection, 400, no answer   | once and exported invariants                               | 5xx as refusal                         |
+| Input                                  | Values varied                                                                                                              | Where                                                               | Planted                                |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------- |
+| Entry `timeInterval.start`             | Mon, Wed and Sun of two weeks; Mon 00:30, Sun 23:30 UTC; moved a week                                                      | approved-value and export invariants                                | week without Sunday; Monday to Monday  |
+| The installing user's time zone        | six zones by seed; America/New_York in `workflow.test.ts`                                                                  | approved-value invariant, `workflow.test.ts`                        | week sent as two UTC instants          |
+| Entry `timeInterval.end`               | 3 h and 8 h; changed by −1, +1.25 or +2 h                                                                                  | approved-value invariant (seconds from the twin's entries)          | changed time ignored                   |
+| Running entry (`end` null)             | a timer running since Friday of the second week; it counts 0 s                                                             | approved-value and export invariants                                | running timer counted up to now        |
+| Entry `billable`                       | Wednesday's entries non-billable; a 2 h change flips it                                                                    | approved-value and export invariants                                | only billable time paid                |
+| Entry `id`                             | one per entry, in the digest                                                                                               | approved-value invariant                                            | changed time ignored                   |
+| Entry `userId`, user `id`, `name`      | three people with time, six named people                                                                                   | export invariant (each line, Clockify's name)                       | first line dropped                     |
+| Setting: managers, payroll officers    | two managers, two officers (one also a manager), others without a duty; the last of 250 people; a person deactivated since | authorised-person invariant, `workflow.test.ts`, `settings.test.ts` | approver confirms                      |
+| Setting: export address                | the test payroll system; `http://` and private addresses refused                                                           | once invariant; settings check in `planted.test.ts`                 | 5xx as refusal; any address accepted   |
+| Action `period`                        | both weeks; a running week and a non-Monday refused                                                                        | invariants, `workflow.test.ts`                                      | prepare form suggests the running week |
+| Action `digest`                        | the week's digest or a stale one                                                                                           | approved-value invariant, `workflow.test.ts`, `page.ts`             | another digest on the confirm form     |
+| The person acting (`ctx.userId`)       | managers, officers, an outsider                                                                                            | authorised-person invariant                                         | approver confirms                      |
+| Webhook `userId`, `timeInterval.start` | delivered, repeated or lost changes in either week                                                                         | approved-value invariant                                            | changed time ignored                   |
+| Webhook `id`                           | an entry moved again before the first webhook is done; an unknown ID                                                       | `independent.test.ts`                                               | —                                      |
+| Payroll system answers                 | 201, 503 before or after keeping, dropped connection, 400, no answer                                                       | once and exported invariants                                        | 5xx as refusal                         |
 
 ## Checks
 
