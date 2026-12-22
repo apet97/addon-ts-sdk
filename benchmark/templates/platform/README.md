@@ -23,8 +23,16 @@ import { tokenCodec } from "./generated/codec.js";
 
 const local = process.env.CLOCKIFY_LOCAL_ORIGIN;
 await serve(addon, {
-  codec: tokenCodec(process.env.ADDON_KEY ?? randomBytes(32).toString("base64")),
-  databasePath: process.env.DATA_DIR ? `${process.env.DATA_DIR}/addon.sqlite` : undefined,
-  ...(local && { publicKey: process.env.CLOCKIFY_PUBLIC_KEY, localEmulatorOrigin: local, developer: true }),
+  codec: tokenCodec(
+    process.env.ADDON_KEY ?? randomBytes(32).toString("base64"),
+  ),
+  databasePath: process.env.DATA_DIR
+    ? `${process.env.DATA_DIR}/addon.sqlite`
+    : undefined,
+  ...(local && {
+    publicKey: process.env.CLOCKIFY_PUBLIC_KEY,
+    localEmulatorOrigin: local,
+    developer: true,
+  }),
 });
 ```
