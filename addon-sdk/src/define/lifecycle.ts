@@ -2,11 +2,10 @@ import type { ClockifyAddon } from "../clockify/clockify-addon";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
 import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { resolveClockifyApiBaseUrl } from "../clockify/clockify-request-wire";
-import { createClockifyJsonResponse } from "../clockify/clockify-security";
 import type { AddonRequest } from "../shared/request";
 import type { AddonPlan } from "./compile";
 import { InstallationRemoved, type Services } from "./context";
-import { response } from "./responses";
+import { json, response } from "./responses";
 import type { LifecycleContext } from "./definition";
 import type { Result } from "./handlers";
 import type { OperationList, Uses } from "./policy";
@@ -177,9 +176,8 @@ export function registerLifecycle(router: Router, services: Services) {
           const problem =
             definition.settings?.kind === "managed" && fractionProblem(definition.settings, patch);
           if (problem)
-            return createClockifyJsonResponse(
-              { message: `${problem} The add-on keeps its earlier settings.` },
-              { status: 400 },
+            return response(
+              json({ error: `${problem} The add-on keeps its earlier settings.` }, 400),
             );
           const values = settingValues(managed, current.values, patch);
           if (

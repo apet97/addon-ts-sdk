@@ -447,10 +447,10 @@ test("when Clockify fails or limits a report the pull is an error without number
       ? Promise.resolve(new Response("Bad gateway", { status: 502 }))
       : answer(),
   );
-  await refused(l, url, 500);
+  await refused(l, url, 503);
   l.rewrite(undefined);
   l.clock.inject({ kind: "clockify-429", remaining: 1, caller: "addon" });
-  await refused(l, url, 500);
+  await refused(l, url, 503);
   const lines = await csv(l, url);
   assert.deepEqual(lines.slice(-2), [
     "total,,,cost,money,USD,17750,known,",

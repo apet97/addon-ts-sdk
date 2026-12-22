@@ -26,6 +26,7 @@ import type { Fence } from "./context";
 import { boundGeneration, type JobProgress, type Kit } from "./kit";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
+import type { AddonEvent } from "./observe";
 import type { OperationList, Uses } from "./policy";
 import type { JobPeriod } from "./schedules";
 import type { Values } from "./settings";
@@ -108,7 +109,11 @@ export interface AddonJobs {
   ): Promise<JobStart<unknown> & { readonly subjectId: string }>;
   /** The subject of this installation with this ID, or `undefined`. */
   status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
-  /** The latest progress that the subject's current generation reported, or `undefined`. */
+  /**
+   * The latest progress that the subject's current generation reported, or `undefined`. Give the `subjectId` of the
+   * `start` call. An ID that no job has answers `undefined` too, as a job that has not started does; `checkInvariants`
+   * fails when a handler asks only for such IDs.
+   */
   progress(subjectId: string): Promise<JobProgress | undefined>;
   /**
    * Up to `limit` row outcomes (default 500, at most 1,000) of the subject's current generation, in row key order after
@@ -211,6 +216,7 @@ export async function startRunners(
   options?: JobOptionsOverride,
   onError?: AddonErrorReporter,
   kit?: Kit,
+  observe: (event: AddonEvent) => void = () => undefined,
 ) {
   const local = runnerLifecycle(options);
   const now = options?.now ?? Date.now;
@@ -263,6 +269,8 @@ export async function startRunners(
     { workspaceId, addonId }: Identity,
     bind: Bind,
     waitUntil?: (task: Promise<unknown>) => void,
+    /** The route or job that these jobs belong to, for the events. */
+    owner?: string,
   ): AddonJobs {
     const scoped = (id: string) => JSON.stringify([workspaceId, addonId, id]);
     async function lookup(subjectId: string) {
@@ -347,6 +355,8 @@ export async function startRunners(
         return rows.map((row) => ({ ...row, subjectId }));
       },
       async progress(subjectId) {
+        if (owner !== undefined)
+          observe({ type: "job-progress", workspaceId, subjectId, askedBy: owner });
         const found = await lookup(subjectId);
         if (!found || !kit) return;
         return kit.progress(workspaceId, addonId, {
@@ -408,7 +418,7 @@ export async function startRunners(
                 subjectId,
                 kind,
                 data: context.subject.data,
-                jobs,
+                jobs: forInstallation({ workspaceId, addonId }, bind, waitUntil, `job ${name}`),
                 async sleep(ms) {
                   if (!Number.isFinite(ms) || ms < 0)
                     throw new RangeError("Sleep a finite, non-negative number of milliseconds.");
@@ -440,6 +450,7 @@ export async function startRunners(
                     { done, total, message },
                     boundGeneration(bound.storage),
                   );
+                  observe({ type: "job-progress", workspaceId, subjectId });
                 },
               });
               if (denied) throw denied;

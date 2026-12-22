@@ -2,6 +2,7 @@ import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { progressReads } from "./job-progress";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
@@ -328,6 +329,7 @@ export interface InvariantReport {
 export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+export const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that reports it";
 
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(
@@ -467,6 +469,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
   let checks = 0;
+  const progress = progressReads<Omit<InvariantFailure, "message">>();
+  const pages = [
+    ...(manifest.components ?? []).map(({ path }) => path),
+    ...(typeof manifest.settings === "string" ? [manifest.settings] : []),
+  ];
   const failures: InvariantFailure[] = [];
 
   for (let run = 0; run < runs && !failures.length; run++) {
@@ -516,11 +523,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     // may shift it.
     const began = Date.now();
     let later = 0;
+    // Set while the harness itself opens the pages: neither a fault nor the suite's transport stands in between.
+    let direct = false;
     const now = options.env?.now ?? (() => clock.now() + later + (Date.now() - began));
     const transport = options.transport;
     const outbound: typeof globalThis.fetch = transport
       ? (input, init) =>
-          transport(new Request(input, init), (request) => clock.fetch(request), world)
+          direct
+            ? clock.fetch(input, init)
+            : transport(new Request(input, init), (request) => clock.fetch(request), world)
       : clock.fetch;
     const observe = options.env?.observe;
     const start = (addon: CompiledAddon) =>
@@ -768,6 +779,21 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             projectionDifference(world, projection),
           );
       }
+      // Open each page once more when a job reported its progress, so that a page that shows it asks for it.
+      if (events.some((event) => event.type === "job-progress" && event.askedBy === undefined)) {
+        clock.clearFaults?.(() => true);
+        direct = true;
+        for (const path of pages) await clock.sendComponent(path).catch(() => undefined);
+        direct = false;
+      }
+      progress.add(events, {
+        invariant: INVARIANT_JOB_PROGRESS,
+        phase: "settled",
+        seed,
+        timeZone,
+        startedAt,
+        trace: failureTrace(),
+      });
       trace.push("uninstall");
       await expect(clock.sendLifecycle("DELETED"), "DELETED");
       if (options.cleanup !== false) {
@@ -809,6 +835,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       await storage.close?.();
     }
   }
+  if (!failures.length)
+    for (const { run, message } of progress.results()) {
+      checks++;
+      if (message && !failures.length) failures.push({ ...run, message });
+    }
   return { ok: !failures.length, seed: first, runs, checks, failures };
 }
 

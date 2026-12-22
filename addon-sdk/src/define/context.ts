@@ -36,7 +36,8 @@ import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
 import type { RequestBudget, RequestBudgetOptions } from "./budget";
 import type { Kit } from "./kit";
-import type { AddonEvent, AddonObserver } from "./observe";
+import { bare, type AddonEvent, type AddonObserver } from "./observe";
+import type { SentWrites } from "./failures";
 
 export interface RuntimeEnv
   extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions {
@@ -158,7 +159,7 @@ export function services(
     return values;
   }
 
-  function binding(workspaceId: string, addonId: string, viewer?: string) {
+  function binding(workspaceId: string, addonId: string, viewer?: string, writes?: SentWrites) {
     async function client(spec: OperationList, componentToken?: string, fence?: Fence) {
       if (!spec.uses?.length) return emptyWorkspace(workspaceId);
       const record = !componentToken && (await stores.installations.load(workspaceId, addonId));
@@ -180,6 +181,7 @@ export function services(
         // Ownership is checked before each send, then the workspace request budget applies.
         fetch: fence?.kind === "job" ? checkEachDispatch(budgeted, fence.check) : budgeted,
         writeFence: fence?.check,
+        writes: fence ? undefined : writes,
         repeatFence: fence?.kind === "job" ? fence.check : undefined,
       });
       return bridge.workspace;
@@ -258,6 +260,7 @@ export function services(
     request: ContextRequest,
     route: LinkRoute,
     credential: string,
+    writes: SentWrites,
   ): Promise<LinkContext<Uses> | undefined> {
     const claims = await credentials.open(credential, route.id);
     if (!claims) return;
@@ -270,7 +273,7 @@ export function services(
         .get<{ nonce?: unknown }>(FEED_LINK_COLLECTION, feedKey(route.id, subject));
       if (current?.value.nonce !== claims.nonce) return;
     }
-    const bind = binding(workspaceId, addonId);
+    const bind = binding(workspaceId, addonId, undefined, writes);
     return {
       workspaceId,
       addonId,
@@ -280,7 +283,7 @@ export function services(
       publicOrigin,
       db: stores.db,
       ...(await bind(route.spec, undefined, undefined, generation)),
-      jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation]),
+      jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation], route.path),
     };
   }
 
@@ -301,19 +304,25 @@ export function services(
     handler: OperationList,
     {
       viewer,
+      writes,
       acceptedSettings,
       generation,
       writeFence: handlerFence,
+      route = bare(request.path),
     }: {
       viewer?: string;
+      /** Counts the writes that the handler sends to Clockify. */
+      writes?: SentWrites;
       acceptedSettings?: Values;
       /** The installation generation the caller already checked; storage binds to it. */
       generation?: string;
       writeFence?: () => Promise<void>;
+      /** The declared path, with its `:name` segments. */
+      route?: string;
     } = {},
   ): Promise<HandlerContext<Uses>> {
     const { workspaceId, addonId } = claims;
-    const bind = binding(workspaceId, addonId, viewer);
+    const bind = binding(workspaceId, addonId, viewer, writes);
     return {
       workspaceId,
       addonId,
@@ -328,7 +337,7 @@ export function services(
         acceptedSettings,
         generation,
       )),
-      jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation]),
+      jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation], route),
     };
   }
   return {
@@ -343,6 +352,7 @@ export function services(
     verification,
     verifyOrigins,
     publicOrigin,
+    parentOrigin,
     onError,
     kit,
     observe,

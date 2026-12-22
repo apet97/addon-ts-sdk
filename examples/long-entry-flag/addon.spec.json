@@ -83,7 +83,7 @@
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",
-      "reason": "A deleted entry's row is removed at once. No restore event is subscribed, so a restored long entry stays off the page until its next create or update event."
+      "reason": "A deleted entry's row is removed at once. A restored long entry comes back with its own event."
     }
   }
 }

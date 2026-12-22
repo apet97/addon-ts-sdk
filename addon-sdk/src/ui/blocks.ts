@@ -388,7 +388,12 @@ function request(path, body) {
     body,
   });
 }
-function failure(status) {
+function json(reply, text) {
+  return /^application\\/json/i.test(reply.headers.get("content-type") ?? "") ? JSON.parse(text) : undefined;
+}
+function failure(status, answer) {
+  const message = answer?.message ?? answer?.error;
+  if (status !== 401 && typeof message === "string") return message;
   return failures[status] ?? "The request failed with HTTP " + status + ". Try again later.";
 }
 async function post(path, body, status) {
@@ -400,11 +405,9 @@ async function post(path, body, status) {
       show(status, ...result(text));
       return true;
     }
-    const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
-    const answer = json ? JSON.parse(text) : undefined;
+    const answer = json(reply, text);
     const errors = reply.status === 400 ? answer?.errors : undefined;
-    const message = reply.status !== 401 && typeof answer?.message === "string" ? answer.message : undefined;
-    show(status, "failed", errors ? "Correct the marked fields and try again." : (message ?? failure(reply.status)));
+    show(status, "failed", errors ? "Correct the marked fields and try again." : failure(reply.status, answer));
     return errors;
   } catch {
     show(status, "failed", offline);
@@ -494,9 +497,9 @@ async function load() {
   show(status, "pending", "Loading…");
   try {
     const reply = await request(location.pathname);
-    if (!reply.ok) return show(status, "failed", failure(reply.status));
-    const content = document.createElement("div");
     const text = await reply.text();
+    if (!reply.ok) return show(status, "failed", failure(reply.status, json(reply, text)));
+    const content = document.createElement("div");
     if (/^text\\/html/i.test(reply.headers.get("content-type") ?? "")) content.innerHTML = text;
     else content.textContent = text;
     status.before(content);

@@ -134,6 +134,30 @@ update that sets fields is safe to send again when it is still missing; for a cr
 marker first. On 2026-12-20 the developer workspace gave no 429 at all under bursts above the
 documented limit, so the refusal rule above rests on the production measurement only.
 
+## When Clockify fails in a route
+
+A page, view, action, link or feed handler lets the error of a failed Clockify call through. The kit answers it, so
+write no `catch` for it. An error that a handler throws with the Clockify error as its `cause` counts too.
+
+| What happened                                                    | Status                                   | `Retry-After`                      |
+| ---------------------------------------------------------------- | ---------------------------------------- | ---------------------------------- |
+| Rate limit (429)                                                 | 503                                      | the wait Clockify names, else 30 s |
+| Server error (5xx) or no answer                                  | 503                                      | 30 s                               |
+| Either one, after a write that Clockify can have applied         | 500                                      | none                               |
+| No access, or not in the plan (403)                              | 403                                      | none                               |
+| Token refused (401)                                              | 401 for a viewer, 403 for a link or feed | none                               |
+| Input that Clockify is known to refuse, so it was not sent       | 400                                      | none                               |
+| No such record                                                   | 404                                      | none                               |
+| Another refusal (such as 400), or an answer that is not complete | 500                                      | none                               |
+
+A machine caller tries a 503 again after the wait. No other answer asks for the same request again. A component page is
+a document that says what happened and what to do. Every other route answers `{ "error": "…" }`, and the page script of
+the UI blocks shows that text beside the button. `onError` gets each failure except a missing record and refused input.
+
+Clockify answers its own rate limit before it applies a write, so an action whose one write got that refusal answers 503.
+An error of the add-on itself still answers 500 with no detail. To answer with your own status and text, throw
+`new HttpError(status, message)`. Webhooks are different: any failure answers 500 and Clockify delivers again.
+
 ## Durable jobs with progress
 
 Declare jobs with `jobs`; they need SQL storage. Inside a run, report progress:
@@ -146,7 +170,11 @@ await ctx.progress({
 });
 ```
 
-Read it with `ctx.jobs.progress(subjectId)` from a page or action.
+Read it with `ctx.jobs.progress(subjectId)` from a page or action. Give the `subjectId` of the `jobs.start` call. An ID
+that no job has answers `undefined`, as a job that has not started does, so a wrong ID shows nothing. `checkInvariants`
+finds it: at the end of each run in which a job reported progress, it opens each page, and it fails when a handler
+asked only for IDs that no job reported (`INVARIANT_JOB_PROGRESS`). When a page shows progress only for a while, let a
+step open it in that time.
 
 ## Webhooks: verification, deduplication and replay
 
@@ -164,7 +192,7 @@ import { jsonLogger } from "@apet97/clockify-addon-sdk/define";
 addon.instantiate({ ...env, observe: jsonLogger() });
 ```
 
-`observe` receives request, Clockify call, rate-limit, lifecycle, webhook, migration and
-uninstall events. They hold IDs, paths without query strings, statuses and timings, never tokens,
+`observe` receives request, Clockify call, rate-limit, lifecycle, webhook, migration,
+uninstall and job-progress events. They hold IDs, paths without query strings, statuses and timings, never tokens,
 signatures, headers or bodies. `AddonInstance.metrics()` returns counters, including Clockify
 requests per workspace. Errors go to `onError` already redacted.

@@ -299,7 +299,7 @@ export async function main(load, port) {
             ? await sent.json().catch(() => undefined)
             : undefined;
         return note(
-          ["SETTINGS_UPDATED", refused?.message].filter(Boolean).join(" "),
+          ["SETTINGS_UPDATED", refused?.error].filter(Boolean).join(" "),
           sent.status,
         );
       }

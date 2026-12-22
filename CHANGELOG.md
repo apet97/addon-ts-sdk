@@ -105,13 +105,23 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `ctx.clockify` does not send a write that breaks one of Clockify's measured input limits. The call throws the error of
   Clockify's own answer (status 400, code and message), marked as not sent, so a job can report the row as refused
   instead of unknown. `writeOnce` returns the new status `refused` with the message. A view or action that lets the
-  error through answers 400 `{ "error": message }` instead of 500. `inputRefusalOf(error)` gives the message elsewhere.
+  error through answers 400 with the message instead of 500, and so does a page or a link. `inputRefusalOf(error)` gives
+  the message elsewhere.
 
 ### Changed
 
 - A project made without a spec also receives `TIMER_STOPPED`, at `/webhooks/timer-stopped`.
 - The proposal no longer advises `mode: "once"` for a webhook without operations when a job of the
   add-on reads from Clockify: such a webhook starts the job, and `once` would drop a real change.
+- A page, view, action, link or feed whose Clockify call fails answers with a status and a text that
+  fit the failure, where every one but a missing record answered HTTP 500. A rate limit, a 5xx or a
+  lost answer gives 503 with `Retry-After` (Clockify's own wait, else 30 seconds). A refusal gives 403,
+  401 or 500 without it. After a write that Clockify can have applied, the answer is 500 and says to
+  check Clockify first. A component page shows the text as a document in the add-on's style; the other
+  routes answer `{ "error": … }`. A link handler can now throw `HttpError`, and a missing record gives
+  404 there too. A caller that looked for 500 must look for 503. Webhooks still answer 500.
+- The page script of the UI blocks shows the `error` text of a failed action or link page, and
+  `callAction` and `callView` add it to the message of the error that they throw.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
@@ -487,6 +497,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 - `clockHourIn(day, hour, timeZone)` in `/define` gives the instant when a clock in a time zone shows an hour of a day,
   also on the day of a clock change: 09:00 in New York on 1 November 2026 is 14:00 UTC.
+- `checkInvariants` fails when a handler asks `jobs.progress` only for IDs under which no job reported
+  progress, and names the IDs that the jobs used (`INVARIANT_JOB_PROGRESS`). At the end of a run in
+  which a job reported progress, it opens each page of the manifest once, without faults.
+- `observe` receives `job-progress` events: a report of a run, and each `jobs.progress` read with the
+  route or job that asked. A `switch` over the event type without a default needs the new case.
+- `createBridgeGuard` and `createClockifyBridgeClient` take `writes`, a counter of the writes that
+  Clockify can have applied.
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,
   amount, currency, archived projects and deleted entries. Each question has an example and what each

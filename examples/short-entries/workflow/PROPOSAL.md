@@ -68,7 +68,7 @@ The spec has the part for these questions, but the request does not mention them
 
 ## Settings
 
-- `minimumMinutes` "Shortest real entry, in minutes" (NUMBER, default 5)
+- `minimumMinutes` "Shortest real entry, in minutes" (NUMBER, whole numbers only, default 5)
 
 ## Plan of API effects
 

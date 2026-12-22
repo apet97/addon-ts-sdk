@@ -979,6 +979,9 @@ describe("UI block requests", () => {
         "This link no longer works. Ask the sender for a new link.",
       ),
     );
+    const text = "Clockify received too many requests. Try again in 5 seconds.";
+    const busy = browse(markup, url, async () => Response.json({ error: text }, { status: 503 }));
+    await vi.waitFor(() => expect(busy.page.root.querySelector("output")!.textContent).toBe(text));
     const offline = browse(markup, url, () => Promise.reject(new TypeError("offline")));
     await vi.waitFor(() =>
       expect(offline.page.root.querySelector("output")!.dataset.outcome).toBe("failed"),

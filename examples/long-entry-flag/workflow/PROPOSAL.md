@@ -14,7 +14,7 @@ Each question below has more than one valid reading of the request, and no test 
 
 ### `period.timeZone`: In which time zone does a day, a week or a month start?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the request says "week".
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "week".
 
 **Answer: `fixed`, a default that the requester did not give.** Reason: The page's week is computed in UTC and is labelled UTC. Entry starts are shown in UTC to every viewer.
 
@@ -28,7 +28,7 @@ Example: Ana works in Belgrade (UTC+1). She starts an entry at 00:30 on Monday 1
 
 ### `period.weekStart`: On which day does a week start?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the request says "week".
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "week".
 
 **Answer: `monday`, a default that the requester did not give.** Reason: The week runs from Monday 00:00 UTC for seven days. An entry belongs to the week in which it starts.
 
@@ -53,7 +53,7 @@ Example: Ana started a timer at 09:00. It is still running at 11:00, when the ad
 
 ### `people.viewers`: Who may see the result or get the message? Who counts as a "manager" or a "team lead"?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the add-on has a page.
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the add-on has a page.
 
 **Answer: `admins`, given by the requester.** The request asks to show the list to admins.
 
@@ -69,9 +69,9 @@ Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan
 
 ### `records.deletedEntries`: What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?
 
-Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own.
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own.
 
-**Answer: `follow`, a default that the requester did not give.** Reason: A deleted entry's row is removed at once. No restore event is subscribed, so a restored long entry stays off the page until its next create or update event.
+**Answer: `follow`, a default that the requester did not give.** Reason: A deleted entry's row is removed at once. A restored long entry comes back with its own event.
 
 Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. The next day an admin restores it.
 
@@ -89,7 +89,7 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 
 ## Settings
 
-- `thresholdHours` "Flag entries longer than this many hours" (NUMBER, default 10)
+- `thresholdHours` "Flag entries longer than this many hours" (NUMBER, fractions allowed, default 10)
 
 ## Plan of API effects
 
@@ -122,4 +122,4 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 ## Risks to review
 
-- `records.deletedEntries` is `follow`, but no webhook receives TIME_ENTRY_RESTORED. The add-on then learns of that change only when a handler reads the entries again.
+- None found.

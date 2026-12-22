@@ -39,6 +39,7 @@ const wholeStory = [
 function refusal(webhooks: object, rest: object = {}) {
   try {
     compileSpec({ ...base, webhooks, ...rest });
+    return undefined;
   } catch (error) {
     return error as { code: string; item: string; reason: string };
   }

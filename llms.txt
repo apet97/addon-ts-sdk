@@ -68,6 +68,9 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   after `Retry-After` or 1000 ms doubling to 10000 ms with jitter, at most 10 times, with the job's fence (or
   `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. After any other
   429, a timeout or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.
+- `ctx.clockify` does not send a write that breaks a measured input limit, such as a description that is too long. `writeOnce`
+  returns `refused` with Clockify's `message`: show it and do not send the same input again. A page action that lets the
+  error through answers 400 with that message.
 - To leave every record right when some writes get a 429, reconcile in passes instead of resending: read the records, send
   each change still missing with `writeOnce`, then read again and send only what the fresh read still shows missing (bound
   the passes). An update that sets fields is safe to send again once a fresh read shows it missing; for a create, search for
@@ -84,6 +87,10 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
 - Read the time from `ctx.now()` and give it to library code as an argument. Never call `Date.now()` or `new Date()`
   without an argument: `checkInvariants` and the local host run the add-on on Clockify's clock, at week starts and
   daylight-saving changes, and only `ctx.now()` follows it. `npm run verify` rejects a raw clock read (`E_RAW_CLOCK`).
+- Find a clock hour of a local day with `clockHourIn(day, hour, timeZone)` (`@apet97/clockify-addon-sdk/define`), never by
+  adding hours to the start of the day: a day with a clock change has 23 or 25 hours (`E_RAW_DAY_HOUR`).
+- Read the money of a detailed report row with `detailedAmount` (`@apet97/clockify115-sdk/reports`), never from `row.amount`:
+  Clockify rounds that field, so its sum differs from the total (`E_ROUNDED_AMOUNT`).
 - Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are
   unknown in the model; convert with `@apet97/clockify115-sdk/money`.
 - List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`

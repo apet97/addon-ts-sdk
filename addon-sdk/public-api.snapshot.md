@@ -8361,7 +8361,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_JOB_PROGRESS, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 ```
 
@@ -8672,6 +8672,7 @@ export interface InvariantReport {
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that reports it";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -8749,7 +8750,7 @@ export type BridgeWorkspace<Name extends AddonScopeOperationName = AddonScopeOpe
         readonly [Method in keyof Workspace[Resource] & string as `${Resource}.${Method}` extends Name ? Method : never]: Workspace[Resource][Method];
     };
 };
-export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName> = ServiceOriginOptions & Pick<BridgeGuardOptions, "fetch" | "writeFence" | "repeatFence"> & {
+export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName> = ServiceOriginOptions & Pick<BridgeGuardOptions, "fetch" | "writeFence" | "writes" | "repeatFence"> & {
     readonly parser: ClockifySignatureParser;
     readonly tokenSource: TokenSource;
     readonly parentOrigin: string;
@@ -8867,11 +8868,15 @@ export interface BridgeGuardOptions {
     readonly scopeGuard: ManifestScopeGuard;
     readonly fetch?: typeof fetch;
     readonly writeFence?: () => Promise<void> | void;
+    /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with its own rate limit, which it answers first. */
+    readonly writes?: {
+        count: number;
+    };
     /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`. Every repeat, by this guard or the SDK, spends the call's one budget: its maxRetries, or `policy.addon.waits` when it sets none (generated from the paired SDK model). The fence runs before each repeat, and a failed fence ends the call. A write is never sent again. Without a fence, the guard sends each request once. */
     readonly repeatFence?: () => Promise<void>;
 }
 /** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
-export declare function createBridgeGuard({ workspaceId, origins: { api, reports }, scopeGuard, fetch: dispatch, writeFence, repeatFence, }: BridgeGuardOptions): typeof fetch;
+export declare function createBridgeGuard({ workspaceId, origins: { api, reports }, scopeGuard, fetch: dispatch, writeFence, writes, repeatFence, }: BridgeGuardOptions): typeof fetch;
 export {};
 ```
 
@@ -10660,7 +10665,8 @@ import { type Values } from "./settings.js";
 import type { AddonStores, StorageOptions } from "./storage.js";
 import type { RequestBudget, RequestBudgetOptions } from "./budget.js";
 import type { Kit } from "./kit.js";
-import type { AddonEvent, AddonObserver } from "./observe.js";
+import { type AddonEvent, type AddonObserver } from "./observe.js";
+import type { SentWrites } from "./failures.js";
 export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions {
     /** Exact Clockify iframe parent. Required to verify the signed service origins. */
     readonly parentOrigin?: string;
@@ -10711,19 +10717,23 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         readonly parentOrigin: string;
     };
     stores: AddonStores;
-    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, acceptedSettings, generation, writeFence: handlerFence, }?: {
+    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, writes, acceptedSettings, generation, writeFence: handlerFence, route, }?: {
         viewer?: string;
+        /** Counts the writes that the handler sends to Clockify. */
+        writes?: SentWrites;
         acceptedSettings?: Values;
         /** The installation generation the caller already checked; storage binds to it. */
         generation?: string;
         writeFence?: () => Promise<void>;
+        /** The declared path, with its `:name` segments. */
+        route?: string;
     }) => Promise<HandlerContext<Uses>>;
     installationJobs: (identity: {
         readonly workspaceId: string;
         readonly addonId: string;
     }, waitUntil?: WaitUntil) => import("./jobs.js").AddonJobs;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
-    linkContext: (request: ContextRequest, route: LinkRoute, credential: string) => Promise<LinkContext<Uses> | undefined>;
+    linkContext: (request: ContextRequest, route: LinkRoute, credential: string, writes: SentWrites) => Promise<LinkContext<Uses> | undefined>;
     verification: {
         parser: ClockifySignatureParser;
         expectedAddonId: string | undefined;
@@ -10731,6 +10741,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     };
     verifyOrigins: (claims: ClockifyAddonClaims, request: AddonRequest) => import("../clockify115/index.js").ServiceOrigins | undefined;
     publicOrigin: string;
+    parentOrigin: string;
     onError: AddonErrorReporter;
     kit: Kit;
     observe: (event: AddonEvent) => void;
@@ -11573,6 +11584,7 @@ import type { Fence } from "./context.js";
 import { type JobProgress, type Kit } from "./kit.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
+import type { AddonEvent } from "./observe.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
@@ -11636,7 +11648,11 @@ export interface AddonJobs {
     }>;
     /** The subject of this installation with this ID, or `undefined`. */
     status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
-    /** The latest progress that the subject's current generation reported, or `undefined`. */
+    /**
+     * The latest progress that the subject's current generation reported, or `undefined`. Give the `subjectId` of the
+     * `start` call. An ID that no job has answers `undefined` too, as a job that has not started does; `checkInvariants`
+     * fails when a handler asks only for such IDs.
+     */
     progress(subjectId: string): Promise<JobProgress | undefined>;
     /**
      * Up to `limit` row outcomes (default 500, at most 1,000) of the subject's current generation, in row key order after
@@ -11658,8 +11674,8 @@ export type JobService = Awaited<ReturnType<typeof startRunners>>;
 export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
-export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit): Promise<{
-    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, observe?: (event: AddonEvent) => void): Promise<{
+    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void, owner?: string) => AddonJobs;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;
@@ -12205,6 +12221,12 @@ export type AddonEvent = {
     readonly type: "uninstall";
     readonly workspaceId: string;
     readonly removedRows: number;
+} | {
+    readonly type: "job-progress";
+    readonly workspaceId: string;
+    readonly subjectId: string;
+    /** The route or job whose handler asked `jobs.progress`. Without it, a run of this subject reported its progress. */
+    readonly askedBy?: string;
 };
 export type AddonObserver = (event: AddonEvent) => void;
 /** Counters since the instance started. */

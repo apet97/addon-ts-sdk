@@ -88,10 +88,10 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
   assert.equal(started.status, "started", JSON.stringify(started));
   const imported = await run.settled(String(started.subjectId));
   assert.equal(imported.status, "imported");
-  // The page shows the stage, the lock and the mapping the read suggested.
+  // The page shows the stage, the progress of the import, the lock and the mapping the read suggested.
   assert.ok(
     (await page()).includes(
-      `Migration from csv The import is complete. Run the final check. The mapping is locked. Mapping (JSON) (required) ${JSON.stringify(read.mapping)}`,
+      `Migration from csv The import is complete. Run the final check. ${ROWS} of ${ROWS} rows. The import is complete. The mapping is locked. Mapping (JSON) (required) ${JSON.stringify(read.mapping)}`,
     ),
     await page(),
   );

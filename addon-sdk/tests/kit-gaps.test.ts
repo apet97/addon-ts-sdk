@@ -158,7 +158,7 @@ describe("number settings", () => {
     const refused = await save(field("days", 15.5), field("hours", 8));
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({
-      message:
+      error:
         'Enter a whole number for "Days to keep". 15.5 is not a whole number. The add-on keeps its earlier settings.',
     });
     expect((await call("/views/values")).body).toEqual({ days: 14, hours: 6.25 });
