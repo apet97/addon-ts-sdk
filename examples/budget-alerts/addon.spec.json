@@ -4,6 +4,7 @@
   "name": "Budget alerts",
   "description": "Raises one alert each time a project reaches a share of its time or money budget, lists it, and posts it signed to a webhook URL.",
   "icon": "icon.svg",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "components": { "alerts": { "type": "sidebar", "accessLevel": "ADMINS" } },
