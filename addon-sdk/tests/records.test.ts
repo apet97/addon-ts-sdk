@@ -53,11 +53,11 @@ describe("the entry of a delivery", () => {
     expect(found).toEqual({ tagIds: ["b"], taskId: "c" });
     // @ts-expect-error A handler that looks for a tag here never finds one.
     expect(found?.tags).toBeUndefined();
-    // @ts-expect-error The same holds for the task, the project and the user.
+    // @ts-expect-error The same holds for the task.
     expect(found?.task).toBeUndefined();
-    // @ts-expect-error
+    // @ts-expect-error The same holds for the project.
     expect(found?.project).toBeUndefined();
-    // @ts-expect-error
+    // @ts-expect-error The same holds for the user.
     expect(found?.user).toBeUndefined();
   });
 
