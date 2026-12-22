@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { pinGeneratedSdk } from "../../scripts/verify-registry-consumer.mjs";
 import { waitForVersionsPublished } from "../../scripts/release-preflight.mjs";
+import { ciSteps } from "./ci-steps.js";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = process.cwd();
@@ -265,7 +266,7 @@ describe("release registry verification", () => {
     expect(rootPackageJson.scripts["verify:registry"]).toBe(
       "node scripts/verify-registry-consumer.mjs",
     );
-    expect(rootPackageJson.scripts["ci:verify"]).not.toContain("verify:registry");
+    expect(ciSteps("ci:verify")).not.toContain("npm run verify:registry");
     expect(rootPackageJson.scripts["release:verify"]).not.toContain("verify:registry");
     expect(registryVerifierSource).toContain("waitForVersionsPublished");
     expect(registryVerifierSource).not.toContain("assertVersionsPublished");
@@ -275,7 +276,7 @@ describe("release registry verification", () => {
   it("wires a manual version-aware preflight outside deterministic gates", async () => {
     expect(existsSync(scriptPath)).toBe(true);
     expect(rootPackageJson.scripts["release:preflight"]).toBe("node scripts/release-preflight.mjs");
-    expect(rootPackageJson.scripts["ci:verify"]).not.toContain("release:preflight");
+    expect(ciSteps("ci:verify")).not.toContain("npm run release:preflight");
     expect(rootPackageJson.scripts["release:verify"]).not.toContain("release:preflight");
 
     const { stdout } = await execFileAsync(process.execPath, [scriptPath, "--help"], {
