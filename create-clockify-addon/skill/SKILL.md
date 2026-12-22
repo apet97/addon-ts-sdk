@@ -64,7 +64,7 @@ When a person must approve the add-on before you write it, follow `request-workf
 - `npm run verify:fast`: Type-check and check the generated files. It lists an unwritten handler as `pending`. The Claude Stop hook runs `format`, this and `lint`.
 - `npm run verify`: Run all checks and tests. Its last step is `planted`, for at most 60 s.
 
-`node_modules/create-clockify-addon/README.md` lists the refusal codes. `npx create-clockify-addon --help` lists the commands and options. The recipes `spec.md` and `spec-parts.md` list the spec fields.
+`grep <code> node_modules/create-clockify-addon/README.md` explains a refusal code. `npx create-clockify-addon --help` lists the commands and options. The recipes `spec.md` and `spec-parts.md` list the spec fields.
 
 ## Limits
 
