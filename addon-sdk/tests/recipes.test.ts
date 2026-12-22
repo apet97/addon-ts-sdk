@@ -130,7 +130,7 @@ test("the entries follow the calendar", async (t) => {
     t.mock.timers.setTime(Date.parse(NOW) + ++read * 65 * 60_000);
     await clock.advance(65 * 60_000);
     const [outcome] = await server.addon.runSchedules();
-    assert.equal(outcome.status, "started");
+    assert.equal(outcome!.status, "started");
     const done = await (outcome as { completion: Promise<{ status: string; result?: unknown }> }).completion;
     assert.equal(done.status, "succeeded", JSON.stringify(done));
     return (done as { result: { left: number; unresolved: number } }).result;
@@ -188,7 +188,7 @@ test("the right people are told", async (t) => {
   const storage = async (id: string) => {
     const { sql } = await import("@apet97/clockify-addon-sdk/stores/sql");
     const [row] = await server.addon.stores.db!.run(sql("SELECT value_json FROM clockify_addon_data WHERE collection = 'told' AND item_key = ?", [id]));
-    return JSON.parse(String(row.value_json));
+    return JSON.parse(String(row!.value_json));
   };
   const told = async (projectId?: string) => {
     const entry = clock.state.entries[0]!;

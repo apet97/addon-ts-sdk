@@ -12,11 +12,16 @@ Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which re
       "submit": true
     }
   },
-  "actions": {
-    "renew": {
+  "components": {
+    "clients": {
+      "type": "sidebar",
       "accessLevel": "ADMINS",
-      "body": {
-        "client": "string"
+      "actions": {
+        "renew": {
+          "body": {
+            "client": "string"
+          }
+        }
       }
     }
   }
@@ -77,7 +82,9 @@ A page link ends after 30 days at the latest, and an open page cannot make it lo
 import { MAX_LINK_EXPIRY_SECONDS } from "@apet97/clockify-addon-sdk/define";
 import type { ActionHandler } from "../generated/handlers.js";
 
-const handler: ActionHandler<"actions.renew"> = async (ctx) => {
+const handler: ActionHandler<"components.clients.actions.renew"> = async (
+  ctx,
+) => {
   // The same subject opens the same page, so the client keeps their page under the new link.
   const subject = ctx.body.client;
   const url = await ctx.links.url("decide", {
@@ -94,4 +101,52 @@ const handler: ActionHandler<"actions.renew"> = async (ctx) => {
 export default handler;
 ```
 
-List the stored ends on the admin page, so that a person sees which link to send next. An add-on that can send messages does it alone: a job with `every: "day"` makes and sends the next link a few days before `endsAt`.
+The admin page has the form for the action and lists the stored ends, so that a person sees which link to send next:
+
+```ts
+import { text } from "@apet97/clockify-addon-sdk/define";
+import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+
+const client = text({
+  id: "client",
+  name: "Client",
+  value: "",
+  required: true,
+});
+
+const handler: ComponentHandler<"components.clients"> = async (ctx) => {
+  const links = await ctx.storage.list<{ endsAt: number }>("links");
+  return defineComponent({
+    ...page("components.clients"),
+    body: [
+      form({
+        id: "renew",
+        action: "/actions/renew",
+        fields: [client],
+        submit: "Make a link",
+        values: {},
+      }),
+      table({
+        caption: "Links",
+        rows: links.items,
+        key: ({ key }) => key,
+        empty: "No link yet.",
+        columns: [
+          { label: "Client", value: ({ key }) => key, rowHeader: true },
+          {
+            label: "Works until",
+            value: ({ value }) =>
+              new Date(value.endsAt).toISOString().slice(0, 10),
+          },
+        ],
+      }),
+    ],
+  })(ctx);
+};
+export default handler;
+```
+
+An add-on that can send messages does it alone: a job with `every: "day"` makes and sends the next link a few days before `endsAt`.

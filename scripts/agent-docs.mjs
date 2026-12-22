@@ -840,8 +840,10 @@ function references(types, scripts, projects) {
       ].join("\n"),
       "Do not take a feed link for a person only because it never ends. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script and no `submit`.",
       `A page link ends after ${days(longest.value)} days at the latest, and an open page cannot make it longer. The add-on renews it by making a new link for the same subject, before or after the old one ends. The old link works until its own end. Name the subject after the client, not after the link, so that the new link opens the same data. This action makes the link and stores its end:`,
-      stub("link", "actions.renew"),
-      'List the stored ends on the admin page, so that a person sees which link to send next. An add-on that can send messages does it alone: a job with `every: "day"` makes and sends the next link a few days before `endsAt`.',
+      stub("link", "components.clients.actions.renew"),
+      "The admin page has the form for the action and lists the stored ends, so that a person sees which link to send next:",
+      stub("link", "components.clients"),
+      'An add-on that can send messages does it alone: a job with `every: "day"` makes and sends the next link a few days before `endsAt`.',
     ]),
     "ui-block.md": recipe("Add a page or UI block", [
       "A component is a page that Clockify shows in a frame: the sidebar, a widget, a tab, an invoice action or a block in the time entry actions. Declare it in `components`. The generator adds `src/handlers/components.<id>.ts` and a file for each action and view of the page. See the [component fields](spec.md#component).",

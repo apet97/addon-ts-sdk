@@ -17,7 +17,7 @@ import {
 
 // Each test type-checks or runs a generated project, which a loaded machine slows several times over.
 const timeoutMs = 300_000;
-const slot = "actions.share";
+const slot = "components.panel.actions.share";
 const outside = {
   mail: {
     address: { variable: "MAIL_API_URL" },
@@ -36,7 +36,8 @@ const base = {
   description: "Shares hours.",
   runtime: "node",
   store: "sqlite",
-  actions: { share: {} },
+  // A page of its own, because the check refuses an action that nothing calls.
+  components: { panel: { type: "sidebar", actions: { share: {} } } },
 } as const;
 const handler = (body: string, imports = "") => `${imports}
 import type { ActionHandler } from "../generated/handlers.js";
