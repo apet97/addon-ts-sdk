@@ -1,4 +1,5 @@
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import type { ClockifySchemaVersion } from "../clockify/clockify-manifest";
 import type { FencedAtomic } from "../jobs/fence";
 import {
   migrate,
@@ -42,6 +43,8 @@ export const PROJECTION_EVENTS = [
   "TIME_ENTRY_RESTORED",
 ] as const satisfies readonly WebhookEventName[];
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
+/** The manifest schemas without the restore event. The hourly job stores a restored entry there. */
+const WITHOUT_RESTORE: readonly ClockifySchemaVersion[] = ["1.2", "1.3", "1.4"];
 
 const DAY_MS = 86_400_000;
 /** The operations that a delivery and the reconcile job of a time-entry projection call. */
@@ -584,6 +587,7 @@ export function withProjections(
     readonly webhooks?: Collection<AnyWebhook>;
     readonly jobs?: Readonly<Record<string, AnyJob>>;
   },
+  schemaVersion: ClockifySchemaVersion | undefined,
 ): { webhooks?: Collection<AnyWebhook>; jobs?: Readonly<Record<string, AnyJob>> } {
   if (projections === undefined) return given;
   if (!Array.isArray(projections))
@@ -614,6 +618,12 @@ export function withProjections(
     if (Object.hasOwn(own.jobs, job))
       throw new AddonDefinitionError(`Projection ${name} owns the job ${job}. Rename the other.`);
     for (const event of PROJECTION_EVENTS) {
+      if (
+        event === "TIME_ENTRY_RESTORED" &&
+        schemaVersion &&
+        WITHOUT_RESTORE.includes(schemaVersion)
+      )
+        continue;
       const spec: Webhook<ProjectionEvent, Uses, Values> = {
         id: `${job}.${event}`,
         events: event,

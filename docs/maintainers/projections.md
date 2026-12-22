@@ -64,6 +64,8 @@ The declaration adds these parts to the add-on. The add-on declares none of them
 
 - Six webhook subscriptions, one path each (`/projections/<name>/<event>`): `NEW_TIME_ENTRY`, `NEW_TIMER_STARTED`,
   `TIMER_STOPPED`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_DELETED`, `TIME_ENTRY_RESTORED`. They use `timeEntries.get`.
+  A manifest schema before 1.5 has no restore event, so an add-on on it gets five, and the hourly job stores a restored
+  entry.
 - One job, `projection.<name>`, that runs each hour for each installation. It uses `users.list` and
   `timeEntries.listForUser`. `ctx.jobs.start(entries.job)` starts it by hand.
 - One table and its migration.

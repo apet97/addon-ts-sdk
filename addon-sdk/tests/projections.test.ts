@@ -711,6 +711,11 @@ describe("declaring a projection", () => {
     expect(plan.machines.map(({ name, spec }) => [name, spec.every])).toEqual([
       [entries.job, "hour"],
     ]);
+    // A manifest schema before 1.5 has no restore event. The hourly job stores a restored entry there.
+    for (const schemaVersion of ["1.2", "1.3", "1.4"] as const) {
+      const older = await defineAddon({ ...addon.definition, schemaVersion }).compile();
+      expect(older.manifest.webhooks).toEqual(plan.manifest.webhooks!.slice(0, 5));
+    }
     expect(entries.job).toBe("projection.entries");
     // Each call of with() adds to the handlers of the one before.
     const both = entries.with({ changed: { handler() {} } }).with({ reconciled: { handler() {} } });
