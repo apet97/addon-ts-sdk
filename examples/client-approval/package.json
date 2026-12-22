@@ -59,6 +59,25 @@
       ],
       "engines": {
         "node": "a88ae6152b2121a2"
+      },
+      "ignored": {
+        ".gitignore": [
+          "node_modules/",
+          ".env*",
+          ".dev.vars*",
+          ".wrangler*/",
+          "*.sqlite*",
+          "coverage/",
+          "dist/",
+          "workflow/verified.json",
+          ".workflow-invariants-*/",
+          ".planted-*/"
+        ],
+        ".prettierignore": [
+          "package-lock.json",
+          ".workflow-invariants-*/",
+          ".planted-*/"
+        ]
       }
     },
     "once": false

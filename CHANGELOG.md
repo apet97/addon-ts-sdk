@@ -270,8 +270,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   file still holds the generator's old text, `--check` fails with `E_GENERATED_DRIFT` and
   `--regenerate` replaces it. A file that you edited stays and the check passes; `--regenerate`
   prints a `kept` line once when the generator writes a newer version, and `generateFromSpec`
-  returns these lines in `kept`. A change that Prettier can make is not an edit, in `src/generated/`
-  too. The first check of an existing project fails until you run `--regenerate`, which adds the
+  returns these lines in `kept`. The record keeps the digest of the old text, so the check fails again
+  when you undo the edit. `--regenerate` deletes an unedited file that the generator no longer
+  writes. The check also fails when `.gitignore` or `.prettierignore` lacks a line of a newer
+  generator. A file without a record gets its `kept` line at each regeneration. A change
+  that Prettier can make is not an edit, in `src/generated/` too. The first check of an existing project fails until you run `--regenerate`, which adds the
   record.
 - A `date` parameter with an impossible month, such as `2026-13-01`, answers 400. It answered with an
   empty 400 or 500 because the check itself failed.

@@ -418,7 +418,7 @@ export interface AddonSpecReport {
   };
 }
 
-/** A generated file or package.json entry that the project keeps, although the generator now writes it differently. */
+/** A generated file or package.json entry that the project keeps, although the generator now writes it differently or no longer writes it. */
 export interface KeptItem {
   /** The file name, or for example `package.json script dev`. */
   readonly item: string;

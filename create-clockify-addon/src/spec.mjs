@@ -155,8 +155,12 @@ const recordName = "package.json clockifyAddon.generated";
 
 /**
  * The digests of what the generator writes for a plan: each file that it leaves to the project afterwards, and
- * each generated entry of package.json. package.json keeps them in `clockifyAddon.generated`. A later run then
- * knows an old text of the generator from an edited one.
+ * each generated entry of package.json. `ignored` holds the lines of each ignore file. package.json keeps them in
+ * `clockifyAddon.generated`. A later run then knows an old text of the generator from an edited one.
+ *
+ * For a text that the project keeps, the record holds on to the digest of the generator's text that the project
+ * started from. It has none when nobody knows who wrote the text. `kept` in the record holds, by item, the digest
+ * of the newer version that a `kept` line named, or null when the line said that the generator no longer writes it.
  */
 async function digests(plan) {
   const output = project(plan, {});
@@ -174,28 +178,44 @@ async function digests(plan) {
       ]),
     ),
   ]);
-  return { files, ...Object.fromEntries(entries) };
+  const ignored = Object.fromEntries(
+    ignoreFiles.map((name) => [name, output[name].split("\n").filter(Boolean)]),
+  );
+  return { files, ...Object.fromEntries(entries), ignored };
+}
+
+/**
+ * The record of a project. A project from before the record gets what this generator writes for the target in its
+ * marker, as an assumption: an equal text is the generator's, and nobody knows who wrote another one.
+ */
+async function recordOf(before, plan) {
+  if (before?.generated) return before.generated;
+  if (!before) return { files: {}, assumed: true };
+  const { runtime, store } = before;
+  const spec = { ...plan.spec, runtime, store };
+  return { ...(await digests({ ...plan, spec })), assumed: true };
 }
 
 /**
  * Who wrote a text that is not what the generator writes now: an older generator, a person, or unknown when
  * package.json has no record of it.
  */
-function author(recorded, current) {
-  if (recorded === undefined) return "unknown";
-  return recorded === current ? "generator" : "person";
+function author(record, base, current) {
+  if (base === current) return "generator";
+  return base === undefined || record.assumed ? "unknown" : "person";
 }
 
 /**
  * Each generated package.json entry that differs from what the generator writes now, who wrote it, and whether
  * the project has not heard of the new value. An entry that the project lacks is new in the generator, unless
- * the record has it: then a person removed it, and it stays removed.
+ * the record has it: then a person removed it, and it stays removed. `told` says that a `kept` line named the
+ * value that the generator writes now.
  */
 function packageChanges(pkg, next, record, forced = new Set()) {
   const pinned = new Set(pinnedScripts(next.scripts));
   const changes = [];
   for (const field of Object.keys(packageFields)) {
-    const recorded = record?.[field] ?? {};
+    const recorded = record[field] ?? {};
     for (const key of new Set([
       ...Object.keys(next[field] ?? {}),
       ...Object.keys(recorded),
@@ -203,23 +223,25 @@ function packageChanges(pkg, next, record, forced = new Set()) {
       const value = next[field]?.[key];
       const current = pkg[field]?.[key];
       if (current === value) continue;
+      const item = `package.json ${packageFields[field]} ${key}`;
+      const base = recorded[key];
+      const latest = value === undefined ? null : digest(value);
       let by = "generator";
       if (!forced.has(key) && !(field === "scripts" && pinned.has(key))) {
-        if (current !== undefined) by = author(recorded[key], digest(current));
-        else if (!record) by = "unknown";
-        else if (Object.hasOwn(recorded, key)) by = "person";
+        if (current !== undefined) by = author(record, base, digest(current));
+        else if (base !== undefined || record.kept?.[item])
+          by = author(record, base, null);
       }
       changes.push({
-        item: `package.json ${packageFields[field]} ${key}`,
+        item,
         field,
         key,
         value,
         by,
+        base,
+        latest,
         missing: current === undefined,
-        news:
-          value !== undefined &&
-          (by === "unknown" ||
-            (current !== undefined && recorded[key] !== digest(value))),
+        told: record.kept?.[item] === latest,
       });
     }
   }
@@ -248,6 +270,26 @@ async function drift(directory, expected) {
   return stale;
 }
 
+/** Each recorded file that the generator no longer writes and that the project still has, and who wrote its text. */
+async function leftovers(directory, expected, record) {
+  const found = [];
+  for (const [name, base] of Object.entries(record.files)) {
+    const file = join(directory, name);
+    // The record is project content: it must not lead outside the project.
+    if (
+      Object.hasOwn(expected, name) ||
+      relative(directory, file).startsWith("..")
+    )
+      continue;
+    for (let path = dirname(file); path !== directory; path = dirname(path))
+      await exists(path, true);
+    if (!(await exists(file))) continue;
+    const text = await fingerprint(name, await readFile(file, "utf8"));
+    found.push({ name, base, by: author(record, base, text) });
+  }
+  return found;
+}
+
 export async function doctorAddonSpec(options = {}) {
   const target = await load(options);
   if (options.directory || typeof options.spec !== "object")
@@ -264,7 +306,7 @@ export async function checkGeneratedAddon(options = {}) {
   const pkg =
     (await exists(join(directory, "package.json"))) &&
     (await readJson(join(directory, "package.json")));
-  const record = pkg && marker(pkg.clockifyAddon)?.generated;
+  const record = await recordOf(pkg && marker(pkg.clockifyAddon), plan);
   const now = await digests(plan);
   for (const [name, source] of Object.entries(expected)) {
     const file = join(directory, name);
@@ -279,23 +321,33 @@ export async function checkGeneratedAddon(options = {}) {
     } else if (now.files[name]) {
       const found = await fingerprint(name, await readFile(file, "utf8"));
       if (found === now.files[name]) continue;
-      const by = author(record?.files[name], found);
+      const by = author(record, record.files[name], found);
       if (
         by === "generator" ||
-        (by === "unknown" && !name.startsWith(handlers))
+        (by === "unknown" &&
+          !name.startsWith(handlers) &&
+          record.kept?.[name] !== now.files[name])
       )
         changed.push(name);
+    } else if (ignoreFiles.includes(name)) {
+      // A line that the record has was removed by a person.
+      const known = record.assumed ? [] : (record.ignored?.[name] ?? []);
+      const missing = missingLines(await readFile(file, "utf8"), source);
+      for (const line of missing)
+        if (!known.includes(line)) changed.push(`${name} line ${line}`);
     }
   }
+  for (const { name, by } of await leftovers(directory, expected, record))
+    if (by === "generator") changed.push(name);
   // The project owns the rest of package.json and of the Claude settings. The generator owns these parts.
   if (pkg) {
-    if (!record) changed.push(recordName);
-    for (const { item, by } of packageChanges(
+    if (record.assumed) changed.push(recordName);
+    for (const { item, by, told } of packageChanges(
       pkg,
       JSON.parse(expected["package.json"]),
       record,
     ))
-      if (by !== "person") changed.push(item);
+      if (by === "generator" || (by === "unknown" && !told)) changed.push(item);
   }
   if (
     !changed.includes(settingsFile) &&
@@ -362,12 +414,15 @@ function marker(value) {
   return { runtime, store, name, ...(recorded && { generated }) };
 }
 
+/** The generated lines that an ignore file of the project lacks. */
+function missingLines(text, source) {
+  const lines = text.split(/\r?\n/);
+  return source.split("\n").filter((line) => line && !lines.includes(line));
+}
+
 /** An ignore file of the project, then each generated line that it lacks. */
 function mergeLines(text, source) {
-  const lines = text.split("\n");
-  const missing = source
-    .split("\n")
-    .filter((line) => line && !lines.includes(line));
+  const missing = missingLines(text, source);
   if (!missing.length) return text;
   const end = text && !text.endsWith("\n") ? "\n" : "";
   return text + end + missing.join("\n") + "\n";
@@ -398,6 +453,38 @@ function keptNotice(item, by, advice, missing = false) {
       " " +
       advice,
   };
+}
+
+/** Tells the project about a text that it keeps, although the generator no longer writes it. */
+function droppedNotice(item, by) {
+  return {
+    item,
+    message:
+      (by === "person"
+        ? "you changed it"
+        : "package.json has no record of whether you changed it") +
+      ", and the generator no longer writes it. Delete it if you do not need it.",
+  };
+}
+
+/** Refuses to switch the target of a project whose files for the old target can hold a person's work. */
+function refuseSwitch(blocked) {
+  const names = (by) =>
+    blocked.filter((file) => file.by === by).map(({ name }) => name);
+  const [edited, unknown] = [names("person"), names("unknown")];
+  refuse(
+    "E_SPEC_TARGET",
+    blocked.map(({ name }) => name).join(", "),
+    [
+      ...(edited.length ? [`You changed ${edited.join(", ")}.`] : []),
+      ...(unknown.length
+        ? [
+            `package.json has no record of whether you changed ${unknown.join(", ")}.`,
+          ]
+        : []),
+      "These files are for the old target. Move them away, regenerate, then copy back the changes that you still need.",
+    ].join(" "),
+  );
 }
 
 async function foreign(directory, output, file, prefix = "") {
@@ -476,13 +563,11 @@ export async function generateFromSpec(options = {}) {
       );
   }
   const remove = await drift(directory, output);
-  const record = before?.generated;
+  const record = await recordOf(before, plan);
   const now = await digests(plan);
   const switched =
     before &&
     (before.runtime !== plan.spec.runtime || before.store !== plan.spec.store);
-  if (switched && before.runtime === "worker" && !output["wrangler.toml"])
-    remove.push("wrangler.toml");
   const forced = new Set(
     Object.entries(dependencyOptions)
       .filter(([option]) => options[option] !== undefined)
@@ -490,29 +575,40 @@ export async function generateFromSpec(options = {}) {
   );
   const pending = [];
   const kept = [];
+  const blocked = [];
+  const nextRecord = { ...structuredClone(now), kept: {} };
+  /** Records a text that the project keeps: what it started from, and the newer version that it knows of. */
+  const keep = (by, field, key, item, base, latest) => {
+    if (by === "unknown") delete nextRecord[field][key];
+    else nextRecord[field][key] = base;
+    if (latest !== undefined && (by === "unknown" || latest !== base))
+      nextRecord.kept[item] = latest;
+  };
+  const pkg = JSON.parse(output["package.json"]);
+  const changes = current ? packageChanges(current, pkg, record, forced) : [];
+  for (const change of changes) {
+    const { item, field, key, value, by, base, latest, missing, told } = change;
+    if (by === "generator") continue;
+    const removed = by === "person" && missing;
+    keep(by, field, key, item, base, removed ? undefined : latest);
+    if (by === "unknown" || !(removed || told || base === latest))
+      kept.push(
+        value === undefined
+          ? droppedNotice(item, by)
+          : keptNotice(
+              item,
+              by,
+              `The generator writes ${JSON.stringify(value)}.`,
+              missing,
+            ),
+      );
+  }
   for (const [name, source] of Object.entries(output)) {
+    if (name === "package.json") continue;
     const present = await exists(at(name));
     const text = present && (await readFile(at(name), "utf8"));
     let next = source;
-    if (name === "package.json") {
-      const pkg = JSON.parse(source);
-      pkg.clockifyAddon.generated = now;
-      next = JSON.stringify(pkg);
-      if (present) {
-        const changes = packageChanges(current, pkg, record, forced);
-        next = mergePackage(current, pkg, before.name, changes);
-        for (const { item, value, by, missing, news } of changes)
-          if (by !== "generator" && news)
-            kept.push(
-              keptNotice(
-                item,
-                by,
-                `The generator writes ${JSON.stringify(value)}.`,
-                missing,
-              ),
-            );
-      }
-    } else if (present && name === settingsFile) {
+    if (present && name === settingsFile) {
       const settings = await readJson(at(name));
       const { Stop } = JSON.parse(source).hooks;
       next = JSON.stringify({
@@ -523,18 +619,21 @@ export async function generateFromSpec(options = {}) {
       next = mergeLines(text, source);
     } else if (present && now.files[name]) {
       const found = await fingerprint(name, text);
-      if (found === now.files[name]) continue;
-      const known = record?.files[name];
-      const by = author(known, found);
+      const latest = now.files[name];
+      if (found === latest) continue;
+      const base = record.files[name];
+      const by = author(record, base, found);
       if (by !== "generator") {
-        // A written handler replaces its stub for good, and an equal record means that this text was told before.
-        if (name.startsWith(handlers) || known === now.files[name]) continue;
-        if (switched)
-          refuse(
-            "E_SPEC_TARGET",
-            name,
-            "This file has local changes. Keep a copy before switching targets.",
-          );
+        // A written handler replaces its stub for good, so no newer stub is of use.
+        const handler = name.startsWith(handlers);
+        keep(by, "files", name, name, base, handler ? undefined : latest);
+        if (handler) continue;
+        const told = base === latest || record.kept?.[name] === latest;
+        if (told && by === "person") continue;
+        if (switched && !told) {
+          blocked.push({ name, by });
+          continue;
+        }
         kept.push(
           keptNotice(
             name,
@@ -553,24 +652,33 @@ export async function generateFromSpec(options = {}) {
       continue;
     pending.push({ name, content, present });
   }
-  for (const name of remove)
-    if (
-      name === "wrangler.toml" &&
-      (await exists(at(name))) &&
-      (await fingerprint(name, await readFile(at(name), "utf8"))) !==
-        record?.files[name]
-    )
-      refuse(
-        "E_SPEC_TARGET",
-        name,
-        "Keep your Worker configuration before switching targets.",
-      );
-  const ordered = [
-    ...pending.filter(({ name }) => name !== "package.json"),
-    ...remove,
-    ...pending.filter(({ name }) => name === "package.json"),
-  ];
-  for (const item of ordered)
+  for (const { name, base, by } of await leftovers(directory, output, record)) {
+    // Only a person knows whether an unused handler can go: --check names it.
+    const handler = name.startsWith(handlers);
+    if (by === "generator" && !handler) remove.push(name);
+    else if (name === "wrangler.toml") blocked.push({ name, by });
+    else {
+      keep(by, "files", name, name, base, handler ? undefined : null);
+      if (!handler && record.kept?.[name] !== null)
+        kept.push(droppedNotice(name, by));
+    }
+  }
+  if (blocked.length) refuseSwitch(blocked);
+  // package.json is last: its marker says that the switch to a target is complete.
+  if (!Object.keys(nextRecord.kept).length) delete nextRecord.kept;
+  pkg.clockifyAddon.generated = nextRecord;
+  const content = await formatted(
+    "package.json",
+    current
+      ? mergePackage(current, pkg, before.name, changes)
+      : JSON.stringify(pkg),
+  );
+  const present = Boolean(current);
+  const last =
+    present && content === (await readFile(at("package.json"), "utf8"))
+      ? []
+      : [{ name: "package.json", content, present }];
+  for (const item of [...pending, ...remove, ...last])
     if (typeof item !== "string")
       await write(at(item.name), item.content, item.present);
     else

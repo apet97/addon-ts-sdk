@@ -594,6 +594,24 @@ describe("a handler that is still the generated stub", () => {
     },
     timeoutMs,
   );
+
+  it(
+    "is still the stub after a change of its format",
+    async () => {
+      const directory = await addon([entryList]);
+      const file = join(directory, `src/handlers/${view}.ts`);
+      const stub = await readFile(file, "utf8");
+      const styled = await format(stub, { filepath: file, singleQuote: true, useTabs: true });
+      expect(styled).not.toBe(stub);
+      await writeFile(file, styled);
+      const { findings } = await checkAddonScopes({ directory });
+      expect(findings.find(({ item }) => item === view)).toMatchObject({
+        code: "E_OPERATION_UNUSED",
+        stub: true,
+      });
+    },
+    timeoutMs,
+  );
 });
 
 describe("a read of the process's own clock in the code a handler reaches", () => {

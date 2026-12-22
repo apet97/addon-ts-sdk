@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { format } from "prettier";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   AddonSpecError,
@@ -202,6 +203,40 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     const run = await runWorkflow({ directory });
     expect(run).toMatchObject({ ok: false, stoppedAt: "complete" });
     expect(run.steps.at(-1)?.message).toContain("src/handlers/webhooks.entries.ts");
+  });
+
+  it("names a reformatted stub, and each edited file that the generator now writes differently", async () => {
+    const { directory, at } = await started();
+    await writeFile(at("addon.spec.json"), JSON.stringify(spec));
+    await writeFile(at("workflow/invariants.ts"), invariants);
+    await proposeAddon({ directory });
+    await approveAddon({ directory, by: "Reviewer", unattended: true });
+    await generateApprovedAddon({ directory });
+    await symlink(modules, at("node_modules"), "dir");
+    const stub = "src/handlers/webhooks.entries.ts";
+    const text = await readFile(at(stub), "utf8");
+    const styled = await format(text, { filepath: stub, singleQuote: true, useTabs: true });
+    expect(styled).not.toBe(text);
+    await writeFile(at(stub), styled);
+    await writeFile(at("tests/twin.ts"), "export const mine = 1;\n");
+    // The record of an older generator, which wrote another tests/twin.ts.
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    pkg.clockifyAddon.generated.files["tests/twin.ts"] = "0123456789abcdef";
+    const older = JSON.stringify(pkg);
+
+    await writeFile(at("package.json"), older);
+    const run = await runWorkflow({ directory });
+    const generate = run.steps.find(({ step }) => step === "generate");
+    expect(generate?.message).toMatch(/Kept tests\/twin\.ts: you changed it/);
+    expect(run.steps.at(-1)?.message).toContain(stub);
+
+    await writeFile(at("package.json"), older);
+    const cli = spawnSync(process.execPath, [creatorBin, directory, "--workflow", "generate"], {
+      encoding: "utf8",
+    });
+    expect(cli.status, cli.stderr).toBe(0);
+    expect(cli.stdout).toMatch(/^kept tests\/twin\.ts: you changed it/m);
+    expect(cli.stdout).toContain(stub);
   });
 
   it("records an approval only after a person types the code shown at a terminal, unless it is marked unattended", async () => {

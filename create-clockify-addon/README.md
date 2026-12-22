@@ -37,25 +37,34 @@ the handler stubs, `tests/twin.ts`, `tests/addon.e2e.test.ts`,
 `tests/routes.test.ts`, `AGENTS.md`, `CLAUDE.md`, `llms.txt`, `tsconfig.json`,
 `eslint.config.mjs` and `wrangler.toml`. It treats the scripts, dependencies and engines that it
 writes to `package.json` in the same way. `clockifyAddon.generated` in
-`package.json` records a digest of each one as the last generation would write
-it. So a newer generator knows what you edited:
+`package.json` records a digest of the generator's text in each one. So a newer
+generator knows what you edited, and it knows its own old text again when you undo
+an edit:
 
-| The file or entry                                 | `npm run spec:check`           | `npm run regenerate`                                           |
-| ------------------------------------------------- | ------------------------------ | -------------------------------------------------------------- |
-| still holds what an older generator wrote         | fails with `E_GENERATED_DRIFT` | replaces it                                                    |
-| was edited by you, or removed from `package.json` | passes                         | keeps it, and prints a `kept` line for each newer version once |
-| differs and has no record                         | fails with `E_GENERATED_DRIFT` | keeps it, prints a `kept` line and records it                  |
+| The file or entry                                 | `npm run spec:check`                                       | `npm run regenerate`                                           |
+| ------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
+| still holds what an older generator wrote         | fails with `E_GENERATED_DRIFT`                             | replaces it                                                    |
+| was edited by you, or removed from `package.json` | passes                                                     | keeps it, and prints a `kept` line for each newer version once |
+| was edited by you, and is no longer generated     | passes                                                     | keeps it, and prints a `kept` line once                        |
+| differs and has no record                         | fails with `E_GENERATED_DRIFT` until the next regeneration | keeps it, and prints a `kept` line each time                   |
+
+`npm run regenerate` deletes an unedited file or entry that the generator no longer
+writes, except a handler. Until then `npm run spec:check` fails.
 
 A change that Prettier can make, or a change of line endings, is not an edit. A
 handler that you wrote gets no `kept` line. To take the newer version of an
 edited file, move your file away, run `npm run regenerate` and copy your changes
-back.
+back. A change of `runtime` or `store` needs this too: `npm run regenerate` then
+refuses with `E_SPEC_TARGET` and names each file for the old target that you
+edited or that has no record.
 
 The generator owns the scripts that `npm run verify` and the Claude Stop hook
 run, except `test`, and the Stop hook in `.claude/settings.json`.
 `npm run spec:check` fails with `E_GENERATED_DRIFT` when one of them differs,
 and regeneration restores them. It keeps your other scripts and settings, and
 it adds each generated line that `.gitignore` or `.prettierignore` lacks.
+`npm run spec:check` fails while one of them lacks a line of a newer generator. It
+passes when you removed a line that the record has.
 
 Save this as `addon.spec.json`.
 
@@ -537,7 +546,8 @@ with an object and no directory validates the input before generation.
 `doctorAddonSpec` also accepts an `operations` catalog to validate against
 another client build. The three functions return an `AddonSpecReport`. The
 report of `generateFromSpec` also lists `kept`: each edited file or
-`package.json` entry that the generator now writes differently. Catch
+`package.json` entry that the generator now writes differently or no longer
+writes. Catch
 `AddonSpecError` to read `code`, `item` and `reason`. Pass `sdkSpec`,
 `clientSpec`, `testkitSpec` or `creatorSpec` to `generateFromSpec` to write
 that dependency spec, for example a `file:` tarball. An explicit value
