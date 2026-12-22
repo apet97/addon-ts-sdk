@@ -85,6 +85,15 @@ Dispatch(w) == /\ phase[w] = "dispatch" /\ Allowed(w)
                /\ UNCHANGED <<now, service, generation, lease, promised, renewals, revision,
                               seen, running, row, marks, safeMove, safeRepair>>
 
+\* The fence stops the write before it leaves. Its mark is taken back, unless another worker took the row over.
+Withhold(w) == /\ phase[w] = "dispatch" /\ ~Allowed(w)
+               /\ IF row = "sent" /\ Observed(w)
+                  THEN row' = "unsent" /\ marks' = marks - 1
+                  ELSE UNCHANGED <<row, marks>>
+               /\ Phase(w, "cleanup")
+               /\ UNCHANGED <<now, service, generation, lease, promised, renewals, revision, seen,
+                              running, writes, safeWrite, safeMove, safeRepair>>
+
 Resolve(w) == /\ phase[w] \in {"pending", "readback"} /\ Current(w)
               /\ row' \in IF phase[w] = "readback" THEN {"created", "uncertain"}
                                                     ELSE {"created", "refused", "uncertain"}
@@ -138,7 +147,7 @@ Tick == /\ now < Horizon /\ now' = now + 1
 Next == Tick \/ Drain \/ Interrupt \/ Delete \/ Reinstall \/ Repair \/ \E w \in Workers:
           Inspect(w) \/ Acquire(w) \/ ProposeRenewal(w) \/ Renew(w) \/ DiscardRenewal(w)
           \/ Begin(w) \/ ClaimRow(w) \/ MarkSent(w)
-          \/ Dispatch(w) \/ Resolve(w) \/ Finish(w) \/ Release(w)
+          \/ Dispatch(w) \/ Withhold(w) \/ Resolve(w) \/ Finish(w) \/ Release(w)
 
 LeaseExclusion == Cardinality(Protected) <= 1
 JobOwnerPreserved == \A w \in Protected: lease.owner = w /\ lease.until = promised[w]
