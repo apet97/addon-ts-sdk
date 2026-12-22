@@ -234,7 +234,7 @@ export interface Destination {
   memberRates(
     projectId: string,
     userId: string,
-  ): Promise<MemberRates | undefined>;
+  ): Promise<ReadRates | undefined>;
   /** Set a project member's rates. A null leaves that rate as it is. Clockify's own 429 is sent again, as for a create. */
   setMemberRates(
     projectId: string,
@@ -242,6 +242,11 @@ export interface Destination {
     rates: MemberRateWrite,
   ): Promise<void>;
 }
+
+export type ReadRates = MemberRates & {
+  /** When Clockify answered, by its own clock. The clock of the add-on may be ahead. */
+  readonly at?: number;
+};
 
 export type MemberRateWrite = MemberRates & {
   /**
@@ -257,14 +262,16 @@ export function memberRateAccess(
 ): Pick<Destination, "memberRates" | "setMemberRates"> {
   return {
     async memberRates(projectId, userId) {
-      const project = await recordOrGone(() =>
-        clockify.projects.get({ projectId }),
+      const answer = await recordOrGone(() =>
+        clockify.projects.get({ projectId }).withRawResponse(),
       );
-      const member = project?.memberships?.find((m) => m.userId === userId);
+      const member = answer?.data.memberships?.find((m) => m.userId === userId);
+      const at = Date.parse(answer?.rawResponse.headers.get("date") ?? "");
       return (
         member && {
           hourlyCents: amount(member.hourlyRate),
           costCents: amount(member.costRate),
+          ...(!Number.isNaN(at) && { at }),
         }
       );
     },

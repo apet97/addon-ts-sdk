@@ -24,6 +24,7 @@ import {
   type DestUser,
   type EntryBody,
   type ListedEntry,
+  type ReadRates,
 } from "./clockify.js";
 import {
   buildPlan,
@@ -408,7 +409,7 @@ export async function runImport(
               segment.billableCents > 0 ? segment.billableCents : null,
             costCents: plan.costRates ? segment.costCents : null,
           };
-          const now =
+          const now: ReadRates =
             (await destination.memberRates(projectId, userId)) ?? NO_RATES;
           const member = { projectId, userId, who };
           const next = lend(
@@ -416,7 +417,7 @@ export async function runImport(
             rates,
             now,
             ownAfterwards,
-            runtime.now(),
+            now.at ?? runtime.now(),
             lent,
           );
           await keepLent(next, lent !== undefined && isChanged(lent, now));

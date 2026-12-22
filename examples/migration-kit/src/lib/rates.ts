@@ -3,8 +3,8 @@ import { iso } from "./source.js";
 import type { LentRates, MemberRates } from "./store.js";
 
 /**
- * From when a rate counts that the import sets at this moment: a minute earlier, because the clock of the add-on may be
- * ahead of Clockify's, which refuses a rate that counts from the future.
+ * From when a rate counts that the import sets at this moment: a minute earlier. Clockify refuses a rate that counts from
+ * the future, and the add-on's clock, which counts when an answer has no date, may be a little ahead.
  */
 export const ratesFrom = (at: number) => iso(at - 60_000);
 

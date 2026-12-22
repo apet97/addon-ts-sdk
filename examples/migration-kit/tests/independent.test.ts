@@ -413,6 +413,31 @@ test("A row that starts after the file was read waits for the next read, because
   assert.deepEqual(ratesOf(app, names), [5000, 6000, 7000]);
 });
 
+test("An import on a machine whose clock is ahead sends no rate that counts from the future, which Clockify refuses", async () => {
+  const sent: number[] = [];
+  const dated: Transport = (clock) => async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.endsWith("/hourly-rate")) {
+      const { since } = (await request.clone().json()) as { since: string };
+      sent.push(Date.parse(since) - clock.now());
+    }
+    const response = await clock.fetch(request);
+    // The emulator sends no Date header.
+    const headers = new Headers(response.headers);
+    headers.set("date", new Date(clock.now()).toUTCString());
+    return new Response(response.body, { status: response.status, headers });
+  };
+  await using app = await lab({ transport: dated, aheadMs: 4 * 60_000 });
+  await app.importAll(
+    file([
+      `1,${MINE},Joined Project,Ahead,2026-12-01 09:00,2026-12-01 10:15,,yes,50,`,
+    ]),
+  );
+  assert.deepEqual(ratesOf(app, ["Ahead"]), [5000]);
+  assert.ok(sent.length > 0);
+  assert.ok(Math.max(...sent) <= 0, `${Math.max(...sent)} ms from now`);
+});
+
 test("A later start of a finished import leaves the rate that a member got in between", async () => {
   await using app = await lab({ emulator: { now: "2026-12-10T12:00:00Z" } });
   await setMyRate(app, 4000);

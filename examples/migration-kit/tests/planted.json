@@ -54,6 +54,12 @@
     "to": "iso(at - 86_400_000)"
   },
   {
+    "bug": "an import that takes the time of a rate from its own clock, which can be ahead of Clockify's",
+    "file": "src/lib/engine.ts",
+    "from": "now.at ?? runtime.now(),",
+    "to": "runtime.now(),"
+  },
+  {
     "bug": "an import that puts an old rate over the one that an admin set meanwhile",
     "file": "src/lib/rates.ts",
     "from": "(recent && wasSent(lent, kind) && !isReplaced(lent, now, kind))",
