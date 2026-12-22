@@ -5,6 +5,7 @@ import { BridgeGuardError } from "../clockify115/guard";
 import { inputRefusalOf } from "../clockify115/input-refusal";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { findCause } from "../shared/cause";
+import { unnamedError } from "../shared/unnamed-record";
 import { sleepOrAbort } from "../shared/retry";
 import { once } from "../shared/once";
 import { learnTime, type RequestTime } from "./request-time";
@@ -18,6 +19,8 @@ const loadUpdates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/u
 const DEFAULT_ATTEMPTS = 3;
 const FIRST_PAUSE_MS = 1_000;
 const MAX_PAUSE_MS = 10_000;
+/** As `runWrite` of the Clockify SDK does it: `retry.refusedWrites` in its policy. */
+const RESENDS_AFTER_REFUSAL = 10;
 
 export interface WriteOnceOptions<T> {
   /**
@@ -54,7 +57,7 @@ export interface FreshRead<R> {
    * Read the record now, and return it, or `undefined` when it no longer needs the write. It runs before the first send
    * and before each resend, and `write` gets what it returned. A resend can come most of a minute after the first
    * send, and a person can change the record in that time: a body built before would overwrite the change. What it
-   * throws ends the helper; nothing was applied.
+   * throws ends the helper; nothing was applied. For the start of a timer it returns `undefined` while one runs.
    */
   readonly read: () => Promise<R | undefined>;
 }
@@ -75,11 +78,16 @@ export type WriteOnceResult<T> =
    * cannot be longer than 100." Show it to the person. The same input is refused again.
    */
   | { readonly status: "refused"; readonly message: string; readonly error: unknown }
-  /** The request never left the add-on, in any attempt. Sending it later is safe. */
+  /**
+   * The request never left the add-on, in any attempt. Sending it later is safe, except for a write that does not name
+   * its record: see `rate-limited`.
+   */
   | { readonly status: "not-sent"; readonly attempts: number; readonly error: unknown }
   /**
    * Clockify refused every send for its own rate limit (a 429 whose `message` is "Too many requests!" or "Too many
-   * requests"), which it answers before applying a write, so nothing was applied. Sending it later is safe.
+   * requests"), which it answers before applying a write, so nothing was applied. Sending it later is safe. A start or
+   * a stop of a timer and the delete of an invoice line do not name the record that they change: read the running timer
+   * or the lines again first. The message of `error` says so.
    */
   | {
       readonly status: "rate-limited";
@@ -128,6 +136,10 @@ function rethrowOwn(error: unknown, unsafeUpdate: typeof UnsafeUpdateError): voi
  * outcome is `rate-limited`. A request that provably never left the add-on is sent again at most `attempts` times with
  * a growing pause. Any other answer that does not settle the write, a 429 with another body included, runs
  * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
+ *
+ * A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After a pause
+ * that can be another timer or another line, so they are sent again only with `read`. Without it, one refusal ends the
+ * helper with `rate-limited`.
  *
  * A job waits as long as Clockify asks. In a request somebody waits for the answer: a person 25 s for a page, view,
  * action or link, Clockify 7 s for a webhook or a lifecycle call. A wait that would end too late for that is not
@@ -178,8 +190,11 @@ async function send<T, R>(
   if (!Number.isSafeInteger(attempts) || attempts < 1)
     throw new RangeError("attempts must be a whole number of at least 1.");
   // The optional peer loads here, not at import, so `/define` starts without it.
-  const [{ createClockifyLag }, { resolveUncertainWrite, runWrite }, { UnsafeUpdateError }] =
-    await Promise.all([loadLag(), loadWriteOutcome(), loadUpdates()]);
+  const [
+    { createClockifyLag },
+    { refusalPauseMs, resolveUncertainWrite, runWrite },
+    { UnsafeUpdateError },
+  ] = await Promise.all([loadLag(), loadWriteOutcome(), loadUpdates()]);
   /** The time of the request that sends the write. A job has none. */
   let time: RequestTime | undefined;
   const asking = <A>(call: () => A) =>
@@ -194,7 +209,10 @@ async function send<T, R>(
     current = await asking(read);
     if (current === undefined) throw new NotNeeded();
   };
-  for (let attempt = 1; ; attempt++) {
+  /** The sends that Clockify's rate limit refused here, and those that never left the add-on. */
+  let refused = 0;
+  let unsent = 0;
+  for (;;) {
     signal?.throwIfAborted();
     await refresh();
     const outcome = await runWrite(() => asking(() => write(current as R)), {
@@ -211,26 +229,38 @@ async function send<T, R>(
     });
     if (outcome.status === "created")
       return { status: "applied", value: outcome.value, readBack: false };
-    rethrowOwn(outcome.error, UnsafeUpdateError);
-    if (outcome.status === "refused" && outcome.reason.kind === "rate-limited") {
-      const { sends, retryAfterMs } = outcome.reason;
-      return {
+    const { error } = outcome;
+    rethrowOwn(error, UnsafeUpdateError);
+    const limited = (sends: number, retryAfterMs?: number) =>
+      ({
         status: "rate-limited",
         sends,
         ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
-        error: outcome.error,
-      };
-    }
-    const message = inputRefusalOf(outcome.error);
-    if (message !== undefined) return { status: "refused", message, error: outcome.error };
+        error,
+      }) as const;
+    if (outcome.status === "refused" && outcome.reason.kind === "rate-limited")
+      return limited(outcome.reason.sends, outcome.reason.retryAfterMs);
+    const message = inputRefusalOf(error);
+    if (message !== undefined) return { status: "refused", message, error };
     if (outcome.status === "refused") {
-      const pause = Math.min(FIRST_PAUSE_MS * 2 ** (attempt - 1), MAX_PAUSE_MS);
-      if (attempt >= attempts || pause > left())
-        return { status: "not-sent", attempts: attempt, error: outcome.error };
+      // Set for a write that does not name its record. Only `read` can say whether it still fits after a pause.
+      const marked = unnamedError(error);
+      const once = marked !== undefined && !read;
+      if (marked?.statusCode !== undefined) {
+        const pause = refusalPauseMs(refused++, marked.retryAfterMs);
+        if (once || refused > RESENDS_AFTER_REFUSAL || pause > left())
+          return limited(refused, marked.retryAfterMs);
+        await sleepOrAbort(pause, signals);
+        await beforeResend?.();
+        continue;
+      }
+      const pause = Math.min(FIRST_PAUSE_MS * 2 ** unsent++, MAX_PAUSE_MS);
+      if (once || unsent >= attempts || pause > left())
+        return { status: "not-sent", attempts: unsent, error };
       await sleepOrAbort(pause, signals);
       continue;
     }
-    const { cause, statusCode, retryAfterMs, error } = outcome;
+    const { cause, statusCode, retryAfterMs } = outcome;
     const unresolved = (look: "absent" | "unreadable" | "skipped") =>
       ({
         status: "unresolved",

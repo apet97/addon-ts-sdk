@@ -10,8 +10,9 @@ import { addon, errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { assertNever } from "../shared/assert-never";
 import { cloneOf } from "../shared/clone";
+import { unnamedRecord, markUnnamed } from "../shared/unnamed-record";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
-import { refuseKnownInput, stoppedWrite } from "./input-refusal";
+import { refusedOnce, refuseKnownInput, sentBody, stoppedWrite } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
 import { once } from "../shared/once";
 
@@ -384,6 +385,9 @@ export function createBridgeGuard({
     );
     const send = async () => {
       if (route.write) await refuseKnownInput(route.operation, request);
+      const record = route.write
+        ? await unnamedRecord(request.method, path, () => sentBody(request))
+        : undefined;
       const fence = repeatFence && (await isRead(route.operation)) ? repeatFence : undefined;
       const budget = repeatBudget(input) ?? { fixed: false, limit: 0, spent: 0 };
       if (fence && !budget.fixed) budget.limit = Math.max(budget.limit, addon.waits);
@@ -408,12 +412,18 @@ export function createBridgeGuard({
         } catch (error) {
           // A job's transport checks ownership before each send; that refusal ends the call too.
           if (jobFenceErrorOf(error)) budget.limit = budget.spent;
-          throw error;
+          throw record ? markUnnamed(error, record) : error;
         }
         if (route.write && writes) {
           if (res.ok) writes.saved = (writes.saved ?? 0) + 1;
           else if (await isRefusal(res)) writes.count--;
         }
+        if (
+          record &&
+          (errors.rateStatus as readonly number[]).includes(res.status) &&
+          (await isRateLimitRefusal(res))
+        )
+          throw await refusedOnce(record, res);
         if (res.status === 206) {
           res.body?.cancel().catch(() => {});
           throw new IncompleteResponseError("Clockify returned a partial response.");

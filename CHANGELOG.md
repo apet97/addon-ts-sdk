@@ -1284,6 +1284,11 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `writeOnce` takes `read`, which runs directly before each send and gives the record to the write. When it returns
   `undefined`, nothing is sent and the status is `not-needed`. `beforeResend` accepts a job's `ctx.fence`. A handler passes
   no deadline: the kit knows how long somebody waits.
+- A start or a stop of a timer and the delete of an invoice line are sent once. They do not name the record that they
+  change, and in the pause after a rate limit the person can start another timer. Before, `ClockifyAddonClient.request`
+  and `writeOnce` sent them again, so the new timer ended. Their error now says that nothing was applied and which record
+  to read first. `writeOnce` sends them again only with `read`; without it, it returns `rate-limited` or `not-sent` after
+  one send. An entry with an `end` is sent again as before.
 - `stopTimer` in `/define` stops the timer that the handler decided on. Clockify's stop names a person and no entry, so
   the helper reads the running timer before each send and says when Clockify stopped another one.
 - `workedDays` and `workShifts` in `/define`: the time worked on each local day, split at midnight, and the shifts of a

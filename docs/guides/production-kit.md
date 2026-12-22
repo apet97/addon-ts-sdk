@@ -138,7 +138,32 @@ Let `read` read the record last. Another call after it, such as a look for a tag
 minute too. When such a call needs a value of the record, read the record once more after the call.
 `create-clockify-addon --check` reports `E_STALE_RESEND` for both: an update that `writeOnce` or the
 Clockify SDK's `runWrite` or `resendRefusedWrite` sends again with an old body, and another call
-between the read and the update. A create needs no `read`.
+between the read and the update. A create needs no `read`, except the start of a timer.
+
+Three writes do not name the record that they change. The start of a timer ends the one that runs, a stop ends
+whichever runs, and the delete of an invoice line names a position. In the pause after a rate limit the person can start
+another timer, and a repeated write would end that one. So `ctx.clockify` and `ClockifyAddonClient` send these writes
+once, and their error says that nothing was applied and which record to read first. `writeOnce` sends them again only with
+a `read` that looks at that record. Without it, it returns `rate-limited` or `not-sent` after one send. For a start, `read`
+returns `undefined` while a timer runs, and anything else when none does:
+
+```ts
+const running = () =>
+  ctx.clockify.timeEntries.listForUser({ userId, "in-progress": true });
+const started = await writeOnce(
+  () =>
+    ctx.clockify.timeEntries.createForUser({
+      userId,
+      start: new Date(ctx.now()).toISOString(),
+    }),
+  {
+    read: async () => ((await running()).length ? undefined : "no timer runs"),
+  },
+);
+```
+
+For a stop, use `stopTimer`, which does the same. When such a write was refused, a job decides again in its next run, and
+a page action tells the person.
 
 A job needs `writeOnce` for each write that Clockify applies again when it comes again, such as a create or
 `balances.update`: the job runs again after an error, and a sent write whose answer was lost would happen twice. Store
