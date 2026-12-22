@@ -42,6 +42,7 @@ import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { WebhookHandler } from "../generated/handlers.js";
 import {
   database,
+  described,
   pruneReports,
   readEntry,
   recordEntry,
@@ -52,7 +53,13 @@ const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
   const { payload, workspaceId } = ctx;
   const db = database(ctx.db);
   const at = ctx.now();
+  const entry = await readEntry(
+    () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
+    payload,
+  );
   if (ctx.event === "TIME_ENTRY_DELETED") {
+    // The entry was restored, or the read trails the deletion. Clockify sends a delivery with this answer again later.
+    if (entry) return new Response(null, { status: 503 });
     await db.atomic([
       recordEntry(workspaceId, [], payload, { kind: "deleted", at }),
       pruneReports(workspaceId, at),
@@ -60,15 +67,11 @@ const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
     return;
   }
   const { workspaceSettings } = await ctx.clockify.workspaces.get();
-  const entry = await readEntry(
-    () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
-    payload,
-  );
   await db.atomic([
     recordEntry(
       workspaceId,
       requiredEntryFields(workspaceSettings),
-      entry ?? payload,
+      entry ?? described(payload),
       { kind: entry ? "reported" : "unread", at },
     ),
     pruneReports(workspaceId, at),

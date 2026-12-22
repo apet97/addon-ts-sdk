@@ -289,6 +289,8 @@ export async function runImport(
         projectIds.set(sourceId, result.targetId);
         return result.targetId;
       case "refused":
+        // The next start sends it again.
+        await runtime.releaseRow(rowKey("project", sourceId));
         throw new Stop(
           "PROJECT_REFUSED",
           `Clockify refused to create the project ${name}.`,
@@ -301,20 +303,26 @@ export async function runImport(
     }
   }
 
-  /** Write a row unless Clockify has it, or refused it in this migration. */
+  /** Write a row unless Clockify has it, or refused it since the admin last started this migration. */
   async function write(row: PlannedRow) {
     const key = rowKey("entry", row.entry.id);
     const prior = await runtime.getRow(key);
     if (prior?.status === "refused") {
-      if (markerOf(prior.marker).migrationId === migration.id)
+      const sent = markerOf(prior.marker);
+      if (sent.migrationId === migration.id && sent.start === migration.starts)
         return void done++;
-      // Refused in an earlier migration: this migration tries it again.
+      // Refused before this start: the admin may have removed the cause.
       await runtime.releaseRow(key);
     }
     const target = body(row, await project(row));
     const result = await send(
       key,
-      { migrationId: migration.id, hash: row.hash, body: target },
+      {
+        migrationId: migration.id,
+        ...(migration.starts && { start: migration.starts }),
+        hash: row.hash,
+        body: target,
+      },
       (signal) => destination.createEntry(target, signal),
       (sent) => destination.findEntry(sent.body ?? target),
     );
@@ -393,7 +401,8 @@ function hourlyOf(entry: ListedEntry): number | undefined {
 /**
  * Read back every row the migration wrote and compare it with the source: person, times, project, billable state,
  * description and, where Clockify shows it, the hourly rate. A refused row counts in the expected total and fails the
- * check, because Clockify does not have its time. An entry deleted in Clockify is reported missing and its row is released, so the next import writes it again.
+ * check, because Clockify does not have its time. An entry deleted in Clockify is reported missing and its row is
+ * released, so the next import writes it again. A check that compared nothing while rows were held back does not pass.
  */
 export async function reconcile(
   runtime: EngineRuntime,
@@ -500,6 +509,7 @@ export async function reconcile(
   return {
     status:
       issueCount === 0 &&
+      (compared > 0 || plan.changedSinceImport === 0) &&
       expected.seconds === actual.seconds &&
       expected.billableCents === actual.billableCents
         ? "passed"
@@ -509,6 +519,7 @@ export async function reconcile(
     refused,
     missing,
     ratesNotShown,
+    changedSinceImport: plan.changedSinceImport,
     expected: totals(expected),
     actual: totals(actual),
     issueCount,

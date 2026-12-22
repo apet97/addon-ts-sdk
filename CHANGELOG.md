@@ -206,6 +206,19 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `required-fields-audit` and `required-fields-audit-pg`: a late or repeated deletion does not hide an entry that was
+  restored. The add-on reads the entry and answers 503 while Clockify still returns it, so Clockify delivers again.
+- `required-fields-audit` and `required-fields-audit-pg`: an entry that is deleted while the add-on reads it for an edit
+  stays off the list.
+- `required-fields-audit` and `required-fields-audit-pg`: a backfill reads an entry that the list did not show before it
+  removes the entry, so an entry that moved to an earlier page stays. The backfill job uses `timeEntries.get`.
+- `required-fields-audit` and `required-fields-audit-pg`: an entry that Clockify does not return yet is judged by the
+  `tags` and `task` of its delivery, so a tag or a task that it has is not reported as missing.
+- `migration-kit`: a new start takes the earlier final check off the page.
+- `migration-kit`: each start sends the rows and projects again that Clockify refused before.
+- `migration-kit`: the preview names the rows that it leaves out and why.
+- `migration-kit`: the CSV form has a name of the list, so a second file can use the IDs of the first. The final check
+  does not pass when it compared nothing because an earlier import used the IDs of the rows.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper

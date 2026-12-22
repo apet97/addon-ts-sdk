@@ -62,6 +62,9 @@ const handler: ActionHandler<"components.migrate.actions.start"> = async (
         status: "importing",
         locked: true,
         preRates: migration.preRates ?? preImportRates(plan, projects),
+        starts: (migration.starts ?? 0) + 1,
+        // An earlier check says nothing about what this import writes.
+        report: undefined,
         stop: undefined,
       },
       item.revision,

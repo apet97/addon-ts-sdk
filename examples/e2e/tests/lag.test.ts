@@ -20,8 +20,10 @@ const JOB_LEASE = { leaseMs: 1_000, renewIntervalMs: 100 };
 for (const store of stores) {
   describe(`${store}: Clockify lag`, () => {
     test("a list that trails a deletion does not bring the entry back", async () => {
+      const deleted = new Set<string>();
       await using run = await lab({
         store,
+        deleted,
         emulator: {
           ...workspace(),
           visibilityDelayMs: { timeEntries: LIST_LAG_MS },
@@ -51,6 +53,7 @@ for (const store of stores) {
       const entry = await (
         await owner.fetch(`${workspaceUrl}/time-entries/${deletedId}`)
       ).json();
+      deleted.add(deletedId);
       const removed = await owner.fetch(
         `${workspaceUrl}/time-entries/${deletedId}`,
         { method: "DELETE" },
