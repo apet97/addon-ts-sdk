@@ -53,6 +53,7 @@ import {
   type RefusalLog,
   type TwinRefusal,
 } from "./refusals";
+import { INVARIANT_EVENTS_TAKEN, refusedEvents } from "./refused-events";
 import { watchUpdates } from "./updates";
 import { databaseOn, followed, virtualTime } from "./virtual-time";
 
@@ -604,6 +605,7 @@ export const INVARIANT_REFUSED_MESSAGE =
 export const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults";
 export { INVARIANT_NAMES } from "./shown-ids";
+export { INVARIANT_EVENTS_TAKEN } from "./refused-events";
 /** How often in a row an add-on can get the delivery of its own change and make the next change for it. */
 const CHANGES_IN_A_ROW = 20;
 /** A delivery to the add-on. The delivery of a change that the add-on made while it handled another one follows that one. */
@@ -1022,17 +1024,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           endless ??= `The add-on got ${event} for ${payload.id}, which it had changed itself, and changed something for it again, ${CHANGES_IN_A_ROW} times in a row. Clockify also reports what the add-on changes. Read the record first, and write only when it is not yet as the add-on wants it.`;
           return new Response(null, { status: 200 });
         }
+        const take = (delivery: Request) => taken.watch(event, body, () => receive(delivery));
         return handled.run(row, async () => {
           if (inbound.repeat > 0) {
             inbound.repeat--;
             count(faultCounts, "webhook-repeat");
             trace.push(`repeated delivery of ${event}`);
-            await receive(cloneOf(request));
+            await take(cloneOf(request));
           }
-          return trouble?.deliver ? trouble.deliver(request, receive) : receive(request);
+          return trouble?.deliver ? trouble.deliver(request, take) : take(request);
         });
       },
     });
+    const taken = refusedEvents(clock);
     aimFaults(clock);
     // Before the lines that count a dropped fault: one that waits for the end of a rule is not dropped.
     const withoutFaults = holdFaults(clock);
@@ -1165,6 +1169,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           observe?.(event);
         },
         onError: withOwnErrors((error, context) => {
+          taken.reported(error);
           errors.push(reasons.explain(`${context.source}: ${reportedText(error)}`));
         }),
       });
@@ -1424,6 +1429,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       await redeliver();
       if (updates.lost.length) fail(INVARIANT_KEPT_FIELDS, phase, updates.lost.join("\n"));
       if (endless) fail(INVARIANT_OWN_CHANGE, phase, endless);
+      const notTaken = taken.message();
+      if (notTaken) fail(INVARIANT_EVENTS_TAKEN, phase, notTaken);
       await verify(rules, phase);
     };
     const builtIn = async (
