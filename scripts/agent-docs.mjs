@@ -1853,7 +1853,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 ## Done means
 
-Before you report, run \`npm run format\`, then \`npm run verify\` in the project. The add-on is done only when \`npm run verify\` passes. \`npm test\` is one part of it. When it fails, fix the code and run it again. When you cannot run it, say so in the report.
+Before you report, run \`npm run format\`, then \`npm run verify\` in the project. The add-on is done only when \`npm run verify\` passes: \`npm test\` is only a part of it. When \`npm run verify\` fails, fix the code and run both again. When you cannot run it, say so in the report.
 
 ## Recipes
 
@@ -1865,7 +1865,7 @@ Five kinds of add-ons have a working start. \`create-clockify-addon <directory> 
 
 ${shapeRows.map(({ name, take, leave }) => `- \`${name}\`: ${take} ${leave}`).join("\n")}
 
-The spec holds each question that a request must answer, with \`"by": "open"\`, its options and what the code does now. \`npm run verify\` only counts the open ones. \`npm run ready\` lists them, and it, \`npm run deploy\` and the approval refuse until each one has an answer. Answer them before you call the work done:
+The spec holds each question that a request must answer, with \`"by": "open"\`, its options and what the code does now. \`npm run verify\` only counts the open ones. \`npm run ready\` lists them. It refuses until each one has an answer, and so do \`npm run deploy\` and the approval. Answer them before you call the work done:
 
 1. When the request gives the answer, set \`by\` to \`answered\` and quote the request in \`reason\`.
 2. When it does not, you may decide ${usualDecisions} yourself: take the usual value, set \`by\` to \`defaulted\` and write a \`reason\`.
@@ -1875,12 +1875,12 @@ Where an answer is not what the code does now, change the code and \`workflow/in
 
 ## Workflow
 
-When a person must approve the add-on before you write it, follow \`request-workflow.md\`. It adds a proposal, an approval, the audit and a preview bundle to the steps below. \`create-clockify-addon <dir> --workflow run\` reports where it stopped.
+When a person must approve the add-on before you write it, follow \`request-workflow.md\`. It adds a proposal, an approval, the audit and a preview bundle to the steps below.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists the fields. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the time entries, \`projection.md\`. For mail, chat or another service, \`outside-service.md\`. For totals by day, week or month, \`local-time.md\`. To end a running timer, \`stop-timer.md\`. For names, managers and people who left, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`.
+4. Write each new handler file. Its stub shows how to call each operation in \`uses\` on \`ctx.clockify\`, or the helper of the SDK to use instead. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the time entries, \`projection.md\`. For mail, chat or another service, \`outside-service.md\`. For totals by day, week or month, \`local-time.md\`. To end a running timer, \`stop-timer.md\`. For names, managers and people who left, \`people.md\`. For a source outside Clockify that changes, \`import-in-step.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. Recipe: \`offline-test.md\`.
 6. Finish: run \`npm run format\`, then \`npm run verify\`. It fails while a handler that calls Clockify, or a webhook, job, action, view, link or projection, is still the generated stub. It prints \`warning E_PLANTED_BUG\` for each planted bug that no test notices: write the check that the message names. \`npm run ready\` tries every bug. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
 7. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
@@ -1896,7 +1896,7 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 
 ## Limits
 
-- Offline checks run against the emulator. It answers from responses recorded on a trial workspace and answers other requests with HTTP 501. It cannot prove a permission, a plan limit or a rate limit on a real account.
+- Offline checks run against the emulator. It answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit on a real account.
 - Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
 - A handler gets only the operations in its \`uses\` list. An operation without evidence of add-on token access needs \`acceptUnverifiedOperations\`.
 - \`lifecycle.installed\` and \`lifecycle.deleted\` cannot call Clockify. Set up the workspace in a job: \`installation-job.md\`.
