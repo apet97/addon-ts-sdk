@@ -121,3 +121,61 @@ test("a refused read is no proof of a deletion: the delivery fails and the entry
   assert.equal(await at.deliver("TIME_ENTRY_DELETED"), 204);
   assert.equal(await at.rows(), 1);
 });
+
+/** Save a long entry while a person changes it: `change` is their save, in the moment of the add-on's first call of `method` /tags. */
+async function editDuringTagCall(
+  t: TestContext,
+  method: "GET" | "POST",
+  change: object,
+) {
+  let changed = false;
+  const twin = await startTwin(t, {
+    now: "2026-11-02T22:00:00Z",
+    async transport(request, next) {
+      const answer = await next(request);
+      const { pathname } = new URL(request.url);
+      if (changed || !pathname.endsWith("/tags") || request.method !== method)
+        return answer;
+      changed = true;
+      const { id } = twin.clock.state.entries.at(-1)!;
+      const edit = { ...ENTRY, ...change };
+      const saved = await twin.user("PUT", `/time-entries/${id}`, edit);
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      return answer;
+    },
+  });
+  const { id } = (await twin.user("POST", "/time-entries", ENTRY)).body;
+  assert.ok(changed, `The add-on made no ${method} /tags.`);
+  const { body } = await twin.user("GET", `/time-entries/${id}`);
+  const rows = await twin.db!.run(sql("SELECT * FROM flagged_entries", []));
+  return {
+    description: body.description as string,
+    end: body.timeInterval.end as string,
+    tags: body.tagIds.length as number,
+    rows: rows.length,
+  };
+}
+
+for (const method of ["GET", "POST"] as const) {
+  const call = method === "GET" ? "looks for its tag" : "creates its tag";
+
+  test(`a text that a person writes while the add-on ${call} stays`, async (t) => {
+    const description = "Work, with Ana";
+    assert.deepEqual(await editDuringTagCall(t, method, { description }), {
+      description,
+      end: ENTRY.end,
+      tags: 1,
+      rows: 1,
+    });
+  });
+
+  test(`an entry that a person shortens while the add-on ${call} stays short, without tag and row`, async (t) => {
+    const end = "2026-11-02T17:00:00Z";
+    assert.deepEqual(await editDuringTagCall(t, method, { end }), {
+      description: ENTRY.description,
+      end,
+      tags: 0,
+      rows: 0,
+    });
+  });
+}

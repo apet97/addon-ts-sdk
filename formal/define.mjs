@@ -64,7 +64,7 @@ async function signedRequests() {
   const authToken = await sign(services);
   const hook = await sign({ delivery: "fixture" });
   const admin = await sign({ ...services, workspaceRole: "ADMIN" });
-  const member = await sign({ ...services, workspaceRole: "USER" });
+  const member = await sign({ ...services, workspaceRole: "REGULAR_USER" });
   const send = async (app, request) => (await app.handle(request)).status;
   const event = (app, type, data) => {
     const { path } = app.manifest.lifecycle.find((row) => row.type === type);

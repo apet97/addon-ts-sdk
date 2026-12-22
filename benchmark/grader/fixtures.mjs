@@ -9,7 +9,10 @@ export const NORTHWIND = "5eedc1000000000000000001";
 export const WEBSITE = "5eedf0000000000000000001"; // project of Northwind
 
 let counter = 0;
-/** A finished seeded entry. `hours` or `end` sets its end. Rates are in minor units. */
+/**
+ * A finished seeded entry. `hours` or `end` sets its end. Rates are in minor units.
+ * @param {{ start: string, hours?: number, end?: string, user?: string, project?: string | null, billable?: boolean, rate?: number, cost?: number, description?: string }} values
+ */
 export function entry({
   user = OWNER,
   project = null,

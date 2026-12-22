@@ -967,6 +967,16 @@ for (const [store, from] of stores.flatMap((store) => [
     assert.deepEqual(summary(await it.alerts()), ["time 50/1", "time 80/1"]);
   });
 
+test("a project list that Clockify sends in part drops no budget", async (t) => {
+  const it = await lab(t, "sqlite");
+  await it.configure();
+  const known = await it.budgets();
+  assert.ok(known.length);
+  it.cutProjects();
+  await it.recompute("failed");
+  assert.deepEqual(await it.budgets(), known);
+});
+
 test("recompute waits out a rate limit on each read and fails after the last wait", async (t) => {
   const it = await lab(t, "sqlite");
   await it.configure();

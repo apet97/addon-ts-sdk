@@ -1,5 +1,5 @@
 import type { ClockifyRequestTypes } from "@apet97/clockify115-sdk";
-import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
+import { dayIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { durationSeconds, roundDuration } from "@apet97/clockify115-sdk/domain";
 
 const DAY_MS = 86_400_000;
@@ -96,16 +96,6 @@ const addDays = (day: string, days: number) =>
 const weekday = (day: string) => new Date(dayMs(day)).getUTCDay();
 const later = (a: string, b: string) => (a > b ? a : b);
 
-/** The calendar day of an instant in an IANA time zone, as YYYY-MM-DD. */
-export function localDay(at: number, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(at);
-}
-
 /** Read the week start, working days and report rounding from the workspace settings. */
 export function calendarOf(
   settings: ClockifyRequestTypes.WorkspaceSettingsDtoV1 | undefined,
@@ -179,7 +169,7 @@ export function standing(
   now: number,
 ): Standing {
   const { startDay, timeZone } = retainer;
-  const today = localDay(now, timeZone);
+  const today = dayIn(now, timeZone);
   if (today < startDay) return { kind: "upcoming", startDay };
   const [first, end] = span(retainer, calendar, today);
   const current = window(later(first, startDay), end, timeZone);

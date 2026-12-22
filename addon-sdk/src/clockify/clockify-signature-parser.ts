@@ -20,6 +20,12 @@ export const ClockifySignatureClaims = {
 export const CLOCKIFY_JWT_ISSUER = "clockify";
 export const CLOCKIFY_JWT_ADDON_TYPE = "addon";
 
+/**
+ * The roles that a page's token names. A team manager's token says `REGULAR_USER`, like a plain member's (measured).
+ * `users.list` with `include-roles` names the team managers.
+ */
+export type ClockifyWorkspaceRole = "OWNER" | "ADMIN" | "REGULAR_USER";
+
 export interface ClockifyAddonClaims {
   type: "addon";
   iss: "clockify";
@@ -34,7 +40,7 @@ export interface ClockifyAddonClaims {
   workspaceId?: string;
   addonId?: string;
   user?: string;
-  workspaceRole?: string;
+  workspaceRole?: ClockifyWorkspaceRole;
   language?: string;
   theme?: string;
   /**

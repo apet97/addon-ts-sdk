@@ -33,7 +33,9 @@ import {
   declaredTestCount,
   gradingProblems,
   outcome,
+  verdict,
   verifyCheck,
+  withoutSandbox,
 } from "./lib/outcome.mjs";
 
 const here = import.meta.dirname;
@@ -630,12 +632,10 @@ console.log(JSON.stringify(results));
  */
 async function dryRunIsolationProbe(task, ctx) {
   const name = "the sandboxed probe agent reaches only its own run";
-  if (!ctx.sandboxed)
-    return {
-      name,
-      ok: args.sandbox === "off",
-      detail: "skipped: no sandbox (--sandbox off or not macOS)",
-    };
+  if (!ctx.sandboxed) {
+    const off = args.sandbox === "off";
+    return { name, ...withoutSandbox({ platform: process.platform, off }) };
+  }
   const a = runPaths(ctx, `${task.id}__platform__probe`, "platform");
   const b = runPaths(ctx, `${task.id}__raw__probe`, "raw");
   await prepareScratch(task, "platform", a.scratch, ctx.toolkits);
@@ -815,7 +815,7 @@ async function dryRun(tasks, ctx, runId, jobs) {
         .map((check) => `${result.task}: ${check.name} ${check.detail}`),
     ),
     ...toolkitChecks
-      .filter((check) => !check.ok)
+      .filter((check) => verdict(check) === "FAIL")
       .map((check) => `toolkit: ${check.name} ${check.detail}`),
   ];
   const solved = results.reduce(
@@ -834,12 +834,14 @@ async function dryRun(tasks, ctx, runId, jobs) {
         `| ${result.task} | ${result.checks.map((check) => `${check.ok ? "ok" : "FAIL"}: ${check.name}`).join("; ")} |`,
     ),
     ...toolkitChecks.map(
-      (check) => `| (toolkit) | ${check.ok ? "ok" : "FAIL"}: ${check.name} |`,
+      (check) => `| (toolkit) | ${verdict(check)}: ${check.name} |`,
     ),
     "",
     failed.length
       ? "## Failures\n\n" + failed.map((line) => `- ${line}`).join("\n")
-      : "All checks passed.",
+      : toolkitChecks.some((check) => check.unchecked)
+        ? "All other checks passed."
+        : "All checks passed.",
   ];
   writeFileSync(
     join(ctx.out, "dry-run.json"),

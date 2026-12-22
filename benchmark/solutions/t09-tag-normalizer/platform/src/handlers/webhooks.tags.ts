@@ -19,6 +19,14 @@ const handler: WebhookHandler<"webhooks.tags"> = async (ctx) => {
   const taken = tags.some(
     (other) => other.id !== tag.id && other.name === name,
   );
+  // The save sends the name too. A long list takes several calls, so read the tag again: a name that a person gave it
+  // meanwhile stays, and the next delivery of this event looks at it.
+  const same = await ctx.clockify.tags.list({
+    name: tag.name,
+    "strict-name-search": true,
+  });
+  if (!same.some(({ id, archived }) => id === tag.id && !archived))
+    throw new Error("The tag changed while the add-on read the list.");
   await ctx.clockify.tags.update({
     tagId: tag.id,
     body: tagUpdate.body(tag, taken ? { archived: true } : { name }),

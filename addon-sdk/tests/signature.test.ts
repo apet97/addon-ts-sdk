@@ -194,7 +194,7 @@ it("exposes optional known claims only when they have the documented string type
     theme: null,
   };
   const claims = await new ClockifySignatureParser("test", keys.publicKey).parseClaims(
-    await signTestToken(keys.privateKey, "test", { ...invalid, custom: 123 }),
+    await signTestToken(keys.privateKey, "test", { ...invalid, custom: 123 } as never),
   );
   for (const key of Object.keys(invalid)) expect(claims).not.toHaveProperty(key);
   expect(claims.custom).toBe(123);

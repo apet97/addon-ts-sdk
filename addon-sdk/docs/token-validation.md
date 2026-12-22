@@ -67,7 +67,7 @@ Measured on developer.clockify.me on 2026-12-20, with an add-on that the workspa
 - Neither token carried `timezone`, a plan or `apiUrl`. Without `timezone`, `ctx.timeZone` is `UTC`. When a handler needs the viewer's zone, `viewerCalendar(ctx.clockify, ctx.claims)` reads it from the profile.
 - The developer host signs `backendUrl` as `https://developer.clockify.me/api` and `reportsUrl` as `https://developer.clockify.me/report`, without `/v1`. `serviceOrigins` accepts both forms.
 - Uninstall revokes the installation token at once: calls answer 401 with code 4017 (`Token is not valid`). A reinstall sends a new token with a new `addonId` and the same `user`. Store the new token from `INSTALLED`, and never key data by `addonId`.
-- Component tokens of other roles were not measured: opening the component as another role needs that user's login.
+- `workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER` (`ClockifyWorkspaceRole`). A team manager and a plain member both get `REGULAR_USER`. This was measured on the user tokens that the installation token gets for one person (clockify-ts-sdk `spec/evidence/recordings/addon-user-tokens.json`).
 
 ## Documented token locations
 

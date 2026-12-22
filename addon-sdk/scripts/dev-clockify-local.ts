@@ -132,7 +132,7 @@ async function createTokens(): Promise<{
       componentUserToken: await signTestToken(keys.privateKey, ADDON_KEY, {
         ...baseClaims,
         user: "regular-user-local",
-        workspaceRole: "USER",
+        workspaceRole: "REGULAR_USER",
         language: "EN",
         theme: "DARK",
       }),

@@ -1,5 +1,6 @@
 import { BridgeGuardError } from "../clockify115/guard";
 import { isClockifyAdminRole } from "../clockify/clockify-request-wire";
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser";
 import { findCause } from "../shared/cause";
 import { distinctNames } from "./people";
 import { entryHours, listAll } from "./reports";
@@ -47,7 +48,9 @@ export async function userNames(clockify: {
 }
 
 /** Whether the viewer is a workspace owner or admin, from the verified token: `isAdmin(ctx)` in a page or view. */
-export function isAdmin(ctx: { readonly claims: { readonly workspaceRole?: unknown } }): boolean {
+export function isAdmin(ctx: {
+  readonly claims: Pick<ClockifyAddonClaims, "workspaceRole">;
+}): boolean {
   return isClockifyAdminRole(ctx.claims.workspaceRole);
 }
 
