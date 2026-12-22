@@ -98,6 +98,7 @@ const STORED_COUNT =
 /**
  * Record a finished entry, or drop it when it is shorter than the minimum.
  * The total moves by the difference to what the ledger held, in the same transaction, so a repeated delivery or page counts once.
+ * A workspace that was removed in the meantime has no row in ledger_workspaces, and gets no entry.
  */
 export async function record(
   db: SqlDatabase,
@@ -113,13 +114,13 @@ export async function record(
       [entry.seconds, ...ids, ...ids, workspaceId],
     ),
     sql(
-      "INSERT INTO ledger_entries (workspace_id, entry_id, user_id, seconds, minutes) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET user_id = excluded.user_id, seconds = excluded.seconds, minutes = excluded.minutes",
+      "INSERT INTO ledger_entries (workspace_id, entry_id, user_id, seconds, minutes) SELECT workspace_id, ?, ?, ?, ? FROM ledger_workspaces WHERE workspace_id = ? ON CONFLICT (workspace_id, entry_id) DO UPDATE SET user_id = excluded.user_id, seconds = excluded.seconds, minutes = excluded.minutes",
       [
-        workspaceId,
         entry.id,
         entry.userId,
         entry.seconds,
         minutesOf(entry.seconds),
+        workspaceId,
       ],
     ),
   ]);

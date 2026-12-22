@@ -20,10 +20,11 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   for (const userId of users) {
     if (done.has(userId)) continue;
     await syncUser(db, ctx.clockify, ctx.workspaceId, userId, ctx.fence);
+    // An uninstall can come after the fence, so write only while the workspace has its row.
     await db.run(
       sql(
-        "INSERT INTO ledger_backfilled (workspace_id, user_id) VALUES (?, ?) ON CONFLICT (workspace_id, user_id) DO NOTHING",
-        [ctx.workspaceId, userId],
+        "INSERT INTO ledger_backfilled (workspace_id, user_id) SELECT workspace_id, ? FROM ledger_workspaces WHERE workspace_id = ? ON CONFLICT (workspace_id, user_id) DO NOTHING",
+        [userId, ctx.workspaceId],
       ),
     );
   }

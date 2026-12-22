@@ -402,6 +402,72 @@ test("a deletion that arrives again after the entry was restored keeps its row",
   ]);
 });
 
+test("a late deletion that Clockify does not let the add-on check keeps the row", async (t) => {
+  const { ana, apollo, ...at } = await office(t);
+  const id = await at.anaSaves({
+    ...apollo,
+    description: "Work",
+    start: "2026-11-03T06:00:00Z",
+    end: "2026-11-03T18:00:00Z",
+  });
+  assert.equal((await at.user("DELETE", `/time-entries/${id}`)).status, 204);
+  const deleted = at.clock.events.at(-1)!;
+  await at.clock.act("timeEntries.restore", { timeEntryId: id });
+  await at.clock.advance(0);
+  // Clockify answers 401 to the add-on's read.
+  at.clock.inject({ kind: "expired-token", remaining: 1, caller: "addon" });
+  const answer = await at.clock.sendWebhook(
+    "TIME_ENTRY_DELETED",
+    JSON.parse(deleted.requestBody) as object,
+  );
+  assert.equal(at.clock.clearFaults(), 0, "The add-on did not meet it.");
+  assert.equal(answer.ok, false);
+  assert.deepEqual((await at.page()).rows, [
+    `${ana} · 2026-11-03 06:00 UTC · 12 h 0 min`,
+  ]);
+});
+
+test("an entry that became short leaves the page, also when Clockify refuses to take off its only tag", async (t) => {
+  const { apollo, ...at } = await office(t);
+  const start = "2026-11-03T06:00:00Z";
+  const work = { ...apollo, description: "Work", start };
+  const id = await at.anaSaves({ ...work, end: "2026-11-03T18:00:00Z" });
+  assert.equal((await at.page()).rows.length, 1);
+  at.clock.configure({ settings: { forceTags: true } });
+  const { tagIds } = await at.entry(id);
+  const two = { ...work, tagIds, end: "2026-11-03T08:00:00Z" };
+  const edited = await at.user("PUT", `/time-entries/${id}`, two);
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  await at.clock.advance(HOUR);
+  assert.deepEqual(await at.tags(id), ["long-entry"]);
+  assert.equal((await at.page()).empty, true);
+});
+
+test("a long entry is not listed with its old length while Clockify does not save its tag", async (t) => {
+  const { ana, apollo, ...at } = await office(t);
+  const start = "2026-11-03T06:00:00Z";
+  const work = { ...apollo, description: "Work", start };
+  const id = await at.anaSaves({ ...work, end: "2026-11-03T18:00:00Z" });
+  at.clock.inject({
+    kind: "before-write",
+    operation: "timeEntries.update",
+    caller: "addon",
+    remaining: 1,
+  });
+  const fourteen = { ...work, tagIds: [], end: "2026-11-03T20:00:00Z" };
+  const edited = await at.user("PUT", `/time-entries/${id}`, fourteen);
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal(at.clock.clearFaults(), 0, "The add-on did not meet it.");
+  assert.deepEqual(await at.tags(id), []);
+  assert.equal((await at.page()).empty, true);
+  // Clockify sends the webhook again.
+  await at.clock.advance(HOUR);
+  assert.deepEqual(await at.tags(id), ["long-entry"]);
+  assert.deepEqual((await at.page()).rows, [
+    `${ana} · 2026-11-03 06:00 UTC · 14 h 0 min`,
+  ]);
+});
+
 test("an entry of exactly a fractional threshold is not flagged", async (t) => {
   const { apollo, ...at } = await office(t);
   const answer = await at.clock.sendLifecycle("SETTINGS_UPDATED", {

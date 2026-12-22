@@ -13,9 +13,13 @@ const gone = () =>
     body: { code: 501, message: "TIMEENTRY doesn't belong to Workspace" },
   });
 
+const refusal = (statusCode: number, code: number, message: string) =>
+  new ClockifyApiError({ statusCode, body: { code, message } });
+
 /**
  * One entry and the add-on's handler. `during` runs while the add-on holds the answer of its first read, as another
- * delivery that Clockify sends at the same time does. The emulator cannot hold a read, so the test calls the handler.
+ * delivery that Clockify sends at the same time does. `refuse` gives the error of a read of the delivery, counted from
+ * 1. The emulator cannot hold a read, so the test calls the handler.
  */
 async function office() {
   const db = createSqliteDatabase(":memory:");
@@ -32,11 +36,14 @@ async function office() {
     },
   };
   let exists = true;
+  let refuse: (read: number) => Error | undefined = () => undefined;
   const deliver = async (event: string, during?: () => Promise<void>) => {
     let reads = 0;
     const get = async () => {
       const answer = exists && structuredClone(entry);
       if (++reads === 1) await during?.();
+      const refused = refuse(reads);
+      if (refused) throw refused;
       if (!answer) throw gone();
       return answer;
     };
@@ -53,6 +60,9 @@ async function office() {
     deliver,
     set exists(value: boolean) {
       exists = value;
+    },
+    set refuse(value: typeof refuse) {
+      refuse = value;
     },
     rows: async () =>
       (await db.run(sql("SELECT entry_id FROM entry_lengths", []))).length,
@@ -77,5 +87,40 @@ test("a deletion that overlaps the restoring of its entry does not take the entr
     await at.deliver("TIME_ENTRY_RESTORED");
     assert.equal(await at.rows(), 1);
   });
+  assert.equal(await at.rows(), 1);
+});
+
+test("a refused read is no proof of a deletion: the delivery fails and the entry stays", async () => {
+  const at = await office();
+  await at.deliver("NEW_TIME_ENTRY");
+  for (const error of [
+    refusal(401, 4017, "Token is not valid"),
+    refusal(401, 401, "Addon with id a1 does not have permission X."),
+    refusal(403, 403, "Forbidden"),
+    refusal(400, 501, "Something else"),
+  ])
+    for (const [event, from] of [
+      ["TIME_ENTRY_UPDATED", 1],
+      ["TIME_ENTRY_UPDATED", 2],
+      ["TIME_ENTRY_DELETED", 1],
+    ] as const) {
+      at.refuse = (read) => (read >= from ? error : undefined);
+      await assert.rejects(at.deliver(event), error);
+      assert.equal(await at.rows(), 1, `${event}, read ${from}: ${error}`);
+    }
+});
+
+test("an entry that Clockify does not find for a moment after a read found it stays", async () => {
+  const at = await office();
+  at.refuse = (read) => (read === 2 || read === 3 ? gone() : undefined);
+  await at.deliver("NEW_TIME_ENTRY");
+  assert.equal(await at.rows(), 1);
+});
+
+test("an update whose entry Clockify never finds removes nothing", async () => {
+  const at = await office();
+  await at.deliver("NEW_TIME_ENTRY");
+  at.refuse = gone;
+  await at.deliver("TIME_ENTRY_UPDATED");
   assert.equal(await at.rows(), 1);
 });

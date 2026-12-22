@@ -209,6 +209,25 @@ test("A restored entry counts again, also when its deletion arrives once more", 
   assert.equal(await sidebar(), "1 entries, 2.00 hours");
 });
 
+test("A late deletion that Clockify does not let the add-on check leaves the entry in the ledger", async (t) => {
+  const { clock, save, sidebar, delivered } = await start(t);
+  const { id } = await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+  );
+  await save("DELETE", "/time-entries/" + id);
+  const deleted = delivered("TIME_ENTRY_DELETED");
+  await clock.act("timeEntries.restore", { timeEntryId: id });
+  await clock.advance(0);
+  // Clockify answers 401 to the add-on's read.
+  clock.inject({ kind: "expired-token", remaining: 1, caller: "addon" });
+  const answer = await clock.sendWebhook("TIME_ENTRY_DELETED", deleted);
+  assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
+  assert.equal(answer.ok, false);
+  assert.equal(await sidebar(), "1 entries, 2.00 hours");
+});
+
 test("A split corrects the entry that Clockify names at once, and the hourly job adds the new part", async (t) => {
   const { clock, save, sidebar, runDueJobs } = await start(t);
   const { id } = await save(

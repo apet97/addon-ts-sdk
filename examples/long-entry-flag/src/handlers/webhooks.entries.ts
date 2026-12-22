@@ -3,6 +3,7 @@ import { createClockifyLag } from "@apet97/clockify115-sdk/lag";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
+import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { WebhookHandler } from "../generated/handlers.js";
 import { TAG, database, forget, isLong, remember } from "../lib/flags.js";
 
@@ -12,25 +13,27 @@ type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 const MAX_READS = 5;
 
 /**
- * Clockify can answer "not found" for an entry that was just created. So the first read of a delivery is made up to
- * five times in 1.5 seconds, a tenth of the SDK's usual waits: Clockify waits about 8 seconds for the answer.
+ * Clockify can answer "not found" for an entry that was just created. So a read that finds no entry is made up to five
+ * times in 1.5 seconds, a tenth of the SDK's usual waits: Clockify waits about 8 seconds for the answer. A deletion
+ * expects "not found" and reads once.
  */
 const lag = createClockifyLag({ scale: 0.1 });
 
 /**
- * The entry as Clockify has it now, or undefined when Clockify does not find it. After a deletion, or after a read
- * that found the entry, any refusal means that it is gone. Another failure fails the delivery, and Clockify sends it
- * again.
+ * The entry as Clockify has it now, or undefined when Clockify does not find it. Another refusal, such as a token
+ * without the permission, says nothing about the entry: it fails the delivery, and Clockify sends it again.
  */
-async function current(ctx: Context, first: boolean) {
+async function current(ctx: Context) {
+  const deleted = ctx.event === "TIME_ENTRY_DELETED";
   const read = () =>
     ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id });
   try {
-    return await (first ? lag.readJustCreated(read) : read());
+    return await (deleted ? read() : lag.readJustCreated(read));
   } catch (error) {
     const failure = classifyClockifyError(error);
-    if (first ? failure?.code === "not_found" : failure?.retryable === false)
-      return;
+    if (failure?.code === "not_found") return;
+    // The emulator refuses the read of a deleted entry with its own 501, where Clockify answers "not found".
+    if (deleted && failure?.serverCode === "emulator_unknown") return;
     throw error;
   }
 }
@@ -65,9 +68,13 @@ async function tagId(ctx: Context, deadline: number): Promise<string> {
 
 type Entry = NonNullable<Awaited<ReturnType<typeof current>>>;
 
-/** Give a finished entry longer than the threshold the tag, and take it off any other entry. Returns the entry as saved. */
+/**
+ * Give a finished entry longer than the threshold the tag, and take it off any other entry. Returns the entry as saved.
+ * The row goes before the save, so an entry that Clockify refuses to save is not listed with its old length.
+ */
 async function tag(
   ctx: Context,
+  db: SqlDatabase,
   entry: Entry,
   long: boolean,
   deadline: number,
@@ -76,6 +83,7 @@ async function tag(
   const known = long || tags.length ? await tagId(ctx, deadline) : undefined;
   const tagged = known !== undefined && tags.includes(known);
   if (long === tagged) return entry;
+  await forget(db, ctx.workspaceId, ctx.payload.id);
   const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
   const update = {
     timeEntryId: entry.id!,
@@ -109,7 +117,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const fresh = ctx.event !== "TIME_ENTRY_DELETED";
   let kept: string | undefined;
   for (let reads = 0; reads < MAX_READS; reads++) {
-    const read = await current(ctx, fresh && kept === undefined);
+    const read = await current(ctx);
     // No proof of a deletion: the entry waits for its next event.
     if (!read && fresh && kept === undefined) return;
     if (kept === (read ? stateOf(read) : "gone")) return;
@@ -119,14 +127,14 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
       continue;
     }
     const long = isLong(read, ctx.settings.thresholdHours);
-    const entry = await tag(ctx, read, long, deadline);
+    if (!long) await forget(db, ctx.workspaceId, ctx.payload.id);
+    const entry = await tag(ctx, db, read, long, deadline);
     if (long)
       await remember(db, ctx.workspaceId, {
         ...entry,
         id: entry.id!,
         userId: entry.userId!,
       });
-    else await forget(db, ctx.workspaceId, ctx.payload.id);
     kept = stateOf(entry);
   }
   throw new Error("The entry changed after every read.");

@@ -314,6 +314,24 @@ test("A deletion that arrives again after the entry was restored does not take i
   assert.deepEqual(await listed(twin), ["3 min 0 s"]);
 });
 
+test("A late deletion that Clockify does not let the add-on check leaves the entry on the page", async (t) => {
+  const twin = await start(t);
+  const { clock } = twin;
+  const owner = person(twin, clock.fetch);
+  const id = await owner.add("2026-11-02T09:00:00Z", "2026-11-02T09:03:00Z");
+  await owner.remove(id);
+  const deleted = clock.events.at(-1)!;
+  await clock.act("timeEntries.restore", { timeEntryId: id });
+  assert.deepEqual(await listed(twin), ["3 min 0 s"]);
+  // Clockify answers 401 to the add-on's read.
+  clock.inject({ kind: "expired-token", remaining: 1, caller: "addon" });
+  const body = JSON.parse(deleted.requestBody) as object;
+  const answer = await clock.sendWebhook("TIME_ENTRY_DELETED", body);
+  assert.equal(clock.clearFaults(), 0, "The add-on did not meet the fault.");
+  assert.equal(answer.ok, false);
+  assert.deepEqual(await listed(twin), ["3 min 0 s"]);
+});
+
 test("A split corrects the entry that Clockify names, and the new part is listed when it is next saved", async (t) => {
   const twin = await start(t);
   const { clock } = twin;

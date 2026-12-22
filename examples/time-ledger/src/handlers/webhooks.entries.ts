@@ -7,27 +7,29 @@ import { database, finished, record, remove } from "../lib/ledger.js";
 const MAX_READS = 5;
 
 /**
- * Clockify can answer "not found" for an entry that was just created. So the first read of a delivery is made up to
- * five times in 1.5 seconds, a tenth of the SDK's usual waits: Clockify waits about 8 seconds for the answer.
+ * Clockify can answer "not found" for an entry that was just created. So a read that finds no entry is made up to five
+ * times in 1.5 seconds, a tenth of the SDK's usual waits: Clockify waits about 8 seconds for the answer. A deletion
+ * expects "not found" and reads once.
  */
 const lag = createClockifyLag({ scale: 0.1 });
 
 type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 
 /**
- * The entry as Clockify has it now, or undefined when Clockify does not find it. After a deletion, or after a read
- * that found the entry, any refusal means that it is gone. Another failure fails the delivery, and Clockify sends it
- * again.
+ * The entry as Clockify has it now, or undefined when Clockify does not find it. Another refusal, such as a token
+ * without the permission, says nothing about the entry: it fails the delivery, and Clockify sends it again.
  */
-async function current(ctx: Context, first: boolean) {
+async function current(ctx: Context) {
+  const deleted = ctx.event === "TIME_ENTRY_DELETED";
   const read = () =>
     ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id });
   try {
-    return await (first ? lag.readJustCreated(read) : read());
+    return await (deleted ? read() : lag.readJustCreated(read));
   } catch (error) {
     const failure = classifyClockifyError(error);
-    if (first ? failure?.code === "not_found" : failure?.retryable === false)
-      return;
+    if (failure?.code === "not_found") return;
+    // The emulator refuses the read of a deleted entry with its own 501, where Clockify answers "not found".
+    if (deleted && failure?.serverCode === "emulator_unknown") return;
     throw error;
   }
 }
@@ -43,7 +45,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const fresh = ctx.event !== "TIME_ENTRY_DELETED";
   let kept: string | undefined;
   for (let reads = 0; reads < MAX_READS; reads++) {
-    const read = await current(ctx, fresh && kept === undefined);
+    const read = await current(ctx);
     // No proof of a deletion: the hourly reconcile adds the entry.
     if (!read && fresh && kept === undefined) return;
     const state = JSON.stringify(read ?? null);

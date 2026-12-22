@@ -26,10 +26,13 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 - A timer that someone starts with the tag keeps it while it runs. The next edit or the stop decides.
 - Clockify can answer "not found" for an entry that was just created. The add-on asks again for 1.5 seconds. An entry that
   is not there by then is checked when it is next saved.
+- An entry that Clockify shows and then does not find for 1.5 seconds counts as deleted. It comes back when it is next
+  saved.
 - Clockify has no request that changes only the tags. The add-on saves the whole entry with the values that it read just
   before, so it can undo an edit that a person saves in the same moment.
-- When Clockify refuses to save the entry, the entry is neither tagged nor listed. For example, that happens when
-  the workspace requires a project and the entry has none.
+- When Clockify refuses to save the entry, the entry keeps the tags that it has and is not listed. So a long entry can
+  stay without the tag, for example when the workspace requires a project and the entry has none. An entry that is now
+  short can keep the tag, for example when the workspace requires a tag and the entry has no other one.
 - The page lists at most 1000 entries, the longest ones, and says when there are more.
 - The page names people by their Clockify user ID.
 
@@ -37,7 +40,8 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 
 - [`tests/independent.test.ts`](tests/independent.test.ts) checks the promises above as a person would, with two people
   and two projects.
-- [`tests/overlap.test.ts`](tests/overlap.test.ts) runs two deliveries of one entry at the same time.
+- [`tests/overlap.test.ts`](tests/overlap.test.ts) runs two deliveries of one entry at the same time, and
+  deliveries whose reads Clockify refuses.
 - [`tests/page.test.ts`](tests/page.test.ts) checks the page with more than 1000 entries.
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the approved invariants against the Clockify twin with
   repeated deliveries.

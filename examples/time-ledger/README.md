@@ -20,10 +20,11 @@ full-feature example: its spec uses every kind of declaration the generator supp
 **Webhooks.** A delivery names the entry, and the handler records it as Clockify has it now, or removes it when it was
 deleted, is still running or is shorter than the minimum. It reads the entry again after each write, so a late, reordered
 or overlapping delivery does not bring an older version back. The total moves by the difference to what the ledger held,
-in the same transaction, so a repeated delivery counts once. Three cases wait for the next reconcile:
+in the same transaction, so a repeated delivery counts once. Four cases wait for the next reconcile:
 
 - Clockify can answer "not found" for an entry that was just created. The add-on asks again for 1.5 seconds, and does not
   take the answer for a deletion.
+- An entry that Clockify shows and then does not find for 1.5 seconds counts as deleted.
 - No recording shows whether Clockify reports the new part of a split entry. The part that the event names is corrected
   at once.
 - A reconcile or a backfill can write the list that it read just before a webhook changed the same entry.
@@ -38,7 +39,8 @@ changed in between.
 **Settings.** A new minimum applies to new deliveries at once and to the stored entries with the next reconcile. It can
 be a fraction, such as 2.5.
 
-**Removal.** `DELETED` removes the workspace's rows from all four tables.
+**Removal.** `DELETED` removes the workspace's rows from all four tables. A webhook or a backfill that is still running at
+that moment writes no new row.
 
 ## Invariants
 
@@ -54,6 +56,9 @@ deliveries injected, an upgrade from migration 1 with stored data, and removal.
 - The page shows Clockify's finished entries and hours.
 - An upgrade keeps every stored entry.
 - Removal deletes the installation and the add-on's rows (built in).
+
+[`tests/removal.test.ts`](tests/removal.test.ts) stops a backfill, and lets an uninstall overtake a backfill and a
+webhook. [`tests/overlap.test.ts`](tests/overlap.test.ts) runs overlapping deliveries and reads that Clockify refuses.
 
 [`tests/planted.test.ts`](tests/planted.test.ts) plants nine bugs in a copy of `src` and shows that each breaks a
 named invariant.

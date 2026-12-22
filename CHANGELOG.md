@@ -209,7 +209,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The examples `short-entries`, `long-entry-flag` and `time-ledger` read an entry again for every
   webhook, a deletion included, and once more after each write. Before, a deletion that arrived
   again after a restore, and an update that overlapped a deletion, left a wrong row. "Not found" for
-  a new entry is no longer taken for a deletion: the add-on asks again for 1.5 seconds.
+  a new entry is no longer taken for a deletion: the add-on asks again for 1.5 seconds. A read that
+  Clockify refuses for another reason, such as a missing permission, fails the delivery and removes
+  nothing.
+- `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
+  became short stayed on the page with its old length when Clockify refused to save it.
 - `time-ledger` counts a stopped timer, a restored entry and the first part of a split entry at
   once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
 - `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
@@ -220,6 +224,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   it in the three examples.
 - The backfill of `time-ledger` stores which users it finished, so a stopped run skips nobody when
   the members change.
+- A webhook or a job of `time-ledger` that an uninstall overtakes leaves no row behind.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
