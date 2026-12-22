@@ -12155,7 +12155,8 @@ export declare function writeOnce<T>(write: () => Promise<T>, options?: WriteOnc
 ```ts
 import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import type { ClockifySettings, ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import type { ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import { type Collection } from "./common.js";
 import { type ComponentAsset, type Definition } from "./definition.js";
 import { type Route, type Webhook } from "./handlers.js";
 import { type Machine } from "./job-machines.js";
@@ -12185,7 +12186,24 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: Machine[];
-    managed: ClockifySettings | undefined;
+    managed: import("./settings.js").ManagedSettings<Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+        readonly id?: string;
+        readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+        readonly settings?: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+            readonly id?: string;
+            readonly value?: string | number | boolean | string[];
+            readonly fractions?: boolean;
+        }>;
+        readonly groups?: Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+        }>;
+    }>> | undefined;
 } | Promise<{
     manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
     policy: Policy;
@@ -12193,7 +12211,24 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: Machine[];
-    managed: ClockifySettings | undefined;
+    managed: import("./settings.js").ManagedSettings<Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+        readonly id?: string;
+        readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+        readonly settings?: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+            readonly id?: string;
+            readonly value?: string | number | boolean | string[];
+            readonly fractions?: boolean;
+        }>;
+        readonly groups?: Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+        }>;
+    }>> | undefined;
 }>;
 export type AddonPlan = Awaited<ReturnType<typeof buildPlan>>;
 export {};
@@ -12277,7 +12312,24 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         links: LinkRoute[];
         subscriptions: import("./compile.js").Subscription[];
         machines: import("./job-machines.js").Machine[];
-        managed: import("../clockify/generated/v1_6.js").ClockifySettings | undefined;
+        managed: import("./settings.js").ManagedSettings<import("./common.js").Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings?: import("./common.js").Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+            readonly groups?: import("./common.js").Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+                readonly id?: string;
+                readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+                readonly settings: import("./common.js").Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                    readonly id?: string;
+                    readonly value?: string | number | boolean | string[];
+                    readonly fractions?: boolean;
+                }>;
+            }>;
+        }>> | undefined;
     };
     definition: Definition;
     env: RuntimeEnv & {
@@ -13831,7 +13883,41 @@ export declare function settingsManifest(spec: ManagedSettings): ClockifySetting
  */
 export declare function fractionProblem(spec: ManagedSettings, values: Readonly<Record<string, unknown>>): string | undefined;
 export type Values = Readonly<Record<string, SettingValue>>;
-export declare function settingValues(spec: ClockifySettings | undefined, ...sources: readonly Readonly<Record<string, unknown>>[]): Values | undefined;
+/** The settings whose unfit saved value the owner of the add-on has heard of. */
+export declare const UNFIT_SETTINGS_COLLECTION = "clockify:unfit-settings";
+/** A setting that does not take a value, and why. It never holds the value, which can be a secret or an address. */
+export interface UnfitSetting {
+    readonly id: string;
+    readonly reason: string;
+}
+export declare const unfitText: ({ id, reason }: UnfitSetting) => string;
+/**
+ * The value of each declared setting: the one in `saved` when the setting takes it, else the default, which the
+ * manifest check guarantees. `unfit` names the settings that do not take their saved value.
+ */
+export declare function settingValues(spec: ManagedSettings | undefined, saved?: Readonly<Record<string, unknown>>): {
+    readonly values: Values;
+    readonly unfit: readonly UnfitSetting[];
+};
+/**
+ * What the settings are after an admin saved them. Clockify can send a setting that nobody changed, and the add-on may
+ * not take its value since an update. So only a changed value is refused, and an unchanged one stays `stored` as it is,
+ * for an update that takes it again.
+ */
+export declare function settingsChange(spec: ManagedSettings, saved: Readonly<Record<string, unknown>>, sent: readonly {
+    readonly id: string;
+    readonly value: unknown;
+}[]): {
+    changed: string[];
+    /** Why the add-on does not take what was sent, for its owner and without a value. Empty when it does. */
+    refused: string[];
+    /** The part of it that the person who saved the settings can repair. */
+    problem: string | undefined;
+    values: Readonly<Record<string, SettingValue>>;
+    stored: {
+        [x: string]: unknown;
+    };
+};
 export {};
 ```
 
