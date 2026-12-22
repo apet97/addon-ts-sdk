@@ -21,6 +21,8 @@ import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
 
 const CODE_BUGS = 20;
+/** How often a test runs again, without a bug and with it, before the bug counts as missed. */
+const PAIRS = 3;
 const MAX_WORKERS = 4;
 /** A test that runs this much longer with the bug than without it does not end, and somebody notices that. */
 const SLOWER = 5;
@@ -62,7 +64,54 @@ function testFlags(script = "") {
     );
 }
 
-/** The bugs that the project lists itself: a place in src, its text and the text that plants the bug. */
+/**
+ * One bug that the project lists itself, or the reason why it cannot be planted: a place in src, its text and the text
+ * that plants the bug. The generator writes some texts once for each page or view, so an entry can say `all` and plant
+ * the bug at each of these places.
+ */
+function declaredBug(
+  { bug, file, from, to, all = false },
+  sources,
+  typeErrors,
+) {
+  if (
+    ![bug, file, from].every((value) => typeof value === "string" && value) ||
+    typeof to !== "string"
+  )
+    return "needs bug, file, from and to as text.";
+  if (typeof all !== "boolean") return '"all" must be true or false.';
+  const outdated =
+    "Write the entry for the code as it is now. Remove it only if the add-on no longer does what the bug is about.";
+  const source = sources.get(file);
+  if (source === undefined) return `there is no ${file}. ${outdated}`;
+  const parts = source.split(from);
+  const count = parts.length - 1;
+  if (!count) return `${file} does not contain the text of "from". ${outdated}`;
+  if (count > 1 && !all)
+    return `${file} contains the text of "from" ${count} times. If the bug belongs at each of these places, add "all": true to the entry. If it belongs at one of them, make "from" longer.`;
+  if (from === to) return '"to" is the same text as "from".';
+  const changed = parts.join(to);
+  const [error] = typeErrors(file, changed);
+  if (error)
+    return `${file} does not compile with "to", so no test could meet the bug: ${error}`;
+  const lines = parts.slice(1).map(
+    (_, at) =>
+      parts
+        .slice(0, at + 1)
+        .join(from)
+        .split("\n").length,
+  );
+  return {
+    kind: "declared",
+    places: [...new Set(lines)].map((line) => `${file}:${line}`),
+    bug,
+    check:
+      "This add-on's tests/planted.json lists this bug because a check must notice it. Restore or write that check.",
+    sources: new Map([[file, changed]]),
+  };
+}
+
+/** The bugs of the project's own list. A list with a wrong entry is refused, and the message names each wrong one. */
 async function declaredBugs(directory, sources, typeErrors) {
   let text;
   try {
@@ -79,37 +128,17 @@ async function declaredBugs(directory, sources, typeErrors) {
     wrong(error.message);
   }
   if (!Array.isArray(list)) wrong("Write a list of { bug, file, from, to }.");
-  return list.map((entry, index) => {
-    const { bug, file, from, to } = entry ?? {};
-    if (
-      ![bug, file, from].every((value) => typeof value === "string" && value) ||
-      typeof to !== "string"
-    )
-      wrong(`Entry ${index} needs bug, file, from and to as text.`);
-    const source = sources.get(file);
-    if (source === undefined) wrong(`Entry ${index}: there is no ${file}.`);
-    if (source.split(from).length !== 2)
-      wrong(
-        `Entry ${index} (${bug}): ${file} must contain the text of "from" exactly once.`,
-      );
-    if (from === to)
-      wrong(`Entry ${index} (${bug}): "to" is the same text as "from".`);
-    const changed = source.replace(from, () => to);
-    const [error] = typeErrors(file, changed);
-    if (error)
-      wrong(
-        `Entry ${index} (${bug}): ${file} does not compile with "to", so no test could meet the bug: ${error}`,
-      );
-    const line = source.slice(0, source.indexOf(from)).split("\n").length;
-    return {
-      kind: "declared",
-      places: [`${file}:${line}`],
-      bug,
-      check:
-        "This add-on's tests/planted.json lists this bug because a check must notice it. Restore or write that check.",
-      sources: new Map([[file, changed]]),
-    };
+  const bugs = list.map((entry) =>
+    declaredBug(entry ?? {}, sources, typeErrors),
+  );
+  const problems = bugs.flatMap((problem, index) => {
+    const { bug } = list[index] ?? {};
+    return typeof problem === "string"
+      ? [`Entry ${index}${bug ? ` (${bug})` : ""}: ${problem}`]
+      : [];
   });
+  if (problems.length) wrong(problems.join("\n"));
+  return bugs;
 }
 
 /** The types of the project's src: its program, and the compile errors that a changed file would have. */
@@ -600,9 +629,14 @@ class Trials {
     };
   }
 
+  /** End every test that runs now. */
+  stopAll() {
+    for (const child of this.children) stop(child);
+  }
+
   close() {
     this.ended = true;
-    for (const child of this.children) stop(child);
+    this.stopAll();
   }
 }
 
@@ -616,6 +650,26 @@ async function inTurn(items, workers, work) {
     }),
   );
   return results;
+}
+
+/** What makes a test file slow by nature: rules that play many records, and a Worker that it builds or starts. */
+const slowByNature = /\bcheckInvariants\b|\bfrom ["'](?:esbuild|miniflare)["']/;
+
+/** The test files in the order in which a run with a time limit starts them: those that are slow by nature last. */
+export async function quickFirst({ directory, tests }) {
+  const read = (file) =>
+    readFile(join(directory, file), "utf8").catch(() => "");
+  const slow = new Set();
+  for (const test of tests) {
+    const text = await read(test);
+    // A test often starts its Worker in a file beside it.
+    const beside = [...text.matchAll(/\bfrom ["'](\.\/[^"']+)\.js["']/g)].map(
+      ([, path]) => read(join(dirname(test), `${path}.ts`)),
+    );
+    const texts = [text, ...(await Promise.all(beside))];
+    if (texts.some((text) => slowByNature.test(text))) slow.add(test);
+  }
+  return [...tests].sort((a, b) => slow.has(a) - slow.has(b));
 }
 
 /** Take the test that finds a bug soonest, by its time and by how often it found one so far. */
@@ -663,21 +717,34 @@ export function withoutRandomIds(seen, known) {
   return shown;
 }
 
+/** Whether all runs showed the same at one place. */
+const alike = ([first, ...others], what) =>
+  others.every((run) => same(first.get(what), run.get(what)));
+
+/** What only the first run shows at one place, and what only the second one shows there. */
+function between(what, right, wrong) {
+  const [bodies, others] = [right, wrong].map(
+    (run) => run.get(what) ?? new Set(),
+  );
+  const was = [...bodies].find((body) => !others.has(body));
+  const is = [...others].find((body) => !bodies.has(body));
+  return { what: what.slice(0, 160), ...excerpts(was, is) };
+}
+
 /**
  * The first thing that somebody can see (an answer, a request to Clockify, a stored row) and that differs with the
- * bug: the same in all runs without it (`rights`), and different in each run with it (`wrongs`).
+ * bug: the same in all runs without it (`rights`), and the same other thing in all runs with it (`wrongs`).
  */
 export function visibleDifference(rights, wrongs) {
   const [right] = rights;
   const [wrong] = wrongs;
-  for (const what of new Set([...right.keys(), ...wrong.keys()])) {
-    const bodies = right.get(what);
-    if (!rights.every((run) => same(bodies, run.get(what)))) continue;
-    if (wrongs.some((run) => same(bodies, run.get(what)))) continue;
-    const was = [...(bodies ?? [])].find((body) => !wrong.get(what)?.has(body));
-    const is = [...(wrong.get(what) ?? [])].find((body) => !bodies?.has(body));
-    return { what: what.slice(0, 160), ...excerpts(was, is) };
-  }
+  for (const what of new Set([...right.keys(), ...wrong.keys()]))
+    if (
+      alike(rights, what) &&
+      alike(wrongs, what) &&
+      !same(right.get(what), wrong.get(what))
+    )
+      return between(what, right, wrong);
 }
 
 /** The values in a page or in JSON text. */
@@ -687,25 +754,43 @@ const values = (bodies = []) =>
   );
 
 /**
- * The first answer that differs between the runs without the bug, and that holds a new value in each run with it. So
- * nobody can tell whether the new value comes from the bug. A page that a test reads until a job ends also differs from
- * run to run, but its values are the same few.
+ * The first thing that each run with the bug shows in another way than all runs without it, while the runs of one side
+ * also differ among themselves. So nobody can tell whether the bug causes it. When the runs without the bug differ, each
+ * run with it must hold a new value: a page that a test reads until a job ends also differs from run to run, but its
+ * values are the same few.
  */
 export function hiddenDifference(rights, wrongs) {
   const [right] = rights;
-  for (const [what, bodies] of right) {
-    if (rights.every((run) => same(bodies, run.get(what)))) continue;
+  const [wrong] = wrongs;
+  const places = [...rights, ...wrongs].flatMap((run) => [...run.keys()]);
+  for (const what of new Set(places)) {
+    if (alike(rights, what)) {
+      const differs = (run) => !same(right.get(what), run.get(what));
+      if (alike(wrongs, what) || !wrongs.every(differs)) continue;
+      return between(what, right, wrong);
+    }
     const shown = new Set(rights.flatMap((run) => values(run.get(what))));
-    const [is, isAgain] = wrongs.map((run) =>
+    const added = wrongs.map((run) =>
       values(run.get(what)).find((value) => !shown.has(value)),
     );
-    if (is === undefined || isAgain === undefined) continue;
+    if (added.includes(undefined)) continue;
     const others = new Set(
       rights.slice(1).flatMap((run) => values(run.get(what))),
     );
-    const was = values(bodies).find((value) => !others.has(value));
-    return { what: what.slice(0, 160), ...excerpts(was, is) };
+    const was = values(right.get(what)).find((value) => !others.has(value));
+    return { what: what.slice(0, 160), ...excerpts(was, added[0]) };
   }
+}
+
+/**
+ * The effect of a bug that no test notices: a `difference` that all runs show, or one that stays `undecided`. More runs
+ * can end an effect, but they cannot begin one.
+ */
+export function effectOf(rights, wrongs) {
+  const difference = visibleDifference(rights, wrongs);
+  if (difference) return { difference };
+  const undecided = hiddenDifference(rights, wrongs);
+  return undecided && { undecided };
 }
 
 /** The part of two texts around their first difference. */
@@ -776,7 +861,8 @@ async function load(directory) {
  * nothing that anybody can see is not reported as missed: `unseen` counts these.
  *
  * With `within` (seconds) it starts with the bugs that show a weak test most often and ends at that time. Then
- * `tried` is smaller than `planned`.
+ * `tried` is smaller than `planned`. A test file that has not passed twice when half of the time is over takes no part:
+ * `slow` names it, and `onlySlow` the places whose bug only such a file could notice.
  */
 export async function checkPlantedBugs({
   directory = ".",
@@ -802,6 +888,8 @@ export async function checkPlantedBugs({
     untested: [],
     unreached: [],
     untried: [],
+    slow: [],
+    onlySlow: [],
     skipped: [],
     worker: project.spec.runtime === "worker",
   };
@@ -833,6 +921,24 @@ export async function checkPlantedBugs({
   const timer =
     within !== undefined &&
     setTimeout(aborted, Math.max(0, within * 1000 - (Date.now() - started)));
+  const first = new Map();
+  let half = false;
+  let late = false;
+  // The second half of a time limit is for the bugs. Then the files that have passed are enough, and the others end.
+  const goOn = () => {
+    late =
+      half && [...first.values()].some((runs) => runs.every(({ ok }) => ok));
+    if (late) trials.stopAll();
+  };
+  const halfTime =
+    within !== undefined &&
+    setTimeout(
+      () => {
+        half = true;
+        goOn();
+      },
+      Math.max(0, within * 500 - (Date.now() - started)),
+    );
   const finished = () => {
     signal?.throwIfAborted();
     report.ok =
@@ -859,19 +965,30 @@ export async function checkPlantedBugs({
     const alone = (test) => trials.start(probed, test, { whole: true });
     // The unchanged copy runs each test twice at once. A test that needs a port or much time for itself fails here, and
     // would also fail beside the runs with a bug. By itself such a test shows whether it runs in a copy at all.
-    const first = await Promise.all(
-      project.tests.map((test) =>
-        trials.together(Math.min(2, workers), async () =>
-          workers > 1
-            ? Promise.all([alone(test), alone(test)])
-            : [await alone(test), await alone(test)],
-        ),
+    const tests =
+      within === undefined ? project.tests : await quickFirst(project);
+    await Promise.all(
+      tests.map((test) =>
+        trials.together(Math.min(2, workers), async () => {
+          const run = async () => (late ? { ok: false } : alone(test));
+          const runs =
+            workers > 1
+              ? await Promise.all([run(), run()])
+              : [await run(), await run()];
+          if (late || trials.ended) return;
+          first.set(test, runs);
+          goOn();
+        }),
       ),
     );
+    clearTimeout(halfTime);
+    report.slow = tests.filter((test) => !first.has(test));
     const usable = [];
-    for (const [index, test] of project.tests.entries()) {
-      const [{ ms, sites, seen }, second] = first[index];
-      const failed = first[index].find(({ ok }) => !ok);
+    for (const test of tests) {
+      const runs = first.get(test);
+      if (!runs) continue;
+      const [{ ms, sites, seen }, second] = runs;
+      const failed = runs.find(({ ok }) => !ok);
       if (!failed) {
         const ids = commonIds(seen, second.seen);
         const shown = (run) => withoutRandomIds(run.seen, ids);
@@ -880,7 +997,7 @@ export async function checkPlantedBugs({
           ms,
           sites,
           shown,
-          rights: first[index].map(shown),
+          rights: runs.map(shown),
         });
         continue;
       }
@@ -915,6 +1032,12 @@ export async function checkPlantedBugs({
           !differs(id).length && reached((sites) => sites.get(id) === false),
       )
       .map(place);
+    if (report.slow.length) {
+      // A file that took no part may reach these places.
+      const { unreached, untested } = report;
+      report.onlySlow = [...unreached, ...untested].map(({ place }) => place);
+      report.unreached = report.untested = [];
+    }
     const differing = project.sites.filter(({ id }) => differs(id).length);
     const chosen = chooseSites(differing, CODE_BUGS);
     report.untried = differing
@@ -932,7 +1055,7 @@ export async function checkPlantedBugs({
       };
     });
     const bugs = [...helpers, ...code, ...declared];
-    report.planned = bugs.length;
+    if (!report.slow.length) report.planned = bugs.length;
 
     const found = new Map();
     const unstable = new Set();
@@ -989,26 +1112,31 @@ export async function checkPlantedBugs({
         });
       }
       const { kind, places, bug: does, check, needs } = bug;
+      if (report.slow.length) {
+        // A file that took no part may notice it.
+        report.onlySlow.push(...places);
+        return rm(copy, { recursive: true, force: true });
+      }
       const unnoticed = { kind, places, bug: does, check };
       const met = kind !== "platform" || passed.some(({ applied }) => applied);
       let difference;
       let undecided;
       for (const { test, ms, shown, rights, wrong } of met ? passed : []) {
+        const runs = [[...rights], [wrong]];
         // Most bugs that no test notices show nothing in the first run, so nothing needs a second run.
-        if (!visibleDifference(rights.slice(0, 1), [wrong])) continue;
-        // The third run without the bug has the same load beside it as the second one with it.
-        const [wrongAgain, right] = await Promise.all([
-          against(test, ms),
-          trials.run(probed, test, { whole: true }),
-        ]);
-        if (trials.ended) return;
-        const runs = [
-          [...rights, shown(right)],
-          [wrong, shown(wrongAgain)],
-        ];
-        difference = visibleDifference(...runs);
+        let effect = effectOf(...runs);
+        for (let pair = 0; effect && pair < PAIRS; pair++) {
+          // In turn, so both meet the same load: it decides how many states of a page a test sees until a job ends.
+          const right = await trials.run(probed, test, { whole: true });
+          const wrongAgain = await against(test, ms);
+          if (trials.ended) return;
+          runs[0].push(shown(right));
+          runs[1].push(shown(wrongAgain));
+          effect = effectOf(...runs);
+        }
+        difference = effect?.difference;
         if (difference) break;
-        undecided ??= hiddenDifference(...runs);
+        undecided ??= effect?.undecided;
       }
       report.tried++;
       if (
@@ -1035,6 +1163,7 @@ export async function checkPlantedBugs({
     return finished();
   } finally {
     clearTimeout(timer);
+    clearTimeout(halfTime);
     for (const name of signals) process.off(name, interrupted);
     signal?.removeEventListener("abort", aborted);
     clean();

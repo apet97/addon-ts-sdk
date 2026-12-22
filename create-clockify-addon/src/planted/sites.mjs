@@ -81,11 +81,13 @@ export function codeSites(ts, file, text) {
       }
       if (kind) {
         const start = node.getStart(source);
-        const { line, character } = source.getLineAndCharacterOfPosition(start);
+        const operatorStart = operatorToken.getStart(source);
+        const { line } = source.getLineAndCharacterOfPosition(start);
         const code = (to) => to.getText(source).replace(/\s+/g, " ");
         const change = flipped[operator] ?? (operator === "+" ? "-" : "+");
         sites.push({
-          id: `${file}:${line + 1}:${character + 1}:${kind}`,
+          // Both sums of `a + b + c` begin at one place, and each has its own operator.
+          id: `${file}:${operatorStart}`,
           file,
           line: line + 1,
           kind,
@@ -96,7 +98,7 @@ export function codeSites(ts, file, text) {
             start,
             end: node.getEnd(),
             operator,
-            operatorStart: operatorToken.getStart(source),
+            operatorStart,
             operatorEnd: operatorToken.getEnd(),
             change,
           },

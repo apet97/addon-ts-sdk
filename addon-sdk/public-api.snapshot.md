@@ -4106,7 +4106,8 @@ export declare class ClockifyAddonClient {
      * Sends a request. A write that Clockify refused for its own rate limit (a 429 whose `message` is "Too many
      * requests!" or "Too many requests") was not applied, so it is sent again through the peer SDK's
      * `resendRefusedWrite`: after the refusal's wait, or 1 s doubling to 10 s, plus jitter, at most 10 times. Without the
-     * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is.
+     * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is. A write that does not name the
+     * record that it changes (a start or a stop of a timer, or the delete of an invoice line) is sent once.
      */
     private send;
     private sendOnce;
@@ -8284,7 +8285,8 @@ export declare class ClockifyAddonClient {
      * Sends a request. A write that Clockify refused for its own rate limit (a 429 whose `message` is "Too many
      * requests!" or "Too many requests") was not applied, so it is sent again through the peer SDK's
      * `resendRefusedWrite`: after the refusal's wait, or 1 s doubling to 10 s, plus jitter, at most 10 times. Without the
-     * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is.
+     * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is. A write that does not name the
+     * record that it changes (a start or a stop of a timer, or the delete of an invoice line) is sent once.
      */
     private send;
     private sendOnce;
@@ -8379,6 +8381,7 @@ export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
+export { limitedSettings, type LimitedSettings } from "./limited-writes.js";
 export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
@@ -9110,9 +9113,10 @@ export interface RefusalLog {
     readonly refusals: readonly TwinRefusal[];
     /**
      * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
-     * log is added and written as a warning. A request without an add-on token is a person's and is not logged.
+     * log is added and written as a warning. A request without an add-on token is a person's and is not logged, and
+     * neither is one that comes while `quiet` says so.
      */
-    watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch;
+    watch(fetch: typeof globalThis.fetch, quiet?: () => boolean): typeof globalThis.fetch;
     /**
      * Put the result in the place of a test's `transport`. It answers the same. When the transport itself answers a write
      * of the add-on with a success, the twin never gets the write, so no refusal can say that its answer is not measured.
@@ -9130,6 +9134,29 @@ export declare function refusalLog(): RefusalLog;
  */
 export declare function formatRefusal({ operation, method, path, reason }: TwinRefusal): string;
 export {};
+```
+
+### testing/limited-writes.d.ts
+
+```ts
+import type { TwinEmulator } from "./emulator.js";
+/** A write of the add-on to Clockify. A report is read with POST. */
+export declare const isWrite: ({ method, url }: Request) => boolean;
+export interface LimitedSettings {
+    /** Whether Clockify refused a write. Otherwise `lost` says nothing about the add-on. */
+    readonly refused: boolean;
+    /**
+     * Save the managed settings as an admin who changes each field, once as usual and once while Clockify refuses the
+     * first write of each kind. Then save the declared values again. Returns each refused write that never came through.
+     * `settled` waits for the jobs that the event started, and `later` runs the scheduled jobs, which may repair it.
+     */
+    lost(options?: {
+        settled?(): Promise<unknown>;
+        later?(): Promise<unknown>;
+    }): Promise<string[]>;
+}
+/** Stand between the add-on and the emulator. Call it before the add-on starts. */
+export declare function limitedSettings(clock: TwinEmulator, settings: unknown): LimitedSettings;
 ```
 
 ### testing/updates.d.ts
@@ -9558,13 +9585,16 @@ export interface BridgeGuardOptions {
     /** Throws a `JobFenceError` only for a request that it did not send. */
     readonly fetch?: typeof fetch;
     readonly writeFence?: () => Promise<void> | void;
-    /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. */
+    /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. `saved` counts those of them that Clockify answered with success. */
     readonly writes?: {
         count: number;
+        saved?: number;
     };
     /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`. Every repeat, by this guard or the SDK, spends the call's one budget: its maxRetries, or `policy.addon.waits` when it sets none (generated from the paired SDK model). The fence runs before each repeat, and a failed fence ends the call. A write is never sent again. Without a fence, the guard sends each request once. */
     readonly repeatFence?: () => Promise<void>;
 }
+/** Clockify's own rate-limit refusal, for a call that the kit does not send because of an earlier one. */
+export declare function rateLimitRefusal(retryAfterMs: number): Response;
 /** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
 export declare function createBridgeGuard({ workspaceId, origins: { api, reports }, scopeGuard, fetch: dispatch, writeFence, writes, repeatFence, }: BridgeGuardOptions): typeof fetch;
 export {};
@@ -11357,6 +11387,8 @@ export declare function clockHourIn(day: string, hour: number, timeZone: string)
 
 ```ts
 import { JobFenceError } from "../jobs/fence.js";
+import { type UnnamedRecord } from "../shared/unnamed-record.js";
+export declare function sentBody(request: Request): Promise<unknown>;
 /**
  * Refuse a request that Clockify is known to refuse, before it is sent. The error is the one that Clockify's own
  * answer gives, a `BadRequestError` with Clockify's message, marked as not sent. After a send, an
@@ -11369,6 +11401,11 @@ export declare function refuseKnownInput(operation: string, request: Request): P
  * a job can be sent again.
  */
 export declare function stoppedWrite({ reason }: JobFenceError): Promise<Error>;
+/**
+ * Clockify's rate-limit refusal of a write that does not name the record that it changes. No helper of the Clockify SDK
+ * sends the write again, because the message is not Clockify's own and the mark says that nothing was applied.
+ */
+export declare function refusedOnce(record: UnnamedRecord, response: Response): Promise<Error>;
 /** Clockify's message about an input that the client refused to send, or undefined for another error. */
 export declare function inputRefusalOf(error: unknown): string | undefined;
 ```
@@ -11732,8 +11769,7 @@ export declare function forEachRecord<T>(records: Iterable<T> | AsyncIterable<T>
 ### define/import-plan.d.ts
 
 ```ts
-/** One piece of time that the source has now. An event of several days has one piece for each day. */
-export interface ImportPiece<T> {
+interface Place {
     /**
      * The event that the piece belongs to, the same in every read of the source, also after the event moves: the source's
      * ID of the event and, for an event that repeats, the original start of the occurrence. Never a row number or a time
@@ -11742,13 +11778,14 @@ export interface ImportPiece<T> {
     readonly occurrence: string;
     /** The day of the piece, as YYYY-MM-DD. */
     readonly day: string;
+}
+/** One piece of time that the source has now. An event of several days has one piece for each day. */
+export interface ImportPiece<T> extends Place {
     /** The entry that Clockify should have for this piece. */
     readonly entry: T;
 }
 /** What the add-on stored for a piece when it last wrote it to Clockify. */
-export interface ImportedPiece {
-    readonly occurrence: string;
-    readonly day: string;
+export interface ImportedPiece extends Place {
     readonly entryId: string;
     /** `fingerprint` of the entry that the add-on wrote. */
     readonly written: string;
@@ -11773,22 +11810,36 @@ export interface ImportPlanInput<T> {
     readonly current: ReadonlyMap<string, T>;
     /** A text that is equal for two entries exactly when the fields that the add-on writes are equal. */
     fingerprint(entry: T): string;
+    /**
+     * The series of an occurrence, such as the source's ID of the event without the original start, or `null` for an event
+     * that does not repeat. When a person moves a whole series, or one event and all that follow it, the original starts
+     * change, so the source has other occurrences. Only the series shows that they are the events that the add-on knows.
+     */
+    seriesOf(occurrence: string): string | null;
 }
 export interface ImportPlan<T> {
     readonly create: readonly ImportPiece<T>[];
-    /** The source changed and the person did not: write `entry` to `entryId`. */
+    /**
+     * The source changed and the person did not: write `entry` to `entryId`, then store this piece in place of `was`. When
+     * the event moved, `was` has another day or occurrence.
+     */
     readonly update: readonly (ImportPiece<T> & {
         readonly entryId: string;
+        readonly was: ImportedPiece;
     })[];
     /** The source no longer has the piece and the person did not change its entry: delete the entry. */
     readonly remove: readonly ImportedPiece[];
-    /** The person changed or deleted the entry in Clockify. Their change wins: write nothing, and say so on the page. */
+    /**
+     * The person changed or deleted the entry in Clockify. Their change wins: write nothing, and say so on the page. When
+     * the event moved too, `moved` is its new place: store this row there, so that no later run books the event again.
+     */
     readonly left: readonly (ImportedPiece & {
         readonly by: "changed" | "deleted";
+        readonly moved?: ImportPiece<T>;
     })[];
     /**
-     * The event moved here from a day whose entry stays: a person changed or deleted it, or the day is outside the window.
-     * To create this piece would book the event twice, so write nothing, and say so on the page.
+     * The event moved here from a day outside the window, where its entry stays. To create this piece would book the event
+     * twice, so write nothing, and say so on the page.
      */
     readonly held: readonly ImportPiece<T>[];
 }
@@ -11796,11 +11847,14 @@ export interface ImportPlan<T> {
  * What to write so that Clockify follows a source outside it, such as a calendar. It only decides; the add-on writes.
  *
  * It matches by `occurrence` and `day`, so a piece that becomes longer or shorter is an update, a day that an event lost
- * is a removal and a day that it gained is a create. An entry that a person changed or deleted in Clockify is left
- * alone, also when the source changes later or loses the piece, and an event that moves away from it is `held`. Keep the
- * stored row of such a piece: without it, the next run creates the entry again. Entries outside `window` are not touched.
+ * is a removal and a day that it gained is a create. An event that lost one day and gained another has moved, and its
+ * entry moves with it. So has an event of a series that the source no longer has, when a new one of the same series is
+ * less than one step of the series away. An entry that a person changed or deleted in Clockify is left alone, also when
+ * the source changes, moves or loses the piece. Keep the stored row of such a piece: without it, the next run creates
+ * the entry again. Entries outside `window` are not touched.
  */
 export declare function planImport<T>(input: ImportPlanInput<T>): ImportPlan<T>;
+export {};
 ```
 
 ### define/secrets.d.ts
@@ -11963,9 +12017,9 @@ import type { PossiblyCommittedCause } from "@apet97/clockify115-sdk/write-outco
 export interface WriteOnceOptions<T> {
     /**
      * Look for the write's effect after an answer that does not settle it: a 429 with another body than Clockify's own
-     * rate-limit message, a 5xx, another error reply, a
-     * timeout or a lost answer. Return the record when Clockify has it (for an update: when the record shows the new
-     * value), or `undefined`. It only decides whether the write is known to be applied; it never starts a resend.
+     * rate-limit message, a 5xx, a timeout or a lost answer. Return the record when Clockify has it (for an update: when
+     * the record shows the new value), or `undefined`. It only decides whether the write is known to be applied; it never
+     * starts a resend. After a refusal it looks once, at once, because somebody else can have made the same change.
      */
     readonly readBack?: () => Promise<T | undefined>;
     /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
@@ -11977,17 +12031,12 @@ export interface WriteOnceOptions<T> {
      * is ignored, so a job's `ctx.fence` fits.
      */
     readonly beforeResend?: () => unknown;
-    /**
-     * Epoch milliseconds on the real clock: a resend whose pause would end at or after it is not sent, and the outcome is
-     * `rate-limited`. Use it where a caller waits, as Clockify does for a webhook delivery.
-     */
-    readonly deadline?: number;
     /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
     readonly signal?: AbortSignal;
     /**
      * The waits before and between looks, from `createClockifyLag` in `@apet97/clockify115-sdk/lag`. By default the
-     * read-back waits 5 s, and 30 s more before a second look when the first finds nothing. In a page or view, pass
-     * `createClockifyLag({ scale: 0 })` to look once at once.
+     * read-back waits 5 s, and 30 s more before a second look when the first finds nothing. A request leaves out a wait
+     * for which it has no time, and looks at once.
      */
     readonly lag?: ClockifyLag;
     /** The ID of the answer. Defaults to its `id` string; `false` for a write that answers without a record. */
@@ -11999,7 +12048,7 @@ export interface FreshRead<R> {
      * Read the record now, and return it, or `undefined` when it no longer needs the write. It runs before the first send
      * and before each resend, and `write` gets what it returned. A resend can come most of a minute after the first
      * send, and a person can change the record in that time: a body built before would overwrite the change. What it
-     * throws ends the helper; nothing was applied.
+     * throws ends the helper; nothing was applied. For the start of a timer it returns `undefined` while one runs.
      */
     readonly read: () => Promise<R | undefined>;
 }
@@ -12015,15 +12064,20 @@ export type WriteOnceResult<T> =
     readonly readBack: boolean;
 }
 /**
- * Clockify is known to refuse this input, so it was not sent. `message` is Clockify's own text, such as "Tag name
- * cannot be longer than 100." Show it to the person. The same input is refused again.
+ * Clockify said no, so nothing was applied. `message` is its own text, such as "Tag name cannot be longer than 100."
+ * Show it to the person. The same write is refused again until something changes in Clockify.
  */
  | {
     readonly status: "refused";
     readonly message: string;
+    /** The HTTP status of the answer. Without it, Clockify is known to refuse this input, so it was not sent. */
+    readonly statusCode?: number;
     readonly error: unknown;
 }
-/** The request never left the add-on, in any attempt. Sending it later is safe. */
+/**
+ * The request never left the add-on, in any attempt. Sending it later is safe, except for a write that does not name
+ * its record: see `rate-limited`.
+ */
  | {
     readonly status: "not-sent";
     readonly attempts: number;
@@ -12031,7 +12085,9 @@ export type WriteOnceResult<T> =
 }
 /**
  * Clockify refused every send for its own rate limit (a 429 whose `message` is "Too many requests!" or "Too many
- * requests"), which it answers before applying a write, so nothing was applied. Sending it later is safe.
+ * requests"), which it answers before applying a write, so nothing was applied. Sending it later is safe. A start or
+ * a stop of a timer and the delete of an invoice line do not name the record that they change: read the running timer
+ * or the lines again first. The message of `error` says so.
  */
  | {
     readonly status: "rate-limited";
@@ -12062,8 +12118,18 @@ export type WriteOnceResult<T> =
  * write again after the refusal's `Retry-After` or a pause of 1 s doubling up to 10 s, plus jitter, at most 10 times, checking
  * `beforeResend` (and, through a job's `ctx.clockify`, the job's fence) before each resend; refused every time, the
  * outcome is `rate-limited`. A request that provably never left the add-on is sent again at most `attempts` times with
- * a growing pause. Any other answer that does not settle the write, a 429 with another body included, runs
+ * a growing pause. When Clockify says no (a 4xx with its message, but no timeout and no rate limit), the outcome is
+ * `refused` at once. Any other answer that does not settle the write, a 429 with another body included, runs
  * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
+ *
+ * A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After a pause
+ * that can be another timer or another line, so they are sent again only with `read`. Without it, one refusal ends the
+ * helper with `rate-limited`.
+ *
+ * A job waits as long as Clockify asks. In a request somebody waits for the answer: a person 25 s for a page, view,
+ * action or link, Clockify 7 s for a webhook or a lifecycle call. A wait that would end too late for that is not
+ * started, and the outcome comes at once: `rate-limited`, `not-sent` or `unresolved`. For an outcome that the handler
+ * of a request cannot use, throw its `error`: the kit then answers how much is saved and when to try again.
  *
  * ```ts
  * const get = () => ctx.clockify.timeEntries.get({ timeEntryId });
@@ -12089,7 +12155,8 @@ export declare function writeOnce<T>(write: () => Promise<T>, options?: WriteOnc
 ```ts
 import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import type { ClockifySettings, ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import type { ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import { type Collection } from "./common.js";
 import { type ComponentAsset, type Definition } from "./definition.js";
 import { type Route, type Webhook } from "./handlers.js";
 import { type Machine } from "./job-machines.js";
@@ -12119,7 +12186,24 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: Machine[];
-    managed: ClockifySettings | undefined;
+    managed: import("./settings.js").ManagedSettings<Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+        readonly id?: string;
+        readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+        readonly settings?: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+            readonly id?: string;
+            readonly value?: string | number | boolean | string[];
+            readonly fractions?: boolean;
+        }>;
+        readonly groups?: Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+        }>;
+    }>> | undefined;
 } | Promise<{
     manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
     policy: Policy;
@@ -12127,7 +12211,24 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: Machine[];
-    managed: ClockifySettings | undefined;
+    managed: import("./settings.js").ManagedSettings<Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+        readonly id?: string;
+        readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+        readonly settings?: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+            readonly id?: string;
+            readonly value?: string | number | boolean | string[];
+            readonly fractions?: boolean;
+        }>;
+        readonly groups?: Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+        }>;
+    }>> | undefined;
 }>;
 export type AddonPlan = Awaited<ReturnType<typeof buildPlan>>;
 export {};
@@ -12157,6 +12258,7 @@ import type { RequestBudget, RequestBudgetOptions, RequestOwner } from "./budget
 import type { Kit } from "./kit.js";
 import type { SentWrites } from "./failures.js";
 import { type AddonEvent, type AddonObserver } from "./observe.js";
+import { type arrival, type RequestTime } from "./request-time.js";
 import { type OutsideEnv } from "./outside.js";
 export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions, OutsideEnv {
     /** Exact Clockify iframe parent. Required to verify the signed service origins. */
@@ -12195,8 +12297,9 @@ export type Fence = {
     readonly pause?: (ms: number) => Promise<void>;
 } & RequestOwner);
 export declare const continuation: unique symbol;
-type ContextRequest = AddonRequest & {
+export type ContextRequest = AddonRequest & {
     readonly [continuation]?: WaitUntil;
+    readonly [arrival]?: number;
 };
 export declare function errorReporter(onError?: AddonErrorReporter): AddonErrorReporter;
 export declare function services(definition: Definition, plan: AddonPlan, stores: AddonStores, jobs: JobService, env: RuntimeEnv & {
@@ -12209,17 +12312,36 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         links: LinkRoute[];
         subscriptions: import("./compile.js").Subscription[];
         machines: import("./job-machines.js").Machine[];
-        managed: import("../clockify/generated/v1_6.js").ClockifySettings | undefined;
+        managed: import("./settings.js").ManagedSettings<import("./common.js").Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings?: import("./common.js").Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+            readonly groups?: import("./common.js").Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+                readonly id?: string;
+                readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+                readonly settings: import("./common.js").Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                    readonly id?: string;
+                    readonly value?: string | number | boolean | string[];
+                    readonly fractions?: boolean;
+                }>;
+            }>;
+        }>> | undefined;
     };
     definition: Definition;
     env: RuntimeEnv & {
         readonly parentOrigin: string;
     };
     stores: AddonStores;
-    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, writes, acceptedSettings, generation, writeFence: handlerFence, route, }?: {
+    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, writes, time, acceptedSettings, generation, writeFence: handlerFence, route, }?: {
         viewer?: string;
         /** Learns what the handler changed: the writes that it sent to Clockify, and a job that it started. */
         writes?: SentWrites;
+        /** The time that the request has for its answer. Without it, nobody waits. */
+        time?: RequestTime;
         acceptedSettings?: Values;
         /** The installation generation the caller already checked; storage binds to it. */
         generation?: string;
@@ -12259,7 +12381,6 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     variables: Readonly<Record<string, string>>;
 };
 export type Services = ReturnType<typeof services>;
-export {};
 ```
 
 ### define/definition.d.ts
@@ -13762,7 +13883,41 @@ export declare function settingsManifest(spec: ManagedSettings): ClockifySetting
  */
 export declare function fractionProblem(spec: ManagedSettings, values: Readonly<Record<string, unknown>>): string | undefined;
 export type Values = Readonly<Record<string, SettingValue>>;
-export declare function settingValues(spec: ClockifySettings | undefined, ...sources: readonly Readonly<Record<string, unknown>>[]): Values | undefined;
+/** The settings whose unfit saved value the owner of the add-on has heard of. */
+export declare const UNFIT_SETTINGS_COLLECTION = "clockify:unfit-settings";
+/** A setting that does not take a value, and why. It never holds the value, which can be a secret or an address. */
+export interface UnfitSetting {
+    readonly id: string;
+    readonly reason: string;
+}
+export declare const unfitText: ({ id, reason }: UnfitSetting) => string;
+/**
+ * The value of each declared setting: the one in `saved` when the setting takes it, else the default, which the
+ * manifest check guarantees. `unfit` names the settings that do not take their saved value.
+ */
+export declare function settingValues(spec: ManagedSettings | undefined, saved?: Readonly<Record<string, unknown>>): {
+    readonly values: Values;
+    readonly unfit: readonly UnfitSetting[];
+};
+/**
+ * What the settings are after an admin saved them. Clockify can send a setting that nobody changed, and the add-on may
+ * not take its value since an update. So only a changed value is refused, and an unchanged one stays `stored` as it is,
+ * for an update that takes it again.
+ */
+export declare function settingsChange(spec: ManagedSettings, saved: Readonly<Record<string, unknown>>, sent: readonly {
+    readonly id: string;
+    readonly value: unknown;
+}[]): {
+    changed: string[];
+    /** Why the add-on does not take what was sent, for its owner and without a value. Empty when it does. */
+    refused: string[];
+    /** The part of it that the person who saved the settings can repair. */
+    problem: string | undefined;
+    values: Readonly<Record<string, SettingValue>>;
+    stored: {
+        [x: string]: unknown;
+    };
+};
 export {};
 ```
 
@@ -13957,6 +14112,7 @@ export declare function registerWebhooks(router: Router, services: Services): (w
 ```ts
 import type { SqlStatement } from "../stores/sql.js";
 import type { AddonEvent } from "./observe.js";
+import type { RequestTime } from "./request-time.js";
 import type { SharedRequestBudget } from "./shared-budget.js";
 /** Clockify's documented limit for add-on calls is 50 requests per second per workspace. */
 export declare const CLOCKIFY_WORKSPACE_REQUEST_LIMIT = 50;
@@ -13978,11 +14134,18 @@ export interface RequestOwner {
     /** The same question as a query: it gives a row while the run owns its job. */
     owned(): SqlStatement;
 }
+interface CallOptions {
+    /** The run of a job that sends the calls. */
+    readonly owner?: RequestOwner;
+    /** The time of the request that sends the calls. A job has none. */
+    readonly time?: RequestTime;
+}
 /**
  * One budget for every Clockify request an instance sends for a workspace: requests, webhooks,
  * lifecycle hooks and jobs share it. No window of one second holds more than `perSecond`
  * dispatches, and waiting requests go out in arrival order. A 429 pauses the whole workspace for
- * the wait it asks for. With `shared`, each dispatch also reserves a slot in the database, at
+ * the wait it asks for. A call that has no time for the pause is not sent: it gets the same refusal at
+ * once. With `shared`, each dispatch also reserves a slot in the database, at
  * least 1001/`perSecond` ms after the workspace's previous one from any process; the pause after a
  * 429 stays per process. The run of a job checks that it owns its job after the wait in line, before
  * each dispatch: in the reservation itself, or by a query of its own without `shared`. When it lost its
@@ -13994,13 +14157,11 @@ export declare function createRequestBudget(options?: RequestBudgetOptions, hook
     readonly shared?: SharedRequestBudget;
 }): {
     perSecond: number;
-    wrap: (workspaceId: string, dispatch?: typeof fetch, options?: {
-        readonly retryReads?: boolean;
-        readonly owner?: RequestOwner;
-    }) => typeof fetch;
+    wrap: (workspaceId: string, dispatch?: typeof fetch, { owner, time }?: CallOptions) => typeof fetch;
     pause: (workspaceId: string, ms: number) => void;
 };
 export type RequestBudget = ReturnType<typeof createRequestBudget>;
+export {};
 ```
 
 ### define/observe.d.ts

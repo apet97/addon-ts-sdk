@@ -1,6 +1,7 @@
 import { brandClass } from "../shared/brand";
 import { isCanonicalLoopbackHostname } from "../shared/loopback";
 import { addon, errors } from "../generated/behavior-policy";
+import { unnamedRecord, markUnnamed, readFirst } from "../shared/unnamed-record";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { ClockifyInstallationRecord } from "../clockify/clockify-installation-store";
 import type { ClockifySettings } from "../clockify/clockify-models";
@@ -254,7 +255,8 @@ export class ClockifyAddonClient {
    * Sends a request. A write that Clockify refused for its own rate limit (a 429 whose `message` is "Too many
    * requests!" or "Too many requests") was not applied, so it is sent again through the peer SDK's
    * `resendRefusedWrite`: after the refusal's wait, or 1 s doubling to 10 s, plus jitter, at most 10 times. Without the
-   * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is.
+   * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is. A write that does not name the
+   * record that it changes (a start or a stop of a timer, or the delete of an invoice line) is sent once.
    */
   private async send<T>(
     segments: readonly string[],
@@ -276,17 +278,30 @@ export class ClockifyAddonClient {
       (signal): signal is AbortSignal => signal !== undefined && signal !== null,
     );
     const signal = signals.length > 1 ? AbortSignal.any(signals) : signals.at(0);
-    return resend.resendRefusedWrite(() => this.sendOnce(segments, options, consume), {
-      ...(signal && { signal }),
-      refusal: (error) =>
-        error instanceof ClockifyAddonHttpError &&
-        error.status === 429 &&
-        sdkErrors.isClockifyRateLimitBody(parsedBody(error.responseBody))
-          ? error.retryAfterMs === undefined
-            ? {}
-            : { retryAfterMs: error.retryAfterMs }
-          : undefined,
-    });
+    const refusal = (error: unknown) =>
+      error instanceof ClockifyAddonHttpError &&
+      error.status === 429 &&
+      sdkErrors.isClockifyRateLimitBody(parsedBody(error.responseBody))
+        ? error.retryAfterMs === undefined
+          ? {}
+          : { retryAfterMs: error.retryAfterMs }
+        : undefined;
+    const sendOnce = () => this.sendOnce(segments, options, consume);
+    const record = await unnamedRecord(
+      (options.method ?? "GET").toUpperCase(),
+      "/" + segments.join("/"),
+      () => (typeof body === "string" ? parsedBody(body) : undefined),
+    );
+    if (!record) return resend.resendRefusedWrite(sendOnce, { ...(signal && { signal }), refusal });
+    try {
+      return await sendOnce();
+    } catch (error) {
+      if (error instanceof Error && refusal(error)) {
+        error.message += " " + readFirst(record);
+        markUnnamed(error, record);
+      }
+      throw error;
+    }
   }
 
   private async sendOnce<T>(

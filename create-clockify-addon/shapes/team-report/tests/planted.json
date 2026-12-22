@@ -27,6 +27,7 @@
     "bug": "an add-on that opens the page for everybody",
     "file": "src/generated/addon.ts",
     "from": "accessLevel: \"ADMINS\"",
-    "to": "accessLevel: \"EVERYONE\""
+    "to": "accessLevel: \"EVERYONE\"",
+    "all": true
   }
 ]

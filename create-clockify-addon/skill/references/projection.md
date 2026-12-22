@@ -2,7 +2,7 @@
 
 Use a projection when the add-on needs many entries often: a total on each page view, a pace, an alert after a change. Do not write webhooks, a table and a reconcile job for that by hand. Late, repeated and lost webhooks, deletes and running timers each break such code in its own way, and the SDK handles all of them. An add-on that reads a few entries now and then needs no copy: use `timeEntriesIn` (`local-time.md`).
 
-Declare the copy in `projections`. Its name is also its table name. See the [projection fields](spec.md#projection).
+Declare the copy in `projections`. Its name is also its table name. See the [projection fields](spec-parts.md#projection).
 
 ```json
 {

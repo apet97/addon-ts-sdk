@@ -566,7 +566,7 @@ function renderProposal(parts) {
           : `- ${name}: ${weight} times as often.`,
       ),
       suite.defaults.length ? "" : undefined,
-      "Built in: every page answers, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, and uninstall removes the installation and every row of the add-on's tables.",
+      "Built in: every page answers and shows names instead of IDs, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, and uninstall removes the installation and every row of the add-on's tables.",
     ]),
     section(
       "Risks to review",
@@ -1069,7 +1069,7 @@ export async function generateApprovedAddon({ directory = "." } = {}) {
 }
 
 /** The files of the handlers that nobody wrote yet. */
-async function stubHandlers(directory) {
+export async function stubHandlers(directory) {
   const spec = JSON.parse(await read(directory, workflowFiles.spec));
   const plan = compileSpec(spec, {
     directory,

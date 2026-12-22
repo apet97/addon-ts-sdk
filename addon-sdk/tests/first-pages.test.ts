@@ -64,6 +64,8 @@ describe("the check of a list that comes in pages", { timeout: 300_000 }, () => 
     for (const wrong of [
       "await ctx.clockify.reports.detailed({ ...days, detailedFilter: { page: 1, pageSize: 200 } });",
       "await ctx.clockify.reports.detailed({ ...days, detailedFilter: detailedFilter({ page: 1, pageSize: 200 }) });",
+      // The fields of a body may also stand inside `body`, and the stub of a handler shows them there.
+      "await ctx.clockify.reports.detailed({ body: { ...days, detailedFilter: { page: 1, pageSize: 200 } } });",
       // The helper of the client gives the function the request that it got.
       `const request = { ...days, detailedFilter: detailedFilter({ page: 1, pageSize: 200 }) };
   await runTimeReport(request, (sent) => ctx.clockify.reports.detailed(sent));`,
@@ -95,6 +97,18 @@ const readUsers = (clockify: Clockify) => (request: Users) => clockify.users.lis
   const pages = Math.ceil((first.timeentries?.length ?? 0) / 200);
   for (let page = 2; page <= pages; page++)
     await ctx.clockify.reports.detailed({ ...days, detailedFilter: detailedFilter({ page, pageSize: 200 }) });`,
+      ],
+      // An agent wrote this loop in the benchmark, with the body as the stub shows it.
+      [
+        `for (let page = 1; ; page++) {
+    const { timeentries } = await ctx.clockify.reports.detailed({
+      body: { ...days, detailedFilter: { page, pageSize: 200 } },
+    });
+    if (!timeentries?.length) break;
+  }`,
+      ],
+      [
+        "await ctx.clockify.reports.detailed({ body: { ...days, detailedFilter: { page: 1, pageSize: 1 } } });",
       ],
       // Only the totals, the newest entry, the one timer of a person, and the records with one exact name.
       [

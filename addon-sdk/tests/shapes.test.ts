@@ -7,7 +7,9 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import {
   approveAddon,
   checkAddonReadiness,
+  checkPlantedBugs,
   createFromShape,
+  generateFromSpec,
   proposeAddon,
   startAddonRequest,
   type ShapeName,
@@ -151,6 +153,50 @@ describe("a new add-on from a shape", { timeout: 300_000 }, () => {
     });
   });
 
+  // The generator writes the access level of each page and view, and the other text once for the whole add-on.
+  const extensions: [
+    shape: ShapeName,
+    change: string,
+    part: (spec: { components: { report: object }; outside: object }) => object,
+    added: object,
+    text: string,
+    places: number,
+  ][] = [
+    [
+      "team-report",
+      "a second view for admins",
+      ({ components }) => components.report,
+      { views: { people: { accessLevel: "ADMINS", uses: ["users.list"] } } },
+      'accessLevel: "ADMINS"',
+      2,
+    ],
+    [
+      "threshold-alert",
+      "a second service",
+      ({ outside }) => outside,
+      { archive: { address: { typedBy: "ADMINS" }, sends: ["the name of a project"] } },
+      'lostAnswer: "leave"',
+      1,
+    ],
+  ];
+  it.each(extensions)(
+    "%s keeps its listed bugs with %s",
+    async (shape, _change, part, added, text, places) => {
+      const directory = await empty();
+      await createFromShape({ directory, shape });
+      const file = join(directory, "addon.spec.json");
+      const spec = JSON.parse(await readFile(file, "utf8"));
+      Object.assign(part(spec), added);
+      await writeFile(file, JSON.stringify(spec));
+      await generateFromSpec({ directory });
+      const generated = await readFile(join(directory, "src/generated/addon.ts"), "utf8");
+      expect(generated.split(text).length - 1).toBe(places);
+      // An entry that does not fit is refused before the time begins. CI plants the bugs of each shape in full.
+      const report = await checkPlantedBugs({ directory, within: 1 });
+      expect(report.skipped).toEqual([]);
+    },
+  );
+
   // Each of these adds up or lists whole entries of a day or a month.
   it.each(["team-report", "threshold-alert", "scheduled-export"])(
     "%s asks where an entry over midnight belongs",
@@ -221,15 +267,20 @@ describe("the choice of a shape", () => {
   });
 
   it("reads the same in the skill and the README", async () => {
-    for (const guide of ["skill/SKILL.md", "README.md"]) {
-      const text = await readFile(join(repository, "create-clockify-addon", guide), "utf8");
-      const rows = text
-        .split("\n")
-        .filter((line) => names.some((name) => line.startsWith(`| \`${name}\``)))
-        .map((line) => line.split("|").map((cell) => cell.trim()));
-      expect(rows).toEqual(
-        shapes.map(({ name, take, leave }) => ["", `\`${name}\``, take, leave, ""]),
-      );
-    }
+    const guide = async (name: string) =>
+      (await readFile(join(repository, "create-clockify-addon", name), "utf8")).split("\n");
+    // Prettier pads a table, so the skill has a list: an agent reads the whole page in one answer of its shell.
+    const listed = (await guide("skill/SKILL.md")).filter((line) =>
+      names.some((name) => line.startsWith(`- \`${name}\`:`)),
+    );
+    expect(listed).toEqual(
+      shapes.map(({ name, take, leave }) => `- \`${name}\`: ${take} ${leave}`),
+    );
+    const rows = (await guide("README.md"))
+      .filter((line) => names.some((name) => line.startsWith(`| \`${name}\``)))
+      .map((line) => line.split("|").map((cell) => cell.trim()));
+    expect(rows).toEqual(
+      shapes.map(({ name, take, leave }) => ["", `\`${name}\``, take, leave, ""]),
+    );
   });
 });

@@ -427,6 +427,12 @@ export const invariants = defineInvariants({
     const states = ["idle", "running", "succeeded", "failed", "interrupted"];
     const migrate = (id: string, dropped: string) =>
       `Migration needed: job \`${id}\` drops ${dropped}. A stored run in a dropped state or kind makes each read of it throw, so a new migration must move these rows of \`clockify_job_subjects\` first.`;
+    const form = (field: object) =>
+      spec({
+        settings: { kind: "managed", tabs: [{ id: "t", settings: [{ id: "a", ...field }] }] },
+      });
+    const savedValues =
+      "Saved values of setting `a`: an installation whose saved value does not fit the new setting uses its default. The add-on tells `onError` once for each workspace";
     const newVersion =
       "The SDK applies a version once. If the approved version is deployed, its database keeps what it made, so put the change in a new version. If nothing is deployed yet, change this version.";
     const labels = [
@@ -620,6 +626,39 @@ export const invariants = defineInvariants({
           "Changed spec: `iconPath` is new: `/b.svg`",
           "Changed spec: `name` was `One` and is now `Two`",
         ],
+      ],
+      [
+        "dropped choice of a setting",
+        form({ type: "DROPDOWN_SINGLE", allowedValues: ["x", "y"] }),
+        form({ type: "DROPDOWN_SINGLE", allowedValues: ["x", "z"] }),
+        [
+          "Changed spec: `settings.tabs.t.settings.a.allowedValues` adds `z` and drops `y`",
+          savedValues,
+        ],
+      ],
+      [
+        "another type of a setting",
+        form({ type: "TXT" }),
+        form({ type: "NUMBER" }),
+        [
+          "Changed spec: `settings.tabs.t.settings.a.type` was `TXT` and is now `NUMBER`",
+          savedValues,
+        ],
+      ],
+      [
+        "whole numbers only in a setting",
+        form({ type: "NUMBER", fractions: true }),
+        form({ type: "NUMBER" }),
+        [
+          "Changed spec: `settings.tabs.t.settings.a.fractions` is gone. It was `true`",
+          savedValues,
+        ],
+      ],
+      [
+        "new choice of a setting",
+        form({ type: "DROPDOWN_SINGLE", allowedValues: ["x"] }),
+        form({ type: "DROPDOWN_SINGLE", allowedValues: ["x", "y"] }),
+        ["Changed spec: `settings.tabs.t.settings.a.allowedValues` adds `y`"],
       ],
       [
         "only the spelling of the spec",

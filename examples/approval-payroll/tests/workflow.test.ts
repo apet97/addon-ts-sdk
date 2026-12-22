@@ -380,22 +380,19 @@ test("a payroll system that asks to wait gets the week later, with the time as i
   }
 });
 
-test("a process that stops while the payroll system holds the answer resumes and does not send twice", async () => {
-  await using world = await lab({ leaseMs: 2_000 });
+/** Confirm a week, and stop the process while the payroll system keeps the batch and gives no answer. */
+async function stopWhileSending(world: Lab) {
   await world.configure();
   world.sink.faults.push("hang-after");
   const held = world.sink.hang();
-  assert.equal(
-    (await world.act(MANAGER, "/actions/prepare", { period: WEEK })).status,
-    200,
-  );
-  await world.idle();
-  const { digest } = (await world.period(WEEK))!;
-  await world.act(MANAGER, "/actions/approve", { period: WEEK, digest });
-  await world.act(PAYROLL, "/actions/confirm", { period: WEEK, digest });
+  await world.throughConfirm(WEEK);
   await held;
   assert.equal((await world.period(WEEK))?.export?.status, "sending");
   await world.restart(2 * HOUR);
+}
+
+/** Run the hourly jobs until the week is exported, for at most three hours. The old process has a lease of two seconds. */
+async function exportedOnce(world: Lab) {
   for (
     let hour = 0;
     hour < 3 && (await world.period(WEEK))?.stage !== "exported";
@@ -407,6 +404,28 @@ test("a process that stops while the payroll system holds the answer resumes and
   assert.equal((await world.period(WEEK))?.stage, "exported");
   assert.equal(world.sink.commitsOf(WEEK), 1);
   assert.equal(world.sink.received.length, 1);
+}
+
+test("a process that stops while the payroll system holds the answer resumes and does not send twice", async () => {
+  await using world = await lab({ leaseMs: 2_000 });
+  await stopWhileSending(world);
+  await exportedOnce(world);
+});
+
+test("an export that was sent gets its answer while Clockify does not give the time of one person", async () => {
+  await using world = await lab({ leaseMs: 2_000 });
+  const { fetch } = world.clock;
+  // Only the process that starts after the stop gets this fetch.
+  Object.assign(world.clock, {
+    fetch: (...[input, init]: Parameters<typeof fetch>) =>
+      (input instanceof Request ? input.url : String(input)).includes(
+        `/user/${WORKER2}/time-entries`,
+      )
+        ? Promise.resolve(new Response(null, { status: 403 }))
+        : fetch(input, init),
+  });
+  await stopWhileSending(world);
+  await exportedOnce(world);
 });
 
 test("two weeks are independent, and removal leaves no data", async () => {

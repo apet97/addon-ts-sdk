@@ -193,7 +193,13 @@ export async function main(load, output, again) {
   const [
     { ClockifySignatureParser },
     { emulateAddon },
-    { exampleDeliveries, fillWorkspace, openTwin, watchMessages },
+    {
+      exampleDeliveries,
+      fillWorkspace,
+      limitedSettings,
+      openTwin,
+      watchMessages,
+    },
     { LINK_HEADER, redefineAddon },
     { findOperation },
     { behavior },
@@ -226,6 +232,7 @@ export async function main(load, output, again) {
   const jobs = watchMessages(addon, undefined, again?.first);
   let emulator;
   let unlogged;
+  let limited;
   let twin;
   const isPaged = (operation) =>
     Boolean(findOperation(operation) && pagesOf(behavior, operation));
@@ -288,6 +295,7 @@ export async function main(load, output, again) {
       }),
     );
     giveOddNames(emulator.state);
+    limited = limitedSettings(emulator, manifest.settings);
     ({ fetch: unlogged } = emulator);
     return timedEmulator(emulator, timed);
   };
@@ -378,18 +386,22 @@ export async function main(load, output, again) {
       "These routes answer unsigned requests:",
     );
     installed([]);
+    const reported = errors.length;
+    const accepted = await acceptedForeign({
+      emulateAddon,
+      clock,
+      manifest,
+      now,
+      handler: (request) => app.fetchHandler(request),
+      pages,
+      routes: fixtures.routes,
+      webhookExamples: fixtures.webhookExamples,
+    });
+    // The kit reports a signed webhook of another workspace, and only this check sends one.
+    for (const error of errors.slice(reported)) error.expected = true;
     check(
       "auth.foreign",
-      await acceptedForeign({
-        emulateAddon,
-        clock,
-        manifest,
-        now,
-        handler: (request) => app.fetchHandler(request),
-        pages,
-        routes: fixtures.routes,
-        webhookExamples: fixtures.webhookExamples,
-      }),
+      accepted,
       "Requests signed by another key, for another add-on or with another workspace are refused.",
       "The add-on accepts requests that are not for it:",
     );
@@ -464,6 +476,8 @@ export async function main(load, output, again) {
           origin: new URL(manifest.baseUrl).origin,
         },
         second,
+        ...(typeof manifest.settings === "object" &&
+          spec.lifecycle?.settingsUpdated && { limited }),
         addPeople: () => addPeople(emulator),
         worker: counted,
         sendStranger: (path, init) =>

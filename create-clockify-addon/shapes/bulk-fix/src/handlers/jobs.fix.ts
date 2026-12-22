@@ -1,5 +1,4 @@
-import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
-import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { recordOrGone, writeOnce } from "@apet97/clockify-addon-sdk/define";
 import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { Context } from "../generated/context.js";
@@ -15,13 +14,11 @@ async function fix(
 ): Promise<Outcome> {
   let deleted = false as boolean;
   const read = async () => {
-    try {
-      return await clockify.timeEntries.get({ timeEntryId });
-    } catch (error) {
-      if (!(await isClockifyNotFound(error))) throw error;
-      deleted = true;
-      return undefined;
-    }
+    const entry = await recordOrGone(() =>
+      clockify.timeEntries.get({ timeEntryId }),
+    );
+    deleted = !entry;
+    return entry;
   };
   const result = await writeOnce(
     (entry) =>
@@ -40,11 +37,13 @@ async function fix(
       },
     },
   );
+  // The owner can delete the entry at any time, also between the read and the save, which Clockify then refuses.
+  if (deleted) return "deleted";
   switch (result.status) {
     case "applied":
       return "fixed";
     case "not-needed":
-      return deleted ? "deleted" : "already right";
+      return "already right";
     case "refused":
       return `refused: ${result.message}`;
     case "not-sent":

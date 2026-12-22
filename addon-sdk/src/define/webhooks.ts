@@ -9,7 +9,7 @@ import { once } from "../shared/once";
 import type { AddonResponse } from "../shared/response";
 import { WebhookLeaseExpiredError, type ReconcileLeaseInput } from "../stores/schema";
 import type { Subscription } from "./compile";
-import type { Services } from "./context";
+import type { ContextRequest, Services } from "./context";
 import {
   accepted,
   deliveryId,
@@ -20,6 +20,8 @@ import {
   type Delivery,
   type Handled,
 } from "./delivery-order";
+import { inTime } from "./failures";
+import { requestTime } from "./request-time";
 import { response } from "./responses";
 import type { Router } from "./lifecycle";
 import type { AddonRequest } from "../shared/request";
@@ -120,7 +122,7 @@ export function registerWebhooks(router: Router, services: Services) {
 
   /** Run one delivery when no other delivery about its record runs. `id` names it when Clockify sends it again. */
   async function dispatch(
-    request: AddonRequest,
+    request: ContextRequest,
     target: Subscription,
     own: Delivery,
     generation: string,
@@ -151,14 +153,20 @@ export function registerWebhooks(router: Router, services: Services) {
       if (!found) return { response: { status: 204 }, duplicate: false };
       const { spec } = found;
       async function work() {
+        const time = requestTime("webhook", request);
         const ctx = await context(
           delivery === own ? request : { ...request, ...storedRequest(delivery) },
           claims,
           spec,
+          { time },
         );
         const received = { event, payload, receivedAt: delivery.at };
-        return response(
-          spec.handler({ ...ctx, ...received } as Parameters<typeof spec.handler>[0]),
+        return inTime(
+          event,
+          time,
+          () =>
+            response(spec.handler({ ...ctx, ...received } as Parameters<typeof spec.handler>[0])),
+          (error) => report(error, delivery),
         );
       }
       if (spec.mode !== "once") return { response: await work(), duplicate: false };
@@ -292,7 +300,12 @@ export function registerWebhooks(router: Router, services: Services) {
       if (!(await isActive(workspaceId, addonId))) return { status: 403 };
       const decode = env.decodeWebhookPayload ?? (await loadCodecs()).decodeWebhookPayload;
       const decoded = decode(event, request.body, { workspaceId });
-      if (!decoded.ok) return { status: decoded.reason === "invalid-payload" ? 400 : 401 };
+      if (!decoded.ok) {
+        // Clockify signed this body, and each repeat has the same one. Only the owner can help, with a newer SDK.
+        const refusal = `A signed ${event} webhook was refused, and no handler ran: ${decoded.message}`;
+        reportAddonError(onError, new Error(refusal), { source: "router", request });
+        return { status: decoded.reason === "invalid-payload" ? 400 : 401 };
+      }
       if (decoded.event !== event) return { status: 401 };
       const payload = { ...decoded.payload, event } as ClockifyWebhookEvent;
       return deliver(request, target, { at: now(), path, event, claims, payload });

@@ -203,7 +203,8 @@ older than the start of the run, the rows that started before the window, and th
   lost job and the limits of a Worker end a run early. A point older than a day counts for nothing: the next run begins
   with the first user.
 - **A read that Clockify refuses** leaves the rows that it was about as they are. The others get their turn, tombstones
-  and old rows go, and the run ends as failed with the first error. The next run begins with the first user.
+  and old rows go, and the run ends as failed. Its error names the first user or entry that it could not read and how
+  many more there were, and has Clockify's error as its cause. The next run begins with the first user.
 - **Clockify does not answer:** eight reads in a row without an answer end the run, so that an outage costs eight
   requests and not one for each user. The next run goes on at the point. When it meets eight more at the same place, it
   passes over them, because they can be about these users only and others wait behind them.

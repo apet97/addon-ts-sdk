@@ -9,7 +9,7 @@ import { routeSamples } from "./typescript.mjs";
 
 const routeTestFile = "routes.test.ts";
 /** Handler kinds whose generated stub does nothing useful, so no request can be met by it. */
-const logicSlots = new Set([
+export const logicSlots = new Set([
   "Webhook",
   "Job",
   "Action",
@@ -45,8 +45,10 @@ function typescript(directory) {
  * an action or view of its own. A lifecycle hook may stay empty, and so may a page that shows its action buttons.
  */
 export async function handlerStubs(directory, plan) {
-  const ts = typescript(directory);
-  const codeOf = async (file, text) => tokens(ts, await parsed(ts, file, text));
+  // Before the first npm install there can be no TypeScript. Then a changed comment counts as code.
+  const ts = loadTypeScript(directory);
+  const codeOf = async (file, text) =>
+    ts ? tokens(ts, await parsed(ts, file, text)) : unstyled(file, text);
   const generated = project(plan, {});
   const untouched = new Set();
   const hollow = [];

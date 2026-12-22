@@ -138,6 +138,8 @@ export const readinessGuidance = {
   "updates.kept":
     "local check: an update keeps the fields that its body does not name",
   "pages.outage": "local check: pages answer while Clockify fails",
+  "settings.limited":
+    "local check: a write of the settings event comes again after a rate limit",
   "lifecycle.deleted": checklist + "#lifecycle",
   "lifecycle.cleanup": checklist + "#lifecycle",
   performance:

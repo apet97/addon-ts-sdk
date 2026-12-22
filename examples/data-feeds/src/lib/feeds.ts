@@ -17,7 +17,6 @@ export const FEEDS = "feeds";
 export const MAX_FEEDS = 100;
 const MAX_DAYS = 366;
 const DAY_MS = 86_400_000;
-const ID = /^[0-9a-f]{24}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export type Range =
@@ -73,9 +72,9 @@ export interface FeedInput {
   readonly from: string;
   readonly through: string;
   readonly timeZone: string;
-  readonly projects: string;
-  readonly clients: string;
-  readonly users: string;
+  readonly projects: readonly string[];
+  readonly clients: readonly string[];
+  readonly users: readonly string[];
   readonly format: string;
 }
 
@@ -120,13 +119,9 @@ export function parseDefinition(
       errors.through = `Enter a range of 1 to ${MAX_DAYS} days.`;
     else range = { kind: "fixed", from, through };
   } else errors.range = "Choose last or fixed.";
-  const where: Record<string, string[]> = {};
-  for (const field of ["projects", "clients", "users"] as const) {
-    const ids = list(input[field]);
-    if (ids.some((id) => !ID.test(id)))
-      errors[field] = "Enter Clockify IDs separated by commas.";
-    else if (ids.length) where[field] = [...new Set(ids)];
-  }
+  const where: Record<string, readonly string[]> = {};
+  for (const field of ["projects", "clients", "users"] as const)
+    if (input[field].length) where[field] = input[field];
   if (input.format !== "json" && input.format !== "csv")
     errors.format = "Choose json or csv.";
   if (Object.keys(errors).length || !range) throw new FeedInputError(errors);

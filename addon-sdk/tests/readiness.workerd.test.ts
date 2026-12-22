@@ -12,6 +12,8 @@ it(
       "tests.routes",
       // It reads no list with pages, and it sends no update.
       "lists.complete",
+      // Its settings page is its own, so Clockify sends no event for it.
+      "settings.limited",
       // Only admins can call its one action.
       "actions.access",
       "updates.kept",
