@@ -146,6 +146,8 @@ test("a day off is a whole working day of approved time off", () => {
     [undefined, hours],
     ["Time off", hours, afternoon],
     ["Time off", hours, onMonday("12:00", "16:00")],
+    // 0:00 to 8:00 on the person's clock begins on Sunday in UTC.
+    ["Time off", request(start, `${MONDAY}T07:00:00Z`, { timeUnit: "HOURS" })],
     // The same time in two requests is no more time off, and no less.
     ["Time off", request(start, end), request(start, end)],
     ["Time off", request(start, end), morning],
@@ -161,6 +163,9 @@ test("a day off is a whole working day of approved time off", () => {
   ] as const)
     assert.equal(why(MONDAY, { timeOff: [...timeOff] as never[] }), expected);
   assert.equal(why("2026-12-20", {}), "Day without work");
+  const idle = { ...ANA, capacity: 0 };
+  const nothing = { timeOff: new Map(), holidays: [], groups: new Map() };
+  assert.equal(dayOff(MONDAY, idle, nothing), undefined);
 });
 
 test("a holiday counts on its own dates, each year when it is yearly, and for the people it names", () => {

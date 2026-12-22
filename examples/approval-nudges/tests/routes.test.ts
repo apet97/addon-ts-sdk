@@ -46,7 +46,7 @@ test("Slack checks a token before the add-on keeps it, and no page shows it", as
 });
 
 test("an admin switches a person off and on again", async (t) => {
-  const { call, tab } = await startOffice(t, {
+  const { call, clock, tab } = await startOffice(t, {
     seed: { users: [person(1), person(2, { name: "Person 1" })] },
   });
   const key = "Monday 2026-12-21 Person 1 (person1@example.com)";
@@ -60,6 +60,11 @@ test("an admin switches a person off and on again", async (t) => {
     );
     assert.equal(status, 200, JSON.stringify(body));
     assert.equal((await tab()).reasons[key], reason);
+  }
+  // The form offers everybody, also the last person of the list.
+  for (const user of clock.state.users) {
+    const on = post({ person: user.id, reminders: "on" });
+    assert.equal((await call("/actions/switch", on)).status, 200, user.id);
   }
   for (const body of [
     { person: "nobody", reminders: "off" },
