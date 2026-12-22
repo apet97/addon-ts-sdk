@@ -311,6 +311,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `client-approval`: a list that Clockify sends in part closes no review. Before, a request that was missing from such a
+  list counted as withdrawn, its link ended, and the approver could not decide. The settings page fails instead of
+  showing only some of the clients.
 - `approval-payroll`: the settings page lists every active person, and people with a duty who are no longer active. Before,
   it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
   such a person. Two people with the same name now show their email address.
