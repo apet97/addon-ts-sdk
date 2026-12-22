@@ -1167,7 +1167,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   add-on's tables. A failure names the invariant and the seed that replays it, with the trace.
   `formatInvariantReport`, `assertInvariants`, `seededRandom` and `migrationTables` help.
 - `checkInvariants` can act as other people, restart the process and stand between the add-on and
-  Clockify: `world.action(path, body, { user, role })` sends a page action as another roster member,
+  Clockify: `world.action(path, body, { user, role })` sends a page action as another person of the
+  emulator's workspace, with the role that this workspace gives them,
   `world.restart({ crash, laterMs })` starts a new instance on the same database (with `crash`, the
   old one is abandoned mid-work), `world.advance(ms)` lets virtual time pass for the add-on, the
   schedule and the twin, and `world.events` holds what the add-on reported through `observe`. New

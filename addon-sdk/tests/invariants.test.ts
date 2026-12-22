@@ -14,6 +14,7 @@ import {
   defineInvariants,
   formatInvariantReport,
   INVARIANT_UNINSTALL_DATA,
+  type InvariantActor,
   type CheckInvariantsOptions,
   type InvariantWorld,
 } from "../src/testing";
@@ -134,6 +135,43 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
     expect(removed).toEqual([1, 2]);
     expect(calls.some((path) => path.endsWith("/tags"))).toBe(true);
     expect(instances.size).toBeGreaterThan(2);
+  });
+
+  it("signs an action of another person with the role that the workspace gives them", async () => {
+    const ADMIN = "0000000000000000000000c8";
+    const person = (id: string, roles: string[]) => ({
+      id,
+      name: id,
+      email: `${id}@example.com`,
+      status: "ACTIVE",
+      roles: roles.map((role) => ({ role })),
+    });
+    const report = await checkInvariants({
+      addon: defineAddon({
+        ...base,
+        actions: (action) => ({
+          close: action({ accessLevel: "ADMINS", handler: () => json({ closed: true }) }),
+        }),
+      }),
+      emulator: { seed: { users: [person(OTHER, []), person(ADMIN, ["WORKSPACE_ADMIN"])] } },
+      invariants: [],
+      steps: [
+        {
+          name: "a member and an admin close the week",
+          async run(world) {
+            const status = async (as: InvariantActor) =>
+              (await world.action("/actions/close", {}, as)).status;
+            expect(await status({ user: OTHER })).toBe(403);
+            expect(await status({ user: ADMIN })).toBe(200);
+            expect(await status({ role: "admin" })).toBe(200);
+            await expect(status({ user: OTHER, role: "admin" })).rejects.toThrow(/holds the role/);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
   it("reports a rule checked after removal by name", async () => {
