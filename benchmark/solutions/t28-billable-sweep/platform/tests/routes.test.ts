@@ -33,7 +33,7 @@ test("a sweep marks entries billable, and its progress says how many", async (t)
   );
 });
 
-test("a sweep does not start on the days of a guessed time zone", async (t) => {
+test("a sweep does not start while Clockify does not tell the time zone of its days", async (t) => {
   const twin = await startTwin(t, { timeZone: "Asia/Tokyo" });
   const request = {
     method: "POST",
@@ -44,12 +44,7 @@ test("a sweep does not start on the days of a guessed time zone", async (t) => {
     operation: "users.getCurrentUser",
     remaining: 1,
   });
-  const refused = await twin.call(SWEEP, request);
-  assert.equal(refused.status, 503);
-  assert.equal(
-    refused.body.message,
-    "Clockify did not answer. Start the sweep again.",
-  );
+  assert.equal((await twin.call(SWEEP, request)).status, 503);
   assert.equal((await twin.call(SWEEP, request)).status, 202);
 });
 

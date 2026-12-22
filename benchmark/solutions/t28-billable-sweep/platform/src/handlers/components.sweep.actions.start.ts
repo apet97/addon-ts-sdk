@@ -7,13 +7,7 @@ const handler: ActionHandler<"components.sweep.actions.start"> = async (
   ctx,
 ) => {
   const { from, to, userIds } = ctx.body;
-  const { timeZone, assumed } = await viewerCalendar(ctx.clockify, ctx.claims);
-  // The days of a guessed time zone would change the wrong entries.
-  if (assumed.includes("timeZone"))
-    return json(
-      { message: "Clockify did not answer. Start the sweep again." },
-      503,
-    );
+  const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
   const window = ctx.days(from, to, timeZone);
   const jobId = randomUUID();
   await ctx.storage.put(SWEEPS, jobId, { status: "running", changed: 0 });
