@@ -41,7 +41,8 @@ function table(state: object, name: string): Row[] {
  * Give an add-on that calls `uses` something to do in the testkit's emulator. Each list operation in `uses` that
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
- * younger; an add-on that reads reports gets no timer. The entries lie in the days before the emulator's clock.
+ * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
+ * clock.
  */
 export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void {
   const { state, workspaceId, userId: owner } = clock;
@@ -91,9 +92,9 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
   const left = user(id("aa", 2), "Former Member");
   // Clockify keeps the account of a person who left; the membership of the workspace is what ends.
   left.memberships = [{ ...(left.memberships as Row[])[0], membershipStatus: "INACTIVE" }];
-  // The emulator answers no report about days with a running timer, so an add-on that reads reports gets none.
   const reports = uses.some((name) => name.startsWith("reports."));
-  const timers = reports ? 0 : lists("timeEntries.listInProgress") ? TIMERS : 2;
+  // The emulator answers no attendance report about a day with a running timer and other entries.
+  const timers = lists("reports.attendance") ? 0 : lists("timeEntries.listInProgress") ? TIMERS : 2;
   const people = lists("users.list", "users.filterWorkspaceUsers", "balances.listForPolicy")
     ? LONG_LIST
     : timers;
