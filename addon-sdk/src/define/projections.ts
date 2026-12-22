@@ -1,7 +1,8 @@
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import type { FencedAtomic } from "../jobs/fence";
+import { jobFenceErrorOf, markAdvanced, type FencedAtomic } from "../jobs/fence";
 import { installationSource } from "../stores/schema";
 import {
+  firstRow,
   migrate,
   sql,
   sqlInt,
@@ -14,7 +15,7 @@ import {
 import { AddonDefinitionError, entries, slug, type Collection } from "./common";
 import { InstallationRemoved } from "./context";
 import { currentRecord, recordOrGone, type EntryDelivery } from "./deliveries";
-import { forEachRecord } from "./each";
+import { isOutage } from "./failures";
 import type { WebhookContext, Webhook } from "./handlers";
 import type { AddonJobContext, JobDefinition } from "./jobs";
 import type { Uses } from "./policy";
@@ -33,7 +34,7 @@ import {
   type ProjectionWrite,
   type StoredEntry,
 } from "./projection-rules";
-import { listAll } from "./reports";
+import { COMPLETE_LIST, inOrder, listAll } from "./reports";
 import type { Values } from "./settings";
 
 /**
@@ -60,8 +61,21 @@ const RECONCILE_USES = [
 ] as const satisfies readonly Uses[];
 /** How often a delivery reads and decides again when another writer changed the row first. */
 const WRITE_ATTEMPTS = 3;
-/** Statements in one reconcile transaction, and IDs in one query. */
-const BATCH = 50;
+/**
+ * How many people one step of a reconcile stores. D1 takes 1,000 queries in one run of a Worker, and a step costs three
+ * besides those of the lists. A run that ends early repeats its last step.
+ */
+const PEOPLE_IN_STEP = 8;
+/** Statements in one transaction of a reconcile. D1 counts it as one query, and ends one that takes 30 seconds. */
+const WRITES = 500;
+/** Rows that a reconcile reads by ID before it stores the answers. */
+const READS_IN_STEP = 50;
+/** So many reads in a row without an answer of Clockify end a reconcile, and the next run goes on there. */
+const OUTAGE = 8;
+/** The kit's own collection in an installation's storage. An add-on cannot name it, because of the slash. */
+const POINTS = "kit/projections";
+/** A reconcile that stopped longer ago than this begins again: most of what it did is as old. */
+const POINT_MS = DAY_MS;
 /** Rows that one reconcile reads again by ID before it removes them. The next run reads the rest. */
 const MAX_CONFIRMED = 1_000;
 const NAME = /^[a-z][a-z0-9_]{0,47}$/;
@@ -269,7 +283,8 @@ export async function migrateProjections(
 /**
  * The statement that applies one decision. It changes the row only while the row is still what the decision read
  * (`stored`), and returns the ID when it did. It adds a row only while the add-on is installed: an uninstall that
- * overtook the read has already emptied the table, and nothing would delete the row later.
+ * overtook the read has already emptied the table, and nothing would delete the row later. With `replace`, a row that
+ * the decision did not read gives way when it is not newer.
  */
 function writeStatement(
   projection: DeclaredProjection,
@@ -277,6 +292,7 @@ function writeStatement(
   id: string,
   stored: StoredEntry | undefined,
   write: Exclude<ProjectionWrite, { kind: "keep" }>,
+  replace = false,
 ): SqlStatement {
   const { name } = projection;
   const columns = valueColumns(projection);
@@ -285,8 +301,11 @@ function writeStatement(
       write.kind === "put"
         ? rowValues(projection, write.row)
         : ["", 0, null, ...projection.fields.map((field) => COLUMNS[field].empty)];
+    const conflict = replace
+      ? `UPDATE SET ${[...columns, "observed_at", "gone"].map((column) => `${column} = excluded.${column}`).join(", ")} WHERE ${name}.observed_at <= excluded.observed_at`
+      : "NOTHING";
     return sql(
-      `INSERT INTO ${name} (workspace_id, id, ${columns.join(", ")}, observed_at, gone) SELECT workspace_id, ${columns.map(() => "?, ").join("")}?, ?, ? ${installationSource(database(db))} ON CONFLICT (workspace_id, id) DO NOTHING RETURNING id`,
+      `INSERT INTO ${name} (workspace_id, id, ${columns.join(", ")}, observed_at, gone) SELECT workspace_id, ${columns.map(() => "?, ").join("")}?, ?, ? ${installationSource(database(db))} ON CONFLICT (workspace_id, id) DO ${conflict} RETURNING id`,
       [id, ...values, write.at, write.kind === "put" ? 0 : 1, workspaceId, addonId],
     );
   }
@@ -408,8 +427,9 @@ async function listEntries(
   userId: string,
   scope: ProjectionScope,
 ): Promise<Map<string, EntryRow>> {
-  const list = (sent: { userId: string; start?: string }) =>
-    ctx.clockify.timeEntries.listForUser(sent as never);
+  const { iterAll } = await import("@apet97/clockify115-sdk/iter");
+  const list = (sent: object) =>
+    ctx.clockify.timeEntries.listForUser(sent as never) as Promise<readonly unknown[]>;
   let request: { userId: string; start?: string } = { userId };
   if (scope.from !== undefined) {
     // Clockify reads the bound in the installing user's time zone, so the peer widens it; `inScope` cuts exactly.
@@ -418,34 +438,69 @@ async function listEntries(
     request = { userId, start: entryListBounds({ start: from, end: from }).start };
   }
   const listed = new Map<string, EntryRow>();
-  for (const entry of await listAll(list, request)) {
+  // Only the row of an entry stays in memory: the lists of eight people arrive at the same time.
+  for await (const entry of iterAll(list, request, COMPLETE_LIST)) {
     const row = entryRow(entry, projection.fields);
     listed.set(row.id, row);
   }
   return listed;
 }
 
+/** What one complete list said about one person's entries. `at` is when its read started. */
+interface PersonList {
+  readonly userId: string;
+  readonly at: number;
+  readonly scope: ProjectionScope;
+  readonly listed: ReadonlyMap<string, EntryRow>;
+}
+
+/** How far a reconcile came: everybody up to this user ID had their turn. The counts are those of the result. */
+interface Point extends Omit<ProjectionReconciled, "users"> {
+  readonly after: string;
+  /** How many reads failed so far. */
+  readonly failed: number;
+  /** How many stored rows that no list has this pass left as they are, for want of a read by ID. */
+  readonly unconfirmed: number;
+}
+
 /**
- * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first, and the other users still get their turn. A list alone removes
- * no row: an entry can move to an earlier page while the list is read, so each row that a list lacks is read by its ID
- * first. Every write commits only while the run owns its job.
+ * Make the table equal to Clockify's entries, eight people at a time in the order of their IDs. Their rows change only
+ * after their whole lists arrived: a failed or partial page throws first. A list alone removes no row: an entry can move
+ * to an earlier page while the list is read, so each row that a list lacks is read by its ID first. Every write commits
+ * only while the run owns its job. Each step stores how far the run came, together with its rows, so the next run goes on
+ * there when this one ends early: a restart, a Clockify that does not answer, or a Worker that used up its queries or its
+ * time. A read that Clockify refuses leaves the rows that it was about, the others get their turn, and the run ends as
+ * failed.
  */
 export async function reconcileProjection(
   projection: DeclaredProjection,
   ctx: ReconcileContext,
 ): Promise<ProjectionReconciled> {
   const db = database(ctx.db);
-  const { workspaceId } = ctx;
+  const { workspaceId, addonId } = ctx;
   const startedAt = ctx.now();
-  const users = await listAll(
-    (sent: { status: string; "include-roles": boolean }) => ctx.clockify.users.list(sent as never),
-    { status: "ALL", "include-roles": false },
+  const pointKey = [workspaceId, addonId, POINTS, projection.name];
+  const saved = await firstRow(
+    db,
+    sql(
+      `SELECT value_json FROM clockify_addon_data
+       WHERE workspace_id = ? AND addon_id = ? AND collection = ? AND item_key = ? AND updated_at > ?`,
+      [...pointKey, startedAt - POINT_MS],
+    ),
   );
-  let listedEntries = 0;
-  let corrected = 0;
+  const point = saved && (JSON.parse(sqlText(saved.value_json, "value_json")) as Point);
+  let {
+    after,
+    entries: listedEntries,
+    corrected,
+    failed,
+    unconfirmed,
+  } = point ?? { after: "", entries: 0, corrected: 0, failed: 0, unconfirmed: 0 };
+  let failure: unknown;
+  let silent = 0;
+  // Reads that stopped the run before this one at the same place do not stop this one: others wait behind them.
+  let again = point !== undefined;
   let confirmed = 0;
-  let unconfirmed = 0;
 
   const storedWhere = async (condition: string, params: readonly SqlValue[]) =>
     new Map(
@@ -459,82 +514,151 @@ export async function reconcileProjection(
       ).map((row) => [sqlText(row.id, "id"), readStored(projection, row)]),
     );
 
-  /** Decide and write. Returns the IDs that the table held although `stored` did not have them. */
+  /** Count a failed read, or end the run when Clockify does not answer at all. */
+  async function fail(error: unknown): Promise<void> {
+    if (jobFenceErrorOf(error)) throw error;
+    failure ??= error;
+    failed++;
+    silent = (await isOutage(error)) ? silent + 1 : 0;
+    if (silent < OUTAGE) return;
+    if (!again) throw error;
+    again = false;
+    silent = 0;
+  }
+
+  /** Decide and write. With `moved`, the transaction of the last writes also stores how far the run came. */
   async function apply(
     seen: ReadonlyMap<string, Observation>,
     stored: ReadonlyMap<string, StoredEntry>,
-  ): Promise<string[]> {
-    const writes = [...seen].flatMap(([id, observation]) => {
+    moved = false,
+  ) {
+    const statements = [...seen].flatMap(([id, observation]) => {
       const kept = stored.get(id);
       const write = decide(kept, observation);
       // A row that is right stays as it is: its new time would cost one write for each entry and hour.
       return write.kind === "keep" || write.kind === "seen"
         ? []
-        : [{ id, kept, statement: writeStatement(projection, ctx, id, kept, write) }];
+        : // The table can hold a row that `stored` lacks under another user, or without one: the entry moved, an add-on's
+          // migration copied the row, or a tombstone never had a user.
+          [writeStatement(projection, ctx, id, kept, write, true)];
     });
-    const held: string[] = [];
-    for (let next = 0; next < writes.length; next += BATCH) {
-      const batch = writes.slice(next, next + BATCH);
-      const results = await ctx.fencedAtomic(batch.map(({ statement }) => statement));
-      for (const [index, { id, kept }] of batch.entries())
-        if (results[index]!.length) corrected++;
-        else if (!kept) held.push(id);
+    if (moved) {
+      const next: Point = {
+        after,
+        entries: listedEntries,
+        corrected: corrected + statements.length,
+        failed,
+        unconfirmed,
+      };
+      statements.push(
+        sql(
+          `INSERT INTO clockify_addon_data (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, ?)
+           ON CONFLICT (workspace_id, addon_id, collection, item_key)
+             DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+          [...pointKey, JSON.stringify(next), ctx.now()],
+        ),
+      );
     }
-    return held;
+    for (let next = 0; next < statements.length; next += WRITES) {
+      const written = (await ctx.fencedAtomic(statements.slice(next, next + WRITES))).flat().length;
+      corrected += written;
+      if (written || (moved && after)) markAdvanced(ctx.fencedAtomic);
+    }
   }
 
   /** Read each stored row that no list has by its ID: a row is removed only when Clockify does not find the entry. */
-  async function confirm(rows: ReadonlyMap<string, StoredEntry>): Promise<void> {
-    const seen = new Map<string, Observation>();
-    for (const id of rows.keys()) {
-      if (confirmed === MAX_CONFIRMED) {
-        unconfirmed += rows.size - seen.size;
-        break;
-      }
-      confirmed++;
+  async function confirm(rows: ReadonlyMap<string, StoredEntry>, moved = false): Promise<void> {
+    const ids = [...rows.keys()].slice(0, MAX_CONFIRMED - confirmed);
+    confirmed += ids.length;
+    unconfirmed += rows.size - ids.length;
+    let seen = new Map<string, Observation>();
+    const reads = inOrder(ids, async (id) => {
       const at = ctx.now();
-      const entry = await recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId: id }));
-      seen.set(id, observed(projection, entry, at));
+      try {
+        const entry = await recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId: id }));
+        return { id, observation: observed(projection, entry, at) };
+      } catch (error) {
+        return { error };
+      }
+    });
+    for await (const read of reads) {
+      if ("error" in read) {
+        await fail(read.error);
+        continue;
+      }
+      silent = 0;
+      seen.set(read.id, read.observation);
+      if (seen.size < READS_IN_STEP) continue;
+      await apply(seen, rows);
+      seen = new Map();
     }
-    await apply(seen, rows);
+    await apply(seen, rows, moved);
   }
 
-  // What follows this loop needs every list: an error of one user is thrown before it.
-  await forEachRecord(users, async ({ id: userId }, index) => {
-    const at = ctx.now();
-    const scope = scopeAt(projection, at);
-    const listed = await listEntries(projection, ctx, userId, scope);
-    const stored = await storedWhere("user_id = ?", [userId]);
+  /** Bring the rows of these people to what their lists say. */
+  async function store(step: readonly PersonList[]): Promise<void> {
+    if (!step.length) return apply(new Map(), new Map(), true);
+    const people = step.map(({ userId }) => userId);
+    const stored = await storedWhere(`user_id IN (${people.map(() => "?").join(", ")})`, people);
     const seen = new Map<string, Observation>();
-    for (const [id, row] of listed) {
-      if (inScope(row, scope)) {
-        listedEntries++;
-        seen.set(id, { at, kind: "present", row });
-      } else if (stored.has(id)) seen.set(id, { at, kind: "absent" });
-    }
-    const held = await apply(seen, stored);
-    // The table has these rows under another user, or without one: the entry moved, an add-on's migration copied the
-    // row, or a tombstone never had a user. Decide again with the stored row.
-    for (let next = 0; next < held.length; next += BATCH) {
-      const ids = held.slice(next, next + BATCH);
-      await apply(
-        new Map(ids.map((id) => [id, seen.get(id)!])),
-        await storedWhere(`id IN (${ids.map(() => "?").join(", ")})`, ids),
-      );
-    }
-    await confirm(
-      new Map(
-        [...stored].filter(
-          ([id, kept]) =>
-            !listed.has(id) &&
-            !kept.gone &&
-            // The end of the run removes a row that left the window.
-            (scope.from === undefined || kept.row.startedAt >= scope.from),
-        ),
+    const missing = new Map(
+      [...stored].filter(
+        ([, kept]) =>
+          !kept.gone &&
+          // The end of the reconcile removes a row that left the window.
+          step.every(({ scope }) => scope.from === undefined || kept.row.startedAt >= scope.from),
       ),
     );
-    await ctx.progress({ done: index + 1, total: users.length });
+    for (const { at, scope, listed } of step)
+      for (const [id, row] of listed) {
+        missing.delete(id);
+        const present = inScope(row, scope);
+        if (present) listedEntries++;
+        else if (!stored.has(id)) continue;
+        // An entry can move to another person between their two lists. The later one counts.
+        if ((seen.get(id)?.at ?? at) <= at)
+          seen.set(id, present ? { at, kind: "present", row } : { at, kind: "absent" });
+      }
+    await apply(seen, stored, !missing.size);
+    if (missing.size) await confirm(missing, true);
+  }
+
+  const users = (
+    await listAll(
+      (sent: { status: string; "include-roles": boolean }) =>
+        ctx.clockify.users.list(sent as never),
+      { status: "ALL", "include-roles": false },
+    )
+  )
+    .map(({ id }) => id)
+    .sort();
+  const left = users.filter((id) => id > after);
+  let step: PersonList[] = [];
+  let done = users.length - left.length;
+  const lists = inOrder(left, async (userId) => {
+    const at = ctx.now();
+    const scope = scopeAt(projection, at);
+    try {
+      return { userId, at, scope, listed: await listEntries(projection, ctx, userId, scope) };
+    } catch (error) {
+      return { userId, error };
+    }
   });
+  if (!point) await apply(new Map(), new Map(), true);
+  for await (const read of lists) {
+    if ("error" in read) await fail(read.error);
+    else {
+      silent = 0;
+      step.push(read);
+    }
+    after = read.userId;
+    if (++done % PEOPLE_IN_STEP && done < users.length) continue;
+    await store(step);
+    again = false;
+    step = [];
+    await ctx.progress({ done, total: users.length });
+  }
   // Rows that an add-on's migration copied without a user, and that no user's list has.
   await confirm(await storedWhere("user_id = '' AND gone = 0", []));
   // Every list of this run started after `startedAt`, so no list of this run can bring an older tombstone's entry back.
@@ -553,10 +677,21 @@ export async function reconcileProjection(
             [workspaceId, from],
           ),
         ]),
+    sql(
+      "DELETE FROM clockify_addon_data WHERE workspace_id = ? AND addon_id = ? AND collection = ? AND item_key = ?",
+      pointKey,
+    ),
   ]);
+  if (failed)
+    throw (
+      failure ??
+      new Error(
+        `Projection ${projection.name}: an earlier run could not read all entries, and this one went on after it. The next run reads everybody's entries again.`,
+      )
+    );
   if (unconfirmed)
     throw new Error(
-      `Projection ${projection.name}: no list has ${confirmed + unconfirmed} stored entries, and one run reads ${MAX_CONFIRMED} of them again. The next run reads the other ${unconfirmed}.`,
+      `Projection ${projection.name}: one run reads at most ${MAX_CONFIRMED} of the stored entries that no list has, and ${unconfirmed} are left. The next run reads them.`,
     );
   return { users: users.length, entries: listedEntries, corrected };
 }

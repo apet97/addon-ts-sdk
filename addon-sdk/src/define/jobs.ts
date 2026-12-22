@@ -13,9 +13,9 @@ import {
   type JobSubject,
   type RepairingJobSubject,
 } from "../jobs";
-import { fenceQuery } from "../jobs/fence";
+import { fenceQuery, hasAdvanced } from "../jobs/fence";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
-import { MAX_TIMER_MS } from "../jobs/options";
+import { D1_QUERY_LIMIT, MAX_TIMER_MS } from "../jobs/options";
 import {
   runnerLifecycle,
   runnerWithLifecycle,
@@ -38,7 +38,7 @@ import type { HandlerContext } from "./handlers";
 import type { AddonEvent } from "./observe";
 import type { OperationList, Uses } from "./policy";
 import type { JobPeriod } from "./schedules";
-import { afterFailure, NEW_SETUP, type UnfinishedSetup } from "./setup";
+import { afterFailure, NEW_SETUP, SETUP_COLLECTION, type UnfinishedSetup } from "./setup";
 import type { Values } from "./settings";
 
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> &
@@ -160,6 +160,11 @@ export type StartedJob = Awaited<ReturnType<AddonJobs["start"]>>;
 interface KitStart extends StartOptions, Scheduled {
   /** Try once more after the lease of another process, also with `expectedRevision`. */
   readonly afterLease?: boolean;
+  /**
+   * The invocation has started other jobs before this one, and they used some of its queries. So when the limit of
+   * queries stops this run, that says nothing about the job itself.
+   */
+  readonly shared?: boolean;
 }
 
 /** The jobs of one installation for the kit's own starts. */
@@ -197,11 +202,14 @@ const SLEEP_FENCE_MS = 10_000;
  */
 const STILL_CLOCK_MS = 3_000;
 
+/**
+ * So many D1 queries of an invocation stay for the end of its jobs: they store how far they came, what became of the
+ * requests that they sent, and when they go on.
+ */
+const RESERVED_QUERIES = 150;
+
 /** How long after a lease expires a start that the lease refused tries once more. */
 export const JOB_LEASE_EXPIRY_MARGIN_MS = 1_000;
-
-/** The stored mark of an installation whose set-up has not finished, an `UnfinishedSetup`. Its key is the job name. */
-const SETUP_COLLECTION = "clockify:setup";
 
 /** The refusals of a set-up that end when another job ends. The other refusals of a run that is open need no wait. */
 const NO_PLACE: ReadonlySet<JobRefusal["reason"]> = new Set([
@@ -323,6 +331,23 @@ export async function startRunners(
       start: (waitUntil) => continueSetup(name, identity, bind, waitUntil),
     });
   }
+  const rooms = new WeakMap<WaitUntil, () => boolean>();
+  /**
+   * Whether an invocation of a Worker may send more queries, or `undefined` when the database has no limit. Its
+   * `waitUntil` stands for the invocation, and the first call begins to count. The database object counts the queries of
+   * every invocation in its isolate, so an invocation has at least this room.
+   */
+  function roomOf(waitUntil: WaitUntil): (() => boolean) | undefined {
+    const queries = db?.queries;
+    if (!queries) return;
+    let room = rooms.get(waitUntil);
+    if (!room) {
+      const limit = queries() + D1_QUERY_LIMIT - RESERVED_QUERIES;
+      room = () => queries() < limit;
+      rooms.set(waitUntil, room);
+    }
+    return room;
+  }
   const runners = new Map<JobStateTableSpec, ScheduledRunner<JobStateTableSpec>>();
   const byKind = new Map<string, { machine: Machine; kind: string }>();
   if (machines.length) {
@@ -369,12 +394,13 @@ export async function startRunners(
   function forInstallation(
     { workspaceId, addonId }: Identity,
     bind: Bind,
-    waitUntil?: WaitUntil,
+    waitUntil: WaitUntil = () => undefined,
     /** The route or job that these jobs belong to, for the events. */
     owner?: string,
     /** Learns that the request started a job. */
     writes?: SentWrites,
   ): ScheduledJobs {
+    const room = roomOf(waitUntil);
     const scoped = (id: string) => scopedSubjectId(workspaceId, addonId, id);
     async function lookup(subjectId: string) {
       if (!db || !runners.size) return;
@@ -486,6 +512,7 @@ export async function startRunners(
         const key = storedKind(name, kind);
         if (runner.lifecycle !== "accepting")
           return { status: "refused", subjectId, reason: "shutting-down" };
+        if (room?.() === false) return { status: "refused", subjectId, reason: "query-limit" };
         const existing =
           input.subjectId === undefined ? undefined : await local.trackLookup(lookup(subjectId));
         if (!local.accepting()) return { status: "refused", subjectId, reason: "shutting-down" };
@@ -505,6 +532,8 @@ export async function startRunners(
           expectedGeneration: existing?.subject.generation,
           create: existing ? undefined : { workspaceId, addonId, data },
           scheduledAt: input.scheduledAt,
+          room,
+          countFrom: input.countFrom,
           run: async (context) => {
             // A denied Clockify request ends the run as interrupted, even when the handler catches the client's error.
             let denied: JobFenceError | undefined;
@@ -516,24 +545,43 @@ export async function startRunners(
                 throw error;
               }
             };
+            const isSetup = name === setup && subjectId === setup;
+            /** Remember when the set-up goes on. */
+            const putOffSetup = async (
+              when: (mark: UnfinishedSetup) => UnfinishedSetup | Promise<UnfinishedSetup>,
+            ) => {
+              const data = kit!.data(workspaceId, addonId);
+              const mark = await data.get<UnfinishedSetup>(SETUP_COLLECTION, name);
+              // Without a mark the set-up has finished, and this is a later run of the same job, as on a schedule.
+              if (!mark) return;
+              const next = await when(mark.value);
+              await data.put(SETUP_COLLECTION, name, next, { expectedRevision: mark.revision });
+              startLater(name, { workspaceId, addonId }, bind, next.nextAt);
+            };
             /**
              * Remember how the set-up ended. A success removes the mark, and a failure puts off the next try. A run that
              * lost its job is not an end, so the next event starts it again.
              */
             const endSetup = async (failure?: { readonly error: unknown }) => {
-              if (name !== setup || subjectId !== setup) return;
+              if (!isSetup) return;
               await context.fence();
-              const data = kit!.data(workspaceId, addonId);
-              if (!failure) {
-                await data.delete(SETUP_COLLECTION, name);
-                return;
-              }
-              const mark = await data.get<UnfinishedSetup>(SETUP_COLLECTION, name);
-              // Without a mark the set-up has finished, and this is a later run of the same job, as on a schedule.
-              if (!mark) return;
-              const next = await afterFailure(mark.value, failure.error, now());
-              await data.put(SETUP_COLLECTION, name, next, { expectedRevision: mark.revision });
-              startLater(name, { workspaceId, addonId }, bind, next.nextAt);
+              if (failure) await putOffSetup((mark) => afterFailure(mark, failure.error, now()));
+              else await kit!.data(workspaceId, addonId).delete(SETUP_COLLECTION, name);
+            };
+            /** The limit of queries stopped the run. Another run ends the work, when a whole invocation can. */
+            const stoppedAtLimit = async () => {
+              if (input.shared) return;
+              const advanced = hasAdvanced(context.fencedAtomic);
+              const error = new Error(
+                `Job ${name} stopped before the limit of D1, ${D1_QUERY_LIMIT} queries in one invocation of a Worker. ` +
+                  "Unless it stores how far it came, its next run starts over and stops there again. Read and write more records in each query.",
+              );
+              if (!advanced) reportAddonError(onError, error, { source: "job" });
+              // A set-up that goes on lets the jobs go first that have waited longer.
+              if (isSetup)
+                await putOffSetup((mark) =>
+                  advanced ? { ...mark, nextAt: now() } : afterFailure(mark, error, now()),
+                );
             };
             const pause = async (ms: number) => {
               const paused = local.pause(context.subject.id, sleepOrAbort(ms, []));
@@ -622,6 +670,7 @@ export async function startRunners(
               return result;
             } catch (error) {
               const fenced = denied ?? jobFenceErrorOf(error);
+              if (fenced?.reason === "query-limit") await stoppedAtLimit();
               if (fenced) throw fenced;
               reportAddonError(onError, error, { source: "job" });
               // The run has failed whatever happens here. A mark that stays as it is lets the next event start the job.
@@ -632,10 +681,10 @@ export async function startRunners(
         });
         if (started.status === "started") {
           if (writes) writes.startedJob = true;
-          waitUntil?.(started.completion);
+          waitUntil(started.completion);
           const next = () => startWaiting(waitUntil);
           const others = started.completion.then(next, next);
-          if (setup !== undefined) waitUntil?.(others);
+          if (setup !== undefined) waitUntil(others);
         } else if (
           leaseTimers &&
           started.reason === "already-running" &&
@@ -655,7 +704,7 @@ export async function startRunners(
     identity: Identity,
     bind: Bind,
     waitUntil?: WaitUntil,
-    expectedRevision?: number,
+    { expectedRevision, shared }: Pick<KitStart, "expectedRevision" | "shared"> = {},
   ) {
     const jobs = forInstallation(identity, bind, waitUntil);
     for (;;) {
@@ -663,6 +712,7 @@ export async function startRunners(
       const started = await jobs.start(name, {
         subjectId: name,
         expectedRevision,
+        shared,
         afterLease: true,
       });
       if (started.status === "started" || !NO_PLACE.has(started.reason)) return started;
@@ -678,7 +728,10 @@ export async function startRunners(
     identity: Identity,
     bind: Bind,
     waitUntil?: WaitUntil,
+    shared?: boolean,
   ): Promise<StartedJob | undefined> {
+    if (waitUntil && roomOf(waitUntil)?.() === false)
+      return { status: "refused", subjectId: name, reason: "query-limit" };
     const { workspaceId, addonId } = identity;
     const read = async () =>
       local.accepting()
@@ -697,7 +750,10 @@ export async function startRunners(
     // Another process can have made this try since the first read. Then the mark has changed or is gone, or the start
     // finds another revision.
     if ((await read())?.revision !== mark.revision) return;
-    return trySetup(name, identity, bind, waitUntil, subject?.revision ?? 0);
+    return trySetup(name, identity, bind, waitUntil, {
+      expectedRevision: subject?.revision ?? 0,
+      shared,
+    });
   }
 
   /**
@@ -721,9 +777,14 @@ export async function startRunners(
   }
 
   /** Start the set-up of this installation again when it has not finished. It never rejects. */
-  async function resumeSetup(identity: Identity, bind: Bind, waitUntil?: WaitUntil) {
+  async function resumeSetup(
+    identity: Identity,
+    bind: Bind,
+    waitUntil?: WaitUntil,
+    shared?: boolean,
+  ) {
     if (setup === undefined) return;
-    const task = continueSetup(setup, identity, bind, waitUntil).catch((error: unknown) => {
+    const task = continueSetup(setup, identity, bind, waitUntil, shared).catch((error: unknown) => {
       reportAddonError(onError, error, { source: "job" });
       return undefined;
     });
@@ -733,6 +794,7 @@ export async function startRunners(
 
   return {
     setup,
+    roomOf,
     forInstallation,
     startSetup,
     resumeSetup,

@@ -54,8 +54,10 @@ async function reserveMigration(db: SqlDatabase, namespace: string): Promise<num
  * so D1 aborts the batch before it runs any migration statements.
  */
 export function createD1Database(d1: D1DatabaseLike): SqlDatabase {
+  let queries = 0;
   let ready: Promise<D1ResultLike> | undefined;
   function ensureForeignKeys() {
+    if (!ready) queries++;
     return (ready ??= d1
       .prepare("PRAGMA foreign_keys = ON")
       .all()
@@ -68,13 +70,16 @@ export function createD1Database(d1: D1DatabaseLike): SqlDatabase {
     d1.prepare(singleStatement(sql, "d1")).bind(...params);
   const db: SqlDatabase = {
     dialect: "d1",
+    queries: () => queries,
     async run(statement) {
       await ensureForeignKeys();
+      queries++;
       return (await prepare(statement).all()).results ?? [];
     },
     async atomic(statements) {
       if (!statements.length) return [];
       await ensureForeignKeys();
+      queries++;
       const results = await d1.batch(statements.map(prepare));
       return results.map((result) => result.results ?? []);
     },
