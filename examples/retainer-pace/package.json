@@ -8,21 +8,21 @@
     "name": "retainer-pace",
     "generated": {
       "files": {
-        "tsconfig.json": "117499ce77f97595",
+        "tsconfig.json": "cab4864c108cec9a",
         "eslint.config.mjs": "996ee390d2f08ab1",
         "AGENTS.md": "62aaa8eae217f2fe",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
-        "tests/addon.e2e.test.ts": "ffe79e5ad4d8c27a",
-        "tests/twin.ts": "07c5cfbabfb7cfda",
+        "tests/addon.e2e.test.ts": "10c2c060ceacd183",
+        "tests/twin.ts": "56dac7108588b259",
         "tests/routes.test.ts": "738afda1d19a89b0",
         "src/handlers/lifecycle.deleted.ts": "a689e4c89a219888",
         "src/handlers/actions.save.ts": "506407c974f35d8e",
         "src/handlers/actions.remove.ts": "767261af2ddd649f",
         "src/handlers/components.overview.ts": "07831b021c8bdeb9",
-        "src/handlers/components.retainers.ts": "372e6845ea5bef60",
-        "src/handlers/webhooks.entries.ts": "9626477a85ee2eef",
+        "src/handlers/components.retainers.ts": "fd00af4598ae1db5",
+        "src/handlers/webhooks.entries.ts": "711aa8df9b6ad729",
         "src/handlers/settings.ts": "74574c4df941f285",
         "src/handlers/jobs.reconcile.ts": "86018f70067dcd48"
       },
@@ -44,8 +44,7 @@
       },
       "dependencies": {
         "@apet97/clockify-addon-sdk": "243ca61ab5bda080",
-        "@apet97/clockify115-sdk": "19f2f1d815a74cc1",
-        "@noble/hashes": "13f6db042c4f59c7"
+        "@apet97/clockify115-sdk": "19f2f1d815a74cc1"
       },
       "devDependencies": {
         "create-clockify-addon": "243ca61ab5bda080",

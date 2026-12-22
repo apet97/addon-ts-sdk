@@ -5,6 +5,8 @@ import expected from "../manifest.json" with { type: "json" };
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { addon } from "../src/generated/addon.js";
 
+import { outsideReceiver } from "@apet97/clockify-addon-sdk/testing";
+import { metadata } from "../src/generated/operations.js";
 import { tokenCodec } from "../src/generated/codec.js";
 
 type Emulator = ReturnType<typeof emulateAddon>;
@@ -44,6 +46,7 @@ export async function startTwin(
   const clock = emulateAddon({
     manifest,
     role: "owner",
+    decisions: "model",
     handler: (request) => dispatch(request),
     ...options,
   });
@@ -51,9 +54,11 @@ export async function startTwin(
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(32)),
   ).toString("base64");
+  const outside = await outsideReceiver(metadata.outside);
+  t.after(() => outside.close());
 
   const server = await serve(addon, {
-    env: {},
+    env: outside.variables,
     port: 0,
     publicOrigin: manifest.baseUrl,
     parentOrigin,
@@ -80,6 +85,8 @@ export async function startTwin(
     clock,
     /** The running add-on server. */
     server,
+    /** Stands in for the outside services: outside.calls lists what the add-on sent, and a test replaces outside.answer. */
+    outside,
     /**
      * Call a view (GET) or action (POST) as the add-on's page script does: a fresh signed viewer
      * token in x-addon-token and same-origin headers. options.role signs it for another role,

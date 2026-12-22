@@ -6,10 +6,25 @@ Declare the subscription in `webhooks`. The generator adds `src/handlers/webhook
 {
   "webhooks": {
     "entries": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
-      "uses": ["timeEntries.get"]
+      "events": [
+        "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_SPLIT",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED"
+      ],
+      "uses": ["timeEntries.get", "timeEntries.listForUser"]
     }
-  }
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE seen_entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, start_at TEXT NOT NULL, end_at TEXT, PRIMARY KEY (workspace_id, entry_id))"
+      ]
+    }
+  ]
 }
 ```
 
@@ -36,44 +51,39 @@ The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` 
 
 Call an operation with its parameters by name and without `workspaceId`, such as `ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id })`. The new handler stub lists the parameters of each operation in `uses`. A PUT replaces the whole entity, so build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`, keeps every field you do not change. Do not cast a request with `as never`: a cast hides a wrong parameter name until the call fails.
 
-From the required-fields-audit example, `src/handlers/webhooks.changes.ts`:
+For time entries, read through `deliveredEntries(ctx.clockify, ctx)`. A handler for another record uses `currentRecord(() => ctx.clockify.projects.get({ projectId: id }))` with the `id` of the payload. The generated stub starts with the one that fits.
+
+| What happens                                   | What the handler gets                                                                                                                                                         | What to do                                                                                                               |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| The record is gone when the handler reads it   | Clockify answers 400 `Time entry doesn't belong to Workspace`, rarely 404. Both helpers return `undefined`. Another failure is thrown, and Clockify sends the delivery again. | Remove what you keep for the ID.                                                                                         |
+| A person splits an entry                       | One `TIME_ENTRY_SPLIT` with one ID. No event names the second entry.                                                                                                          | `deliveredEntries` returns both parts. It needs `timeEntries.listForUser` in `uses`, and `E_SPLIT_SECOND_ENTRY` says so. |
+| A person edits or deletes many entries at once | One event for each entry, or none.                                                                                                                                            | Add a job with `every` that reads the entries again. The proposal names a webhook without one.                           |
+| The handler reads right after a create         | Clockify can answer for a short time that the new record does not exist: 17 of about 6,600 reads in one import.                                                               | The same job finds the entry.                                                                                            |
+
+The rows about splits and bulk edits describe the emulator and Clockify's event list. No live delivery of them is recorded, so check them in a developer workspace when the add-on depends on them.
 
 ```ts
-import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
+import { deliveredEntries } from "@apet97/clockify-addon-sdk/define";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { WebhookHandler } from "../generated/handlers.js";
-import {
-  database,
-  pruneReports,
-  readEntry,
-  recordEntry,
-} from "../lib/entries.js";
 
-/** Record an entry as Clockify has it now, so that a repeated or late delivery changes nothing. */
-const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
-  const { payload, workspaceId } = ctx;
-  const db = database(ctx.db);
-  const at = ctx.now();
-  if (ctx.event === "TIME_ENTRY_DELETED") {
-    await db.atomic([
-      recordEntry(workspaceId, [], payload, { kind: "deleted", at }),
-      pruneReports(workspaceId, at),
-    ]);
-    return;
+const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
+  if (!ctx.db) throw new Error("The add-on needs its SQL store.");
+  // Each entry as Clockify has it now. For a split it is both parts, although the event names one.
+  for (const { id, entry } of await deliveredEntries(ctx.clockify, ctx)) {
+    const start = entry?.timeInterval.start;
+    await ctx.db.run(
+      start
+        ? sql(
+            "INSERT INTO seen_entries (workspace_id, entry_id, start_at, end_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at",
+            [ctx.workspaceId, id, start, entry.timeInterval.end ?? null],
+          )
+        : sql(
+            "DELETE FROM seen_entries WHERE workspace_id = ? AND entry_id = ?",
+            [ctx.workspaceId, id],
+          ),
+    );
   }
-  const { workspaceSettings } = await ctx.clockify.workspaces.get();
-  const entry = await readEntry(
-    () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
-    payload,
-  );
-  await db.atomic([
-    recordEntry(
-      workspaceId,
-      requiredEntryFields(workspaceSettings),
-      entry ?? payload,
-      { kind: entry ? "reported" : "unread", at },
-    ),
-    pruneReports(workspaceId, at),
-  ]);
 };
 export default handler;
 ```

@@ -8,21 +8,21 @@
     "name": "required-fields-audit",
     "generated": {
       "files": {
-        "tsconfig.json": "117499ce77f97595",
+        "tsconfig.json": "cab4864c108cec9a",
         "eslint.config.mjs": "996ee390d2f08ab1",
         "AGENTS.md": "62aaa8eae217f2fe",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
-        "tests/addon.e2e.test.ts": "ffe79e5ad4d8c27a",
-        "tests/twin.ts": "07c5cfbabfb7cfda",
+        "tests/addon.e2e.test.ts": "10c2c060ceacd183",
+        "tests/twin.ts": "56dac7108588b259",
         "tests/routes.test.ts": "0ee7fb8607bc301f",
         "src/handlers/lifecycle.deleted.ts": "a689e4c89a219888",
         "src/handlers/components.audit.ts": "2e2af3df0082e199",
-        "src/handlers/webhooks.count.ts": "e121fe793ebdfeab",
-        "src/handlers/webhooks.changes.ts": "a334b2c225c19450",
-        "src/handlers/settings.ts": "74574c4df941f285",
-        "src/handlers/jobs.backfill.ts": "67cb120705c48f54"
+        "src/handlers/webhooks.count.ts": "75d0b014ac9e051d",
+        "src/handlers/webhooks.changes.ts": "bf439b2eed97d111",
+        "src/handlers/settings.ts": "b444a7e774f458d1",
+        "src/handlers/jobs.backfill.ts": "f9cb5b6105fca593"
       },
       "scripts": {
         "dev": "0a889581c2454e2c",
@@ -42,8 +42,7 @@
       },
       "dependencies": {
         "@apet97/clockify-addon-sdk": "243ca61ab5bda080",
-        "@apet97/clockify115-sdk": "19f2f1d815a74cc1",
-        "@noble/hashes": "13f6db042c4f59c7"
+        "@apet97/clockify115-sdk": "19f2f1d815a74cc1"
       },
       "devDependencies": {
         "create-clockify-addon": "243ca61ab5bda080",

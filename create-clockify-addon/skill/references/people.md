@@ -1,12 +1,12 @@
 # Find people: who works here, who left, who manages
 
-| Question                   | Read                                                                                                                   |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Who works here now?        | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })`                                       |
-| Whose time counts?         | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window)` reads them without `userId`. |
-| What is the person called? | `userNames(ctx.clockify)`, people who left included.                                                                   |
-| Who manages this project?  | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`.                                                         |
-| Who manages this person?   | `teamManagers(ctx.clockify, userId)`. It needs the STANDARD plan.                                                      |
+| Question                   | Read                                                                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Who works here now?        | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })`                                                  |
+| Whose time counts?         | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window, { types })` reads them without `userId`. |
+| What is the person called? | `userNames(ctx.clockify)`, people who left included.                                                                              |
+| Who manages this project?  | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`.                                                                    |
+| Who manages this person?   | `teamManagers(ctx.clockify, userId)`. It needs the STANDARD plan.                                                                 |
 
 Do not use `userNames` as a list of employees: a reminder for people without entries then goes to those who left. Do not use the active people as the list for a total: the hours of a person who left in the middle of the month are then missing. The answer to `people.inactiveUsers` in `decisions` says which one the request means.
 

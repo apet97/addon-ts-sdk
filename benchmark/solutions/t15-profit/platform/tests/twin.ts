@@ -44,6 +44,7 @@ export async function startTwin(
   const clock = emulateAddon({
     manifest,
     role: "owner",
+    decisions: "model",
     handler: (request) => dispatch(request),
     ...options,
   });

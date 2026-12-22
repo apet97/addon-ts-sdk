@@ -8,15 +8,15 @@
     "name": "bench-long-entry-flag",
     "generated": {
       "files": {
-        "tsconfig.json": "117499ce77f97595",
+        "tsconfig.json": "cab4864c108cec9a",
         "eslint.config.mjs": "996ee390d2f08ab1",
         "AGENTS.md": "62aaa8eae217f2fe",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
-        "tests/addon.e2e.test.ts": "ffe79e5ad4d8c27a",
-        "tests/twin.ts": "07c5cfbabfb7cfda",
-        "src/handlers/webhooks.entries.ts": "697c8add1fbbe56e"
+        "tests/addon.e2e.test.ts": "10c2c060ceacd183",
+        "tests/twin.ts": "56dac7108588b259",
+        "src/handlers/webhooks.entries.ts": "85b8c65f3021e588"
       },
       "scripts": {
         "dev": "0a889581c2454e2c",
