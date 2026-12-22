@@ -115,6 +115,8 @@ export const readinessGuidance = {
   "actions.access": publishing + "#authentication-authorization",
   "links.open": "local check: a link opens for a person without a login",
   "names.escaped": "local check: a name with a tag in it stays text",
+  "workspaces.apart":
+    "local check: two workspaces in one database do not see each other",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",

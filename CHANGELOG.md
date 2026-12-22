@@ -106,6 +106,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
   the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
   tell the person, or give the reason in a `// other-stopped: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_ROWS_UNSCOPED` for a query on a table with a `workspace_id` column that
+  does not choose its rows by it. One database holds the rows of all customers, so such a query shows, changes or
+  deletes the data of another one. Migration: add `workspace_id = ?` to the `WHERE`, with `ctx.workspaceId`.
 - `create-clockify-addon --check` reports `E_START_UNREAD` for a `ctx.jobs.start` whose answer nobody reads, when another
   run can refuse it: the `subjectId` is one fixed text, or the job has `concurrency` `one-per-job` or `one-per-workspace`.
   The open run may be past the data that the handler changed, and the page said that the add-on checks it now. A handler
@@ -315,6 +318,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--ready` has the check `names.escaped`. In the emulator, the names of clients, projects, tasks and people and the
   descriptions of time entries end with a tag and quotes, and a page or an HTML message that holds the tag as markup
   fails.
+- `--ready` has the check `workspaces.apart`: it installs the add-on in a second workspace with the same database, and
+  fails when one of the two sees, sends or deletes a record of the other.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
   other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the

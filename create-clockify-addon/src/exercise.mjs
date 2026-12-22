@@ -135,8 +135,11 @@ const urlOf = (path, query) => {
   return path + (search && "?" + search);
 };
 
-/** The runs of the add-on's jobs. Their receipts tell when a run has given back its place for the next one. */
-function jobRuns(db, traffic) {
+/**
+ * The runs of the add-on's jobs in the workspace. Their receipts tell when a run has given back its place for the next
+ * one.
+ */
+function jobRuns(db, traffic, workspaceId) {
   async function settle() {
     if (!db) return;
     const until = performance.now() + settleMs;
@@ -157,7 +160,10 @@ function jobRuns(db, traffic) {
       await settle();
       return result;
     },
-    of: (job) => traffic.jobs.filter(({ name }) => name === job),
+    of: (job, own = true) =>
+      traffic.jobs.filter(
+        (run) => run.name === job && (run.workspaceId === workspaceId) === own,
+      ),
   };
 }
 
@@ -193,7 +199,11 @@ export function createExercise(options) {
       .map(({ id, uses }) => ({ job: id.replace(/^jobs\./, ""), uses })),
     ...plan.kept,
   ];
-  const runs = jobRuns(jobs.length ? storage.db : undefined, traffic);
+  const runs = jobRuns(
+    jobs.length ? storage.db : undefined,
+    traffic,
+    clock.workspaceId,
+  );
   const checks = [];
   /** What the exercise causes itself is no finding of the checks "errors" and "twin.refusals". */
   async function expecting(act) {
@@ -510,6 +520,7 @@ export function createExercise(options) {
         const { value: delivery, calls } = await (example.about === gone
           ? traffic.withoutTime(() => traffic.withoutRefusals(send))
           : send());
+        usual.set(`webhook ${event}`, { response: delivery, calls });
         if (delivery.ok) continue;
         const text = `${event} about ${example.about} (${delivery.status})`;
         const missing = unmet(calls);
@@ -566,6 +577,12 @@ export function createExercise(options) {
             ? job
             : `${job} (${refusals.get(job) ?? "its handler never ran"})`,
         );
+    }
+    for (const { job } of jobs) {
+      const last = runs.of(job, false).at(-1);
+      if (last?.status === "failed" && !unmet(last.calls))
+        if (runs.of(job).at(-1)?.status === "succeeded")
+          options.second.broke(`the job ${job}`);
     }
     checks.push(
       verdict("jobs.schedules", {
@@ -851,6 +868,27 @@ export function createExercise(options) {
     });
   }
 
+  /** Let a second workspace use the add-on, and then open every page and view of the first one again. */
+  async function secondWorkspace() {
+    await expecting(() =>
+      options.second.work({
+        during: runs.during,
+        worked: (name) => usual.get(name)?.response.ok ?? true,
+        pages,
+        webhookExamples,
+        exampleDeliveries: options.exampleDeliveries,
+      }),
+    );
+    await expecting(async () => {
+      for (const { path } of pages)
+        await runs.during(`GET ${path}`, () => visit(path));
+      for (const slot of slots.filter(({ route }) => route.method === "GET"))
+        await runs.during(nameOf(slot), () =>
+          call(slot, sampleOf(slot, clock, true)),
+        );
+    });
+  }
+
   /** The forms gave the add-on an address and a secret, so the next runs of its jobs can send messages. */
   async function messages() {
     if (!options.sends) return;
@@ -864,6 +902,7 @@ export function createExercise(options) {
       await visitPages();
       const taken = await usePages();
       await routes();
+      if (options.second) await secondWorkspace();
       if (taken) {
         // A button can have removed what the forms saved. The next jobs and the removal of the add-on need it again.
         use.again();

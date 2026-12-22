@@ -9,6 +9,7 @@ import { acceptedForeign, refused } from "./foreign-requests.mjs";
 import { memoryCodec, watchLinks } from "./link-pages.mjs";
 import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
+import { otherWorkspace, secondWorkspace } from "./second-workspace.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 
 const parentOrigin = "https://app.clockify.me";
@@ -133,7 +134,10 @@ export function tracedJobs(redefineAddon, addon, traffic) {
     jobs: Object.fromEntries(
       jobs.map(([name, job]) => [
         name,
-        { ...job, run: (ctx) => traffic.job(name, () => job.run(ctx)) },
+        {
+          ...job,
+          run: (ctx) => traffic.job(name, () => job.run(ctx), ctx.workspaceId),
+        },
       ]),
     ),
   });
@@ -192,6 +196,7 @@ export async function main(load, output, again) {
   }
   keepLocal();
   const [
+    { ClockifySignatureParser },
     { emulateAddon },
     { exampleDeliveries, fillWorkspace, openTwin, watchMessages },
     { LINK_HEADER, redefineAddon },
@@ -199,6 +204,7 @@ export async function main(load, output, again) {
     { addon },
     fixtures,
   ] = await Promise.all([
+    load("@apet97/clockify-addon-sdk"),
     load("@apet97/clockify115-testkit/addon"),
     load("@apet97/clockify-addon-sdk/testing"),
     load("@apet97/clockify-addon-sdk/define"),
@@ -224,47 +230,70 @@ export async function main(load, output, again) {
   let emulator;
   let unlogged;
   let twin;
+  const isPaged = (operation) => takesPage(findOperation(operation)?.input);
   const { pathname: basePath } = new URL(manifest.baseUrl);
   const names = watchNames();
-  /** Let the checks look at each answer of the add-on. */
-  const shown = (handler) => async (request) => {
+  /** Let the checks look at each answer of the add-on. `other` tells that the second workspace got it. */
+  const shown = (handler, other) => async (request) => {
     const response = await handler(request);
     const { pathname } = new URL(request.url);
     const path = basePath === "/" ? pathname : pathname.slice(basePath.length);
-    names.answer({
+    const answer = {
       at: `${request.method} ${path}`,
       html: response.headers.get("content-type")?.startsWith("text/html"),
       text: await response.clone().text(),
-    });
+    };
+    names.answer(answer);
+    second.answer(answer, other);
     return response;
   };
+  /** The emulator with records for everything that the add-on uses. */
+  const filled = (clock) => {
+    fillWorkspace(
+      clock,
+      [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
+    );
+    return clock;
+  };
+  const second = secondWorkspace({
+    Parser: ClockifySignatureParser,
+    addonKey: manifest.key,
+    isPaged,
+    first: () => emulator,
+    open: () =>
+      filled(
+        emulateAddon({
+          manifest,
+          role: "owner",
+          decisions: "model",
+          now: new Date(emulator.now()).toISOString(),
+          ...otherWorkspace,
+          handler: shown((request) => twin.app.fetchHandler(request), true),
+        }),
+      ),
+  });
   // A body that the emulator cannot send, such as broken JSON, replaces the one of the request to its path.
   let raw;
   const emulate = ({ handler, ...options }) => {
-    emulator = emulateAddon({
-      ...options,
-      manifest,
-      handler: shown((request) => {
-        const { url, method, headers } = request;
-        if (!raw || !new URL(url).pathname.endsWith(raw.path))
-          return handler(request);
-        const { body } = raw;
-        raw = undefined;
-        return handler(new Request(url, { method, headers, body }));
+    emulator = filled(
+      emulateAddon({
+        ...options,
+        manifest,
+        handler: shown((request) => {
+          const { url, method, headers } = request;
+          if (!raw || !new URL(url).pathname.endsWith(raw.path))
+            return handler(request);
+          const { body } = raw;
+          raw = undefined;
+          return handler(new Request(url, { method, headers, body }));
+        }),
       }),
-    });
-    ({ fetch: unlogged } = emulator);
-    fillWorkspace(
-      emulator,
-      [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
     );
     giveOddNames(emulator.state);
+    ({ fetch: unlogged } = emulator);
     return timedEmulator(emulator, timed);
   };
-  const traffic = watchTraffic(
-    () => emulator.requests,
-    (operation) => takesPage(findOperation(operation)?.input),
-  );
+  const traffic = watchTraffic(() => emulator.requests, isPaged);
   /** Time a request: the time that this machine works on it, and the add-on's pauses, which pass on the twin's clock. */
   const timed = async (label, request) => {
     await twin?.advance(betweenRequestsMs);
@@ -429,6 +458,7 @@ export async function main(load, output, again) {
           header: LINK_HEADER,
           origin: new URL(manifest.baseUrl).origin,
         },
+        second,
         sendStranger: (path, init) =>
           timed(`${init.method} ${path.split("?")[0]}`, () =>
             shown((request) => app.fetchHandler(request))(
@@ -465,7 +495,9 @@ export async function main(load, output, again) {
         (error) => ({ error }),
       );
     const tables = storage.db ? await addonTables(storage.db) : [];
-    checks.push(names.check(twin.outside.calls));
+    await second.remove(scan);
+    const { calls: messages } = twin.outside;
+    checks.push(names.check(messages), second.check(messages));
     const before = await scan();
     const deleted = await clock.sendLifecycle("DELETED");
     const removed = [];
@@ -497,12 +529,15 @@ export async function main(load, output, again) {
         // The probe closes the store itself, after it has looked at the tables.
         ...(storage.db && { database: async () => ({ db: storage.db }) }),
         transport: (request, next) =>
-          traffic.transport(
-            request,
-            traffic.counts("refusals") ? next : unlogged,
+          second.transport(request, () =>
+            traffic.transport(
+              request,
+              traffic.counts("refusals") ? next : unlogged,
+            ),
           ),
         env: {
           codec: links.codec,
+          parser: second.parser,
           onError: (error, context) => {
             const place = errors.length;
             errors.push({
@@ -530,6 +565,7 @@ export async function main(load, output, again) {
     }
   } finally {
     logs.restore();
+    await second.close();
     await twin?.close();
     await storage.close?.();
   }

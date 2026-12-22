@@ -339,7 +339,7 @@ const cells = [
   [/billable/i, () => "true"],
   [/currency/i, () => "USD"],
   [/hour|quantity|amount|price|cost|number|^id$/i, () => "1"],
-  [/note|description|comment/i, () => plainText],
+  [/note|description|comment/i, ({ text = plainText }) => text],
 ];
 
 /** One row for a file whose columns a text names, such as "Columns: person, project, start, end." */
@@ -357,7 +357,9 @@ function sheet(text, world) {
     if (/start|begin|from/i.test(name)) return clock("09:00");
     if (/end|stop|until/i.test(name)) return clock("10:00");
     const cell = cells.find(([pattern]) => pattern.test(name));
-    return cell ? cell[1](world) : (world.recordName(name) ?? plainText);
+    return cell
+      ? cell[1](world)
+      : (world.recordName(name) ?? world.text ?? plainText);
   });
   const quoted = (cell) =>
     /[",\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
@@ -395,7 +397,7 @@ function numbers({ min, max, step, values }, said) {
  *
  * `world` has the time `now`, the `email` and the `address` to type, the `secret` for a password, `recordId(text)` for
  * the ID of a record that a text names, `recordName(text)` for its name, and `used(id)`, which tells whether time was
- * tracked on a record.
+ * tracked on a record. `text` is what the person writes where no text asks for anything else.
  */
 export function answersOf(field, world, said) {
   const { kind, name, label, hint, placeholder, values, options } = field;
@@ -443,6 +445,7 @@ export function answersOf(field, world, said) {
           ...read(hint, world, field),
           ...read(label, world, field),
           ...(said ? numbers({ values: [] }, said) : []),
+          world.text,
           plainText,
         ]),
         [""],

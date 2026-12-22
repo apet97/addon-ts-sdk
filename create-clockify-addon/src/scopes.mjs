@@ -19,7 +19,9 @@ import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
+import { rowFindings } from "./row-scope.mjs";
 import { clientless, givesReason, refuse } from "./schema.mjs";
+import { storedTables } from "./stored-tables.mjs";
 import { handlerStubs } from "./stubs.mjs";
 import { bare, elementName, memberName, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
@@ -1586,6 +1588,15 @@ export async function checkAddonScopes(options = {}) {
       ts,
       slots: plan.slots,
       stubs: pages.some((page) => stubs.untouched.has(handlerFile(page))),
+    }),
+    ...rowFindings({
+      ...analysis,
+      ts,
+      tables: storedTables(
+        spec,
+        peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+        plan.kept,
+      ),
     }),
   );
   if (plan.spec.runtime === "worker")
