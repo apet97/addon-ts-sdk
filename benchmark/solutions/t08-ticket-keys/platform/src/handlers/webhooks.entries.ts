@@ -1,4 +1,4 @@
-import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
+import { deliveredEntry } from "@apet97/clockify-addon-sdk/define";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { WebhookHandler } from "../generated/handlers.js";
 
@@ -11,14 +11,8 @@ const TICKET_KEY = /\b[A-Za-z]+-\d+\b/g;
  */
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const timeEntryId = ctx.payload.id;
-  let entry;
-  try {
-    entry = await ctx.clockify.timeEntries.get({ timeEntryId });
-  } catch (error) {
-    // The record was deleted before this delivery arrived.
-    if (classifyClockifyError(error)?.code === "not_found") return;
-    throw error;
-  }
+  const entry = await deliveredEntry(ctx.clockify, ctx);
+  if (!entry) return;
   const description = entry.description ?? "";
   const upper = description.replace(TICKET_KEY, (key) => key.toUpperCase());
   if (upper === description) return;

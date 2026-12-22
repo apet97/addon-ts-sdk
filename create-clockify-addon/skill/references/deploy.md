@@ -1,5 +1,7 @@
 # Deploy
 
+## Variables
+
 On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index.ts`. Set the variables in the host environment, or in `.env` on Node and `.dev.vars` on Workers.
 
 | Variable                     | Runtime      | Meaning                                                                                                                                   |
@@ -15,19 +17,53 @@ On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index
 | `ADDON_KEY`                  | Node, Worker | 32 random bytes in base64. It encrypts the stored tokens of SQL stores. Keep it stable, in a secret store.                                |
 | `OUTSIDE_LOCAL_ORIGIN`       | Node, Worker | A loopback origin that gets every call to an outside service. Tests and local runs only.                                                  |
 
-`.env.example` lists the variables in `variables` of the spec and those of the services in `outside`. The add-on does not start while one is missing or malformed. `npm run deploy` takes a secret or an address from its own environment and stores it as a Worker secret. It reads the other ones under `[vars]` in `wrangler.toml`.
+`.env.example` lists the variables of the spec: those in `variables` and those of the services in `outside`. The add-on does not start while one is missing or malformed.
 
-A Worker project deploys with `npm run deploy`, to the Cloudflare account that `wrangler login` signed in to. It runs `npm run verify` and refuses to deploy when it fails (`npm run deploy -- --force` deploys anyway). On the first deploy it creates the D1 database and writes its ID over the placeholder in `wrangler.toml`, sets `ADDON_KEY` as a Worker secret (from the environment, or new random bytes) and writes the `workers.dev` URL to `PUBLIC_BASE_URL` under `[vars]`. It applies a `migrations/` folder with `wrangler d1 migrations apply`; the SDK applies the spec's `migrations` on the Worker's first request. Then it checks that the deployed `/manifest` answers 200 and validates, and prints the URL to install by URL in Clockify. It never prints a secret. Without `CLOCKIFY_PARENT_ORIGIN` under `[vars]`, the Worker runs for a developer workspace. Keep the cron trigger for scheduled jobs and never put `ADDON_KEY` in `wrangler.toml`.
+## Deploy a Workers project
 
-A Node project has no deploy command: run `npm run verify`, bundle `src/index.ts` with esbuild (`--platform=node --format=esm`) and start it on your host with the variables above. The deployment guide in the repository has the exact commands.
+Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run. Never put `ADDON_KEY` in `wrangler.toml`.
 
-Clockify allows an add-on 50 requests per second in one workspace, counting every isolate and process together. On D1 and PostgreSQL the request budget (`requestBudget`, 40 per second by default) is shared through the database, so any number of Worker isolates or Node processes stay under it. On SQLite it is per process: run one process per database file, or set `requestBudget: { shared: true }` when several share it.
+1. Sign in with `wrangler login`. The deploy goes to that Cloudflare account.
+2. Set each secret and service address from `.env.example` in the environment of the deploy command. The command stores them as Worker secrets.
+3. Set the other variables of `.env.example` under `[vars]` in `wrangler.toml`.
+4. Run `npm run deploy`.
 
-Failure reports:
+`npm run deploy` does this:
 
-- `logAddonError`: Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError.
-- `AddonStorageError`: A storage failure the SDK describes itself, such as stored credentials that the configured codec cannot read.
+- It refuses the placeholder `key` in the spec.
+- It runs `npm run verify` and stops when that fails. `npm run deploy -- --force` deploys without it.
+- With the `d1` store, the first deploy creates the D1 database and writes its ID over the placeholder in `wrangler.toml`.
+- It applies a `migrations/` folder with `wrangler d1 migrations apply`. The SDK applies the `migrations` of the spec on the first request of the Worker.
+- With a database store, if the Worker has no `ADDON_KEY` secret, it sets one from the environment or from new random bytes.
+- If `PUBLIC_BASE_URL` is not set under `[vars]`, it writes the `workers.dev` URL there.
+- It checks that the deployed `/manifest` answers 200 and validates. Then it prints the URL to install in Clockify.
+- It never prints a secret.
 
-Pass `onError` to `serve` or `worker` to send failures elsewhere. To change `ADDON_KEY`, pass `createRotatingClockifyTokenCodec(newCodec, oldCodec)` as the codec. It writes with the new key and reads with either key.
+Without `CLOCKIFY_PARENT_ORIGIN` under `[vars]`, the Worker runs for a developer workspace.
 
-To install, open the Developer Portal and add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so expose a local server with a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.
+## Deploy a Node project
+
+A Node project has no deploy command.
+
+1. Run `npm run verify`.
+2. Bundle `src/index.ts` with esbuild (`--platform=node --format=esm`).
+3. Start the bundle on your host with the variables above.
+
+`docs/guides/deployment-and-operations.md` in the repository `apet97/addon-ts-sdk` has the exact commands.
+
+## Install in Clockify
+
+In the Developer Portal, add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so give a local server a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.
+
+## Request limit
+
+Clockify allows an add-on 50 requests per second in one workspace, for all isolates and processes together. The default request budget (`requestBudget`) is 40 per second:
+
+- On D1 and PostgreSQL, the database shares the budget, so any number of Worker isolates or Node processes stay under it.
+- On SQLite, the budget is per process. Run one process per database file, or set `requestBudget: { shared: true }` when several processes share it.
+
+## Failures and keys
+
+Without `onError`, the runtime writes each failure to stderr as one redacted line (`logAddonError`). To send failures elsewhere, pass `onError` to `serve` or `worker`. An `AddonStorageError` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
+
+To change `ADDON_KEY`, pass `createRotatingClockifyTokenCodec(newCodec, oldCodec)` as the codec. It writes with the new key and reads with either key.

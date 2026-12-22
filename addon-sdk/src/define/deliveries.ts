@@ -1,88 +1,73 @@
 import { isClockifyNotFound } from "../clockify115/failures";
-import { COMPLETE_LIST } from "./reports";
 
-type Interval = { readonly start?: string | null; readonly end?: string | null };
-type EntryRecord = { readonly timeInterval?: Interval | null };
 type EntryGetter<E> = {
   readonly timeEntries: { get(request: { readonly timeEntryId: string }): PromiseLike<E> };
 };
-type EntryLister = { readonly timeEntries: { listForUser(request: never): PromiseLike<unknown> } };
 
 /** The parts of a time-entry delivery that say which entry to read: a webhook handler passes its whole `ctx`. */
-export interface EntryDelivery<Event extends string = string> {
-  readonly event: Event;
-  readonly payload: { readonly id: string; readonly userId: string };
+export interface EntryDelivery {
+  readonly event: string;
+  readonly payload: { readonly id: string };
 }
-
-/** One entry that a delivery is about, as Clockify has it now. */
-export interface DeliveredEntry<E> {
-  readonly id: string;
-  /** Undefined when Clockify has no entry with this ID: remove what the add-on keeps for it. */
-  readonly entry: E | undefined;
-}
-
-/** A split part that began before the named one is looked for this far back. */
-const SPLIT_LOOK_BACK_MS = 86_400_000;
-
-const instant = (value: string | null | undefined) => Date.parse(value ?? "");
 
 /**
- * The record that `read` returns, or undefined when Clockify has none with that ID: it was deleted before the handler
- * read it. Clockify says so with HTTP 400 "Time entry doesn't belong to Workspace", and only rarely with 404. Another
- * failure is thrown, so that Clockify sends a webhook delivery again.
+ * Clockify waits about 8 s for the answer to a delivery. A quarter of the SDK's waits, 3.75 s in all, leaves time for
+ * the reads.
  */
-export async function currentRecord<T>(read: () => PromiseLike<T>): Promise<T | undefined> {
+const LAG_SCALE = 0.25;
+
+/**
+ * The record of a delivery as `read` returns it now, or undefined when Clockify no longer has it:
+ * `currentRecord(ctx, () => ctx.clockify.projects.get({ projectId: id }))`.
+ *
+ * Clockify says "not found" with HTTP 400 "Time entry doesn't belong to Workspace", or with 404. It can say the same for
+ * a short time about a record that it has just created. So the read is repeated after a pause. A record that is still
+ * not there is gone, except for an event that reports a new record: that failure is thrown, so that Clockify sends the
+ * delivery again. A deletion is read once, without a pause: a person can undo it before its delivery arrives. Each other
+ * failure is thrown too, because it does not say that the record is gone.
+ */
+export async function currentRecord<T>(
+  delivery: { readonly event: string },
+  read: () => PromiseLike<T>,
+): Promise<T | undefined> {
+  const { event } = delivery;
+  const created = /^NEW_|_CREATED$/.test(event);
+  const deleted = event.endsWith("_DELETED");
+  // The optional peer loads here, not at import, so `/define` starts without it.
+  const [{ createClockifyLag }, { classifyClockifyError }] = await Promise.all([
+    import("@apet97/clockify115-sdk/lag"),
+    import("@apet97/clockify115-sdk/errors"),
+  ]);
+  const lag = createClockifyLag({ scale: LAG_SCALE });
   try {
-    return await read();
+    if (deleted) return await read();
+    return await (created
+      ? lag.readJustCreated(async () => read())
+      : lag.retryNotFound(async () => read()));
   } catch (error) {
-    if (await isClockifyNotFound(error)) return undefined;
+    if (!created && (await isClockifyNotFound(error))) return undefined;
+    // The emulator refuses the read of a deleted entry with its own 501, where Clockify answers "not found".
+    if (deleted && classifyClockifyError(error)?.serverCode === "emulator_unknown")
+      return undefined;
     throw error;
   }
 }
 
 /**
- * The entries that a time-entry delivery is about, each as Clockify has it now: `for (const { id, entry } of await
- * deliveredEntries(ctx.clockify, ctx))`. Store `entry`, not the payload, and remove what you keep for `id` when `entry`
- * is undefined: the entry was deleted, by this event or since.
+ * The time entry of a delivery as Clockify has it now: `const entry = await deliveredEntry(ctx.clockify, ctx)`. Store
+ * it, not the payload, and remove what you keep for `ctx.payload.id` when it is undefined. See `currentRecord` for an
+ * entry that Clockify does not show yet.
  *
- * `TIME_ENTRY_SPLIT` names one entry, and the split makes a second one that no event names. The answer holds the
- * second one too: each finished entry of the same person that ends where the named one starts, or starts where it
- * ends. So a webhook with that event also needs `timeEntries.listForUser` in `uses`.
- *
- * A bulk edit can send one event for each entry, or none, and a read just after a create can miss the new entry. A
- * scheduled job that reads the entries again repairs both.
+ * Each event names one entry, and one is enough. A split sends `TIME_ENTRY_UPDATED` for the first part and
+ * `NEW_TIME_ENTRY` for the second. `NEW_TIME_ENTRY` can also name an entry that still runs, or one that the add-on
+ * already knows, after an undo. A bulk edit can send one event for each entry, or none: a scheduled job that reads the
+ * entries again repairs that.
  */
-export async function deliveredEntries<E extends EntryRecord, const Event extends string>(
-  clockify: EntryGetter<E> & ("TIME_ENTRY_SPLIT" extends Event ? EntryLister : unknown),
-  delivery: EntryDelivery<Event>,
-): Promise<DeliveredEntry<E>[]> {
-  const { id, userId } = delivery.payload;
-  // The type of `event` is a parameter here, so compare it as text.
-  const event: string = delivery.event;
-  if (event === "TIME_ENTRY_DELETED") return [{ id, entry: undefined }];
-  const entry = await currentRecord(() => clockify.timeEntries.get({ timeEntryId: id }));
-  const found: DeliveredEntry<E>[] = [{ id, entry }];
-  const start = instant(entry?.timeInterval?.start);
-  const end = instant(entry?.timeInterval?.end);
-  // The call stays inside this branch: helper-operations.json then lists listForUser as an operation it may use.
-  if (event === "TIME_ENTRY_SPLIT" && Number.isFinite(start) && Number.isFinite(end)) {
-    // The optional peer loads here, not at import, so `/define` starts without it.
-    const { entriesStartingIn } = await import("@apet97/clockify115-sdk/dates");
-    const near = {
-      start: new Date(start - SPLIT_LOOK_BACK_MS).toISOString(),
-      end: new Date(end + 1).toISOString(),
-    };
-    for await (const row of entriesStartingIn(
-      clockify.timeEntries as never,
-      userId,
-      near,
-      COMPLETE_LIST,
-    )) {
-      const other = row as unknown as E & { readonly id: string };
-      const touches =
-        instant(other.timeInterval?.start) === end || instant(other.timeInterval?.end) === start;
-      if (other.id !== id && touches) found.push({ id: other.id, entry: other });
-    }
-  }
-  return found;
+export function deliveredEntry<E>(
+  clockify: EntryGetter<E>,
+  delivery: EntryDelivery,
+): Promise<E | undefined> {
+  return currentRecord(delivery, () =>
+    clockify.timeEntries.get({ timeEntryId: delivery.payload.id }),
+  );
 }

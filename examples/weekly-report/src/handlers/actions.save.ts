@@ -1,6 +1,6 @@
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
-import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
+import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
 import {
   looksLikeClockifyId,
   matchByName,
@@ -33,7 +33,7 @@ async function projectById(
     const { id, name } = await clockify.projects.get({ projectId });
     return id && name ? { id, name } : undefined;
   } catch (error) {
-    if (classifyClockifyError(error)?.code === "not_found") return undefined;
+    if (await isClockifyNotFound(error)) return undefined;
     throw error;
   }
 }

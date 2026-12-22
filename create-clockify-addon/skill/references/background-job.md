@@ -10,9 +10,15 @@ Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.
       "uses": ["workspaces.get", "users.list", "timeEntries.listForUser"]
     }
   },
-  "actions": {
-    "backfill": {
-      "start": "backfill"
+  "components": {
+    "panel": {
+      "type": "sidebar",
+      "accessLevel": "ADMINS",
+      "actions": {
+        "backfill": {
+          "start": "backfill"
+        }
+      }
     }
   }
 }
@@ -37,7 +43,7 @@ The handler type is `JobHandler<"jobs.<id>">`.
 - `settings`: The managed setting values. A field without a saved value has its declared value.
 - `workspaceId`: The workspace ID from the verified Clockify token.
 - `addonId`: The add-on ID from the verified Clockify token.
-- `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
 - `jobs`: Start this installation's declared jobs and read their subjects.
@@ -58,7 +64,13 @@ import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { JobHandler } from "../generated/handlers.js";
-import { database, forgetUnlisted, recordEntry } from "../lib/entries.js";
+import {
+  database,
+  forget,
+  readEntry,
+  recordEntry,
+  unlisted,
+} from "../lib/entries.js";
 
 const BACKFILL_DAYS = policy.addon.auditWindow;
 const DAY_MS = 86_400_000;
@@ -125,10 +137,28 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
         if (batch.length === PAGE_SIZE) await store();
       }
       await store();
-      await ctx.fence();
-      await db.atomic([
-        forgetUnlisted(ctx.workspaceId, user.id, window, startedAt),
-      ]);
+      // A deletion between two page reads moves an entry to a page that was already read, so read each missing entry.
+      for (const known of await unlisted(
+        db,
+        ctx.workspaceId,
+        user.id,
+        window,
+        startedAt,
+      )) {
+        const entry = await readEntry(
+          () => clockify.timeEntries.get({ timeEntryId: known.id }),
+          known,
+        );
+        await ctx.fence();
+        await db.atomic([
+          entry
+            ? recordEntry(ctx.workspaceId, required, entry, {
+                kind: "listed",
+                startedAt,
+              })
+            : forget(ctx.workspaceId, known.id, startedAt),
+        ]);
+      }
     }
   }
   return { users, entries };

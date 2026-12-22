@@ -18,7 +18,7 @@ import {
 } from "./guard";
 import { serviceOrigins, type ServiceOriginOptions, type ServiceOrigins } from "./origins";
 
-export { classifyClockifyFailure, type ClockifyFailure } from "./failures";
+export { classifyClockifyFailure, isClockifyNotFound, type ClockifyFailure } from "./failures";
 export {
   BridgeGuardError,
   compileManifestScopeGuard,

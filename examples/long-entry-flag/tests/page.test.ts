@@ -6,7 +6,7 @@ import spec from "../addon.spec.json" with { type: "json" };
 import handler from "../src/handlers/components.flagged.js";
 
 // The rows go straight into the table: a thousand webhooks would take most of a minute.
-test("the page lists the 1000 longest entries of the week and says that there are more", async () => {
+test("the page lists the 1000 longest entries of the week and says how many there are", async () => {
   const db = createSqliteDatabase(":memory:");
   for (const { statements } of spec.migrations)
     for (const statement of statements) await db.run(sql(statement, []));
@@ -33,11 +33,11 @@ test("the page lists the 1000 longest entries of the week and says that there ar
   for (let index = 0; index < 1000; index++) await add(index, 43200);
   const full = await page();
   assert.equal(full.rows, 1000);
-  assert.doesNotMatch(full.body, /Only the 1000 longest/);
+  assert.doesNotMatch(full.body, /Shown:/);
   await add(1000, 39600);
   const more = await page();
   assert.equal(more.rows, 1000);
-  assert.match(more.body, /Only the 1000 longest/);
+  assert.match(more.body, /Shown: 1,000 of 1,001 rows\./);
   assert.doesNotMatch(more.body, /11 h 0 min/);
   await db.close();
 });

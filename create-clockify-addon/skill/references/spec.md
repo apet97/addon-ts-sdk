@@ -27,6 +27,7 @@
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
 - `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
 - `outside` (map of ID to [outside](#outside-service)): Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(). The proposal shows each one, and a call to any other host is refused.
+- `variables` (map of ID to [variable](#operator-variable)): The variables that the operator sets for the add-on itself, by name, such as a license key. Declare a variable of an outside service there instead. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.variables.
 - `decisions` (map of ID to { choice, by, reason }): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry.
 
 ## Component
@@ -56,6 +57,7 @@
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `accessLevel` (`ADMINS`, `EVERYONE`): Who can call the action.
 - `start` (text): A job that the action starts. The action then has no handler file.
+- `calledBy` (text): Who calls the action when no page of the add-on does, in one sentence. The proposal shows it. Without it, --check reports an action that no page can call. 1 to 500 characters.
 - `query` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, `string?`, `date?`, `number?`, `integer?`, `boolean?`, `string[]?`): Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400.
 - `body` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, `string?`, `date?`, `number?`, `integer?`, `boolean?`, `string[]?`): JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400.
 

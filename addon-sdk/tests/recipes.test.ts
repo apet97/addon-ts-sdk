@@ -2,19 +2,25 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { format } from "prettier";
-import { generateFromSpec } from "create-clockify-addon";
+import { checkAddonReadiness, checkAddonScopes, generateFromSpec } from "create-clockify-addon";
 import { recipeProjects } from "../../scripts/agent-docs.mjs";
 
 // Each test runs a recipe's own code in a generated project against the emulator, in a child process.
 const timeoutMs = 300_000;
 const projects = recipeProjects() as Record<string, Record<string, string>>;
 
+// The tests run at the same time, and the global onTestFinished cannot tell which of them calls it.
+const directories: string[] = [];
+afterAll(() =>
+  Promise.all(directories.map((directory) => rm(directory, { recursive: true, force: true }))),
+);
+
 /** Write the recipe's project, with this test beside its generated tests. */
-async function recipe(name: string, test: string) {
+async function recipe(name: string, test = "") {
   const directory = await mkdtemp(join(tmpdir(), "recipe-"));
-  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  directories.push(directory);
   const project = projects[name]!;
   await generateFromSpec({ directory, spec: JSON.parse(project["addon.spec.json"]!) as never });
   const files = Object.entries(project).filter(([file]) => file.startsWith("src/handlers/"));
@@ -55,35 +61,101 @@ import { test } from "node:test";
 import { startTwin } from "./twin.js";
 `;
 
+it("each recipe passes the creator's own check", { timeout: timeoutMs }, async () => {
+  for (const name of Object.keys(projects)) {
+    const { findings } = await checkAddonScopes({ directory: await recipe(name) });
+    // A recipe shows some handlers as the generated stub.
+    expect(
+      findings.filter(({ stub }) => !stub),
+      name,
+    ).toEqual([]);
+  }
+});
+
 describe("the recipes about records and people", () => {
   it.concurrent(
-    "webhook-handler.md follows a new entry, both parts of a split, and a deleted one",
+    "webhook-handler.md follows a new, a late, a split, a restored and a deleted entry",
     async () => {
       const directory = await recipe(
         "webhook",
         `${imports}import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-test("the table holds what Clockify has", async (t) => {
-  const { clock, server, user } = await startTwin(t);
-  const table = async () => {
-    const rows = await server.addon.stores.db!.run(sql("SELECT entry_id, start_at, end_at FROM seen_entries ORDER BY start_at"));
-    return rows.map((row) => [row.entry_id, row.start_at, row.end_at]);
+async function start(t: Parameters<typeof startTwin>[0]) {
+  const twin = await startTwin(t);
+  const { clock, server, user } = twin;
+  return {
+    ...twin,
+    table: async () => {
+      const rows = await server.addon.stores.db!.run(sql("SELECT entry_id, start_at, end_at FROM seen_entries ORDER BY start_at"));
+      return rows.map((row) => [row.entry_id, row.start_at, row.end_at]);
+    },
+    add: async (start: string, end?: string) =>
+      (await user("POST", "/time-entries", { start, ...(end && { end }), description: "Work" })).body.id as string,
+    held: (id: string) => clock.state.entries.find((entry) => entry.id === id)!,
+    /** Send an event about an entry with the body that Clockify's recorded deliveries have. */
+    send: async (event: string, id: string, entry = clock.state.entries.find((row) => row.id === id)!) => {
+      const { taskId, tagIds, ...fields } = entry;
+      const ids = event === "TIME_ENTRY_SPLIT" ? { taskId, tagIds } : {};
+      const body = { ...fields, ...ids, id, hourlyRate: null, costRate: null, customFieldValues: [], isLocked: false, task: null, tags: [] };
+      return (await clock.sendWebhook(event, body)).status;
+    },
   };
-  const times = { start: "2026-11-02T09:00:00Z", end: "2026-11-02T13:00:00Z" };
-  const { id } = (await user("POST", "/time-entries", { ...times, description: "Work" })).body;
-  assert.deepEqual(await table(), [[id, times.start, times.end]]);
-  const cut = "2026-11-02T10:00:00Z";
-  const { record } = await clock.act("timeEntries.split", { timeEntryId: id, at: cut });
-  await clock.advance(0);
-  const second = (record as { id: string }[])[1]!.id;
-  assert.deepEqual(await table(), [[id, times.start, cut], [second, cut, times.end]]);
-  // The entry is gone when the handler reads it. The emulator answers 400 for an ID that it does not hold.
-  const late = JSON.parse(clock.events.find((event) => event.eventType === "NEW_TIME_ENTRY")!.requestBody);
-  clock.state.entries.splice(clock.state.entries.findIndex((entry) => entry.id === id), 1);
-  assert.ok((await clock.sendWebhook("TIME_ENTRY_UPDATED", late)).ok);
-  assert.deepEqual(await table(), [[second, cut, times.end]]);
-});`,
+}
+const nine = "2026-11-02T09:00:00Z", ten = "2026-11-02T10:00:00Z", one = "2026-11-02T13:00:00Z";
+const SECOND = "00000000000000000000beef";
+
+for (const [name, end, events] of [
+  ["a finished entry", one, ["TIME_ENTRY_UPDATED", "TIME_ENTRY_SPLIT", "NEW_TIME_ENTRY"]],
+  ["a running timer", undefined, ["TIME_ENTRY_UPDATED", "NEW_TIME_ENTRY", "TIME_ENTRY_SPLIT"]],
+] as const)
+  test("the table has both parts after a split of " + name, async (t) => {
+    const { clock, table, add, held, send } = await start(t);
+    const id = await add(nine, end);
+    // What Clockify does in a split: the first part keeps the ID and gets an end, the second part is a new entry.
+    const first = held(id);
+    clock.state.entries.push({ ...structuredClone(first), id: SECOND, timeInterval: { start: ten, end: end ?? null, duration: null } });
+    first.timeInterval = { start: nine, end: ten, duration: "PT1H" };
+    // The recipe does not subscribe to TIME_ENTRY_SPLIT: the other two events are enough.
+    for (const event of events)
+      if (event !== "TIME_ENTRY_SPLIT") assert.equal(await send(event, event === "NEW_TIME_ENTRY" ? SECOND : id), 204);
+    assert.deepEqual(await table(), [[id, nine, ten], [SECOND, ten, end ?? null]]);
+  });
+
+test("a deleted entry leaves the table, and an undo brings it back once", async (t) => {
+  const { clock, table, add, held, send } = await start(t);
+  const id = await add(nine, ten);
+  const entry = structuredClone(held(id));
+  clock.state.entries.splice(clock.state.entries.indexOf(held(id)), 1);
+  // An older update arrives after the deletion. The emulator answers 400 for an ID that it does not hold.
+  assert.equal(await send("TIME_ENTRY_UPDATED", id, entry), 204);
+  assert.deepEqual(await table(), []);
+  clock.state.entries.push(entry);
+  // The undo sends NEW_TIME_ENTRY with the old ID, also when the add-on never saw the deletion.
+  for (let sent = 0; sent < 2; sent++) assert.equal(await send("NEW_TIME_ENTRY", id), 204);
+  assert.deepEqual(await table(), [[id, nine, ten]]);
+});
+
+for (const status of [404, 400] as const)
+  test("a new entry that Clockify does not show yet is not lost after " + status, async (t) => {
+    const { clock, table, add } = await start(t);
+    const late = (remaining: number) => clock.inject({ kind: "not-visible", resource: "timeEntries", status, remaining, caller: "addon" });
+    const last = () => clock.events.at(-1)!;
+    late(1);
+    const soon = await add(nine, ten);
+    assert.equal(last().attempts.length, 1);
+    assert.deepEqual(await table(), [[soon, nine, ten]]);
+    // Longer than the handler waits: the delivery fails, and Clockify sends it again.
+    late(5);
+    const later = await add(ten, one);
+    assert.equal(last().status, "RETRYING");
+    await clock.advance(60_000);
+    assert.equal(last().status, "SUCCEEDED");
+    assert.deepEqual(await table(), [[soon, nine, ten], [later, ten, one]]);
+  });`,
       );
       await passes(directory);
+      // The audit's example deliveries name a record that the emulator holds, so the handler finds it.
+      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      expect(checks.find(({ id }) => id === "webhooks")).toMatchObject({ status: "pass" });
     },
     timeoutMs,
   );
@@ -94,7 +166,7 @@ test("the table holds what Clockify has", async (t) => {
       const directory = await recipe(
         "sync",
         `import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { addon } from "../src/generated/addon.js";
@@ -102,12 +174,12 @@ import { tokenCodec } from "../src/generated/codec.js";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import manifest from "../manifest.json" with { type: "json" };
 
-type Occurrence = { uid: string; originalStart: string; title: string; start: string; end: string };
+type Occurrence = { uid: string; originalStart?: string; title: string; start: string; end: string };
 const NOW = "2026-11-02T06:00:00Z";
-const event = (uid: string, start: string, end: string, originalStart = start): Occurrence =>
+const event = (uid: string, start: string, end: string, originalStart?: string): Occurrence =>
   ({ uid, title: uid, start, end, originalStart });
 
-test("the entries follow the calendar", async (t) => {
+async function office(t: TestContext) {
   let read = 0;
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
   const clock = emulateAddon({ manifest, now: NOW, decisions: "model", handler: (request: Request) => fetch(server.url + new URL(request.url).pathname, request) } as never);
@@ -133,10 +205,20 @@ test("the entries follow the calendar", async (t) => {
     assert.equal(outcome!.status, "started");
     const done = await (outcome as { completion: Promise<{ status: string; result?: unknown }> }).completion;
     assert.equal(done.status, "succeeded", JSON.stringify(done));
-    return (done as { result: { left: number; unresolved: number } }).result;
+    return (done as { result: { created: number; removed: number; left: number; held: number; theirs: number; unresolved: number } }).result;
   };
+  const find = (title: string, time = "") => clock.state.entries.find((entry) => entry.description === title && (entry.timeInterval as { start: string }).start.includes(time))!.id as string;
+  const person = async (method: string, path: string, body?: unknown) => {
+    const { ok, status } = await clock.fetch(workspace + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    assert.ok(ok, String(status));
+  };
+  return { clock, entries, follow, find, person };
+}
+
+test("the entries follow the calendar", async (t) => {
+  const { entries, follow, find, person } = await office(t);
   const trip = event("trip", "2026-11-03T20:00:00Z", "2026-11-05T10:00:00Z");
-  const monday = event("standup", "2026-11-04T09:00:00Z", "2026-11-04T09:30:00Z");
+  const monday = event("standup", "2026-11-04T09:00:00Z", "2026-11-04T09:30:00Z", "2026-11-04T09:00:00Z");
   // The next occurrence of the series, which a person moved to the same day.
   const moved = event("standup", "2026-11-04T15:00:00Z", "2026-11-04T15:30:00Z", "2026-11-05T09:00:00Z");
   const first = ["standup 11-04T09:00 11-04T09:30", "standup 11-04T15:00 11-04T15:30", "trip 11-03T20:00 11-04T00:00", "trip 11-04T00:00 11-05T00:00", "trip 11-05T00:00 11-05T10:00"];
@@ -151,10 +233,8 @@ test("the entries follow the calendar", async (t) => {
   assert.deepEqual(entries(), [first[0], first[1], "trip 11-04T20:00 11-05T00:00", "trip 11-05T00:00 11-05T10:00"]);
 
   // A person shortens one entry and deletes another. The calendar changes both, and then loses them.
-  const find = (text: string) => clock.state.entries.find((entry) => entry.description === "standup" && (entry.timeInterval as { start: string }).start.includes(text))!.id as string;
-  const person = (method: string, id: string, body?: unknown) => clock.fetch(workspace + "/" + id, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  assert.ok((await person("PUT", find("T09:00"), { start: "2026-11-04T09:00:00Z", end: "2026-11-04T09:10:00Z", description: "standup" })).ok);
-  assert.ok((await person("DELETE", find("T15:00"))).ok);
+  await person("PUT", "/" + find("standup", "T09:00"), { start: "2026-11-04T09:00:00Z", end: "2026-11-04T09:10:00Z", description: "standup" });
+  await person("DELETE", "/" + find("standup", "T15:00"));
   const mine = ["standup 11-04T09:00 11-04T09:10", "trip 11-04T20:00 11-05T00:00", "trip 11-05T00:00 11-05T10:00"];
   const longer = { ...monday, end: "2026-11-04T10:00:00Z" };
   assert.equal((await follow(later, longer, { ...moved, end: "2026-11-04T16:00:00Z" })).left, 2);
@@ -163,6 +243,71 @@ test("the entries follow the calendar", async (t) => {
   assert.deepEqual(entries(), mine);
   await follow();
   assert.deepEqual(entries(), [mine[0]]);
+});
+
+const third = event("mtg", "2026-11-03T09:00:00Z", "2026-11-03T10:00:00Z");
+const fifth = event("mtg", "2026-11-05T09:00:00Z", "2026-11-05T10:00:00Z");
+
+test("an event that nobody changed moves to another day", async (t) => {
+  const { entries, follow } = await office(t);
+  await follow(third);
+  await follow(fifth);
+  assert.deepEqual(entries(), ["mtg 11-05T09:00 11-05T10:00"]);
+});
+
+test("an event is not booked twice when it moves away from an entry that a person changed or deleted", async (t) => {
+  const { entries, follow, find, person } = await office(t);
+  const other = { ...third, uid: "call", title: "call" };
+  await follow(third, other);
+  await person("PUT", "/" + find("mtg"), { start: third.start, end: third.end, description: "mtg with Acme" });
+  await person("DELETE", "/" + find("call"));
+  for (let run = 0; run < 2; run++) {
+    const { created, left, held } = await follow(fifth, { ...fifth, uid: "call", title: "call" });
+    assert.deepEqual({ created, left, held }, { created: 0, left: 2, held: 2 });
+  }
+  assert.deepEqual(entries(), ["mtg with Acme 11-03T09:00 11-03T10:00"]);
+});
+
+test("an event is not booked twice when it is postponed after its day", async (t) => {
+  const { clock, entries, follow } = await office(t);
+  const today = event("mtg", "2026-11-02T09:00:00Z", "2026-11-02T10:00:00Z");
+  const long = event("trip", "2026-11-02T09:00:00Z", "2026-11-04T10:00:00Z");
+  await follow(today, long);
+  for (let hour = 0; hour < 24; hour++) await follow(today, long);
+  assert.equal(new Date(clock.now()).toISOString().slice(0, 10), "2026-11-03");
+  const { created, held } = await follow(fifth, { ...long, end: "2026-11-05T10:00:00Z" });
+  // The trip still covers yesterday, so its new day is not a move.
+  assert.deepEqual({ created, held }, { created: 1, held: 1 });
+  assert.deepEqual(entries().filter((entry) => entry.startsWith("mtg")), ["mtg 11-02T09:00 11-02T10:00"]);
+});
+
+test("an equal entry that the person made stays theirs", async (t) => {
+  const { entries, follow, person } = await office(t);
+  await person("POST", "", { start: third.start, end: third.end, description: "mtg" });
+  const { created, theirs } = await follow(third);
+  assert.deepEqual({ created, theirs }, { created: 0, theirs: 1 });
+  assert.equal((await follow()).removed, 0);
+  assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T10:00"]);
+});
+
+test("an entry whose create lost its answer is found again and followed", async (t) => {
+  const { clock, entries, follow } = await office(t);
+  clock.inject({ kind: "disconnect-after-write", operation: "timeEntries.createForUser", remaining: 1 });
+  assert.equal((await follow(third)).unresolved, 1);
+  const { created, theirs, left } = await follow(third);
+  assert.deepEqual({ created, theirs, left }, { created: 0, theirs: 0, left: 0 });
+  assert.equal(entries().length, 1);
+  assert.equal((await follow()).removed, 1);
+  assert.deepEqual(entries(), []);
+});
+
+test("a source time with milliseconds is not a change by the person", async (t) => {
+  const { entries, follow } = await office(t);
+  const exact = event("mtg", "2026-11-03T09:00:00.500Z", "2026-11-03T10:00:00.700Z");
+  await follow(exact);
+  assert.equal((await follow(exact)).left, 0);
+  assert.equal((await follow()).removed, 1);
+  assert.deepEqual(entries(), []);
 });`,
       );
       await passes(directory);

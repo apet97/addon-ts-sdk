@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
 import { operatorSecrets } from "./outside.mjs";
+import { heldRecord } from "./webhook-example.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
@@ -363,7 +364,11 @@ export async function main(load, output) {
     for (const { event, path, payload } of fixtures.webhookExamples) {
       const delivery = await clock.sendWebhook(
         event,
-        { ...payload, workspaceId: clock.workspaceId },
+        {
+          ...payload,
+          ...heldRecord(event, clock.state),
+          workspaceId: clock.workspaceId,
+        },
         { path },
       );
       if (!delivery.ok) deliveries.push(`${event} (${delivery.status})`);

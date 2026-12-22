@@ -18,7 +18,7 @@ order, so the add-on does not store its payload:
   event again.
 - A second delivery of an identical payload reads the entry again and counts it once (`"mode": "reconcile"`). `once`
   would drop an edit back to an earlier value, because its payload equals the payload of the earlier edit.
-- The add-on takes no event for a split. The next recompute counts both parts.
+- When a person splits an entry, Clockify reports the first part as updated and the second as new, so both count at once.
 
 After it stores the entry, the add-on evaluates the time budgets of the projects that the entry is on and was on.
 It decides each crossing from the stored entries, never from a payload, so a late delivery of an older version

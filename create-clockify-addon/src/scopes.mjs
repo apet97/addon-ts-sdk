@@ -1040,7 +1040,8 @@ export async function checkAddonScopes(options = {}) {
         message: `${id} ${what} a Clockify resource at ${at}, and the check cannot see which resource it is. ${way}`,
       });
     for (const operation of declared) {
-      if (called.has(operation)) continue;
+      // The stub of a webhook already calls its read, so a stub is unfinished whether or not it calls the operation.
+      if (called.has(operation) && !stub) continue;
       const at = left.get(operation.split(".")[0]);
       if (unfollowed.size || dynamic.size || at) unproven.add(operation);
       if (unfollowed.size || dynamic.size) continue;
