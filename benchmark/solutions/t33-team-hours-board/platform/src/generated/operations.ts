@@ -10,7 +10,6 @@ export const metadata = {
   scopes: ["TIME_ENTRY_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "lifecycle.installed": [],
   "components.board.views.teamHours": [],
   "components.board": [],
 } as const;

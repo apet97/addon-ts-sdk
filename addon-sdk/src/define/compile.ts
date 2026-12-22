@@ -23,10 +23,11 @@ import {
 import { checkTarget, type ComponentAsset, type Definition } from "./definition";
 import { checkDimensions, type Route, type Webhook } from "./handlers";
 import { checkDeclaration } from "./inputs";
-import { jobMachines } from "./job-machines";
+import { jobMachines, type Machine } from "./job-machines";
 import { linkRoutes } from "./links";
 import { compilePolicies, type OperationList, type Policy, type Uses } from "./policy";
 import { checkOutside } from "./outside";
+import { checkRestart } from "./schedules";
 import { settingsManifest, type Values } from "./settings";
 
 export interface CompileOptions {
@@ -69,6 +70,29 @@ function validAsset(asset?: { type?: unknown; body?: unknown }) {
 
 function validHook(hook?: { handler?: unknown }) {
   return typeof hook?.handler === "function";
+}
+
+function checkInstalled(hook: unknown, machines: readonly Machine[]) {
+  if (hook === undefined || typeof hook === "function") return;
+  const { uses, start, handler } = (hook ?? {}) as Readonly<Record<string, unknown>>;
+  if (uses !== undefined)
+    throw new AddonDefinitionError(
+      'onInstalled cannot have uses: Clockify refuses the new installation token until the add-on has answered INSTALLED. Do the work in a job and start it with onInstalled: { start: "<job>" }.',
+    );
+  if (start === undefined) {
+    if (!validHook({ handler })) throw new AddonDefinitionError("Missing lifecycle handler.");
+    return;
+  }
+  if (handler !== undefined)
+    throw new AddonDefinitionError(
+      "onInstalled has both start and a handler. Keep start and do the handler's work first in the job, or keep the handler and call ctx.jobs.start in it.",
+    );
+  const machine = machines.find(({ name }) => name === start);
+  if (!machine)
+    throw new AddonDefinitionError(`onInstalled starts an unknown job ${String(start)}.`);
+  if (typeof machine.spec.run !== "function")
+    throw new AddonDefinitionError(`Job ${machine.name}: onInstalled needs its run method.`);
+  checkRestart(machine, "run at each installation");
 }
 
 function checkWebhookOptions(
@@ -261,7 +285,8 @@ export function buildPlan(def: Definition, options: CompileOptions) {
     ...subscriptions.map((hook) => hook.spec),
     ...machines.map((machine) => machine.spec),
   ];
-  for (const hook of [def.onInstalled, def.onStatusChanged, def.onSettingsUpdated]) {
+  checkInstalled(def.onInstalled, machines);
+  for (const hook of [def.onStatusChanged, def.onSettingsUpdated]) {
     if (hook === undefined || typeof hook === "function") continue;
     if (!validHook(hook)) throw new AddonDefinitionError("Missing lifecycle handler.");
     handlers.push(hook);

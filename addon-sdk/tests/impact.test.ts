@@ -322,7 +322,7 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
     const direct = `async (ctx) => void (await ctx.clockify.timeEntries.get(${entry}))`;
     const directory = await addonWith(
       {
-        lifecycle: { installed: { uses } },
+        lifecycle: { statusChanged: { uses }, installed: { start: "lone" } },
         components: {
           review: {
             type: "sidebar",
@@ -346,7 +346,7 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
         links: { sheet: { title: "Sheet", uses, submit: true } },
       },
       {
-        "lifecycle.installed": direct,
+        "lifecycle.statusChanged": direct,
         "components.review": direct,
         "components.review.actions.save":
           'async (ctx) => void (await (ctx.clockify as any).tags.create({ name: "t" }))',
@@ -382,13 +382,13 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
     const blocks = lines.join("\n").split(/\n(?= {2}\S)/);
     expect(blocks.toSorted()).toEqual(
       [
-        `  lifecycle.installed (lifecycle event)\n${read("lifecycle.installed")}`,
+        `  lifecycle.statusChanged (lifecycle event)\n${read("lifecycle.statusChanged")}`,
         `  components.review (page, sidebar)\n${read("components.review")}`,
         `  components.review.actions.save (action of the page components.review)\n    write  tags.create at ${at("components.review.actions.save")}`,
         `  webhooks.entries (webhook on TIMER_STOPPED, TIME_ENTRY_UPDATED)\n${read("webhooks.entries")}`,
         `  jobs.sweep (job, every hour)\n    read  users.list at ${at("jobs.sweep")}, through timeEntriesIn, for some inputs only`,
         `  jobs.fill (job, started by components.review.actions.fill)\n${read("jobs.fill")}`,
-        `  jobs.lone (job, started on demand)\n${read("jobs.lone")}`,
+        `  jobs.lone (job, started by lifecycle.installed)\n${read("jobs.lone")}`,
         `  links.sheet (link page)\n${read("links.sheet")}`,
         `  links.sheet.submit (form of a link page)\n${read("links.sheet.submit")}`,
         "  settings lists timeEntries.get in uses, but no call was found. Read the handler.",

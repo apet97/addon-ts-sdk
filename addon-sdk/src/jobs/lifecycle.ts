@@ -30,18 +30,44 @@ const MAX_FINALIZATION_MS = 1_000;
 export function jobLifecycle(maxJobs: number, waitMs: number) {
   const slots = new Map<string, Slot>();
   const lookups = new Set<Promise<unknown>>();
+  /** The jobs that only wait. Each lends its place to another job. */
+  const idle = new Set<string>();
+  let queue: (() => void)[] = [];
   let lifecycle: Lifecycle = { status: "accepting" };
+
+  const full = () => slots.size - idle.size >= maxJobs;
+
+  function wake() {
+    const waiting = queue;
+    queue = [];
+    for (const go of waiting) go();
+  }
 
   function reserve(id: string, settled: Promise<void>) {
     if (lifecycle.status !== "accepting") return "shutting-down";
     if (slots.has(id)) return "already-running";
-    if (slots.size >= maxJobs) return "too-many-jobs";
+    if (full()) return "too-many-jobs";
     slots.set(id, { status: "starting", settled });
     return "reserved";
   }
 
   function release(id: string) {
     slots.delete(id);
+    idle.delete(id);
+    wake();
+  }
+
+  /** Lend the job's place to other jobs until `wait` ends. The job goes on when a place is free again. */
+  async function pause(id: string, wait: Promise<void>) {
+    idle.add(id);
+    wake();
+    try {
+      await wait;
+      while (idle.has(id) && lifecycle.status !== "stopped" && full())
+        await new Promise<void>((go) => queue.push(go));
+    } finally {
+      idle.delete(id);
+    }
   }
 
   function trackLookup<T>(task: Promise<T>) {
@@ -80,7 +106,9 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
       clearTimeout(deadline);
       clearTimeout(grace);
       slots.clear();
+      idle.clear();
       lifecycle = { status: "stopped", done };
+      wake();
       if (admitting) reject(new JobAdmissionTimeoutError(settled));
       else resolve();
     }
@@ -105,6 +133,7 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
     reserve,
     trackLookup,
     release,
+    pause,
     shutdown,
     running(id: string, slot: Extract<Slot, { status: "running" }>) {
       slots.set(id, slot);

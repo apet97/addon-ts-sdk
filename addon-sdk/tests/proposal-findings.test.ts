@@ -246,15 +246,17 @@ const kinds = ["save"] as const;`,
     const message = await refused(
       spec,
       suite({
-        before: "const unused = 1;",
+        before:
+          'const unused = 1; export const pay = (type: "REGULAR" | "BREAK") => { switch (type) { case "REGULAR": return 1; } return 0; };',
         step: "const [first] = [1, 2].filter((n) => n > world.random.int(3)); if (first === undefined) return; if (first === null) return;",
       }),
     );
     expect(message).toMatch(
       /E_INVARIANTS_LINT workflow\/invariants\.ts:\d+ @typescript-eslint\/no-unused-vars 'unused' .* npm run lint refuses this\./,
     );
-    // The rules that read the types run too. A guard of an item that can be missing is no finding.
-    expect(message.match(/no-unnecessary-condition/g)).toHaveLength(1);
+    // The rule that reads the types runs too. A guard is no finding, also when the type says that it is not needed.
+    expect(message).toMatch(/switch-exhaustiveness-check .*"BREAK"/);
+    expect(message.match(/npm run lint refuses this/g)).toHaveLength(2);
   });
 
   it("lints the invariants with the config of the project, which the author can change", async () => {
@@ -383,7 +385,7 @@ export const generated = [decisions[${key}], addon, tokenCodec];`;
     );
     expect(
       await refused(spec, suite({ before: 'import { goal } from "../src/lib/goal.js"; goal();' })),
-    ).toMatch(/TS2307 .*Move other code to workflow\/\./);
+    ).toMatch(/TS2307 .*Put other code into workflow\/invariants\.ts\./);
   });
 
   it("refuses a step that calls a part which the spec does not have", async () => {
@@ -587,6 +589,7 @@ const queue = ["/none"];`,
         ...spec.actions,
         fix: { uses: ["timeEntries.delete", "timeEntries.updateForUser"] },
       },
+      lifecycle: { installed: { start: "count" } },
       jobs: { count: { every: "hour", uses: ["projects.update", "tags.create"] } },
       links: { review: { submit: true, uses: ["approvals.updateStatus"] } },
       minimalSubscriptionPlan: "STANDARD",
@@ -595,7 +598,10 @@ const queue = ["/none"];`,
       "- `timeEntries.delete` deletes a record in Clockify, which can belong to another person. It runs in `actions.fix` (EVERYONE).",
     );
     expect(text).toContain("- `timeEntries.updateForUser` overwrites a record in Clockify");
-    expect(text).toContain("It runs in `jobs.count` (a schedule; `actions.recount`, ADMINS).");
+    expect(text).toContain(
+      "It runs in `jobs.count` (a schedule; each installation; `actions.recount`, ADMINS).",
+    );
+    expect(text).toContain("- Lifecycle `lifecycle.installed`, starts `jobs.count`.");
     expect(text).toContain("`links.review.submit` (anyone with the link)");
     expect(text).not.toMatch(/`(?:tags\.create|projects\.list)` (?:deletes|overwrites)/);
   });

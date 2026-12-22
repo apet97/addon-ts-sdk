@@ -23,7 +23,22 @@ What a period promises:
 - A run that is still open at the end of its period is not started a second time. The next run starts at the first check after it ends.
 - While no process runs, no job starts. After that the job runs once and not once for each missed period. So let a run find its work by reading what is due, and never count runs to measure time.
 - A period has no time of day. For a report at 08:00 in the user's time zone, run every hour or more often, and let the run decide with `ctx.now()` whether the report is due and not yet sent.
-- To act on something that happens at any minute, such as a timer that has run for 12 hours, take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.
+- To act on something that happens at any minute, such as a timer that has run for 12 hours (`stop-timer.md`), take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.
+
+On Workers, Cloudflare ends a run that goes over a limit. One run of the cron trigger starts the due jobs of all installations, so they share the limits:
+
+| In one run                                                                                            | Paid plan | Free plan |
+| ----------------------------------------------------------------------------------------------------- | --------- | --------- |
+| [D1 queries](https://developers.cloudflare.com/d1/platform/limits/)                                   | 1,000     | 50        |
+| [Requests](https://developers.cloudflare.com/workers/platform/limits/) to Clockify and other services | 10,000    | 50        |
+| Values (`?`) in one query                                                                             | 100       | 100       |
+| Minutes                                                                                               | 15        | 15        |
+
+The kit's own queries count too: `ctx.clockify` makes some for each request. So a job with a few queries for each person passes its tests and breaks off in a workspace of 300 people. The local database does not count them. Keep the number of queries independent of the number of people:
+
+- Read with one query for all people, not with one query for each.
+- Write a page of rows with one `ctx.fencedAtomic([...])`. Cloudflare counts a batch as one query, however many statements it holds.
+- Give a run a part of the work, such as the 100 people that wait longest, and store what is done. A short period, such as `5 minutes`, does the rest.
 
 The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stores it as the result in the receipt of the run. A receipt stays for 7 days. After that, the next run of the job deletes it. So keep data that you need later in a table of your own.
 
@@ -40,7 +55,7 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 - `settings`: The managed setting values. A field without a saved value has its declared value.
 - `workspaceId`: The workspace ID from the verified Clockify token.
 - `addonId`: The add-on ID from the verified Clockify token.
-- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. `installed` and `deleted` have no client. Another operation throws `BridgeGuardError`.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as old as its request: to compare which state is newer, take the time before the read.
 - `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
@@ -53,7 +68,7 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 - `subjectId`: The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run.
 - `kind`: The kind given to `start`, else the job's own kind.
 - `data`: The data that `start` stored when it created the subject.
-- `sleep`: Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence at least every quarter second. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's `createClockifyLag`, so read-backs wait on the same clock.
+- `sleep`: Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence every ten seconds and at the end. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's `createClockifyLag`, so read-backs wait on the same clock.
 
 ```ts
 import type { JobHandler } from "../generated/handlers.js";

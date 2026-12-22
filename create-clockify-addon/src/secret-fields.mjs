@@ -13,7 +13,7 @@ function attributesOf(tag) {
   );
 }
 
-/** Each form of a page that `form()` drew with a field for a secret: its action and its fields as the page shows them. */
+/** Each form of a page that `form()` drew with a field for a secret or an address: its action and its fields as the page shows them. */
 export function secretForms(html) {
   const forms = [];
   for (const [, head, body] of html.matchAll(
@@ -36,21 +36,24 @@ export function secretForms(html) {
     const secrets = fields
       .filter(({ type }) => type === "password")
       .map(({ name }) => name);
-    if (secrets.length)
+    if (secrets.length || fields.some(({ type }) => type === "url"))
       forms.push({ action: attributesOf(head).action, fields, secrets });
   }
   return forms;
 }
 
-/** The bodies to try for a form, with `value` in each secret field: as the page shows it, then with empty fields filled. */
+/**
+ * The bodies to try for a form, with `value` in each secret field: with an address in each empty field for one, so that
+ * the add-on has a receiver, then as the page shows it, then with every empty field filled.
+ */
 export function submissions({ fields }, value) {
-  const body = (secret, filled) => {
+  const body = (secret, fills) => {
     const sent = {};
     for (const { name, type, value: shown } of fields) {
       const next =
         type === "password"
           ? secret
-          : shown || !filled
+          : shown || !fills(type)
             ? shown
             : type === "url"
               ? nowhere
@@ -61,10 +64,19 @@ export function submissions({ fields }, value) {
     }
     return sent;
   };
-  return [body(value, false), body(value, true), body(nowhere + value, true)];
+  const every = () => true;
+  return [
+    body(value, (type) => type === "url"),
+    body(value, () => false),
+    body(value, every),
+    body(nowhere + value, every),
+  ];
 }
 
-/** Save `value` in each secret field that the pages show. Returns the fields that took it and those that did not. */
+/**
+ * Save each form with a field for a secret or an address, with `value` as the secret. Returns the secret fields that
+ * took it and those that did not.
+ */
 export async function saveSecrets(pages, post, value) {
   const saved = new Set();
   const refused = new Set();

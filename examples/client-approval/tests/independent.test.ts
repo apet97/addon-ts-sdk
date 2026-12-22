@@ -88,8 +88,6 @@ async function start(t: TestContext, entries: readonly Seed[]) {
     manifest,
     role: "owner",
     now: "2026-12-14T08:00:00Z",
-    // A member's change to a submitted entry has only modelled outcomes, no recording for this exact entry.
-    decisions: "model",
     seed: {
       clients: [
         { id: ACME, name: "Acme" },

@@ -236,6 +236,12 @@ named job and returns `{ status: "started", subjectId }` or the refusal.
 Declare the operations on the job. `projection.<name>` names the hourly job of
 a projection. The signed test checks that the job starts and succeeds.
 
+`"installed": { "start": "<job>" }` in `lifecycle` starts a job at each
+installation, also without a handler file. Clockify refuses the new installation
+token until the add-on has answered `INSTALLED`, so the hook itself has no
+Clockify client. The job waits until the token works. Its subject ID is the job
+name, so one run is open at a time when Clockify sends `INSTALLED` again.
+
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
 installation, with the installation's token. The period counts from the check that
@@ -312,6 +318,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                                                                                                                                                                         |
 | `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                                                                                                                                                                    |
 | `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                                                                                                                                                                          |
+| `E_HANDLER_INSTALL_CLOCKIFY`                       | `lifecycle.installed` uses Clockify, which refuses the new token until this hook has answered. Start a job: `"installed": { "start": "<job>" }`.                                                                                                                                        |
 | `E_WEBHOOK_EVENTS`                                 | Add the events that the message names, or give the reason in the webhook's `without` field. A stopped timer sends only `TIMER_STOPPED`, and only `NEW_TIME_ENTRY` names the second part of a split.                                                                                     |
 | `E_WEBHOOK_MODE`                                   | Remove `mode: "once"`. The event can repeat an earlier body for a new change. Read the record again in the handler.                                                                                                                                                                     |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                                                                                                               |
@@ -374,8 +381,9 @@ that a tool can read. The checks are:
   uses one, because these act for the whole workspace. In a page or an action it
   is a warning, because the spec does not say whose record it is.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
-  excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
-  cron trigger that keeps the period of each scheduled job and no `ADDON_KEY` in `wrangler.toml`.
+  excludes `.env` and `.dev.vars`, and a D1 project has a cron trigger that keeps the period of
+  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. The placeholder of the D1 database ID
+  is a warning: the first `npm run deploy` creates the database and writes its ID.
   An environment with its own triggers must keep the periods too. Write triggers with numbers,
   because the check does not read names such as `MON`.
 - `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each
@@ -419,6 +427,12 @@ that a tool can read. The checks are:
   `"by": "open"`. The finding lists the field and the values of each open one,
   and which ones the author may decide. `--check` accepts them and prints one line that
   counts them.
+- `decisions.tested`: a warning names each recorded answer that no rule, step or test tries, with
+  the record that a test of it needs, such as an entry that still runs for `period.runningTimers`.
+  The check looks for the record in the code of `workflow/` and `tests/`, and comments do not count.
+  A test that tries an answer in another way can name the decision in its title. The check says
+  nothing about a question of your own, or about an answer that a rule expects without a word, such
+  as `all` for `period.entryTypes`.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
@@ -434,20 +448,30 @@ that a tool can read. The checks are:
   team managers. The pauses of the add-on pass on the emulator's clock, so they
   cost no real time and count in `performance`. No request leaves the machine: an
   address outside it gets an empty 200 answer, and a service in `outside` gets
-  `{}`. A run that fails after such a request is a warning that names it.
+  `{"ok":true}`. A run that fails after such a request is a warning that names it.
 - `scopes` also fails with `E_HANDLER_STUB` for each handler that nobody wrote.
-- `tests.routes` and `routes.success`: each view and action gets example values.
-  A route that answers HTTP 500 to them fails. A route that refuses them, whose
+- `tests.routes` and `routes.success`: the check uses the pages as a person does.
+  It fills in each form of a page and sends it to its action. A field keeps what
+  the page shows. An empty one gets an option of its list, a number within `min`,
+  `max` and `step`, a date, a time or an address in the format of its type, or what
+  its label and its hint ask for. When the action refuses a field in `errors`, the
+  check corrects it by what the message says, such as "Enter a month as YYYY-MM."
+  Then the jobs run, and the check presses the buttons that the pages show now. A
+  view or an action that no page shows gets example values. A route that answers
+  HTTP 500 to any of this fails. A route that refuses it all, whose
   test in `tests/routes.test.ts` is still the generated one, and that no other
   test calls, fails too: nothing shows that it works. A test calls a route when it
   has the whole path, with a value for each parameter, and the method, as in
   `twin.call("/api/imports/" + id + "/undo", { method: "POST" })`. With a test of
   your own a refusal is a warning. A route whose path got no ID of a record is a
   warning until a test calls it.
-- `pages.buttons`: a generated button sends the empty JSON object `{}`. An action
-  that has a button and answers HTTP 400 to that, because it needs fields, fails.
-  Declare the fields under `body` of the action, so that it gets no button, and
-  draw a form with that action.
+- `pages.buttons`: it names the forms that the check filled in and the buttons that
+  it pressed. A page that opens in a new workspace and breaks after somebody used
+  one of them fails, and so does a form that sends to a path that is no action. A
+  button that the kit adds sends the empty JSON object `{}`. An action
+  that has such a button and answers HTTP 400 to that, because it needs fields,
+  fails too. Declare the fields under `body` of the action, so that it gets no
+  button, and draw a form with that action.
 - `actions.access`: the check calls each action that every member can call as a
   plain member, with the ID of a time entry, an approval or a user of somebody
   else, or of a row that the add-on keeps about somebody else. The action fails
@@ -465,6 +489,13 @@ that a tool can read. The checks are:
   per workspace take turns. A job that never started, that called none of its
   `uses`, or that failed after a webhook or an action is a warning. A job that
   fails after an action with `start` fails the check.
+- `jobs.messages`: a job goes on when a service in `outside` refuses one of its
+  messages. `checkInvariants` shows it in `tests/invariants.test.ts`. Otherwise
+  the check runs the job once more and refuses its first message. A job that does
+  not send the others fails, and the check names the job and the message. A job
+  whose messages no run showed is a warning.
+- `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
+  job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page
   and not the next one, and each list that has one page or less in the emulator.
 - `input.wrong`: no page, view or action answers HTTP 500 to a missing field, a
@@ -478,7 +509,8 @@ that a tool can read. The checks are:
   plain text, read just before removal.
 - `secrets.stored`: no table holds a secret that a person types in plain text.
   The check opens each page, types an example into each `secret` form field and
-  submits the form. It is a warning when the action does not accept the example.
+  into each empty address field, and submits the form. The jobs run after that. It
+  is a warning when the action does not accept the example.
   Keep such a secret with `ctx.secrets`.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
@@ -656,7 +688,9 @@ counts for `user`, because on a page of the viewer's own entries both are one pe
 people in several zones needs a window that is a day longer on each side, and `dayIn` then gives each
 entry its day. Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The
 proposal lists a risk when `people.viewers` and the access level of a page disagree. The kit cannot check
-the other answers in code; the reviewer and the invariants cover them.
+the other answers in code; the reviewer and the invariants cover them. So the proposal also lists as a
+risk each answer that no rule and no step of the invariants tries, and `proposeAddon` returns these as
+`untested`. The check `decisions.tested` of `--ready` looks at the project's tests too.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks
@@ -671,6 +705,8 @@ The findings are:
 | `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
 | `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                      |
 | `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
+| `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                      |
+| `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                               |
 | `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                        |
 | `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has. |
 | `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                            |
@@ -681,8 +717,9 @@ the arguments of a helper in the file. It cannot read a variable that is assigne
 object that other code gets, a value from another file or the result of a function. It reports nothing
 for those, and a wrong name then fails the invariants test.
 
-The invariants can import packages, files in `workflow/` and the files that `generate` writes to
-`src/generated`, also before `generate` runs.
+The invariants can import packages, types, and the files that `generate` writes to `src/generated`, also
+before `generate` runs. Other code goes into `workflow/invariants.ts` itself, because the approval covers
+no other file.
 
 These checks load `typescript`, `tsx`, `eslint`, `typescript-eslint` and `@apet97/clockify115-testkit` from the project, from beside
 the creator or from the folder that the command runs in. Before `generate`, do not run `npm install`

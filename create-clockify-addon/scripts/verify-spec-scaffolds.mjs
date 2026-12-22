@@ -138,7 +138,7 @@ function fixture(runtime, store, events) {
       other: { events, path: "/webhooks/other" },
     },
     lifecycle: {
-      installed: { uses: ["workspaces.get"] },
+      installed: durable ? { start: "backfill" } : {},
       deleted: {},
       settingsUpdated: {},
       statusChanged: {},
@@ -199,7 +199,9 @@ async function exerciseHandlers(at, spec) {
           ? `if (!ctx.db) throw Error("Missing database.");
       await ctx.db.run({sql:"SELECT id FROM audit",params:[]});
       const run=await ctx.jobs.start("backfill");
-      if (run.status!=="started" || (await run.completion).status!=="succeeded") throw Error("Backfill failed.");`
+      // The installation starts the same job, and a person can open the page before that run has ended.
+      const done=run.status==="started" ? (await run.completion).status==="succeeded" : run.reason==="open-subject-exists";
+      if (!done) throw Error("Backfill failed.");`
           : ""
       }
       return defineComponent({...page("components.audit"), body: workspace.name})(ctx);
@@ -374,7 +376,7 @@ export async function verifySpecScaffolds({
     Object.groupBy(
       events,
       (name) =>
-        /PROJECT|TASK|CLIENT|TAG|EXPENSE|ASSIGNMENT|USER_GROUP|ACTIVATED/.exec(
+        /PROJECT|TASK|CLIENT|TAG|EXPENSE|ASSIGNMENT|USER_GROUP|ACTIVATED|TIME_OFF|APPROVAL_REQUEST/.exec(
           name,
         )?.[0] ?? name,
     ),

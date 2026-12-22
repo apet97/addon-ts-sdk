@@ -134,12 +134,9 @@ function issue(rule, value, path) {
             )?.[1];
       if (shape === undefined) {
         if (rule.additionalProperties !== false) continue;
-        if (item === "$.lifecycle.deleted.uses")
-          return new AddonSpecError(
-            "E_HANDLER_DELETE_CLOCKIFY",
-            item,
-            "DELETED runs after the credentials have been removed.",
-          );
+        for (const [id, { code, reason, advice }] of Object.entries(clientless))
+          if (item === `$.${id}.uses`)
+            return new AddonSpecError(code, item, `${reason} ${advice}`.trim());
         return invalid("Unknown field or invalid ID.", item);
       }
       const error = issue(shape, field, item);
@@ -155,6 +152,25 @@ function issue(rule, value, path) {
     if (branch) return issue(branch, value, path);
   }
 }
+
+/** The hooks that Clockify calls while the installation token does not work, so that they have no client. */
+export const clientless = {
+  "lifecycle.installed": {
+    code: "E_HANDLER_INSTALL_CLOCKIFY",
+    reason:
+      "Clockify refuses the new installation token until the add-on has answered INSTALLED, so a call in this hook fails the installation.",
+    advice:
+      'Remove uses, declare the operations on a job, and start it with "installed": { "start": "<job>" }.',
+    callAdvice:
+      'Do the work in a job, and start it with "installed": { "start": "<job>" }.',
+  },
+  "lifecycle.deleted": {
+    code: "E_HANDLER_DELETE_CLOCKIFY",
+    reason: "DELETED runs after the credentials have been removed.",
+    advice: "",
+    callAdvice: "Remove the call.",
+  },
+};
 
 export function validateSpec(spec) {
   const error = issue(schema, spec, "$");
