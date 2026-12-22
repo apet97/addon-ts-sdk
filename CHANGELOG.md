@@ -249,7 +249,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   (`InvariantReport.writes`). A write that no run made fails the check (`untried`), because no rule saw what it does.
   Migration: add the step or the record after which the add-on makes it. When no run can make it, give the reason:
   `untriedWrites: { "jobs.close timeEntries.update": "The emulator has no answer to it" }`. The proposal shows it to
-  the person who approves.
+  the person who approves. When the emulator refused the write each time, the report has the reason in `refusedWrites`.
 - `checkInvariants` adds records, steps and faults of its own to every suite. They follow from the
   operations, events, jobs and settings of the add-on.
   - Records: two people and two projects with one name, a person who left, a team manager, a running timer,
@@ -1505,7 +1505,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `OUTSIDE_LOCAL_ORIGIN` is the one variable that sends every call to an outside service to a loopback origin.
   `outsideReceiver()` in `/testing` provides one. It records each call and can refuse or redirect it, answer 429 with
   `Retry-After`, break the body after the status, close the connection or never answer. The generated tests, `checkInvariants`
-  (`world.outside`), the local host and the readiness check use it.
+  (`world.outside`), the local host and the readiness check use it. An error in `answer`, such as an assertion that fails,
+  is kept in `errors`: `close` throws the first one, and `checkInvariants` fails with it.
 - The outside services of a test fail by themselves. In a run of a job, `checkInvariants` can refuse a message of
   `ctx.deliver`, answer 5xx or 429, or take the message and lose the answer, as the seed chooses. Every service works
   again before the settled rules. When a job has several messages for a service, `checkInvariants` also refuses the first
