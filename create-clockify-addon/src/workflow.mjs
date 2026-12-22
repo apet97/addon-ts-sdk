@@ -28,6 +28,7 @@ import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
 import { generateFromSpec } from "./spec.mjs";
+import { handlerStubs } from "./stubs.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -57,8 +58,6 @@ export const workflowSteps = Object.freeze([
 
 const invariantsTest = "tests/invariants.test.ts";
 const previewFolder = "dist/preview";
-/** Handler kinds whose generated stub does nothing useful, so the request cannot be met by it. */
-const logicSlots = new Set(["Webhook", "Job", "Action", "LinkSubmit"]);
 const outputTail = 40;
 
 /** JSON with sorted keys, so two spellings of the same spec hash alike. */
@@ -843,7 +842,7 @@ export async function generateApprovedAddon({ directory = "." } = {}) {
   return { ...result, stubs: await stubHandlers(target) };
 }
 
-/** Handlers that still hold the generated stub although their kind needs logic or they declare Clockify calls. */
+/** The files of the handlers that nobody wrote yet. */
 async function stubHandlers(directory) {
   const spec = JSON.parse(await read(directory, workflowFiles.spec));
   const plan = compileSpec(spec, {
@@ -851,20 +850,8 @@ async function stubHandlers(directory) {
     source: directory,
     operations: catalogFor(directory).operations,
   });
-  const stubs = project(plan, {});
-  const found = [];
-  for (const slot of plan.slots) {
-    if (slot.start) continue;
-    const file = `src/handlers/${slot.id}.ts`;
-    const text = await read(directory, file);
-    if (
-      text !== undefined &&
-      text === (await formatted(file, stubs[file])) &&
-      (slot.uses.length || logicSlots.has(slot.type))
-    )
-      found.push(file);
-  }
-  return found;
+  const { hollow } = await handlerStubs(directory, plan);
+  return hollow.map(({ file }) => file);
 }
 
 export function run(cmd, args, cwd, env = {}) {

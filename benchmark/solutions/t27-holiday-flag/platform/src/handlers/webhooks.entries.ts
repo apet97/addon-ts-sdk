@@ -1,4 +1,5 @@
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import type { WebhookHandler } from "../generated/handlers.js";
 import { localDay } from "../lib/days.js";
@@ -34,7 +35,14 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const id = (ctx.payload as { id?: string }).id;
   if (!id) return;
   const read = () => ctx.clockify.timeEntries.get({ timeEntryId: id });
-  let entry = await read();
+  let entry: Awaited<ReturnType<typeof read>>;
+  try {
+    entry = await read();
+  } catch (error) {
+    // Somebody deleted the entry before this delivery arrived.
+    if (classifyClockifyError(error)?.code === "not_found") return;
+    throw error;
+  }
   const userId: string | undefined = entry.userId;
   if (!userId || !entry.timeInterval.end) return;
   let timeZone = "UTC";

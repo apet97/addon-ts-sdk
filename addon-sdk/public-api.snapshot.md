@@ -8363,6 +8363,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 export * from "./requests.js";
 export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
+export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWorkspace, } from "./workspace.js";
 ```
 
 ### testing/requests.d.ts
@@ -8717,6 +8718,41 @@ export declare function reconcileProjections(world: InvariantWorld, projections:
  * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
  */
 export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
+```
+
+### testing/workspace.d.ts
+
+```ts
+/**
+ * A workspace with more in it than the emulator's two people and two finished entries: what `npm run ready` and
+ * the generated end-to-end test start the add-on with. Plain data, so this module needs no testkit.
+ */
+/** The parts of the testkit's emulator that `fillWorkspace` and `heldRecord` read and fill. */
+export interface FillableWorkspace {
+    readonly workspaceId: string;
+    /** The person who installs the add-on. */
+    readonly userId: string;
+    /** The emulator's clock in epoch milliseconds. */
+    now(): number;
+    readonly state: object;
+}
+/**
+ * Give an add-on that calls `uses` something to do in the testkit's emulator. Each list operation in `uses` that
+ * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
+ * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
+ * younger; an add-on that reads reports gets no timer. The entries lie in the days before the emulator's clock.
+ */
+export declare function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void;
+/** One example delivery of a webhook event, and what it is about. */
+export interface ExampleDelivery {
+    readonly about: "a record of the workspace" | "a record that is gone";
+    readonly payload: object;
+}
+/**
+ * The deliveries that a handler of `event` must survive, made from an example `payload`: one about a record that is
+ * gone when the handler reads it again, and one about a record that the emulator's `state` holds, if it holds one.
+ */
+export declare function exampleDeliveries(event: string, payload: object, state: object): readonly ExampleDelivery[];
 ```
 
 ## clockify115
@@ -12528,7 +12564,8 @@ export declare class FormError extends Error {
  * Check a form submission against its fields and return the typed values.
  * Each field accepts a value or a one-item array. Read-only fields keep their declared value.
  * A secret field reads its new secret from its ID and the clear box from `<ID>:clear`.
- * Throws FormError with one message for each invalid field.
+ * Throws FormError with one message for each invalid field, and for an input that is not an object, such as the
+ * body of a request that holds no JSON.
  */
 export declare function parseForm<const F extends FormField>(fields: readonly F[], input: unknown): FormValues<F>;
 export declare function rejected(error: unknown): Result;

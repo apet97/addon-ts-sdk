@@ -802,8 +802,9 @@ describe("UI blocks", () => {
     expect(parseForm([site], { site: "http://ok.example/path" })).toEqual({
       site: "http://ok.example/path",
     });
-    for (const input of [null, [], "note"])
-      expect(() => parseForm(fields, input)).toThrow(TypeError);
+    // A body that is no object is wrong input, so an action answers 400 for it and not 500.
+    for (const input of [undefined, null, [], "note"])
+      expect(() => parseForm(fields, input)).toThrow(FormError);
   });
 });
 
@@ -1073,7 +1074,10 @@ describe("UI block requests", () => {
       method: "POST",
       body: ["note"],
     });
-    expect([malformed.status, await malformed.text()]).toEqual([400, ""]);
+    expect([malformed.status, await malformed.json()]).toEqual([
+      400,
+      { errors: { body: "Send the form fields as a JSON object." } },
+    ]);
     const url = await app.links(ids).url("decide", { subject: "2026-W51" });
     const credential = decodeURIComponent(new URL(url).hash.slice("#link=".length));
     const headers = { "x-addon-link": credential, "content-type": "application/json" };

@@ -2,6 +2,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { addonTables, cleanupCheck } from "./cleanup.mjs";
+import { compileSpec } from "./compile.mjs";
+import { createExercise } from "./exercise.mjs";
+import { watchOperatorVariables } from "./operator-variables.mjs";
+import { keepLocal, watchTraffic } from "./traffic.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
@@ -136,10 +141,12 @@ export async function main(load, output) {
   const file = (name) => pathToFileURL(join(directory, name)).href;
   const json = async (name) =>
     JSON.parse(await readFile(join(directory, name), "utf8"));
-  const [{ clockifyAddon: target }, manifest] = await Promise.all([
+  const [{ clockifyAddon: target }, manifest, spec] = await Promise.all([
     json("package.json"),
     json("manifest.json"),
+    json("addon.spec.json"),
   ]);
+  const plan = compileSpec(spec, { directory, source: directory });
   const checks = [];
   const check = (id, failures, passed, failed, count = 1) =>
     checks.push(
@@ -169,8 +176,16 @@ export async function main(load, output) {
     );
     return;
   }
-  const [{ emulateAddon }, { addon }, fixtures] = await Promise.all([
+  keepLocal();
+  const variables = watchOperatorVariables(directory);
+  const [
+    { emulateAddon },
+    { fillWorkspace, exampleDeliveries },
+    { addon },
+    fixtures,
+  ] = await Promise.all([
     load("@apet97/clockify115-testkit/addon"),
+    load("@apet97/clockify-addon-sdk/testing"),
     import(file("src/generated/addon.ts")),
     import(file("src/generated/fixtures.ts")),
   ]);
@@ -182,33 +197,58 @@ export async function main(load, output) {
     (await import(file("src/generated/codec.ts"))).tokenCodec(secret);
   const errors = [];
   let app;
-  const handler = (request) => app.fetchHandler(request);
+  // A body that the emulator cannot send, such as broken JSON, replaces the one of the next request.
+  let rawBody;
+  const handler = (request) => {
+    if (rawBody === undefined) return app.fetchHandler(request);
+    const { url, method, headers } = request;
+    const body = rawBody;
+    rawBody = undefined;
+    return app.fetchHandler(new Request(url, { method, headers, body }));
+  };
+  // The add-on runs on this machine's clock, so its workspace does too. The emulator's clock stands still, and its
+  // limit of requests in one second would refuse every request after the 50th.
+  const emulator = emulateAddon({
+    manifest,
+    role: "owner",
+    handler,
+    now: new Date().toISOString(),
+    rateLimit: false,
+    decisions: "model",
+  });
+  fillWorkspace(
+    emulator,
+    plan.slots.flatMap((slot) => slot.uses ?? []),
+  );
+  const traffic = watchTraffic(emulator);
   const timings = [];
   const timed = async (label, request) => {
     const started = performance.now();
     try {
-      return await request();
+      return (await traffic.during(label, request)).value;
     } finally {
-      timings.push({ label, ms: performance.now() - started });
+      // The pauses after a refused call are not the time that the add-on takes.
+      if (!traffic.failing)
+        timings.push({ label, ms: performance.now() - started });
     }
   };
-  const clock = timedEmulator(
-    emulateAddon({ manifest, role: "owner", handler }),
-    timed,
-  );
+  const clock = timedEmulator(emulator, timed);
   const stranger = emulateAddon({ manifest, role: "owner", handler });
   const logs = capture();
   try {
     app = await addon.instantiate({
       parentOrigin,
       publicKey: clock.publicKeyPem,
-      fetch: clock.fetch,
+      fetch: traffic.fetch,
       db: storage.db,
       codec,
       onError: (error, context) =>
         errors.push({
           text: inspect({ error, context }, { depth: 8 }),
           summary: `${context.source}: ${error instanceof Error ? error.message : String(error)}`,
+          clockify:
+            error instanceof Error &&
+            error.message.startsWith("Clockify request failed"),
         }),
     });
     const send = (method, path) =>
@@ -354,37 +394,26 @@ export async function main(load, output) {
       "These pages ignore their access level:",
       pages.length,
     );
-    const deliveries = [];
-    for (const { event, path, payload } of fixtures.webhookExamples) {
-      const delivery = await clock.sendWebhook(
-        event,
-        { ...payload, workspaceId: clock.workspaceId },
-        { path },
-      );
-      if (!delivery.ok) deliveries.push(`${event} (${delivery.status})`);
-    }
-    check(
-      "webhooks",
-      deliveries,
-      "Signed example deliveries succeed.",
-      "These deliveries fail:",
-      fixtures.webhookExamples.length,
-    );
-    const scheduled = [];
-    for (const outcome of fixtures.schedules?.length
-      ? await app.runSchedules()
-      : []) {
-      if (outcome.status !== "started")
-        scheduled.push(`${outcome.job} (${outcome.reason})`);
-      else if ((await outcome.completion).status !== "succeeded")
-        scheduled.push(outcome.job);
-    }
-    check(
-      "jobs.schedules",
-      scheduled,
-      "Scheduled jobs start and succeed.",
-      "These scheduled jobs did not succeed:",
-      fixtures.schedules?.length ?? 0,
+    checks.push(
+      ...(await createExercise({
+        app,
+        clock,
+        traffic,
+        storage,
+        plan,
+        pages,
+        errors,
+        directory,
+        fixtures,
+        exampleDeliveries,
+        variables,
+        sendRoute: (path, { raw, ...options }) => {
+          rawBody = raw;
+          return timed(`${options.method} ${path.split("?")[0]}`, () =>
+            clock.sendFromComponent(path, options),
+          );
+        },
+      }).run()),
     );
     if (storage.db) {
       // Every table, not only the installation store: a handler may copy the token anywhere.
@@ -406,6 +435,7 @@ export async function main(load, output) {
         (counts) => ({ counts }),
         (error) => ({ error }),
       );
+    const tables = storage.db ? await addonTables(storage.db) : [];
     const before = await scan();
     const deleted = await clock.sendLifecycle("DELETED");
     const removed = [];
@@ -421,25 +451,7 @@ export async function main(load, output) {
       "Removal left these in place:",
     );
     const after = await scan();
-    const held = Object.keys(before.counts ?? {}).filter(
-      (table) => table !== "clockify_installations",
-    );
-    if (after.error)
-      checks.push({
-        id: "lifecycle.cleanup",
-        status: "fail",
-        message: `The database's tables could not be read, so removal cannot be shown to delete the workspace's rows: ${after.error.message}`,
-      });
-    else
-      check(
-        "lifecycle.cleanup",
-        Object.entries(after.counts).map(
-          ([table, count]) => `${table} (${count} rows)`,
-        ),
-        "Removal deletes every row that holds the workspace's ID, in every table.",
-        "Removal left the workspace's rows in",
-        held.length,
-      );
+    checks.push(cleanupCheck(before, after, tables));
   } finally {
     logs.restore();
     await app?.shutdown();
@@ -468,12 +480,14 @@ export async function main(load, output) {
     "Logs and error reports hold no tokens or keys.",
     "A token or key appears in",
   );
+  // The exercise makes Clockify fail and sends wrong input, so the errors of those steps are no news.
+  const unexpected = errors.filter((error) => !error.expected);
   checks.push(
-    errors.length
+    unexpected.length
       ? {
           id: "errors",
           status: "warn",
-          message: `The add-on reported ${errors.length} errors. First: ${errors[0].summary.replace(jwt, "[token]")}`,
+          message: `The add-on reported ${unexpected.length} errors. First: ${unexpected[0].summary.replace(jwt, "[token]")}`,
         }
       : {
           id: "errors",

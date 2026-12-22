@@ -4,6 +4,8 @@ Run `npm run ready` before you submit a version. It checks the spec and generate
 
 It also checks that each handler calls exactly the operations in its `uses` list and that each manifest scope is needed, that no table holds the installation token in plain text, that removal leaves no row holding the workspace's ID in any table of the database, and that each request answers within 2 seconds. Each failed check names the Marketplace guidance that it enforces.
 
+It uses the add-on in a workspace that has records. It calls each view and action, sends each webhook event about a record that exists and about one that is gone, runs the scheduled jobs, sends wrong input, and opens each page while Clockify fails. A `warn` line names what this run could not show: an action that refused the example values, a job that returned before its first call to Clockify, a list that was read to its first page only, a table without a row. Write a test for each, or make sure that the add-on is meant to do so.
+
 The list of checks is in the Readiness section of `node_modules/create-clockify-addon/README.md`. `npm run studio` shows the same checks after each change.
 
 The checker never contacts the Marketplace. Enter the descriptions, privacy policy, screenshots and pricing in the Developer Portal yourself.

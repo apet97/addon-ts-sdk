@@ -158,7 +158,10 @@ function routePath(parts: string[], workspaceId: string) {
     .map((part, index) => {
       if (!index) return part;
       if (!part || part === "." || part.includes("..") || /[{}%\\]/.test(part))
-        throw new BridgeGuardError("Invalid operation path.");
+        // Past the workspace the segment stands where an ID does: "a b" or "{}" from a caller names no record.
+        throw index > 2 && parts[1] === "workspaces"
+          ? new MalformedClockifyIdError()
+          : new BridgeGuardError("Invalid operation path.");
       if (index === 2 && parts[1] === "workspaces") {
         if (part !== workspaceId)
           throw new BridgeGuardError("The request is outside the Clockify workspace.");

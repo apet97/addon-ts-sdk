@@ -88,6 +88,25 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `create-clockify-addon --check --strict` (and so `npm run verify`) fails with `E_HANDLER_STUB` on every
+  webhook, job, action, view and link handler that is still the generated stub, also without `uses`, and on a
+  page with nothing on it. A stub with an edited comment is still a stub. `--workflow complete` uses the same
+  rule. A plain `--check` lists them as pending.
+- `--ready` uses the add-on in a workspace with records in it, and has new checks. `routes.success` fails when a
+  view or action refused the example values and no test that somebody wrote names it. `input.wrong` and
+  `operator.variables` fail on an HTTP 500 for wrong input or a malformed environment variable. `pages.outage`
+  opens each page while Clockify answers 500 and 429. `tests.routes`, `jobs.work` and `lists.complete` warn
+  about a route test that nobody wrote, a job that never called Clockify and a list that was read in part.
+  `webhooks` sends each event about a record that exists and about one that is gone. `lifecycle.cleanup` warns
+  when a table held no row to delete. Requests to addresses outside the machine are answered locally.
+- The generated `tests/addon.e2e.test.ts` runs in the same workspace, sends each webhook event about both kinds
+  of record, and accepts a scheduled job that the installation or an action started first. An existing project
+  keeps its file; delete it and run `npm run regenerate` to get the new one.
+- `@apet97/clockify-addon-sdk/testing` exports `fillWorkspace` and `exampleDeliveries`, which both use.
+- `parseForm` throws `FormError` for an input that is not an object, so an action answers a body without a JSON
+  object with 400 instead of 500. It threw a `TypeError`.
+- A view, action or page answers 404 for an ID with characters that no Clockify ID has, such as a space, instead
+  of 500.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in

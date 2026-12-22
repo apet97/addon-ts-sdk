@@ -1,4 +1,5 @@
 import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { WebhookHandler } from "../generated/handlers.js";
 
@@ -12,7 +13,14 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   if (hours < Number(ctx.settings.thresholdHours)) return;
   // The entry is read again: the delivery can be older than the entry, and the update must send every
   // field that Clockify would otherwise reset.
-  const current = await ctx.clockify.timeEntries.get({ timeEntryId: id });
+  let current;
+  try {
+    current = await ctx.clockify.timeEntries.get({ timeEntryId: id });
+  } catch (error) {
+    // Somebody deleted the entry before this delivery arrived.
+    if (classifyClockifyError(error)?.code === "not_found") return;
+    throw error;
+  }
   const description = current.description ?? "";
   if (description.startsWith(PREFIX) || !current.timeInterval.end) return;
   await writeOnce(() =>

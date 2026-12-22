@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
+import {
+  exampleDeliveries,
+  fillWorkspace,
+} from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import {
   routes,
   schedules,
   webhookExamples,
 } from "../src/generated/fixtures.js";
+import { operations } from "../src/generated/operations.js";
 import { assets } from "../src/generated/pages.js";
 import expected from "../manifest.json" with { type: "json" };
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
@@ -22,12 +27,18 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
   assert.ok(validated.ok);
   const manifest = validated.value;
   const parentOrigin = "https://app.clockify.me";
+  // The add-on runs on this machine's clock, so its workspace does too. The emulator's own clock stands still, so
+  // its limit of requests in one second is off. It holds more rows than one page of each list in uses.
   const clock = emulateAddon({
     manifest,
     role: "owner",
     handler: (req) => dispatch(req),
+    now: new Date().toISOString(),
+    rateLimit: false,
+    decisions: "model",
   });
   t.after(() => clock.close());
+  fillWorkspace(clock, Object.values(operations).flat());
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(32)),
   ).toString("base64");
@@ -55,6 +66,25 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read needs no Clockify client.")),
   );
+  const { db: jobStore } = server.addon.stores;
+  /** Wait until no job runs, then say how the last run of each job ended. */
+  async function settled() {
+    for (let poll = 0; ; poll++) {
+      const runs =
+        (await jobStore?.run({
+          sql: "SELECT kind, status FROM clockify_job_receipts ORDER BY started_at",
+          params: [],
+        })) ?? [];
+      if (poll === jobPolls || runs.every(({ status }) => status !== "running"))
+        return new Map(
+          runs.map(({ kind, status }) => [
+            (JSON.parse(String(kind)) as string[])[0],
+            status,
+          ]),
+        );
+      await delay(pollMs);
+    }
+  }
   async function finished(subjectId: string, succeeded: string) {
     let subject = await jobs.status(subjectId);
     for (
@@ -115,14 +145,28 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
         path,
       );
   }
-  const started = await server.addon.runSchedules();
-  assert.deepEqual(
-    started.map(({ job, status }) => [job, status]),
-    schedules.map((job) => [job, "started"]),
-  );
-  for (const outcome of started)
-    if (outcome.status === "started")
-      assert.equal((await outcome.completion).status, "succeeded", outcome.job);
+  if (schedules.length) {
+    await settled();
+    const outcomes = await server.addon.runSchedules();
+    assert.deepEqual(
+      outcomes.map(({ job }) => job),
+      schedules,
+    );
+    for (const outcome of outcomes)
+      if (outcome.status === "started")
+        assert.equal(
+          (await outcome.completion).status,
+          "succeeded",
+          outcome.job,
+        );
+      // The installation or an action started this job already, so it is not due again. That run counts.
+      else
+        assert.equal(
+          (await settled()).get(outcome.job),
+          "succeeded",
+          outcome.job + " was " + outcome.status,
+        );
+  }
   for (const { type } of manifest.lifecycle ?? []) {
     if (type === "STATUS_CHANGED")
       assert.ok(
@@ -132,17 +176,28 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     if (type === "SETTINGS_UPDATED")
       assert.ok((await clock.sendLifecycle(type, { settings: [] })).ok, type);
   }
-  for (const { event, path, payload, once } of webhookExamples) {
-    const send = () =>
-      clock.sendWebhook(
-        event,
-        { ...payload, workspaceId: clock.workspaceId },
-        { path },
+  // A handler reads the record again, and it may be gone by then: each event comes once about a record that the
+  // emulator holds and once about one that nobody has.
+  for (const { event, path, payload: example, once } of webhookExamples)
+    for (const { about, payload } of exampleDeliveries(
+      event,
+      example,
+      clock.state,
+    )) {
+      const send = () =>
+        clock.sendWebhook(
+          event,
+          { ...payload, workspaceId: clock.workspaceId },
+          { path },
+        );
+      const delivery = await send();
+      assert.ok(
+        delivery.ok,
+        event + " about " + about + " returned " + delivery.status,
       );
-    const delivery = await send();
-    assert.ok(delivery.ok, event + " returned " + delivery.status);
-    if (once) assert.equal((await send()).status, 204, event);
-  }
+      if (once)
+        assert.equal((await send()).status, 204, event + " about " + about);
+    }
   assert.ok((await clock.sendLifecycle("DELETED")).ok);
   assert.equal(
     (await clock.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status,

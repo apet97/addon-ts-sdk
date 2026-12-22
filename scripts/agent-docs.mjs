@@ -179,7 +179,7 @@ const commands = {
   "verify:fast":
     "Type-check and check the generated files. It lists an unwritten handler as `pending`. The Claude Stop hook runs it, then `npm run lint`.",
   verify:
-    "Run all checks and the signed offline test. It fails while a handler that lists `uses` is still the generated stub.",
+    "Run all checks and the signed offline test. It fails while a handler with work to do is still the generated stub.",
 };
 
 const variables = {
@@ -634,7 +634,7 @@ function references(types, scripts, projects) {
       ),
       'A view is a GET: `twin.call("/api/budget?projectId=" + project.id)`. The emulator\'s workspace already holds users, projects, clients, tags and entries; `twin.user("GET", "/projects")` lists them. A handler that throws prints a `[clockify-addon]` line with the cause, and the reply is 500.',
       "## The generated end-to-end test",
-      "The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. It needs no Clockify account. Put more tests beside it. `npm test` runs `tests/*.test.ts`.",
+      "The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. It needs no Clockify account. `fillWorkspace(clock, uses)` from `@apet97/clockify-addon-sdk/testing` gives the emulator more rows than one page of each list in `uses`, running timers, and people with no, one and two team managers; use it in your own tests too. Each webhook event comes twice, from `exampleDeliveries`: about a record of the workspace and about one that is gone. Put more tests beside it. `npm test` runs `tests/*.test.ts`.",
       "The generated test checks that each request succeeds, not what the add-on does. To check a behaviour, act as a person in the emulator inside that test, after `INSTALLED`, then read the result. `clock.advance(0)` delivers the webhooks that the change triggered. A failing handler prints a `[clockify-addon]` line with the cause.",
       block(
         "ts",
@@ -661,6 +661,7 @@ assert.equal(entry.description, "General work");`,
     "readiness.md": recipe("Run the readiness check", [
       "Run `npm run ready` before you submit a version. It checks the spec and generated files, the source for fixed hosts, secrets, IDs and token logs, the plan of each operation, storage and deployment settings, the manifest key, the listing fields, and then runs the add-on in the emulator. It exits with code 1 if a check fails. Add `--json` for a report that a tool can read. Fix each `fail` line, then run it again.",
       "It also checks that each handler calls exactly the operations in its `uses` list and that each manifest scope is needed, that no table holds the installation token in plain text, that removal leaves no row holding the workspace's ID in any table of the database, and that each request answers within 2 seconds. Each failed check names the Marketplace guidance that it enforces.",
+      "It uses the add-on in a workspace that has records. It calls each view and action, sends each webhook event about a record that exists and about one that is gone, runs the scheduled jobs, sends wrong input, and opens each page while Clockify fails. A `warn` line names what this run could not show: an action that refused the example values, a job that returned before its first call to Clockify, a list that was read to its first page only, a table without a row. Write a test for each, or make sure that the add-on is meant to do so.",
       "The list of checks is in the Readiness section of `node_modules/create-clockify-addon/README.md`. `npm run studio` shows the same checks after each change.",
       "The checker never contacts the Marketplace. Enter the descriptions, privacy policy, screenshots and pricing in the Developer Portal yourself.",
     ]),
@@ -696,7 +697,7 @@ assert.equal(entry.description, "General work");`,
         "| propose | `create-clockify-addon <dir> --workflow propose` | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open. |",
         '| approve | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed. |',
         "| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install` | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist. |",
-        "| complete | Write the handlers it lists | No handler that calls Clockify, or handles a webhook, job or action, is still the generated stub. |",
+        "| complete | Write the handlers it lists | No handler that calls Clockify, or handles a webhook, job, action, view or link, is still the generated stub. |",
         "| verify | `create-clockify-addon <dir> --workflow verify` | `package.json` keeps the generated verify scripts, `npm run verify` passes (types, spec, scope declarations, lint, format and the project's tests), the approved `workflow/invariants.ts` holds against the twin with faults when the workflow runs it itself, and the local host installs, opens and screenshots each page, uninstalls and finds no data left, offline. |",
         "| audit | `create-clockify-addon <dir> --workflow audit` | The readiness audit (`--ready`) has no failed check, including the static scope check. Its `approval` check warns when the approval was recorded unattended. |",
         "| preview | `create-clockify-addon <dir> --workflow preview --dry-run` | Verify and the audit have passed for the approved files and the current code; `dist/preview` holds the bundle and `preview.json` with the exact deploy commands; the dry run started the bundle offline and it served the generated manifest. |",
@@ -782,7 +783,7 @@ For a plain-language request that a person must approve, follow \`request-workfl
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
 4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
-6. Finish: run \`npm run format\`, then \`npm run verify\`. The add-on is done only when \`npm run verify\` passes. It fails while a handler that lists operations in \`uses\` is still the generated stub. When it fails, fix the code. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
+6. Finish: run \`npm run format\`, then \`npm run verify\`. The add-on is done only when \`npm run verify\` passes. It fails while a handler that calls Clockify, or a webhook, job, action, view or link, is still the generated stub. When it fails, fix the code. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
 7. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
 8. Deploy to Node or Workers. Recipe: \`deploy.md\`.
 

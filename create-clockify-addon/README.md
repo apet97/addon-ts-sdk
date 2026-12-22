@@ -79,7 +79,9 @@ npm run studio
 ```
 
 A new project passes `npm run verify:fast`. It prints a `pending` line for each
-handler that lists operations in `uses` and is still the generated stub.
+handler that is still the generated stub and has work to do: a handler that
+lists operations in `uses`, a webhook, job, action, view or link, and a page
+with nothing on it.
 `npm run verify` fails on those handlers until you write them.
 
 With no directory argument, `--spec` generates beside the input file. A spec
@@ -128,7 +130,7 @@ files, review the files that `npm run doctor` reports as unused, run
 | `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                          |
 | `npm run spec:check`  | Also reports missing, extra or edited generated files, verify scripts and Stop hook. Both checks are read-only.                          |
 | `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass. |
-| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler that lists `uses` is still the generated stub.               |
+| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler with work to do is still the generated stub.                 |
 | `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                |
 | `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                    |
 | `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                               |
@@ -263,20 +265,42 @@ that a tool can read. The checks are:
 - Runtime checks: the add-on runs in the local emulator. It must serve its
   manifest, send HSTS, refuse unsigned requests, requests from another
   signing key and deliveries that name another workspace, render each page with the Clockify frame policy, follow page
-  access levels, accept the example deliveries, run scheduled jobs, and delete
-  the installation on removal. A PostgreSQL project needs
+  access levels, and delete the installation on removal. A PostgreSQL project needs
   `CLOCKIFY_TEST_POSTGRES_URL` for these checks. A D1 project runs them in
   `miniflare`, which needs Node 22.19 or later. When they cannot start, or the
   add-on process stops first, the `runtime` check fails with the reason: a Node
   version, an SDK that does not load, or the exit code and first error lines.
+  The workspace has more rows than one page of each list in `uses` that the
+  emulator can page through, running timers, and people with no, one and two
+  team managers. No request leaves the machine: an address outside it gets an
+  empty 200 answer.
+- `scopes` also fails with `E_HANDLER_STUB` for each handler that nobody wrote.
+- `tests.routes` and `routes.success`: each view and action gets example values.
+  A route that refuses them, whose test in `tests/routes.test.ts` is still the
+  generated one, and whose path no other test holds, fails: nothing shows that
+  it works. With a test of your own it is a warning.
+- `webhooks`: each event succeeds about a record of the workspace and about one
+  that is gone.
+- `jobs.schedules` and `jobs.work`: the scheduled jobs succeed, also when the
+  installation, an action or a webhook started them first. A job that never
+  started, or that called none of its `uses`, is a warning.
+- `lists.complete`: a warning names each list of which the add-on read a page
+  and not the next one.
+- `input.wrong`: no page, view or action answers HTTP 500 to a missing field, a
+  wrong type, a very long text, a body that is no JSON object or a wrong query.
+- `pages.outage`: each page opens while every call to Clockify answers 500, and
+  while it answers 429. An error of the page's own fails. Clockify's error that
+  the page passes on as an empty HTTP 500 is a warning.
+- `operator.variables`: no request answers HTTP 500 while an environment
+  variable that the code reads is malformed.
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
   catalogue, not from the spec, so a table keyed by another column name fails
-  too. A catalogue that cannot be read fails the check. It is skipped when the
-  add-on stored no row of the workspace, other than its installation, before
-  removal.
+  too. A catalogue that cannot be read fails the check. It is a warning when
+  a table held no row of the workspace before removal, so nothing shows that its
+  rows go. An add-on without a table of its own skips it.
 - `performance`: each page, lifecycle and webhook request answers within
   2000 ms. The Marketplace asks for fast responses without a number, so this
   budget is local.

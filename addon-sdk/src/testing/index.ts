@@ -24,3 +24,9 @@ export {
   type InvariantWorld,
 } from "./invariants";
 export { INVARIANT_PROJECTION } from "./projections";
+export {
+  exampleDeliveries,
+  fillWorkspace,
+  type ExampleDelivery,
+  type FillableWorkspace,
+} from "./workspace";

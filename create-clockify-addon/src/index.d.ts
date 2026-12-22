@@ -432,6 +432,7 @@ export interface ScopeFinding {
   readonly code:
     | "E_CALL_UNDECLARED"
     | "E_OPERATION_UNUSED"
+    | "E_HANDLER_STUB"
     | "E_CALL_DYNAMIC"
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"

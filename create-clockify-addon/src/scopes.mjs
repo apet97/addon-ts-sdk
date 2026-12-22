@@ -2,7 +2,6 @@ import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { format } from "prettier";
 import {
   client,
   compileSpec,
@@ -13,8 +12,8 @@ import {
   sdk,
 } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
-import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
+import { handlerStubs } from "./stubs.mjs";
 
 const handlers = "src/handlers/";
 
@@ -490,6 +489,7 @@ function analyse(ts, directory, catalog, library = false) {
  * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The result lists the accepted ones as escapes.
+ * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
 export async function checkAddonScopes(options = {}) {
@@ -543,17 +543,10 @@ export async function checkAddonScopes(options = {}) {
     for (const operation of slot.uses) group.declared.add(operation);
     groups.set(id, group);
   }
-  const stubs = project(plan, {});
-  const isStub = async (file) => {
-    const text = await readFile(join(directory, file), "utf8").catch(() => "");
-    return (
-      Object.hasOwn(stubs, file) &&
-      text === (await format(stubs[file], { filepath: file }))
-    );
-  };
+  const stubs = await handlerStubs(directory, plan);
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
-    const stub = (await Promise.all(group.files.map(isStub))).every(Boolean);
+    const stub = group.files.every((file) => stubs.untouched.has(file));
     const called = new Map();
     /** Operations that a called helper uses only for some arguments. */
     const optional = new Map();
@@ -692,6 +685,16 @@ export async function checkAddonScopes(options = {}) {
       calls: [...called.keys()].sort(),
     };
   }
+  // A stub that lists operations is reported above, once for each operation.
+  for (const { id, file, uses } of stubs.hollow)
+    if (!uses.length)
+      findings.push({
+        code: "E_HANDLER_STUB",
+        item: id,
+        at: file,
+        stub: true,
+        message: `${id} is still the generated stub in ${file}, so it does nothing. Implement it, or remove it from addon.spec.json.`,
+      });
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {

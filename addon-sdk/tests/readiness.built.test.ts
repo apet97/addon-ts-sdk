@@ -34,8 +34,16 @@ it(
       "components.render": "pass",
       "components.headers": "pass",
       "components.access": "pass",
+      "routes.success": "pass",
+      "tests.routes": "warn",
       webhooks: "pass",
       "jobs.schedules": "pass",
+      "jobs.work": "pass",
+      "lists.complete": "pass",
+      "input.wrong": "pass",
+      // The page passes Clockify's error on, so the person sees an empty HTTP 500.
+      "pages.outage": "warn",
+      "operator.variables": "skip",
       "lifecycle.deleted": "pass",
       // The scheduled job stores rows of the workspace, and removal deletes them.
       "lifecycle.cleanup": "pass",

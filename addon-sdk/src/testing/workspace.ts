@@ -1,0 +1,290 @@
+/**
+ * A workspace with more in it than the emulator's two people and two finished entries: what `npm run ready` and
+ * the generated end-to-end test start the add-on with. Plain data, so this module needs no testkit.
+ */
+
+type Row = Record<string, unknown>;
+
+/** The parts of the testkit's emulator that `fillWorkspace` and `heldRecord` read and fill. */
+export interface FillableWorkspace {
+  readonly workspaceId: string;
+  /** The person who installs the add-on. */
+  readonly userId: string;
+  /** The emulator's clock in epoch milliseconds. */
+  now(): number;
+  readonly state: object;
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** One row more than the default page of a Clockify list, which holds 50. */
+const LONG_LIST = 51;
+/** The list of running timers has 10 rows on its default page, and one person runs one timer. */
+const TIMERS = 11;
+
+/** A stable ID that no emulator record has. `table` keeps the IDs of two tables apart. */
+const id = (table: string, index: number) =>
+  "5eed" + table.padEnd(4, "0") + index.toString(16).padStart(16, "0");
+const rows = (count: number, row: (index: number) => Row) =>
+  Array.from({ length: count }, (_, index) => row(index));
+const iso = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
+const rate = (amount: number) => ({ amount, currency: "USD" });
+
+function table(state: object, name: string): Row[] {
+  const found: unknown = Reflect.get(state, name);
+  if (!Array.isArray(found)) throw new TypeError(`The emulator holds no table ${name}.`);
+  return found as Row[];
+}
+
+/**
+ * Give an add-on that calls `uses` something to do in the testkit's emulator. Each list operation in `uses` that
+ * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
+ * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
+ * younger; an add-on that reads reports gets no timer. The entries lie in the days before the emulator's clock.
+ */
+export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void {
+  const { state, workspaceId, userId: owner } = clock;
+  const now = clock.now();
+  const called = new Set(uses);
+  const lists = (...operations: readonly string[]) => operations.some((name) => called.has(name));
+
+  const user = (userId: string, name: string, fields: Row = {}): Row => ({
+    id: userId,
+    name,
+    email: `${userId}@example.invalid`,
+    activeWorkspace: workspaceId,
+    defaultWorkspace: workspaceId,
+    status: "ACTIVE",
+    profilePicture: "",
+    customFields: [],
+    roles: [],
+    settings: {
+      weekStart: "MONDAY",
+      timeZone: "UTC",
+      timeFormat: "HOUR24",
+      dateFormat: "YYYY-MM-DD",
+    },
+    memberships: [
+      {
+        userId,
+        hourlyRate: null,
+        costRate: null,
+        targetId: workspaceId,
+        membershipType: "WORKSPACE",
+        membershipStatus: "ACTIVE",
+      },
+    ],
+    ...fields,
+  });
+  const manages = (...people: readonly Row[]) => ({
+    roles: [
+      {
+        role: "TEAM_MANAGER",
+        entities: people.map((person) => ({ id: person.id, name: person.name })),
+      },
+    ],
+  });
+  const users = table(state, "users");
+  const colleague = users.find((row) => row.id !== owner) ?? user(id("aa", 0), "Colleague");
+  const shared = user(id("aa", 1), "Shared Report");
+  const left = user(id("aa", 2), "Former Member");
+  // Clockify keeps the account of a person who left; the membership of the workspace is what ends.
+  left.memberships = [{ ...(left.memberships as Row[])[0], membershipStatus: "INACTIVE" }];
+  // The emulator answers no report about days with a running timer, so an add-on that reads reports gets none.
+  const reports = uses.some((name) => name.startsWith("reports."));
+  const timers = reports ? 0 : lists("timeEntries.listInProgress") ? TIMERS : 2;
+  const people = lists("users.list", "users.filterWorkspaceUsers") ? LONG_LIST : timers;
+  const members = rows(people, (i) => user(id("a", i), `Member ${i + 1}`));
+  if (!users.includes(colleague)) users.push(colleague);
+  users.push(
+    user(id("aa", 3), "Team Lead", manages(colleague, shared)),
+    user(id("aa", 4), "Deputy Lead", manages(shared)),
+    shared,
+    left,
+    ...members,
+  );
+
+  const projects = table(state, "projects");
+  const project = projects.find((row) => row.public === true) ?? projects.at(0) ?? { id: null };
+  const entries = table(state, "entries");
+  // The emulator computes report amounts only when every entry has rates.
+  for (const row of entries) {
+    row.hourlyRate ??= rate(0);
+    row.costRate ??= rate(0);
+  }
+  const entry = (entryId: string, person: unknown, start: number, end: number | null): Row => ({
+    id: entryId,
+    userId: person,
+    workspaceId,
+    description: end === null ? "Running timer" : "Finished work",
+    projectId: project.id,
+    taskId: null,
+    tagIds: [],
+    billable: true,
+    type: "REGULAR",
+    isLocked: false,
+    customFieldValues: [],
+    kioskId: null,
+    hourlyRate: rate(5_000),
+    costRate: rate(0),
+    timeInterval: {
+      start: iso(start),
+      end: end === null ? null : iso(end),
+      duration: end === null ? null : "PT50M",
+    },
+  });
+  const worked = reports || lists("timeEntries.listForUser") ? LONG_LIST : 2;
+  // An entry inside one hour crosses no midnight, and no two entries start together: the emulator reports only such.
+  const hour = Math.floor(now / HOUR);
+  const hourOf = (entryId: string, person: unknown, ago: number) =>
+    entry(entryId, person, (hour - ago) * HOUR + 5 * MINUTE, (hour - ago) * HOUR + 55 * MINUTE);
+  entries.push(
+    ...rows(worked, (i) => hourOf(id("e", i), owner, 3 * i + 3)),
+    hourOf(id("e1", 0), colleague.id, 7),
+    hourOf(id("e1", 1), left.id, 50),
+    // The oldest timer first, so that a limit such as 12 hours is crossed by one of them.
+    ...rows(timers, (i) =>
+      entry(id("e2", i), members[i]!.id, now - (i === 0 ? 13 * HOUR : (i * HOUR) / 4), null),
+    ),
+  );
+
+  const named = (kind: string, name: string, fields: Row = {}) =>
+    rows(LONG_LIST, (i) => ({
+      id: id(kind, i),
+      name: `${name} ${i + 1}`,
+      workspaceId,
+      archived: false,
+      ...fields,
+    }));
+  if (lists("clients.list")) table(state, "clients").push(...named("c1", "Client"));
+  if (lists("tags.list")) table(state, "tags").push(...named("c2", "Tag"));
+  if (lists("projects.list"))
+    projects.push(
+      ...named("c3", "Project", {
+        public: true,
+        billable: true,
+        clientId: null,
+        clientName: "",
+        color: "#03A9F4",
+        note: "",
+        duration: "PT0S",
+        hourlyRate: null,
+        costRate: null,
+        memberships: [],
+      }),
+    );
+  if (lists("tasks.list") && projects[0])
+    table(state, "tasks").push(
+      ...rows(LONG_LIST, (i) => ({
+        id: id("c4", i),
+        name: `Task ${i + 1}`,
+        projectId: projects[0]!.id,
+        status: "ACTIVE",
+        assigneeIds: [],
+        assigneeId: null,
+        userGroupIds: [],
+        estimate: "PT0S",
+        budgetEstimate: 0,
+        billable: false,
+        hourlyRate: null,
+        costRate: null,
+        duration: "PT0S",
+      })),
+    );
+  if (lists("userGroups.list"))
+    table(state, "groups").push(...named("c5", "Group", { userIds: [colleague.id] }));
+  if (lists("approvals.list")) {
+    const monday = new Date(now);
+    monday.setUTCHours(0, 0, 0, 0);
+    monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+    const week = 7 * 24 * HOUR;
+    const person = { userId: colleague.id, userName: colleague.name };
+    table(state, "approvals").push(
+      ...rows(LONG_LIST, (i) => ({
+        id: id("c6", i),
+        workspaceId,
+        dateRange: {
+          start: iso(monday.getTime() - (i + 1) * week),
+          end: iso(monday.getTime() - i * week - 1_000),
+        },
+        owner: { ...person, timeZone: "UTC", startOfWeek: "MONDAY" },
+        status: {
+          state: i % 2 === 0 ? "PENDING" : "APPROVED",
+          updatedBy: colleague.id,
+          updatedByUserName: colleague.name,
+          updatedAt: iso(now),
+          note: "",
+        },
+        creator: { ...person, userEmail: colleague.email },
+      })),
+    );
+  }
+}
+
+/** Which records of the emulator's state an event is about. The first match counts. */
+const EVENT_RECORDS: readonly (readonly [RegExp, string])[] = [
+  [/^TIME_OFF/, "timeOffRequests"],
+  [/TIMER|TIME_ENTRY/, "entries"],
+  [/APPROVAL/, "approvals"],
+  [/PROJECT/, "projects"],
+  [/CLIENT/, "clients"],
+  [/TASK/, "tasks"],
+  [/TAG/, "tags"],
+  [/^EXPENSE/, "expenses"],
+  [/INVOICE/, "invoices"],
+  [/^ASSIGNMENT/, "assignments"],
+  [/^USER_GROUP/, "groups"],
+  [/^USER_/, "users"],
+];
+
+const isRunning = (row: Row) => {
+  const interval = row.timeInterval as Row | undefined;
+  return interval !== undefined && interval.end === null;
+};
+
+/** The fields of a record that its own deliveries repeat. The emulator's records and the payloads name them alike. */
+const REPEATED = ["id", "userId", "name", "description", "projectId", "billable", "timeInterval"];
+
+/** One example delivery of a webhook event, and what it is about. */
+export interface ExampleDelivery {
+  readonly about: "a record of the workspace" | "a record that is gone";
+  readonly payload: object;
+}
+
+/**
+ * The deliveries that a handler of `event` must survive, made from an example `payload`: one about a record that is
+ * gone when the handler reads it again, and one about a record that the emulator's `state` holds, if it holds one.
+ */
+export function exampleDeliveries(
+  event: string,
+  payload: object,
+  state: object,
+): readonly ExampleDelivery[] {
+  const name = EVENT_RECORDS.find(([pattern]) => pattern.test(event))?.[1];
+  const running = event === "NEW_TIMER_STARTED";
+  const finished = {
+    start: "2026-01-01T00:00:00Z",
+    end: "2026-01-02T00:00:00Z",
+    duration: "PT24H",
+  };
+  const gone: ExampleDelivery = {
+    about: "a record that is gone",
+    // The ID of an example names no record. Only a started timer has no end.
+    payload:
+      name === "entries" && !running
+        ? { ...payload, currentlyRunning: false, timeInterval: finished }
+        : payload,
+  };
+  const records = name === undefined ? undefined : (Reflect.get(state, name) as unknown);
+  if (!Array.isArray(records)) return [gone];
+  const record = (records as Row[]).find((row) => name !== "entries" || isRunning(row) === running);
+  if (!record) return [gone];
+  const repeated = Object.entries(record).filter(([key]) => REPEATED.includes(key));
+  return [
+    gone,
+    {
+      about: "a record of the workspace",
+      payload: { ...payload, ...structuredClone(Object.fromEntries(repeated)) },
+    },
+  ];
+}
