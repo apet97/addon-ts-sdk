@@ -51,6 +51,17 @@ test("a command that times out leaves a child in another process group, and the 
   assert.deepEqual(processesIn(dir), []);
 });
 
+test("the last part of an output without end stays, and the runner lives on", async () => {
+  const { stdout, timedOut } = await runCommand("yes planted", {
+    cwd: tmpdir(),
+    env: process.env,
+    timeoutMs: 2000,
+  });
+  assert.equal(timedOut, true);
+  assert.ok(stdout.length <= 20_000_000, `${stdout.length} characters`);
+  assert.match(stdout.slice(-100), /planted\nplanted\n/);
+});
+
 test(
   "a command has ended although a server that it left still holds its output",
   { timeout: 60_000 },

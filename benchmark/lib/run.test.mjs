@@ -43,7 +43,12 @@ createServer(async (req, res) => {
 }).listen(process.env.PORT, "127.0.0.1");
 `;
 
-/** Repeat 1 builds the wrong add-on. Repeats 2 and 3 hand in the reference solution, the second one with a verify that fails. */
+const REPORT = `console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0 }));`;
+
+/**
+ * Repeat 1 builds the wrong add-on. The others hand in the reference solution: 2 with a verify that fails, 3 without one,
+ * and 4 with a file that cannot be copied.
+ */
 const AGENT = `
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const repeat = process.cwd().at(-1);
@@ -59,42 +64,46 @@ if (repeat === "1") {
   cpSync(${JSON.stringify(join(benchmark, "solutions", TASK, "raw"))}, ".", { recursive: true });
   if (repeat === "2")
     Object.assign(project.scripts, { verify: "npm run types && npm run lint", types: "node -e 0", lint: "node -e 'process.exit(3)'" });
+  if (repeat === "4") {
+    project.scripts.verify = "node -e 0";
+    mkdirSync("dist");
+    writeFileSync("dist/locked.js", "", { mode: 0 });
+  }
 }
 writeFileSync("package.json", JSON.stringify(project));
-console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0 }));
+${REPORT}
 `;
 
-let dir;
-let out;
-const run = (repeat) => join(out, "runs", `${TASK}__raw__r${repeat}`);
-const result = (repeat) =>
-  JSON.parse(readFileSync(join(run(repeat), "result.json"), "utf8"));
-before(async () => {
-  dir = mkdtempSync(join(tmpdir(), "bench-run-"));
-  out = join(dir, "out");
-  writeFileSync(join(dir, "agent.mjs"), AGENT);
-  const quoted = (text) => JSON.stringify(text);
-  const ended = await runCommand(
-    [
-      process.execPath,
-      join(benchmark, "run.mjs"),
-      "--sandbox",
-      "off",
-      "--tasks",
-      TASK,
-      "--conditions",
-      "raw",
-      "--repeat",
-      "3",
-      "--jobs",
-      "3",
-      "--out",
-      out,
-      "--agent",
-      `${process.execPath} ${join(dir, "agent.mjs")}`,
-    ]
-      .map(quoted)
-      .join(" "),
+/** Repeat 1 removes the packages that the runner copies for each run, while repeat 2 still works. Repeat 3 starts after that. */
+const TOOLKIT_REMOVER = `
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+const repeat = Number(process.cwd().at(-1));
+writeFileSync("../started-" + repeat, "");
+while (repeat < 3 && !existsSync("../started-" + (repeat + 1)))
+  await new Promise((done) => setTimeout(done, 50));
+if (repeat === 1) rmSync("../../toolkits", { recursive: true });
+${REPORT}
+`;
+
+/** Run the benchmark on the raw condition of the task with a planted agent. */
+function runBenchmark(dir, agent, { repeat, jobs }) {
+  writeFileSync(join(dir, "agent.mjs"), agent);
+  const options = {
+    sandbox: "off",
+    tasks: TASK,
+    conditions: "raw",
+    repeat,
+    jobs,
+    out: join(dir, "out"),
+    agent: `${process.execPath} ${join(dir, "agent.mjs")}`,
+  };
+  const command = [
+    process.execPath,
+    join(benchmark, "run.mjs"),
+    ...Object.entries(options).flatMap(([name, value]) => ["--" + name, value]),
+  ];
+  return runCommand(
+    command.map((part) => JSON.stringify(String(part))).join(" "),
     {
       cwd: dir,
       // With this variable of the present test run, the grader would skip its own tests.
@@ -102,6 +111,18 @@ before(async () => {
       timeoutMs: 300_000,
     },
   );
+}
+const folder = () => mkdtempSync(join(tmpdir(), "bench-run-"));
+
+let dir;
+let out;
+const run = (repeat) => join(out, "runs", `${TASK}__raw__r${repeat}`);
+const result = (repeat) =>
+  JSON.parse(readFileSync(join(run(repeat), "result.json"), "utf8"));
+before(async () => {
+  dir = folder();
+  out = join(dir, "out");
+  const ended = await runBenchmark(dir, AGENT, { repeat: 4, jobs: 4 });
   assert.equal(ended.code, 0, ended.stderr);
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -179,11 +200,17 @@ test("each project's own verify runs in the state that was graded, and the table
   assert.equal(result(3).status, "passed");
   assert.deepEqual(measured(3), []);
   assert.equal(existsSync(join(run(3), "verify.log")), false);
+  // The runner cannot copy this project as the agent left it, so it says that instead of a result.
+  assert.equal(result(4).status, "passed");
+  assert.equal(result(4).verify, undefined);
+  assert.match(result(4).notVerified, /locked\.js.*Permission denied/);
+  assert.ok(existsSync(join(run(4), "source/src/index.ts")));
   const table = readFileSync(join(out, "results.md"), "utf8");
   for (const [repeat, cell] of [
     [1, "passed"],
     [2, "failed at `lint`"],
     [3, "none"],
+    [4, "–"],
   ])
     assert.match(
       table,
@@ -194,6 +221,26 @@ test("each project's own verify runs in the state that was graded, and the table
     );
   assert.match(
     table,
-    /^- raw: 0 of 2 right projects pass their own `verify`; 1 has none\.$/m,
+    /^- raw: 0 of 3 right projects pass their own `verify`; 1 has none; 1 not measured\.$/m,
   );
+});
+
+test("a toolkit that cannot be copied ends the benchmark, and no other run is recorded as failed", async (t) => {
+  const own = folder();
+  t.after(() => rmSync(own, { recursive: true, force: true }));
+  const ended = await runBenchmark(own, TOOLKIT_REMOVER, {
+    repeat: 3,
+    jobs: 2,
+  });
+  assert.equal(ended.code, 1);
+  assert.match(
+    ended.stderr,
+    /^The copy of .*toolkits\/raw\/node_modules is not complete/m,
+  );
+  const recorded = [1, 2, 3].filter((repeat) =>
+    existsSync(
+      join(own, "out/runs", `${TASK}__raw__r${repeat}`, "result.json"),
+    ),
+  );
+  assert.deepEqual(recorded, [1]);
 });

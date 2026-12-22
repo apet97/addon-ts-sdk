@@ -331,12 +331,18 @@ function agentInvocation(command, ctx, run, extraEnv = {}) {
 }
 
 /** Copy a folder with its links as they are. APFS clones on macOS make the 90 MB toolkit copy nearly free. */
-function cloneTree(from, to) {
+async function cloneTree(from, to) {
   mkdirSync(to, { recursive: true });
   const flags = process.platform === "darwin" ? "-cR" : "-R";
-  return runCommand(`cp ${flags} ${quote(from + "/.")} ${quote(to)}`, {
-    timeoutMs: 300_000,
-  });
+  const { code, stderr } = await runCommand(
+    `cp ${flags} ${quote(from + "/.")} ${quote(to)}`,
+    { timeoutMs: 300_000 },
+  );
+  // Files that are missing here would otherwise count against the agent.
+  if (code !== 0)
+    throw new Error(
+      `The copy of ${from} is not complete: ${stderr.slice(0, 500) || "it took more than 5 minutes."}`,
+    );
 }
 
 function prepareToolkits(root, conditions) {
@@ -449,14 +455,21 @@ async function grade(
 }
 
 /**
- * Keep the source of a graded project and run its own `npm run verify`, as the agent could. Both see the folder from before
- * the grading, because the add-on can write into its folder while it is graded. That copy takes the place of the graded
+ * Keep the source of a finished project, and a copy of its folder for `verifyProject`. Both show the state from before the
+ * grading, because the add-on can write into its folder while it is graded.
+ */
+async function keepProject(run, logs) {
+  keepSource(run.scratch, join(logs, "source"));
+  await cloneTree(run.scratch, run.finished);
+}
+
+/**
+ * Run the project's own `npm run verify`, as the agent could. The copy from before the grading takes the place of the graded
  * folder, so that absolute paths in the project stay right.
  */
-async function keepProject(run, ctx, logs) {
+async function verifyProject(run, ctx, logs) {
   rmSync(run.scratch, { recursive: true, force: true });
   renameSync(run.finished, run.scratch);
-  keepSource(run.scratch, join(logs, "source"));
   const verify = await ownVerify(
     run.scratch,
     (command, cwd) => {
@@ -522,16 +535,15 @@ async function runOne(task, condition, repeat, ctx) {
   endProcessesIn(paths.scratch, paths.tmp);
   const agent = agentReport(result);
   let graded = { tests: [], ms: 0 };
-  let kept = {};
+  let kept;
   if (!agent.outage) {
-    await cloneTree(paths.scratch, paths.finished);
+    // An agent can leave anything in its folder, and no project may end a paid benchmark.
+    const unmeasured = (error) => ({ notVerified: String(error) });
+    kept = await keepProject(paths, logs).catch(unmeasured);
     graded = await grade(task, paths, ctx, {
       serverLog: join(logs, "server.log"),
     });
-    // An agent can leave anything in its folder, and no project may end a paid benchmark.
-    kept = await keepProject(paths, ctx, logs).catch((error) => ({
-      notKept: String(error),
-    }));
+    kept ??= await verifyProject(paths, ctx, logs).catch(unmeasured);
     endProcessesIn(paths.scratch, paths.tmp);
   }
   const status = outcome(agent, graded);
@@ -986,5 +998,6 @@ async function main() {
 
 main().catch((error) => {
   console.error(error.message ?? error);
-  process.exitCode = 1;
+  // At once: `main` has ended the agents of the other runs, and none of those runs may record that as a failure.
+  process.exit(1);
 });

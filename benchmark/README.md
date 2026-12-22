@@ -147,7 +147,8 @@ test resamples or permutes tasks, not runs.
 - **Runs**: one row per run, with its repeat number.
   - **Status** ends with "met an emulator gap" when the twin refused a request of the run.
   - **Own verify** is `passed`, `failed at` or `timed out at` with the last script that `npm run verify`
-    started, `none` without that script, or a dash when nothing was measured.
+    started, `none` without that script, or a dash when nothing was measured (`notVerified` in
+    `result.json` says why).
 
 A run passes only when the grader finishes in time, reports as many tests as the hidden file
 declares (its top-level `test(` calls), and every test passes. A grading timeout or a missing test
