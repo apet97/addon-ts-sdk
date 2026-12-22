@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { recordOrGone } from "@apet97/clockify-addon-sdk/define";
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
-import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
 import {
   looksLikeClockifyId,
   matchByName,
@@ -32,13 +32,10 @@ async function projectById(
   clockify: Context["actions.save"]["clockify"],
   projectId: string,
 ): Promise<Project | undefined> {
-  try {
-    const { id, name } = await clockify.projects.get({ projectId });
-    return id && name ? { id, name } : undefined;
-  } catch (error) {
-    if (await isClockifyNotFound(error)) return undefined;
-    throw error;
-  }
+  const found = await recordOrGone(() => clockify.projects.get({ projectId }));
+  return found?.id && found.name
+    ? { id: found.id, name: found.name }
+    : undefined;
 }
 
 async function resolve(
