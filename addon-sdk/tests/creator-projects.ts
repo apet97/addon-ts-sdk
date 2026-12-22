@@ -63,7 +63,8 @@ export const script = (directory: string, name: string) => run(directory, "npm",
 
 /**
  * `npm run verify` without its last step, which plants bugs for up to 60 s. That step has its own tests in
- * planted.test.ts, and the CI jobs verify:planted run it for each example and shape.
+ * planted.test.ts, the CI jobs verify:planted run it for each example and shape, and workflow-verify.test.ts runs the
+ * whole script.
  */
 export const verifyWithoutPlanted = (directory: string) => {
   const { scripts } = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {

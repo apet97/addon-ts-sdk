@@ -32,8 +32,9 @@ export const invariants = defineInvariants({
   invariants: [
     {
       name: "a stored count is above zero",
-      async check({ db }) {
+      async check({ db, compared }) {
         const rows = await db.run(sql("SELECT n FROM counts"));
+        compared(rows.length, "a stored count");
         return rows.every(({ n }) => Number(n) > 0);
       },
     },

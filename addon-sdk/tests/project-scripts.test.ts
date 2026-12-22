@@ -167,8 +167,7 @@ describe("a handler that is still the generated stub", () => {
           parser: "typescript",
         }),
       );
-      for (const name of ["verify:fast", "verify"]) {
-        const written = script(directory, name);
+      for (const written of [script(directory, "verify:fast"), verifyWithoutPlanted(directory)]) {
         expect(written.status, written.output).toBe(0);
         expect(written.output).not.toContain("pending");
       }

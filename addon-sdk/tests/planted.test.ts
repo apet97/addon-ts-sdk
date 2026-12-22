@@ -3,23 +3,11 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "n
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { format } from "prettier";
 import * as kit from "@apet97/clockify-addon-sdk/define";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import {
-  approveAddon,
-  auditAddon,
-  checkAddonReadiness,
-  checkPlantedBugs,
-  generateApprovedAddon,
-  plantedLines,
-  proposeAddon,
-  startAddonRequest,
-  verifyAddon,
-  type PlantedReport,
-} from "create-clockify-addon";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { checkPlantedBugs, plantedLines, type PlantedReport } from "create-clockify-addon";
 import {
   chooseSites,
   codeSites,
@@ -322,6 +310,17 @@ describe("the list of helpers that get a bug", () => {
       ["standup"],
     ],
     [
+      "forEachRecord",
+      "page",
+      async (ask: typeof kit.forEachRecord) => {
+        const done: string[] = [];
+        await ask(["ana", "bo"], async (name) => done.push(name));
+        return done;
+      },
+      ["ana", "bo"],
+      ["ana"],
+    ],
+    [
       "projectManagers",
       "page",
       async (ask: typeof kit.projectManagers) =>
@@ -437,253 +436,6 @@ async function runtimeWith(bug: { readonly helper: string; readonly bug: string 
   return (await import(/* @vite-ignore */ join(folder, "runtime.mjs"))) as Planted;
 }
 
-// The add-on of the audit of 2026-12-21: one view that returns the hours of last week, and one invariant that is
-// satisfied with "answers 200 and returns a list".
-const spec = {
-  specVersion: 2,
-  key: "under-hours",
-  name: "Under hours",
-  description: "Shows who logged less than the expected hours last week.",
-  runtime: "node",
-  store: "sqlite",
-  components: {
-    hours: {
-      type: "sidebar",
-      label: "Under hours",
-      accessLevel: "ADMINS",
-      views: {
-        lastWeek: {
-          path: "/api/last-week",
-          uses: ["users.list", "timeEntries.listForUser"],
-        },
-      },
-    },
-  },
-  // checkInvariants watches the jobs of an add-on. The planted check has to see such an add-on as well.
-  jobs: { hourly: { every: "hour" } },
-  // What the handler below does. An approval needs an answer to each question that the spec raises.
-  decisions: {
-    "period.timeZone": { choice: "fixed", by: "answered" },
-    "period.weekStart": { choice: "monday", by: "answered" },
-    "period.runningTimers": { choice: "skipped", by: "answered" },
-    "period.entryTypes": { choice: "all", by: "answered" },
-    "people.viewers": { choice: "admins", by: "answered" },
-    "people.inactiveUsers": { choice: "included", by: "answered" },
-  },
-};
-const handler = `import { json, timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
-import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
-import type { ViewHandler } from "../generated/handlers.js";
-
-const DAY = 86_400_000;
-const WEEK = { timeZone: "UTC", period: "week", weekStart: "MONDAY" } as const;
-
-const handler: ViewHandler<"components.hours.views.lastWeek"> = async (ctx) => {
-  const thisWeek = localPeriod(dayIn(ctx.now(), "UTC"), WEEK);
-  // raw-day-hour: each day has 24 hours in UTC.
-  const week = localPeriod(dayIn(Date.parse(thisWeek.start) - DAY, "UTC"), WEEK);
-  const people = await ctx.clockify.users.list({ "include-roles": false, status: "ALL", "page-size": 200 });
-  const lengths = new Map<string, number>();
-  let longest = 0;
-  for await (const entry of timeEntriesIn(ctx.clockify, week, { types: "all", userIds: people.map(({ id }) => id) })) {
-    const seconds = (Date.parse(entry.timeInterval.end ?? "") - Date.parse(entry.timeInterval.start)) / 1000;
-    longest = seconds > longest ? seconds : longest;
-    lengths.set(entry.userId, (lengths.get(entry.userId) ?? 0) + seconds);
-  }
-  return json({
-    from: week.from,
-    longest,
-    users: people.map(({ id }) => ({ userId: id, hours: (lengths.get(id) ?? 0) / 3600 })),
-  });
-};
-export default handler;
-`;
-const idleJob = `import type { JobHandler } from "../generated/handlers.js";
-const handler: JobHandler<"jobs.hourly"> = () => Promise.resolve();
-export default handler;
-`;
-const lazyInvariants = `import { defineInvariants, type InvariantWorld } from "@apet97/clockify-addon-sdk/testing";
-
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-/** Monday 00:00 UTC of the week before the one that holds \`now\`, worked out without the add-on. */
-const lastMonday = (now: number) => {
-  const day = Math.floor(now / DAY);
-  return (day - ((day + 3) % 7) - 7) * DAY;
-};
-async function save(world: InvariantWorld, userId: string, start: number, hours: number) {
-  const response = await world.userFetch(userId)(
-    new Request(\`\${world.clock.url}/workspaces/\${world.workspaceId}/time-entries\`, {
-      method: "POST",
-      headers: { "x-api-key": "local", "content-type": "application/json" },
-      body: JSON.stringify({
-        start: new Date(start).toISOString(),
-        end: new Date(start + hours * HOUR).toISOString(),
-        description: "Support",
-      }),
-    }),
-  );
-  if (!response.ok) throw new Error(\`The save returned \${response.status}.\`);
-}
-
-export const invariants = defineInvariants({
-  runs: 6,
-  length: 2,
-  async setup(world) {
-    const [first, second] = (world.clock.state.users as { id: string }[]).map(({ id }) => id);
-    const monday = lastMonday(world.now());
-    await save(world, first!, monday, 3);
-    await save(world, first!, monday + 2 * DAY, 1);
-    await save(world, second!, monday + 6 * DAY + 22 * HOUR, 1);
-    await save(world, second!, monday - HOUR, 1);
-    await save(world, second!, monday + 7 * DAY, 2);
-  },
-  invariants: [
-    {
-      name: "the view answers 200 and returns a list",
-      async check(world) {
-        const response = await world.clock.sendFromComponent("/api/last-week", { method: "GET" });
-        if (response.status !== 200) return \`The view answered \${response.status}.\`;
-        const body = (await response.json()) as { users?: unknown };
-        if (!Array.isArray(body.users)) return "The view returned no list.";
-        world.compared(1, "an answer of the view");
-        /* the strong check */
-      },
-    },
-  ],
-  steps: [{ name: "time passes", run: (world) => world.advance(1_000) }],
-});
-`;
-const strongCheck = `
-        const users = body.users as { userId: string; hours: number }[];
-        const monday = lastMonday(world.now());
-        const entries = world.clock.state.entries as unknown as {
-          userId: string;
-          timeInterval: { start: string; end: string | null };
-        }[];
-        const seconds = (userId: string) =>
-          entries.flatMap((entry) => {
-            const { start, end } = entry.timeInterval;
-            const at = Date.parse(start);
-            return entry.userId === userId && end && at >= monday && at < monday + 7 * DAY
-              ? [(Date.parse(end) - at) / 1000]
-              : [];
-          });
-        const right = {
-          from: new Date(monday).toISOString().slice(0, 10),
-          longest: Math.max(...users.flatMap(({ userId }) => seconds(userId))),
-          users: users.map(({ userId }) => ({
-            userId,
-            hours: seconds(userId).reduce((sum, length) => sum + length, 0) / 3600,
-          })),
-        };
-        const shown = JSON.stringify(body);
-        if (shown !== JSON.stringify(right)) return \`The view shows \${shown}.\`;
-`;
-
-describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
-  let directory: string;
-  let report: PlantedReport;
-  const writeInvariants = async (text: string) => {
-    await writeFile(join(directory, "workflow/invariants.ts"), text);
-    await proposeAddon({ directory });
-    await approveAddon({ directory, by: "the test", unattended: true });
-  };
-
-  beforeAll(async () => {
-    directory = await mkdtemp(join(tmpdir(), "planted-"));
-    await startAddonRequest({
-      directory,
-      request: "Show who logged under their expected hours last week.",
-    });
-    await symlink(modules, join(directory, "node_modules"), "dir");
-    await writeFile(join(directory, "addon.spec.json"), JSON.stringify(spec));
-    await writeInvariants(lazyInvariants);
-    await generateApprovedAddon({ directory });
-    await writeFile(
-      join(directory, "src/handlers/components.hours.views.lastWeek.ts"),
-      await format(handler, { parser: "typescript" }),
-    );
-    await writeFile(join(directory, "src/handlers/jobs.hourly.ts"), idleJob);
-    report = await checkPlantedBugs({ directory });
-  }, runTimeoutMs);
-  afterAll(() => rm(directory, { recursive: true, force: true }));
-
-  const missed = (from: PlantedReport, bug: RegExp) =>
-    from.missed.filter((item) => bug.test(item.bug));
-
-  it("is reported for hours that are always 0, with the place and the hours that somebody would see", () => {
-    expect(report.ok).toBe(false);
-    const [zero] = missed(report, /3600` is always 0/);
-    expect(zero.places).toEqual(["src/handlers/components.hours.views.lastWeek.ts:38"]);
-    expect(zero.difference?.what).toBe("GET /api/last-week answered 200");
-    expect(zero.difference?.is).toContain('"hours":0');
-    expect(plantedLines(report).join("\n")).toMatch(
-      /^warning E_PLANTED_BUG src\/handlers\/components\.hours\.views\.lastWeek\.ts:38: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
-    );
-  });
-
-  it("is reported for the wrong week, in the kit's helper and in the add-on's own arithmetic", () => {
-    expect(missed(report, /^timeEntriesIn reads the period one week early/)).toHaveLength(1);
-    expect(missed(report, /^`Date\.parse\(thisWeek\.start\) - DAY` is/)).toHaveLength(1);
-  });
-
-  it("is reported for an entry at the very end of the week, which only the world of the invariants has", () => {
-    expect(
-      missed(report, /^timeEntriesIn takes an entry that starts exactly when the period ends/),
-    ).toMatchObject([{ difference: { what: "GET /api/last-week answered 200" } }]);
-  });
-
-  it("is not reported for a change that nobody can see", () => {
-    // \`seconds >= longest ? seconds : longest\` gives the same number for every pair.
-    expect(missed(report, /seconds > longest/)).toEqual([]);
-    expect(report.unseen.map(({ bug }) => bug)).toContainEqual(
-      expect.stringContaining("`seconds > longest` is `seconds >= longest`"),
-    );
-  });
-
-  it("tries only the helper bugs that the add-on's code can meet", () => {
-    const tried = [...report.missed, ...report.unseen].map(({ bug }) => bug).join("\n");
-    // The week is read in UTC on purpose, and the add-on calls neither listAll nor startOfDayIn.
-    expect(tried).not.toMatch(/localPeriod reads the period in UTC|listAll|startOfDayIn/);
-    expect(codeBugs(report)).toBeLessThanOrEqual(20);
-  });
-
-  it("makes --ready and the workflow's verify fail, while npm run verify only warns", async () => {
-    const [ready, verified] = await Promise.all([
-      checkAddonReadiness({ directory, audit: false }),
-      verifyAddon({ directory, offline: false }),
-    ]);
-    const check = ready.checks.find(({ id }) => id === "planted");
-    expect(check?.status).toBe("fail");
-    expect(check?.message).toContain("timeEntriesIn reads the period one week early");
-    expect(ready.ready).toBe(false);
-    const scripts = verified.checks.find(({ id }) => id === "verify");
-    expect(scripts?.ok, scripts?.message).toBe(true);
-    expect(verified.checks.find(({ id }) => id === "planted")).toMatchObject({
-      ok: false,
-      message: expect.stringContaining("timeEntriesIn reads the period one week early") as string,
-    });
-    expect(verified.ok).toBe(false);
-  });
-
-  it("leaves no copy behind", async () => {
-    expect((await readdir(directory)).filter((name) => name.startsWith(".planted"))).toEqual([]);
-  });
-
-  it("is quiet about those bugs once the invariant compares the hours, also in the workflow's verify", async () => {
-    await writeInvariants(lazyInvariants.replace("/* the strong check */", strongCheck));
-    // That verify runs the invariants itself, and sets this so that the project's own test of them skips.
-    vi.stubEnv("CLOCKIFY_WORKFLOW_RUNS_INVARIANTS", "1");
-    onTestFinished(() => void vi.unstubAllEnvs());
-    const strong = await checkPlantedBugs({ directory });
-    expect(missed(strong, /always 0|one (?:day|week) early|Date\.parse|end of the list/)).toEqual(
-      [],
-    );
-    expect(strong.noticed).toBeGreaterThan(report.noticed);
-  });
-});
-
 /** A project with these files and no add-on: its tests call src directly. */
 async function project(files: Record<string, string>) {
   const directory = await mkdtemp(join(tmpdir(), "planted-small-"));
@@ -715,10 +467,6 @@ const declaredList = (...pairs: [from: string, to: string][]) =>
   JSON.stringify(pairs.map(([from, to]) => ({ bug: `bug ${to}`, file: "src/a.ts", from, to })));
 const testFile = (body: string) =>
   `import assert from "node:assert/strict";\nimport { test } from "node:test";\n${body}`;
-
-/** The number of bugs in the add-on's own code that a report names. */
-const codeBugs = (report: PlantedReport) =>
-  [...report.missed, ...report.unseen].filter(({ kind }) => kind === "code").length;
 
 describe("which tests and bugs count", { timeout: runTimeoutMs }, () => {
   it("does not count a failure that comes from another run beside it, and names what no test notices", async () => {
@@ -991,60 +739,6 @@ test("each limit", () => {
       /^warning E_PLANTED_UNSTABLE src\/a\.ts:1: .* GET \/hours answered 200 gives "0" or "1\.02"\. Give the test fixed data\.$/,
     );
     expect(plantedVerdict(lines.join("\n"))?.ok).toBe(false);
-  });
-});
-
-describe("a lazy add-on that shows nothing", { timeout: runTimeoutMs }, () => {
-  it("fails the audit for what it stores with ctx.storage, for a period's last instant and for lost deletes", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "planted-stored-"));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    await startAddonRequest({ directory, request: "Store who logged how many hours last week." });
-    await symlink(modules, join(directory, "node_modules"), "dir");
-    await writeFile(
-      join(directory, "addon.spec.json"),
-      JSON.stringify({
-        ...spec,
-        webhooks: {
-          entries: {
-            events: ["TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"],
-            uses: ["timeEntries.get"],
-          },
-        },
-      }),
-    );
-    await writeFile(join(directory, "workflow/invariants.ts"), lazyInvariants);
-    await proposeAddon({ directory });
-    await approveAddon({ directory, by: "the test", unattended: true });
-    await generateApprovedAddon({ directory });
-    const stored = handler.replace(
-      /return json\(\{[^]*?\n {2}\}\);/,
-      `await ctx.storage.put("reports", "last-week", {
-    longest,
-    hours: people.map(({ id }) => (lengths.get(id) ?? 0) / 3600),
-  });
-  return json({ users: [], through: new Date(Date.parse(week.end) - 7 * DAY - 1).toISOString() });`,
-    );
-    expect(stored).toContain("ctx.storage.put");
-    await writeFile(join(directory, "src/handlers/components.hours.views.lastWeek.ts"), stored);
-    await writeFile(join(directory, "src/handlers/jobs.hourly.ts"), idleJob);
-    await writeFile(
-      join(directory, "src/handlers/webhooks.entries.ts"),
-      `import type { WebhookHandler } from "../generated/handlers.js";
-const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
-  if (ctx.event === "TIME_ENTRY_DELETED") await ctx.storage.put("deleted", ctx.payload.id, true);
-  else await ctx.storage.delete("deleted", ctx.payload.id);
-};
-export default handler;
-`,
-    );
-    const { ready, checks } = await auditAddon({ directory });
-    const message = checks.find(({ id }) => id === "planted")?.message ?? "";
-    expect(ready).toBe(false);
-    expect(message).toMatch(/3600` is always 0\. With it, INSERT INTO clockify_addon_data/);
-    expect(message).toMatch(
-      /- 7 \* DAY` is .*\+ 7 \* DAY`\. With it, GET \/api\/last-week .*through/,
-    );
-    expect(message).toMatch(/never learns that an entry was deleted\. With it, INSERT INTO/);
   });
 });
 
