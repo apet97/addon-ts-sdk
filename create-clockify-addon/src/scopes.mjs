@@ -28,8 +28,9 @@ const zoneArgument = {
 };
 /** The day helpers that give an object whose start and end are each the start of a local day. */
 const dayWindows = ["days", "dayWindow", "localPeriod"];
-/** The Date methods that move a time within its day. */
-const daySetter = /^set(?:UTC)?(?:Hours|Minutes|Seconds|Milliseconds)$/;
+/** The Date methods that move a time by the days or hours of UTC or of the process. */
+const daySetter =
+  /^set(?:UTC)?(?:FullYear|Month|Date|Hours|Minutes|Seconds|Milliseconds)$/;
 /** The findings about one expression that a `// <tag>: <reason>` comment above it accepts. */
 const rawReads = {
   E_RAW_CLOCK: {
@@ -45,8 +46,7 @@ const rawReads = {
   },
   E_RAW_DAY_HOUR: {
     tag: "raw-day-hour",
-    says: (what, at) =>
-      `adds time to the start of a local day with ${what} at ${at}.`,
+    says: (what, at) => `moves the start of a local day with ${what} at ${at}.`,
     advice: `A day with a clock change has 23 or 25 hours, so the result is another clock hour or another day. Use clockHourIn(day, hour, timeZone) from ${sdk}/define for a clock hour, and the start of the later day for a number of days.`,
   },
 };
@@ -347,7 +347,33 @@ function analyse(ts, directory, catalog, library = false) {
       return "amount";
   }
 
-  /** The expressions that a name or a call of the project can stand for: an initializer, or what a function returns. */
+  /** The values that the code assigns to a variable after its declaration. */
+  const assigned = new Map();
+  function assignedTo(declaration) {
+    if (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) return [];
+    const file = declaration.getSourceFile();
+    if (!assigned.has(file)) {
+      const values = [];
+      const collect = (node) => {
+        if (
+          ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isIdentifier(node.left)
+        )
+          values.push([
+            checker.getSymbolAtLocation(node.left)?.valueDeclaration,
+            node.right,
+          ]);
+        ts.forEachChild(node, collect);
+      };
+      collect(file);
+      assigned.set(file, values);
+    }
+    return assigned
+      .get(file)
+      .flatMap(([target, value]) => (target === declaration ? [value] : []));
+  }
+  /** The expressions that a name or a call of the project can stand for: what a variable gets, or what a function returns. */
   function sourcesOf(input) {
     const node = bare(ts, input);
     const call = ts.isCallExpression(node);
@@ -361,7 +387,10 @@ function analyse(ts, directory, catalog, library = false) {
     const value = ts.isVariableDeclaration(declaration)
       ? declaration.initializer
       : declaration;
-    if (!call) return value && value !== declaration ? [value] : [];
+    if (!call)
+      return ts.isVariableDeclaration(declaration)
+        ? [...(value ? [value] : []), ...assignedTo(declaration)]
+        : [];
     if (!value || !ts.isFunctionLike(value) || !value.body) return [];
     if (!ts.isBlock(value.body)) return [value.body];
     const returned = [];
@@ -421,6 +450,11 @@ function analyse(ts, directory, catalog, library = false) {
       return isDayStart(node.operand, seen);
     if (ts.isPropertyAccessExpression(node))
       return isDayBound(node.expression, node.name.text, seen);
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression)
+    )
+      return isDayBound(node.expression, node.argumentExpression.text, seen);
     if (ts.isCallExpression(node)) {
       const callee = bare(ts, node.expression);
       if (ts.isPropertyAccessExpression(callee)) {
@@ -449,18 +483,46 @@ function analyse(ts, directory, catalog, library = false) {
     }
     return sourcesOf(node).some((item) => isDayStart(item, seen));
   }
-  /** How a node moves the start of a local day by a length of time, if it does: a sum, or a call such as setUTCHours. */
+  /**
+   * Whether an expression is surely a length of time and not an instant: a number written in the code, or a product.
+   * The difference of two instants is a length too, so a subtraction is a mistake only when this holds.
+   */
+  function isLength(input, seen = new Set()) {
+    const node = bare(ts, input);
+    if (seen.has(node)) return false;
+    seen.add(node);
+    if (checker.getTypeAtLocation(node).isNumberLiteral()) return true;
+    if (ts.isPrefixUnaryExpression(node)) return isLength(node.operand, seen);
+    if (ts.isBinaryExpression(node)) {
+      const { AsteriskToken, SlashToken, PlusToken, MinusToken } =
+        ts.SyntaxKind;
+      const { operatorToken, left, right } = node;
+      return (
+        [AsteriskToken, SlashToken].includes(operatorToken.kind) ||
+        ([PlusToken, MinusToken].includes(operatorToken.kind) &&
+          isLength(left, seen) &&
+          isLength(right, seen))
+      );
+    }
+    const sources = sourcesOf(node);
+    return sources.length > 0 && sources.every((item) => isLength(item, seen));
+  }
+  /** How a node moves the start of a local day by a length of time, if it does: a sum, a difference, or a call such as setUTCHours. */
   function dayHour(node) {
     const isNumber = (item) =>
       Boolean(checker.getTypeAtLocation(item).flags & ts.TypeFlags.NumberLike);
     if (ts.isBinaryExpression(node)) {
       const { operatorToken, left, right } = node;
-      const { PlusToken, PlusEqualsToken } = ts.SyntaxKind;
-      return (operatorToken.kind === PlusToken ||
-        operatorToken.kind === PlusEqualsToken) &&
-        isNumber(left) &&
+      const { PlusToken, PlusEqualsToken, MinusToken, MinusEqualsToken } =
+        ts.SyntaxKind;
+      const adds = [PlusToken, PlusEqualsToken].includes(operatorToken.kind);
+      if (!adds && ![MinusToken, MinusEqualsToken].includes(operatorToken.kind))
+        return;
+      return isNumber(left) &&
         isNumber(right) &&
-        (isDayStart(left) || isDayStart(right))
+        (adds
+          ? isDayStart(left) || isDayStart(right)
+          : isDayStart(left) && isLength(right))
         ? operatorToken.getText()
         : undefined;
     }
@@ -686,7 +748,7 @@ function analyse(ts, directory, catalog, library = false) {
  * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. So are a read of the rounded `amount` of a detailed report row
- * (`// rounded-amount: <reason>`) and a sum with the start of a local day (`// raw-day-hour: <reason>`). The result
+ * (`// rounded-amount: <reason>`) and a sum or difference with the start of a local day (`// raw-day-hour: <reason>`). The result
  * lists the accepted ones as escapes.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */

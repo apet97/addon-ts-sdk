@@ -101,8 +101,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   field of a form follows the same rule. A default that is not whole does not compile without `fractions`. The proposal
   shows "whole numbers only" or "fractions allowed", and it now lists the settings in groups too.
 - `create-clockify-addon --check` reports `E_ROUNDED_AMOUNT` for a read of `amount` of a detailed report row, which
-  Clockify rounds, and names `detailedAmount`. It reports `E_RAW_DAY_HOUR` for time added to the start of a local day,
-  which is wrong on the day of a clock change, and names `clockHourIn`. A `// rounded-amount: <reason>` or
+  Clockify rounds, and names `detailedAmount`. It reports `E_RAW_DAY_HOUR` for time added to or taken off the start of
+  a local day, `setUTCDate` and the like included, which is wrong around a clock change, and names `clockHourIn`. A `// rounded-amount: <reason>` or
   `// raw-day-hour: <reason>` comment above the code accepts it, and the check prints it.
 - `ctx.clockify` does not send a write that breaks one of Clockify's measured input limits. The call throws the error of
   Clockify's own answer (status 400, code and message), marked as not sent, so a job can report the row as refused

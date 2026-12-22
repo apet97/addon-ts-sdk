@@ -477,7 +477,7 @@ export interface ScopeReport {
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each read of a rounded report amount under
-   * `// rounded-amount: <reason>`, and each sum with the start of a day under `// raw-day-hour: <reason>`.
+   * `// rounded-amount: <reason>`, and each sum or difference with the start of a day under `// raw-day-hour: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
@@ -501,8 +501,8 @@ export interface ScopeReport {
  * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`. A read of `amount` of a detailed report row,
- * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to the start of a local day, which is wrong on
- * the day of a clock change, is the finding E_RAW_DAY_HOUR.
+ * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to or taken off the start of a local day,
+ * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`.
  */

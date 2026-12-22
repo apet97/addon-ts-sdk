@@ -785,6 +785,7 @@ export default handler;
   it(
     "rejects each way to add it, and names clockHourIn",
     async () => {
+      const missed: string[] = [];
       for (const body of [
         "  const at = Date.parse(startOfDayIn(day, zone)) + 9 * HOUR;",
         "  const at = 9 * HOUR + midnight();",
@@ -794,11 +795,22 @@ export default handler;
         "  const at = span().start + 9 * HOUR;",
         "  let at = midnight();\n  at += 9 * HOUR;",
         "  const at = new Date(startOfDayIn(day, zone));\n  at.setUTCHours(13);",
-      ])
-        expect(
-          (await report(body)).findings.map(({ code }) => code),
-          body,
-        ).toEqual(["E_RAW_DAY_HOUR"]);
+        "  const at = new Date(startOfDayIn(day, zone));\n  at.setUTCDate(at.getUTCDate() + 1);",
+        "  const at = new Date(midnight()).setDate(2);",
+        "  const at = Date.parse(dayWindow(day, day, zone).end) - 9 * HOUR;",
+        "  const at = midnight() - HOUR;",
+        "  const days = zone.length;\n  const at = midnight() - days * 24 * HOUR;",
+        "  let at = midnight();\n  at -= 7 * 24 * HOUR;",
+        '  const at = Date.parse(dayWindow(day, day, zone)["start"]) + 9 * HOUR;',
+        "  let from = 0;\n  from = midnight();\n  const at = from + 9 * HOUR;",
+        "  const at = (zone ? midnight() : 0) + 9 * HOUR;",
+        "  const at = +new Date(startOfDayIn(day, zone)) + 9 * HOUR;",
+        "  const at = Number(new Date(startOfDayIn(day, zone))) + 9 * HOUR;",
+      ]) {
+        const codes = (await report(body)).findings.map(({ code }) => code);
+        if (codes.join() !== "E_RAW_DAY_HOUR") missed.push(body);
+      }
+      expect(missed).toEqual([]);
       const result = verify(
         await addon([], sums("  const at = Date.parse(startOfDayIn(day, zone)) + 9 * HOUR;")),
       );
@@ -813,9 +825,15 @@ export default handler;
   it(
     "accepts the helper, a difference, another sum, text and a sum with a reason",
     async () => {
-      const { findings, escapes } = await report(`  const at = [
+      const { findings, escapes } = await report(`  let started = 0;
+  started = ctx.now();
+  const at = [
+    midnight() - started,
     clockHourIn(day, 9, zone),
     ctx.now() - midnight(),
+    midnight() - ctx.now(),
+    Date.parse(dayWindow(day, day, zone).end) - midnight(),
+    midnight() - Date.parse(day),
     ctx.now() + 9 * HOUR,
     startOfDayIn(day, zone) + " is the start",
     // raw-day-hour: the chart shows elapsed hours
