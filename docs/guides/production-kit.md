@@ -80,8 +80,10 @@ for. A job's reads wait out a 429 and try again. A request does so only while so
 The limit counts every isolate and process of the add-on together, so on D1 and PostgreSQL the
 budget is shared through the database by default (`requestBudget: { shared }`). Before each call,
 one atomic upsert on the `clockify_addon_request_budget` row of the workspace reserves the next
-slot, at least 1001/`perSecond` ms after the previous one from any isolate or process, so
-together they stay at `perSecond`. The database's clock counts, so the servers' clocks need not
+slot, at least 1051/`perSecond` ms after the previous one from any isolate or process, so
+together they stay below `perSecond`: at 40, a second has 38 slots. A process that is held up, such as one on a busy
+machine, sends the request of its slot late. It has one slot at a time, so it adds one request to a second at most.
+The database's clock counts, so the servers' clocks need not
 agree. Each Clockify call costs one database query, and in a job the same query checks that the run
 still owns its job. On SQLite and the memory store the budget is per process:
 set `shared: true` when several processes use one SQLite file, and give each memory-store process a

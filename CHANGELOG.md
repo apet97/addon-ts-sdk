@@ -26,7 +26,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   slower than in 1.4.0. On D1 and PostgreSQL the budget is shared by every isolate and process
   through a new kit table, `clockify_addon_request_budget` (kit migration 3), because Clockify's
   limit counts the add-on's calls in a workspace together: each call reserves its slot with one
-  upsert. `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
+  upsert. A second has 38 slots at the default of 40, and a process that is held up adds one late request at most.
+  `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
 - `AddonErrorSource` gains `"job"` and `"storage"`, which the `/define` runtime reports, and
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
