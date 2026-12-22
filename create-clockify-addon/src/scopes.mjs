@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { bodyFindings } from "./body-fields.mjs";
 import { loadTypeScript } from "./code.mjs";
 import {
   client,
@@ -1588,6 +1589,16 @@ export async function checkAddonScopes(options = {}) {
       ts,
       slots: plan.slots,
       stubs: pages.some((page) => stubs.untouched.has(handlerFile(page))),
+    }),
+    ...bodyFindings({
+      ...analysis,
+      ts,
+      slots: written,
+      buttons: new Set(
+        Object.values(plan.actions ?? {}).flatMap((actions) =>
+          actions.map(([, path]) => path),
+        ),
+      ),
     }),
     ...rowFindings({
       ...analysis,

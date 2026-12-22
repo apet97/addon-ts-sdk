@@ -209,8 +209,10 @@ settings page its title, the default style `/assets/page.css` and the generated
 `@apet97/clockify-addon-sdk/ui/blocks`, so the page can also use the tables,
 lists and forms of that entry. The style follows the Clockify light and dark
 themes, and the page CSP still allows only same-origin styles. The script adds
-one button for each action that the page declares and that needs no fields. A
-button posts to its action with the viewer's token and shows a readable result:
+one button for each action that the page declares and that needs no fields,
+unless your code names the path of the action, as a form of your own does. Run
+`npm run regenerate` after you draw such a form. A button posts to its action
+with the viewer's token and shows a readable result:
 the job start or its refusal reason, a returned string or `message` field, or
 the HTTP error. After a success it draws the page again, so the page handler
 shows the new state. The generated page draws a form for each other action.
@@ -218,7 +220,11 @@ shows the new state. The generated page draws a form for each other action.
 only a caller outside the pages uses the action, name that caller in `calledBy`
 of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
 for a form field that a person may leave empty when the `body` of its action refuses
-an empty one: declare `string?`, or give the field `required: true`.
+an empty one: declare `string?`, or give the field `required: true`. It reports
+`E_BODY_UNDECLARED` when the form of an action has a field that the `body` in the
+spec does not declare: the kit drops such a field. A form with a `secret` field
+needs an action without `body`, because the box that clears the secret cannot be
+declared. `parseForm` then checks every field.
 
 `ctx.clockify` in an action has the rights of the person who calls, so Clockify
 refuses what that person may not do. Clockify checks nothing that a job does,
@@ -333,6 +339,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OTHER_STOPPED`                                  | Look for the answer `other-stopped` of `stopTimer`, and tell the person that the timer that they had just started has ended. A `// other-stopped: <reason>` comment accepts a stop where that cannot matter.                                                                            |
 | `E_START_UNREAD`                                   | Read the answer of `ctx.jobs.start`. An open run refuses the start and can be past the data that changed. A `// start-unread: <reason>` comment accepts a start whose work a later run does anyway.                                                                                     |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                                                                            |
+| `E_BODY_UNDECLARED`                                | The action reads a field that its `body` does not declare, or its page has a button that sends no fields. Declare each field of the form. Leave `body` out for a form with a `secret` field.                                                                                            |
 | `E_ROWS_UNSCOPED`                                  | The query takes the rows of every workspace in a table. One database holds the data of all customers, so choose the rows by `workspace_id = ?` too, with `ctx.workspaceId`.                                                                                                             |
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |

@@ -614,6 +614,7 @@ export interface ScopeFinding {
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
     | "E_FIELD_EMPTY"
+    | "E_BODY_UNDECLARED"
     | "E_ROWS_UNSCOPED"
     | "E_WORKER_GLOBAL"
     | "E_ROUNDED_AMOUNT"
@@ -719,6 +720,7 @@ export interface ScopeReport {
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * A query on a table with a `workspace_id` column that does not choose its rows by it is the finding E_ROWS_UNSCOPED.
+ * A form field that the `body` of its action does not declare is the finding E_BODY_UNDECLARED: the kit drops it.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */
 export function checkAddonScopes(

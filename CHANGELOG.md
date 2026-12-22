@@ -109,6 +109,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `create-clockify-addon --check` reports `E_ROWS_UNSCOPED` for a query on a table with a `workspace_id` column that
   does not choose its rows by it. One database holds the rows of all customers, so such a query shows, changes or
   deletes the data of another one. Migration: add `workspace_id = ?` to the `WHERE`, with `ctx.workspaceId`.
+- `create-clockify-addon --check` reports `E_BODY_UNDECLARED` for an action whose form has a field that its `body` in
+  the spec does not declare, because the kit drops such a field, and for one that reads the body although its page has
+  only a button without fields. Migration: declare each field of the form, and leave `body` out for a form with a
+  `secret` field.
 - `create-clockify-addon --check` reports `E_START_UNREAD` for a `ctx.jobs.start` whose answer nobody reads, when another
   run can refuse it: the `subjectId` is one fixed text, or the job has `concurrency` `one-per-job` or `one-per-workspace`.
   The open run may be past the data that the handler changed, and the page said that the add-on checks it now. A handler
@@ -320,6 +324,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   fails.
 - `--ready` has the check `workspaces.apart`: it installs the add-on in a second workspace with the same database, and
   fails when one of the two sees, sends or deletes a record of the other.
+- A page gets no generated button for an action whose path the code of the project names, as a form of the page does.
+  `npm run regenerate` takes such a button away from a page that has one.
+- The error for a `body` that declares `<field>:clear` says how an action reads the box that clears a secret.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
   other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the
