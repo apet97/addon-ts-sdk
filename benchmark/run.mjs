@@ -33,7 +33,6 @@ import {
   agentReport,
   allPassed,
   declaredTestCount,
-  failsOnBehaviour,
   gradingProblems,
   outcome,
   unjudged,
@@ -41,6 +40,7 @@ import {
   verifyCheck,
   withoutSandbox,
 } from "./lib/outcome.mjs";
+import { PLANNED_FAILURES, failsAsPlanned } from "./lib/wrong-solutions.mjs";
 
 const here = import.meta.dirname;
 const repo = resolve(here, "..");
@@ -637,12 +637,16 @@ async function dryRunOne(task, ctx) {
       );
     }
     const graded = await grade(task, paths, ctx);
+    const planned = expectPass
+      ? undefined
+      : failsAsPlanned(graded, PLANNED_FAILURES[`${task.id}/${kind}`]);
     record(
       !expectPass
-        ? "the deliberately wrong solution fails"
+        ? "the deliberately wrong solution fails exactly the tests of its planted fault"
         : `the ${kind} reference solution passes`,
-      expectPass ? allPassed(graded) : failsOnBehaviour(graded),
+      expectPass ? allPassed(graded) : planned.ok,
       [
+        ...(planned?.detail ? [planned.detail] : []),
         ...gradingProblems(graded),
         ...graded.tests
           .filter((test) => !test.passed)

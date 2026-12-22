@@ -243,8 +243,9 @@ and `other`.
   agent does. It must pass, so a correct add-on made with the kit passes the kit's own checks. After a template
   of the creator changes, this fails with `E_GENERATED_DRIFT` until you run
   `node create-clockify-addon/bin/create-clockify-addon.mjs <solution> --regenerate` for each named solution;
-- grades every reference solution, which must pass under the run sandbox, and the wrong ones, which must fail. The
-  wrong one of `t30` calls Clockify while it handles `INSTALLED`.
+- grades every reference solution, which must pass under the run sandbox;
+- grades the wrong solutions. Each one must fail exactly the hidden tests that `lib/wrong-solutions.mjs` names for
+  its planted fault, and pass all others. The wrong one of `t30` calls Clockify while it handles `INSTALLED`.
 
 A platform reference solution exists for each of the 33 tasks, and a raw one for t11, t12, t17, t19, t23 and
 t26–t33. So the dry run shows that both conditions can pass. This includes t12 and t19,
