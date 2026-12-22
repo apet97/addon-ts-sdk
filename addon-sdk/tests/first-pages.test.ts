@@ -69,7 +69,8 @@ describe("the check of a list that comes in pages", { timeout: 300_000 }, () => 
   await runTimeReport(request, (sent) => ctx.clockify.reports.detailed(sent));`,
     ])
       expect((await report(wrong)).findings[0]?.message, wrong).toContain(
-        "Ask for detailedFilter.page 2, 3 and so on, until a page has fewer rows than detailedFilter.pageSize.",
+        "Ask for detailedFilter.page 2, 3 and so on, until a page has fewer rows than detailedFilter.pageSize. " +
+          "Its totals cover all pages: for them alone, ask for one row.",
       );
   });
 

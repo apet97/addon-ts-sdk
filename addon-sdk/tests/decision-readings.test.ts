@@ -205,14 +205,14 @@ export const request = (day: string) => ({
   timeZone: "UTC",
   rounding: true,
   archived: false,
-  detailedFilter: { page: 1, pageSize: 200 },
+  detailedFilter: { page: 1, pageSize: 1 },
 });`;
   const report = (fields: string, before = "", from = "`${day}T00:00:00.000Z`") => `  ${before}
   const day = "2026-11-02";
   const { totals } = await ctx.clockify.reports.detailed({
     dateRangeStart: ${from},
     dateRangeEnd: \`\${day}T23:59:59.999Z\`,
-    detailedFilter: { page: 1, pageSize: 200 },
+    detailedFilter: { page: 1, pageSize: 1 },
     ${fields}
   });
   return { totals };`;
@@ -276,7 +276,7 @@ export const request = (day: string) => ({
         `const archived = await ctx.clockify.reports.detailed({
     dateRangeStart: "2026-11-02T00:00:00.000Z",
     dateRangeEnd: "2026-11-02T23:59:59.999Z",
-    detailedFilter: { page: 1, pageSize: 200 },
+    detailedFilter: { page: 1, pageSize: 1 },
     archived: true,
   });
   if (!archived.totals) return {};`,
@@ -331,7 +331,7 @@ export interface Row {
   const rows = (body: string) => `  const report = await ctx.clockify.reports.detailed({
     dateRangeStart: "2026-11-02T00:00:00.000Z",
     dateRangeEnd: "2026-11-08T23:59:59.999Z",
-    detailedFilter: { page: 1, pageSize: 200 },
+    detailedFilter: { page: 1, pageSize: 1 },
   });
   let total = 0;
   ${body}

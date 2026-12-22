@@ -108,13 +108,17 @@ export function pageChecks({ ts, checker, directory, values }) {
       sizeParam === "page-size" && answer && checker.isArrayLikeType(answer)
         ? `Read the whole list with await listAll(ctx.clockify.${operation}, { … }) from "${sdk}/define".`
         : `Ask for ${pageParam} 2, 3 and so on, until a page has fewer rows than ${sizeParam}.`;
+    // Recorded for both reports with pages: each page has the totals of the whole report.
+    const totals = answer?.getProperty("totals")
+      ? " Its totals cover all pages: for them alone, ask for one row."
+      : "";
     return {
       code: "E_FIRST_PAGE",
       operation,
       escape: "first-page",
       says: (id, at) =>
         `${id} reads one page of ${operation} at ${at}, and no code asks for the next one.`,
-      advice: `Clockify's rows do not say that there are more, so the add-on misses them without an error. ${every} If one page is enough, write a // first-page: <reason> comment above the line.`,
+      advice: `Clockify's rows do not say that there are more, so the add-on misses them without an error. ${every}${totals} If one page is enough, write a // first-page: <reason> comment above the line.`,
     };
   }
 
