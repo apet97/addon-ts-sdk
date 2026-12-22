@@ -21,15 +21,6 @@ type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 
 async function observe(ctx: Context): Promise<Observed | undefined> {
   const { event, payload } = ctx;
-  if (event === "TIME_ENTRY_DELETED")
-    return {
-      id: payload.id,
-      state: "deleted",
-      projectId: payload.projectId,
-      billable: payload.billable,
-      startedAt: Date.parse(payload.timeInterval.start),
-      seconds: 0,
-    };
   try {
     const { projectId, billable, timeInterval } =
       await ctx.clockify.timeEntries.get({ timeEntryId: payload.id });
@@ -45,8 +36,17 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
       seconds: end ? Math.round((Date.parse(end) - startedAt) / 1000) : 0,
     };
   } catch (error) {
-    if (classifyClockifyError(error)?.retryable === false) return;
-    throw error;
+    if (classifyClockifyError(error)?.retryable !== false) throw error;
+    // Only the event says that an entry was deleted: a new entry can be missing for a short time too.
+    if (event !== "TIME_ENTRY_DELETED") return;
+    return {
+      id: payload.id,
+      state: "deleted",
+      projectId: payload.projectId,
+      billable: payload.billable,
+      startedAt: Date.parse(payload.timeInterval.start),
+      seconds: 0,
+    };
   }
 }
 

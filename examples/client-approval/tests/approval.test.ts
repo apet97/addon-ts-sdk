@@ -11,6 +11,7 @@ import type { ApprovalsStandIn } from "./approvals-stand-in.js";
 import { ACME, BETA, lab, stores } from "./lab.js";
 
 const KICK_OFF = "00000000000000000000e001";
+const BETA_WORK = "00000000000000000000e003";
 
 async function only(links: Promise<ReadonlyMap<string, string>>) {
   const values = [...(await links).values()];
@@ -514,6 +515,37 @@ for (const store of stores) {
       changed: 1,
       renewed: 1,
     });
+  });
+
+  test(`${store}: a review ends while its client has no time, opens again with it, and the last one completes the request`, async (t) => {
+    const it = await lab(t, store, { beta: "Ben Roe", without: ["internal"] });
+    await it.deliver();
+    const beta = it.state.entries.find(({ id }) => id === BETA_WORK);
+    const site = it.state.entries.find(({ id }) => id === KICK_OFF);
+    assert.ok(beta && site);
+    const { projectId } = beta;
+    beta.projectId = site.projectId;
+    assert.ok((await it.touch("TIME_ENTRY_UPDATED", BETA_WORK)).ok);
+    assert.deepEqual(await it.phases(), [`${ACME}:open`, `${BETA}:stopped`]);
+    beta.projectId = projectId;
+    assert.ok((await it.touch("TIME_ENTRY_UPDATED", BETA_WORK)).ok);
+    assert.deepEqual(await it.phases(), [`${ACME}:open`, `${BETA}:open`]);
+    assert.equal((await it.answer("Acme: Jane Doe", "Approve")).status, 200);
+    assert.deepEqual(it.standIn.patches, []);
+    it.state.entries.splice(it.state.entries.indexOf(beta), 1);
+    await Promise.all(
+      Array.from({ length: 3 }, () => it.touch("TIME_ENTRY_UPDATED", KICK_OFF)),
+    );
+    assert.deepEqual(
+      it.standIn.patches.map(({ body }) => body),
+      [{ state: "APPROVED", note: "" }],
+    );
+    assert.deepEqual(await it.phases(), [`${ACME}:closed`, `${BETA}:stopped`]);
+    const { prepared, removed, applied } = await it.trail();
+    assert.deepEqual(
+      { prepared, removed, applied },
+      { prepared: 3, removed: 2, applied: 1 },
+    );
   });
 
   test(`${store}: a decision that Clockify does not take stays recorded with the reason`, async (t) => {

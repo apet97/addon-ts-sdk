@@ -40,7 +40,8 @@ export interface Submission {
   readonly clients: ReadonlySet<string | null>;
 }
 
-type Found =
+/** What a walk over the list says about one approval request. */
+export type Found =
   | { readonly kind: "listed"; readonly item: Listed }
   | { readonly kind: "unlisted" }
   | { readonly kind: "unknown" };
@@ -114,14 +115,14 @@ export function submission(item: Listed): Submission {
 }
 
 /**
- * Find an approval request with a bounded walk over the list of one status. unknown: the walk stopped at its
- * bound.
+ * Find approval requests with one bounded walk over the list of one status. unknown: the walk stopped at its bound.
  */
-export async function find(
+export async function findAll(
   clockify: Reader,
-  requestId: string,
+  requestIds: readonly string[],
   status: "PENDING" | "APPROVED",
-): Promise<Found> {
+): Promise<(requestId: string) => Found> {
+  const listed = new Map<string, Found>();
   let end: Found = { kind: "unlisted" };
   for await (const { items } of iterPages(
     (page: PaginatedRequest) =>
@@ -138,12 +139,23 @@ export async function find(
       onTruncated: () => (end = { kind: "unknown" }),
     },
   )) {
-    const item = items.find(
-      ({ approvalRequest }) => approvalRequest?.id === requestId,
-    );
-    if (item) return { kind: "listed", item };
+    for (const item of items) {
+      const id = item.approvalRequest?.id;
+      if (id && requestIds.includes(id))
+        listed.set(id, { kind: "listed", item });
+    }
+    if (listed.size === requestIds.length) break;
   }
-  return end;
+  return (requestId) => listed.get(requestId) ?? end;
+}
+
+/** Find one approval request in the list of one status. */
+export async function find(
+  clockify: Reader,
+  requestId: string,
+  status: "PENDING" | "APPROVED",
+): Promise<Found> {
+  return (await findAll(clockify, [requestId], status))(requestId);
 }
 
 /**

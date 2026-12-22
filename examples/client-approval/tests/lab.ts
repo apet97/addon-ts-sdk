@@ -194,7 +194,7 @@ export async function lab(
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
   const state = clock.state as unknown as {
     approvals: Approval[];
-    entries: { id: string; description: string | null }[];
+    entries: { id: string; description: string | null; projectId: string }[];
   };
   const request = state.approvals.at(0);
   assert.ok(request && request.owner.userId === OWNER);

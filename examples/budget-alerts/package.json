@@ -5,7 +5,7 @@
   "clockifyAddon": {
     "runtime": "node",
     "store": "sqlite",
-    "once": true,
+    "once": false,
     "name": "budget-alerts",
     "generated": {
       "engines": [
@@ -29,8 +29,7 @@
       ],
       "dependencies": [
         "@apet97/clockify-addon-sdk",
-        "@apet97/clockify115-sdk",
-        "@noble/hashes"
+        "@apet97/clockify115-sdk"
       ],
       "devDependencies": [
         "create-clockify-addon",

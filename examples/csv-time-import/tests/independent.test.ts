@@ -244,21 +244,35 @@ test("A running timer keeps running and does not count as the finished entry in 
 test("The preview names a row that Clockify never accepts, and the import completes with the other rows.", async () => {
   await using run = await start();
   // Clockify answers 400 to an entry over 999 hours and to a description over 3000 characters
-  // (docs/api-behavior.md of clockify-ts-sdk). Nothing is saved, so nothing is unknown.
+  // (docs/api-behavior.md of clockify-ts-sdk). Nothing is saved, so nothing is unknown. No recording has an entry of
+  // exactly 999 hours: that row follows the text of Clockify's message. A time stamp as the duration ends after the
+  // last date that a computer can write.
   const text = file(
     hour("Too long", "2026-10-01 09:00").replace("1:00", "1000:00"),
     hour("x".repeat(3001), "2026-12-02 09:00"),
     hour("After", "2026-12-02 11:00"),
     hour("z".repeat(3000), "2026-12-02 13:00"),
     hour("Longest", "2026-10-01 09:00").replace("1:00", "999:00"),
+    hour("Stamp", "2026-12-02 15:00").replace("1:00", "202612021300"),
+    hour("Digits", "2026-12-02 15:00").replace("1:00", "9".repeat(400)),
   );
   const preview = await previewed(run, text);
   assert.deepEqual(
     preview.rows.map(({ outcome }) => outcome),
-    ["invalid", "invalid", "pending", "pending", "pending"],
+    [
+      "invalid",
+      "invalid",
+      "pending",
+      "pending",
+      "pending",
+      "invalid",
+      "invalid",
+    ],
   );
   assert.match(preview.rows[0]?.problem ?? "", /999 hours/);
   assert.match(preview.rows[1]?.problem ?? "", /3000 characters/);
+  for (const index of [5, 6])
+    assert.match(preview.rows[index]?.problem ?? "", /duration is too long/);
   const status = await importFile(run, text);
   assert.deepEqual(saved(run, "Too long"), []);
   assert.equal(saved(run, "After").length, 1);

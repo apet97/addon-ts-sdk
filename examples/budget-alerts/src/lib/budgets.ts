@@ -267,20 +267,20 @@ export function periodOf(
   return { firstDay, hour, start: at(firstDay) };
 }
 
-/**
- * Whether a period that started at `earlier` came before the current one only because time passed. If not, the time
- * zone or the reset changed, and the current period holds use that an earlier evaluation may have seen.
- */
-function sameSchedule(
-  budget: Budget,
-  timeZone: string,
-  earlier: number,
-): boolean {
-  return (
-    budget.reset !== "none" &&
-    earlier > Date.parse(LIFETIME_FIRST_DAY) + DAY_MS &&
-    periodOf(budget, timeZone, earlier).start === earlier
-  );
+/** The time zone and the reset that decide when the periods of a budget start. */
+function scheduleOf(budget: Budget, timeZone: string): string {
+  const { reset, resetMonth, resetDay, resetHour } = budget;
+  switch (reset) {
+    case "none":
+      return [timeZone, reset].join("|");
+    case "week":
+    case "month":
+      return [timeZone, reset, resetDay, resetHour].join("|");
+    case "year":
+      return [timeZone, reset, resetMonth, resetDay, resetHour].join("|");
+    default:
+      return assertNever(reset);
+  }
 }
 
 type Project = Pick<
@@ -506,12 +506,16 @@ const COUNTED_SECONDS =
  * Update a budget's use and move each threshold through its phases. A new threshold is `unseen` until the use is
  * known. Then it is `baseline` if use has already reached it, with no alert, and `armed` if not. An armed threshold
  * is `crossed` when use reaches it, which adds one alert, numbered in the workspace. Each other phase is armed again
- * when use falls below it, and a new period arms every threshold. When the time zone or the reset changes instead, a
- * threshold that waits for a crossing is `unseen` again, and each other phase stays. The first statement locks the
- * workspace's settings row, so evaluations of one workspace run one after another and each sees the last committed
- * entries. A time budget sums the entries in the ledger that have started; a money budget takes `spent` from the
- * report.
- * Returns the alerts this call added.
+ * when use falls below it, and a new period arms every threshold.
+ *
+ * The budget row holds the schedule of its last evaluation: the time zone and the reset. Only a caller that just
+ * brought the ledger to the report (`reconciled`) can change it, because the ledger lacks the entries of an earlier
+ * start. When that moves the start of the period, every threshold is `unseen` again. An evaluation under another
+ * schedule, or of an earlier period, changes nothing.
+ *
+ * The first statement locks the workspace's settings row, so evaluations of one workspace run one after another and
+ * each sees the last committed entries. A time budget sums the entries in the ledger that have started; a money budget
+ * takes `spent` from the report. Returns the alerts this call added.
  */
 export async function evaluate(
   db: SqlDatabase,
@@ -520,54 +524,59 @@ export async function evaluate(
   config: Config,
   period: Period,
   now: number,
-  spent?: Spent,
+  {
+    reconciled = false,
+    spent,
+  }: { readonly reconciled?: boolean; readonly spent?: Spent } = {},
 ): Promise<{ readonly id: string; readonly pending: boolean }[]> {
   const key = [workspaceId, budget.projectId, budget.unit];
-  const starts = (
-    await db.run(
-      sql(
-        "SELECT DISTINCT period_start FROM thresholds WHERE workspace_id = ? AND project_id = ? AND unit = ? AND period_start <> ?",
-        [...key, period.start],
-      ),
-    )
-  ).map((row) => sqlInt(row.period_start, "period_start"));
+  const schedule = scheduleOf(budget, config.timeZone);
+  const current = `workspace_id = ? AND project_id = ? AND unit = ? AND ((schedule = ? AND period_start <= ?)${reconciled ? " OR schedule IS NULL OR schedule <> ?" : ""})`;
+  const currentKey = [
+    ...key,
+    schedule,
+    period.start,
+    ...(reconciled ? [schedule] : []),
+  ];
   const statements: SqlStatement[] = [
     sql(
       "INSERT INTO config (workspace_id, thresholds, time_zone, evaluated_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id) DO UPDATE SET evaluated_at = excluded.evaluated_at",
       [workspaceId, DEFAULT_THRESHOLDS.join(", "), DEFAULT_TIME_ZONE, now],
     ),
+  ];
+  if (reconciled)
+    statements.push(
+      sql(
+        "UPDATE thresholds SET period_start = ?, state = 'unseen' WHERE workspace_id = ? AND project_id = ? AND unit = ? AND period_start <> ? AND NOT EXISTS (SELECT 1 FROM budgets b WHERE b.workspace_id = thresholds.workspace_id AND b.project_id = thresholds.project_id AND b.unit = thresholds.unit AND b.schedule = ?)",
+        [period.start, ...key, period.start, schedule],
+      ),
+    );
+  statements.push(
     budget.unit === "time"
       ? sql(
-          `UPDATE budgets SET period_start = ?, used = CAST((SELECT COALESCE(SUM(${COUNTED_SECONDS}), 0) FROM entries e WHERE e.workspace_id = budgets.workspace_id AND e.project_id = budgets.project_id AND e.state <> 'deleted' AND e.started_at >= ? AND e.started_at <= ? AND (budgets.billable_only = 0 OR e.billable = 1)) AS BIGINT) WHERE workspace_id = ? AND project_id = ? AND unit = ?`,
-          [period.start, now, now, period.start, now, ...key],
+          `UPDATE budgets SET schedule = ?, period_start = ?, used = CAST((SELECT COALESCE(SUM(${COUNTED_SECONDS}), 0) FROM entries e WHERE e.workspace_id = budgets.workspace_id AND e.project_id = budgets.project_id AND e.state <> 'deleted' AND e.started_at >= ? AND e.started_at <= ? AND (budgets.billable_only = 0 OR e.billable = 1)) AS BIGINT) WHERE ${current}`,
+          [schedule, period.start, now, now, period.start, now, ...currentKey],
         )
       : sql(
-          "UPDATE budgets SET period_start = ?, amounts = ?, used = ?, currency = ? WHERE workspace_id = ? AND project_id = ? AND unit = ?",
+          `UPDATE budgets SET schedule = ?, period_start = ?, amounts = ?, used = ?, currency = ? WHERE ${current}`,
           [
+            schedule,
             period.start,
             spent?.kind ?? null,
             spent?.kind === "known" ? spent.minor : null,
             spent?.kind === "known" ? spent.currency : null,
-            ...key,
+            ...currentKey,
           ],
         ),
-  ];
-  for (const start of starts)
-    if (!sameSchedule(budget, config.timeZone, start))
-      statements.push(
-        sql(
-          "UPDATE thresholds SET period_start = ?, state = CASE WHEN state = 'armed' THEN 'unseen' ELSE state END WHERE workspace_id = ? AND project_id = ? AND unit = ? AND period_start = ?",
-          [period.start, ...key, start],
-        ),
-      );
+  );
   const reached = (relation: "<" | ">=") =>
     `EXISTS (SELECT 1 FROM budgets b WHERE b.workspace_id = thresholds.workspace_id AND b.project_id = thresholds.project_id AND b.unit = thresholds.unit AND b.period_start = thresholds.period_start AND b.used * 100 ${relation} b.amount * thresholds.percent)`;
   for (const percent of config.thresholds) {
     const where = [...key, percent];
     statements.push(
       sql(
-        "INSERT INTO thresholds (workspace_id, project_id, unit, percent, period_start, state, crossings) VALUES (?, ?, ?, ?, ?, 'unseen', 0) ON CONFLICT (workspace_id, project_id, unit, percent) DO UPDATE SET period_start = excluded.period_start, state = 'armed', crossings = 0 WHERE thresholds.period_start <> excluded.period_start",
-        [...where, period.start],
+        "INSERT INTO thresholds (workspace_id, project_id, unit, percent, period_start, state, crossings) SELECT b.workspace_id, b.project_id, b.unit, CAST(? AS INTEGER), b.period_start, 'unseen', 0 FROM budgets b WHERE b.workspace_id = ? AND b.project_id = ? AND b.unit = ? AND b.period_start IS NOT NULL ON CONFLICT (workspace_id, project_id, unit, percent) DO UPDATE SET period_start = excluded.period_start, state = 'armed' WHERE thresholds.period_start <> excluded.period_start",
+        [percent, ...key],
       ),
       sql(
         `UPDATE thresholds SET state = 'armed' WHERE workspace_id = ? AND project_id = ? AND unit = ? AND percent = ? AND state <> 'armed' AND ${reached("<")}`,
@@ -577,8 +586,9 @@ export async function evaluate(
         `UPDATE thresholds SET state = 'baseline' WHERE workspace_id = ? AND project_id = ? AND unit = ? AND percent = ? AND state = 'unseen' AND ${reached(">=")}`,
         where,
       ),
+      // The alerts keep the count of crossings: a period can come back after a change of the schedule or thresholds.
       sql(
-        `UPDATE thresholds SET state = 'crossed', crossings = crossings + 1 WHERE workspace_id = ? AND project_id = ? AND unit = ? AND percent = ? AND state = 'armed' AND ${reached(">=")}`,
+        `UPDATE thresholds SET state = 'crossed', crossings = 1 + (SELECT COALESCE(MAX(a.crossing), 0) FROM alerts a WHERE a.workspace_id = thresholds.workspace_id AND a.project_id = thresholds.project_id AND a.unit = thresholds.unit AND a.period_start = thresholds.period_start AND a.percent = thresholds.percent) WHERE workspace_id = ? AND project_id = ? AND unit = ? AND percent = ? AND state = 'armed' AND ${reached(">=")}`,
         where,
       ),
       sql(

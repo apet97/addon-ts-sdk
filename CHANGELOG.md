@@ -206,6 +206,23 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The CSV time import names a row whose duration is too long for a date, such as a time stamp in the duration column.
+  Before, the preview failed with a server error.
+- The budget-alerts example counts an edit back to an earlier value and a second deletion of a restored entry. It reads
+  the entry for every event, so a late deletion event does not remove an entry that was restored.
+- The budget-alerts example raises no alert again after a change of the time zone or the reset, also from yearly to
+  monthly and when a webhook overlaps the change. A threshold that is removed and comes back raises its next crossing.
+  A new migration stores the schedule of the last evaluation.
+- The client-approval example reads the pending approval list once for each time-entry event, and not at all for an
+  entry outside the period of each open review. Before, it read the list once for each open request of the person.
+- The client-approval example ends the review of a client that has no time left in the timesheet, and prepares a new
+  link when time comes back. When only approved time is left, it approves the request. Before, the request waited for
+  that client, who had to approve an empty page. After a rejection it prepares no more links for that submission.
+- The client-approval example shows a timer that stops, and an entry that is split, as a change after an approval. It
+  takes the events `TIMER_STOPPED` and `TIME_ENTRY_SPLIT`.
+- The client-approval example reads the timesheet again for an entry edit that repeats an earlier one, such as an
+  edit back to an earlier value. Before, `once` delivery dropped it: a client got no link, or the tab kept an old
+  approval.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
