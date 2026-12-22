@@ -527,17 +527,17 @@ for (const store of stores) {
       role: "admin",
     });
     assert.equal(renewed.status, 200);
+    const { users } = it.clock.state as unknown as {
+      users: { name: string; email: string }[];
+    };
+    const manager = users.find(({ name }) => name === "Local admin")!;
+    // Clockify lists the users by email. This is the last one, so a list without its end would not name the manager.
+    manager.email = "zoe@example.com";
     assert.match(
       await it.page("/components/reviews"),
       /: Local admin made a new link\./,
     );
-    const { users } = it.clock.state as unknown as {
-      users: { name: string }[];
-    };
-    users.splice(
-      users.findIndex(({ name }) => name === "Local admin"),
-      1,
-    );
+    users.splice(users.indexOf(manager), 1);
     assert.match(
       await it.page("/components/reviews"),
       /: Someone who left the workspace made a new link\./,
