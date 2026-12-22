@@ -387,7 +387,9 @@ export default handler;
     );
     const report = await checkAddonScopes({ directory });
     if (!report) throw new Error("The check did not run.");
-    return report.findings.map(({ code, message }) => `${code} ${message}`);
+    // These functions read the first page only, which is a finding of its own.
+    const followed = report.findings.filter(({ code }) => code !== "E_FIRST_PAGE");
+    return followed.map(({ code, message }) => `${code} ${message}`);
   }
 
   it.each([

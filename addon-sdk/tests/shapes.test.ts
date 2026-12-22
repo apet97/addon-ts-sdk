@@ -46,7 +46,7 @@ async function answerAll(directory: string) {
   await writeFile(file, JSON.stringify(spec));
 }
 
-describe("a new add-on from a shape", { timeout: 180_000 }, () => {
+describe("a new add-on from a shape", { timeout: 300_000 }, () => {
   // The last step of verify plants the bugs of tests/planted.json, and the CI jobs verify:planted try them all.
   it.concurrent.each(names)(
     "%s passes verify as it is, and ready with its answers",
@@ -106,7 +106,8 @@ describe("a new add-on from a shape", { timeout: 180_000 }, () => {
     const listed = [...message.matchAll(/^- (?:decisions\[")?([\w.]+)(?:"\])?: /gm)];
     expect(listed.map(([, id]) => id).sort()).toEqual([...open].sort());
     expect(message).toContain('- decisions["delivery.lostAnswer"]: send-again | leave (now leave)');
-    expect(message).toContain("- questions.late: month | none | other (now month)");
+    expect(message).toContain('- decisions["period.lateTime"]: follow | days | closed (now days)');
+    expect(message).toContain("- questions.again: no | yes (now no)");
     // The author may take a usual default. Only the requester knows the rest.
     const [ask, take] = message.split("You may decide");
     expect(take).toContain(

@@ -41,7 +41,23 @@ add-on that is built on the wrong one passes its own tests. So the proposal asks
 | `people.inactiveUsers` | Do deactivated users count?                             |
 
 Other requests raise `period.rounding`, `money.amount`, `money.currency`, `records.archivedProjects`,
-`records.deletedEntries` or `delivery.lostAnswer`. Each question shows fixed example data and what each option does to it.
+`records.deletedEntries` or `delivery.lostAnswer`. These ask what happens later, or what a word means:
+
+| Decision             | Question                                                                         | Asked for                                                                                               |
+| -------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `limits.carryOver`   | What happens to the part of a limit that is left when its period ends?           | Time or balances, and words such as "retainer", "unused hours" or "rollover"                            |
+| `limits.budget`      | Which budget of a project does the add-on follow, and what counts in it?         | A read of projects, and "budget" or "estimate", when no setting and no input of the add-on is a budget  |
+| `period.billable`    | Does time count that is not billable?                                            | Time, and words such as "retainer", "hours used" or "a report for clients"                              |
+| `period.lateTime`    | Does time count that somebody logs after its period has ended?                   | Time that a scheduled job reads and a table keeps, and words such as "monthly" or "target"              |
+| `settings.change`    | What does a new setting do to a period that is over and to a message that waits? | Settings, and a scheduled job with a table or a service that gets data                                  |
+| `records.handEdits`  | What happens to a value that somebody set by hand?                               | A rate, a budget or a project that a webhook or a scheduled job writes, or words such as "keep in sync" |
+| `records.balance`    | Is a figure for a time-off balance the new balance, or is it added?              | `balances.update`                                                                                       |
+| `records.duplicates` | When is a record a duplicate of another one?                                     | New entries or expenses, and words such as "duplicate" or "saved twice"                                 |
+| `records.undo`       | What does taking back do with a record that somebody changed?                    | Writes, and "undo" or "take back"                                                                       |
+| `money.rateSince`    | From which day does a new rate count?                                            | An operation that sets a rate                                                                           |
+| `request.measure`    | Which figure does a word such as "far below" or "forgotten" stand for?           | Such a word, when no number field of the settings form gives the figure                                 |
+
+Each question shows fixed example data and what each option does to it.
 The spec raises most questions. Some need a word of the request too, so that a request about hours
 gets no question about money. No word answers or removes a question. The words are English: the
 proposal lists the questions that only lack the word under "Not asked", and `propose` and `approve`

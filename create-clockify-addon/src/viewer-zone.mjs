@@ -15,6 +15,8 @@ export const decisionAdvice = {
     profile: `Take the day from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define, or from the settings of the person in users.list, and pass it as weekStart.`,
     workspace:
       "Take the day from workspaceSettings.weekStart of ctx.clockify.workspaces.get(), and pass it as weekStart. Clockify starts a week on Monday when the settings name no day.",
+    setting:
+      "Give the call the weekday that an admin set in the add-on, as weekStart.",
   },
   "period.entryTypes": {
     work: `Read working time with timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] }) from ${sdk}/define. A filter after a read of every type is not needed then. In a detailed report, skip each row whose \`type\` is another.`,

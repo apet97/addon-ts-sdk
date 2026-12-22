@@ -517,6 +517,33 @@ for (const store of stores) {
         assert.equal(await it.count(table), 0, table);
     });
 
+  test(`${store}: the audit trail names the manager who made a new link`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver();
+    await it.db.run(sql("UPDATE reviews SET expires_at = 0"));
+    const renewed = await it.clock.sendFromComponent("/actions/renew", {
+      method: "POST",
+      body: {},
+      role: "admin",
+    });
+    assert.equal(renewed.status, 200);
+    assert.match(
+      await it.page("/components/reviews"),
+      /: Local admin made a new link\./,
+    );
+    const { users } = it.clock.state as unknown as {
+      users: { name: string }[];
+    };
+    users.splice(
+      users.findIndex(({ name }) => name === "Local admin"),
+      1,
+    );
+    assert.match(
+      await it.page("/components/reviews"),
+      /: Someone who left the workspace made a new link\./,
+    );
+  });
+
   test(`${store}: duplicate, repeated and late deliveries change nothing twice`, async (t) => {
     const it = await lab(t, store);
     await it.deliver("NEW_APPROVAL_REQUEST", "first");

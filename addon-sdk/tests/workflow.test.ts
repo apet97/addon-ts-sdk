@@ -508,8 +508,8 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     await generateApprovedAddon({ directory });
     // The default invariants database is SQLite, which a D1 add-on refuses, so the test opens a local D1.
     const invariantsTest = await readFile(at("tests/invariants.test.ts"), "utf8");
-    expect(invariantsTest).toContain("createD1Database(await runtime.getD1Database");
-    expect(invariantsTest).toContain("async database()");
+    expect(invariantsTest).toContain("createD1Database(localD1(runtime))");
+    expect(invariantsTest).toContain("async function database()");
 
     const preview = await buildPreview({ directory, dryRun: true });
     // The bundle builds, but the handlers were never verified or audited, so the preview fails.

@@ -4,7 +4,7 @@ export const TWIN_HEADER = "X-Clockify-Emulator";
 export const isRefusal = (response: Response) =>
   response.status === 501 && response.headers.get(TWIN_HEADER) === "unknown";
 /** The header that an add-on's requests carry, and a person's do not. */
-const TOKEN = "X-Addon-Token";
+export const TOKEN = "X-Addon-Token";
 /** An ID in a path: 24 hexadecimal digits, as Clockify writes them. */
 const ID = /\b[0-9a-f]{24}\b/gi;
 

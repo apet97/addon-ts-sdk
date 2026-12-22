@@ -103,6 +103,11 @@
       "choice": "active-only",
       "by": "defaulted",
       "reason": "Only active projects are listed. A row that names an archived project is refused in the preview."
+    },
+    "records.duplicates": {
+      "choice": "fields",
+      "by": "defaulted",
+      "reason": "The same user, start, end, description, project and task. Tags and the billable flag can differ."
     }
   }
 }
