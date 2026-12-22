@@ -420,6 +420,20 @@ test("a threshold check that rounds the length to whole hours breaks the tag inv
     "Math.round(entryMilliseconds(entry) / 3_600_000) > thresholdHours",
     invariantsHold,
   ));
+test("a threshold rounded to whole hours breaks the tag invariant", () =>
+  planted(
+    "lib/flags.ts",
+    "hoursToMilliseconds(thresholdHours)",
+    "Math.round(thresholdHours) * 3_600_000",
+    invariantsHold,
+  ));
+test("a threshold of 8.2 hours that comes out a little too low breaks the tag invariant", () =>
+  planted(
+    "lib/flags.ts",
+    "hoursToMilliseconds(thresholdHours)",
+    "thresholdHours * 3_600_000",
+    invariantsHold,
+  ));
 
 /**
  * "This week" that is wrong only on a Sunday: a Monday found as `day - (getUTCDay() - 1)` is the next Monday when

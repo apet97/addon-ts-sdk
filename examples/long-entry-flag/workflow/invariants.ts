@@ -4,7 +4,8 @@ import {
 } from "@apet97/clockify-addon-sdk/testing";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 
-const HOUR = 3_600_000;
+const SECOND = 1000;
+const HOUR = 3600 * SECOND;
 const DAY = 24 * HOUR;
 const TAG = "long-entry";
 const DEFAULT_THRESHOLD = 10;
@@ -48,6 +49,10 @@ function run(world: InvariantWorld) {
     );
   return state;
 }
+
+/** The threshold in whole seconds: 8.2 * 3600 is 29519.999999999996. */
+const limit = (world: InvariantWorld) =>
+  Math.round(run(world).threshold * 3600);
 
 /** Monday 00:00 UTC of the week that holds an instant, computed here rather than by the add-on. */
 function weekOf(instant: number) {
@@ -126,25 +131,13 @@ async function send(
 }
 
 /**
- * Lengths in hours around the thresholds the admin picks, so both sides of the boundary come up often. One second
- * over a threshold is long, so a check that rounds the length to hours is caught.
+ * A length in seconds, most often at the threshold in force. An entry of exactly the threshold is not long, and one that
+ * is a second longer is, so a threshold or a length that is rounded shows.
  */
-const SECOND_H = 1 / 3600;
-const hours = (world: InvariantWorld) =>
-  world.random.pick([
-    1,
-    7.5,
-    8,
-    8 + SECOND_H,
-    9.5,
-    10,
-    10 + SECOND_H,
-    10.5,
-    12,
-    12 + SECOND_H,
-    13,
-    26,
-  ])!;
+function seconds(world: InvariantWorld) {
+  const at = limit(world);
+  return world.random.pick([at, at + 1, 3600, 26 * 3600])!;
+}
 
 /** Save a finished entry as a user would, and remember whether it is long under the current threshold. */
 function remember(
@@ -155,10 +148,10 @@ function remember(
   description: string,
 ) {
   run(world).saved.set(id, {
-    long: length > run(world).threshold,
+    long: length > limit(world),
     description,
     start: new Date(start).toISOString(),
-    end: new Date(start + length * HOUR).toISOString(),
+    end: new Date(start + length * SECOND).toISOString(),
   });
 }
 
@@ -287,7 +280,7 @@ export const invariants = defineInvariants({
         const slot = run(world).slots++;
         const days = (slot % 2 ? -1 : 1) * Math.ceil(slot / 2) * 2;
         const start = run(world).day + days * DAY + world.random.int(12) * HOUR;
-        const length = hours(world);
+        const length = seconds(world);
         // The twin answers a create only with a description, as its recordings have one.
         const description = world.random.pick([
           "Night shift",
@@ -296,12 +289,12 @@ export const invariants = defineInvariants({
         ])!;
         const response = await send(world, userId, "POST", "/time-entries", {
           start: new Date(start).toISOString(),
-          end: new Date(start + length * HOUR).toISOString(),
+          end: new Date(start + length * SECOND).toISOString(),
           description,
         });
         const created = (await response.json()) as TwinEntry;
         remember(world, created.id, start, length, description);
-        world.note(`${userId} saved ${created.id} (${length} h)`);
+        world.note(`${userId} saved ${created.id} (${length} s)`);
       },
     },
     {
@@ -313,15 +306,15 @@ export const invariants = defineInvariants({
         if (!entry) return;
         const saved = run(world).saved.get(entry.id)!;
         const start = Date.parse(entry.timeInterval.start);
-        const length = hours(world);
+        const length = seconds(world);
         // A user's PUT without tagIds clears the entry's tags, as Clockify does.
         await send(world, entry.userId, "PUT", `/time-entries/${entry.id}`, {
           start: entry.timeInterval.start,
-          end: new Date(start + length * HOUR).toISOString(),
+          end: new Date(start + length * SECOND).toISOString(),
           description: saved.description,
         });
         remember(world, entry.id, start, length, saved.description);
-        world.note(`${entry.id} now ${length} h`);
+        world.note(`${entry.id} now ${length} s`);
       },
     },
     {
@@ -345,7 +338,8 @@ export const invariants = defineInvariants({
     {
       name: "an admin changes the threshold",
       async run(world) {
-        const value = world.random.pick([8, 10, 12])!;
+        // The setting takes fractions.
+        const value = world.random.pick([7.5, 8.2, 12])!;
         const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
           settings: [
             {

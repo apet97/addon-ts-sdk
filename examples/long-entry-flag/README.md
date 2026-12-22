@@ -45,7 +45,7 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the approved invariants against the Clockify twin with
   repeated deliveries.
 - [`tests/outputs.test.ts`](tests/outputs.test.ts) compares every field of the page and of the entries the add-on
-  writes, with fourteen planted changes.
+  writes, and plants mistakes that a comparison or an invariant must find.
 - [`tests/flags.test.ts`](tests/flags.test.ts) checks the threshold and the week's bounds.
 
 ## Output coverage
@@ -65,13 +65,13 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 Every input the app's `src` reads, the values the runs give it, and the planted change that ignores it and must
 fail.
 
-| Input                             | Values varied                                                                                   | Where                                                | Planted                                        |
-| --------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------- |
-| Entry `timeInterval.start`, `end` | 1 h to 26 h, at and one second over each threshold                                              | tag invariant                                        | length rounded to hours                        |
-| Running entry (`end` null)        | a timer without an end is never long; the same timer stopped after 3 h and 11.5 h               | `flags.test.ts`, `independent.test.ts`               | —                                              |
-| Entry `tagIds`                    | none, other tags, the long-entry tag; a user's save that clears them                            | tag invariant, `outputs.test.ts`                     | other tags dropped; tag left on a short entry  |
-| Entry `userId`, `id`              | every member of the twin                                                                        | admin-page invariant, `outputs.test.ts`              | user left out                                  |
-| Webhook event                     | created, updated, deleted; repeated deliveries; timer stopped, split, restored, late deliveries | tag and admin-page invariants, `independent.test.ts` | —                                              |
-| Setting `thresholdHours`          | 8, 10, 12                                                                                       | tag invariant, `outputs.test.ts`                     | another threshold on the page                  |
-| Existing `long-entry` tag         | absent (created once) or present                                                                | at-most-one-tag invariant                            | —                                              |
-| Page time (`now`)                 | this week's Monday to Sunday                                                                    | `outputs.test.ts`, `flags.test.ts`                   | next Monday included; week named by its Sunday |
+| Input                             | Values varied                                                                                   | Where                                                | Planted                                                                          |
+| --------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Entry `timeInterval.start`, `end` | 1 h to 26 h; exactly the threshold and one second more                                          | tag invariant                                        | length rounded to hours                                                          |
+| Running entry (`end` null)        | a timer without an end is never long; the same timer stopped after 3 h and 11.5 h               | `flags.test.ts`, `independent.test.ts`               | —                                                                                |
+| Entry `tagIds`                    | none, other tags, the long-entry tag; a user's save that clears them                            | tag invariant, `outputs.test.ts`                     | other tags dropped; tag left on a short entry                                    |
+| Entry `userId`, `id`              | every member of the twin                                                                        | admin-page invariant, `outputs.test.ts`              | user left out                                                                    |
+| Webhook event                     | created, updated, deleted; repeated deliveries; timer stopped, split, restored, late deliveries | tag and admin-page invariants, `independent.test.ts` | —                                                                                |
+| Setting `thresholdHours`          | 7.5, 8.2, 10, 12                                                                                | tag invariant, `outputs.test.ts`                     | another threshold on the page; threshold rounded to hours, or not rounded at all |
+| Existing `long-entry` tag         | absent (created once) or present                                                                | at-most-one-tag invariant                            | —                                                                                |
+| Page time (`now`)                 | this week's Monday to Sunday                                                                    | `outputs.test.ts`, `flags.test.ts`                   | next Monday included; week named by its Sunday                                   |
