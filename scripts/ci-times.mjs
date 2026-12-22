@@ -1,7 +1,7 @@
 // Usage: node scripts/ci-times.mjs <run> [<run> ...]
 // Writes scripts/ci-times.json from the logs of CI runs: how many seconds each test file took, and each example and shape
 // with its planted bugs. The jobs divide and order their work by these times. One runner can be half as fast as another, so
-// give more than one run. The table gets the mean.
+// give more than one run, the newest last. The table gets the mean.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -17,7 +17,11 @@ if (!runs.length || !runs.every((run) => /^\d+$/.test(run))) {
 const measured = { tests: new Map(), projects: new Map() };
 const add = (kind, name, seconds) =>
   measured[kind].set(name, [...(measured[kind].get(name) ?? []), seconds]);
+const folderOf = (name) => name.split(" ")[0];
+/** The names of an example and of its pieces in the last run that showed it. */
+const division = new Map();
 for (const run of runs) {
+  const projects = [];
   // It gives the logs of a run that has ended, and otherwise says why it gives none.
   const { status, stdout: log } = spawnSync(
     "gh",
@@ -39,7 +43,18 @@ for (const run of runs) {
       console.log(`${file} failed in run ${run}: its time can be wrong.`);
     const [, list = ""] = /^verify:examples:\d.* Times: (.*)/.exec(line) ?? [];
     for (const [, name, seconds] of list.matchAll(/([^,]+) (\d+) s(?:, |$)/g))
-      add("projects", name, Number(seconds));
+      projects.push([name, Number(seconds)]);
+  }
+  // An example in pieces has only its checks under its own name. With another number of pieces, its earlier times are of other work.
+  for (const [folder, own] of Map.groupBy(projects, ([name]) =>
+    folderOf(name),
+  )) {
+    const names = own.map(([name]) => name).sort();
+    if (String(names) !== String(division.get(folder)))
+      for (const name of [...measured.projects.keys()])
+        if (folderOf(name) === folder) measured.projects.delete(name);
+    division.set(folder, names);
+    for (const [name, seconds] of own) add("projects", name, seconds);
   }
 }
 

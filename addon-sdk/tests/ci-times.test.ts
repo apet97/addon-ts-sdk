@@ -44,7 +44,7 @@ const first =
   line("verify:examples:3 (Node 24.x)", "Times: shapes/import 53 s, an-example 1/2 40 s");
 const second =
   line("test:creator:1 (Node 24.x)", file("twin", "23 tests | 1 failed", 70_000)) +
-  line("verify:examples:2 (Node 24.x)", "Times: an-example 63 s");
+  line("verify:examples:2 (Node 24.x)", "Times: an-example 63 s, a-second 41 s");
 
 describe("the table of times", () => {
   it("gets the mean of all jobs in the given CI runs", () => {
@@ -53,15 +53,21 @@ describe("the table of times", () => {
     expect(times).toEqual({
       tests: { "a-kit-test": 90, twin: 50 },
       projects: {
-        "a-second": 39,
-        "an-example": 60,
-        "an-example 1/2": 40,
+        "a-second": 40,
+        "an-example": 63,
         "shapes/import": 53,
       },
     });
     // A test that ends at its first failure, or at a time limit, takes another time.
     expect(stdout).toContain("twin failed in run 12: its time can be wrong.");
     expect(stdout).toContain("The table no longer has gone, old.");
+  });
+
+  it("leaves out the times of an example from before it had these pieces", () => {
+    const { times } = run({ 11: first, 12: second }, "12", "11");
+    expect(times).toMatchObject({
+      projects: { "an-example": 57, "an-example 1/2": 40, "a-second": 40 },
+    });
   });
 
   it("stays as it is when a run has no log or the runs show no times for projects", () => {
