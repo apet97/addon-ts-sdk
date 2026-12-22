@@ -615,6 +615,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The import job of the recipe `import-job.md` knows its own change again when the answer of an update or a delete was
+  lost, or when the job stopped before it stored the result. Before, it took the change for one of the person: the entry
+  no longer followed its event, and a deleted one never came back. The job now stores what each write leaves behind in a
+  column `sending` before it sends the write, and the next run compares. `updated` and `removed` count only the changes
+  that Clockify applied. An add-on that has the old table needs a migration: `sending TEXT` is new, and a create without
+  an answer has an empty `entry_id` and its content in `sending`.
 - `twin.finished("typo")` says that no job has this subject ID, and names the IDs that there are. Before, it said that the
   job did not end in 2 hours.
 - `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
