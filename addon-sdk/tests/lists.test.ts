@@ -43,6 +43,78 @@ describe("a read of a whole Clockify list", () => {
   });
 });
 
+describe("the entries of many people", () => {
+  const window = { start: "2026-12-01T00:00:00Z", end: "2026-12-08T00:00:00Z" };
+  type Asked = { userId: string; page: number; "page-size": number };
+  const entry = (userId: string, index = 0) => ({
+    id: `${userId}-${index}`,
+    userId,
+    timeInterval: { start: "2026-12-02T09:00:00Z", end: "2026-12-02T10:00:00Z" },
+  });
+  const crowd = (count: number, listForUser: (request: Asked) => Promise<object[]>) => ({
+    users: { list: async () => range(count).map((index) => ({ id: `p${index}` })) },
+    timeEntries: { listForUser },
+  });
+  const read = async (clockify: object, options: object = { types: ["REGULAR"] }) => {
+    const found: string[] = [];
+    const entries = timeEntriesIn(clockify as never, window, options as never);
+    const failed = await (async () => {
+      for await (const { id } of entries as AsyncIterable<{ id: string }>) found.push(id);
+    })().catch((error: unknown) => error);
+    return { found, failed };
+  };
+
+  it("come in the order of the people, from at most 8 reads at the same time", async () => {
+    let open = 0;
+    let most = 0;
+    const clockify = crowd(20, async ({ userId }) => {
+      most = Math.max(most, ++open);
+      // Each second answer is late, so the next person's comes before it.
+      for (const _ of range(Number(userId.slice(1)) % 2 ? 1 : 5)) await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      open--;
+      return [entry(userId)];
+    });
+    expect((await read(clockify)).found).toEqual(range(20).map((index) => `p${index}-0`));
+    expect(most).toBe(8);
+  });
+
+  it("end with the first failed read, and nobody after it is asked for much longer", async () => {
+    const asked = new Set<string>();
+    const clockify = crowd(40, async ({ userId }) => {
+      asked.add(userId);
+      if (userId === "p3") throw new Error("Clockify did not answer.");
+      return [entry(userId)];
+    });
+    const { found, failed } = await read(clockify);
+    expect(found).toEqual(["p0-0", "p1-0", "p2-0"]);
+    expect(failed).toMatchObject({ message: "Clockify did not answer." });
+    expect(asked.size).toBeLessThanOrEqual(3 + 8);
+  });
+
+  it("come page by page for one person, so that a reader who stops asks for no page too many", async () => {
+    const pages: number[] = [];
+    const clockify = crowd(1, async ({ userId, page, "page-size": size }) => {
+      pages.push(page);
+      return range(size, page * size).map((index) => entry(userId, index));
+    });
+    const options = { userId: "p0", types: "all" } as const;
+    for await (const _ of timeEntriesIn(clockify as never, window, options)) break;
+    expect(pages).toEqual([1]);
+  });
+
+  it("stop at an entry of a type that the kit does not know, unless the reader wants every type", async () => {
+    const clockify = crowd(1, async ({ userId }) => [{ ...entry(userId), type: "OVERTIME" }]);
+    const { found, failed } = await read(clockify);
+    expect(found).toEqual([]);
+    expect(failed).toMatchObject({
+      message:
+        "Time entry p0-0 has the type OVERTIME. The kit knows REGULAR, BREAK, HOLIDAY, TIME_OFF.",
+    });
+    expect(await read(clockify, { types: "all" })).toEqual({ found: ["p0-0"], failed: undefined });
+  });
+});
+
 describe("the names and the currency of a workspace", () => {
   it("maps each project to its name, also one without a name", async () => {
     const projects = { list: async () => [{ id: "p1", name: "Website" }, { id: "p2" }] };

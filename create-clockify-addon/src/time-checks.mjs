@@ -1,7 +1,26 @@
 import { client, peer, sdk } from "./compile.mjs";
 import { betweenReadAndSave } from "./read-last.mjs";
+import { settingFields } from "./setting-advice.mjs";
+import { wholeColumns } from "./stored-tables.mjs";
 import { bare, wraps } from "./syntax.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
+
+/** A name of the code as a migration writes it: `quickTries` is the column `quick_tries`. */
+const columnName = (name) =>
+  name.replace(/[A-Z]/g, (letter) => "_" + letter.toLowerCase());
+
+/** The columns that hold whole numbers, without those that share a name with an input or a setting for a fraction. */
+function wholeNames({ spec, slots }) {
+  const names = wholeColumns(spec);
+  for (const { descriptor } of slots)
+    for (const fields of [descriptor?.query, descriptor?.body])
+      for (const [name, type] of Object.entries(fields ?? {}))
+        if (/^number\??$/.test(type)) names.delete(columnName(name));
+  if (spec.settings?.kind === "managed")
+    for (const { field } of settingFields(spec.settings))
+      if (field.fractions) names.delete(columnName(field.id));
+  return names;
+}
 
 /** The seconds and the milliseconds of an hour. */
 const hourUnits = [3_600, 3_600_000];
@@ -111,23 +130,31 @@ export function timeChecks({
       (binary(step, plusEquals) && whole(step.right))
     );
   };
-  /** Whether a number is whole by its form: one that the code writes out, a count or a rounded value. */
-  const whole = (input) => {
+  /**
+   * Whether a number is whole by its form: one that the code writes out, a count or a rounded value. `columns` has the
+   * names of the columns that hold whole numbers.
+   */
+  const whole = (input, columns) => {
     const node = inner(input);
     if (Number.isInteger(constant(node))) return true;
     if (binary(node, plus, minus) || times(node))
-      return whole(node.left) && whole(node.right);
+      return whole(node.left, columns) && whole(node.right, columns);
     const declaration = variable(node);
     if (declaration)
       return (
         (isConst(declaration) || counts(declaration)) &&
-        whole(declaration.initializer)
+        whole(declaration.initializer, columns)
       );
+    if (ts.isCallExpression(node) && node.expression.getText() === "Number")
+      return node.arguments.length === 1 && whole(node.arguments[0], columns);
+    const name = ts.isPropertyAccessExpression(node) ? node.name : node;
     return (
       mathCall(node, ["round", "floor", "ceil", "trunc"]) ||
       (ts.isCallExpression(node) &&
         ["parseInt", "Number.parseInt"].includes(node.expression.getText())) ||
-      (ts.isPropertyAccessExpression(node) && node.name.text === "length")
+      (ts.isIdentifier(name) &&
+        ((name !== node && name.text === "length") ||
+          Boolean(columns?.has(columnName(name.text)))))
     );
   };
   /** Whether a number is a moment by its form. A moment minus a moment is a length of time. */
@@ -211,8 +238,12 @@ export function timeChecks({
     )
       return;
     const hours = factors.filter((_, i) => !Number.isInteger(values[i]));
+    const allWhole = (columns) =>
+      hours.every(
+        (factor, i) => !(assigns && i === 0) && whole(factor, columns),
+      );
     if (
-      hours.every((factor, i) => !(assigns && i === 0) && whole(factor)) ||
+      allWhole() ||
       Number.isInteger(constant(node)) ||
       (!assigns && settled(node))
     )
@@ -228,6 +259,7 @@ export function timeChecks({
     return {
       code: "E_HOURS_FRACTION",
       escape: "hours-fraction",
+      applies: (_, addon) => !allWhole(wholeNames(addon)),
       says: (id, at) =>
         `${id} multiplies hours by the length of an hour at ${at}.`,
       advice: `The hours can have a fraction, and 8.2 * 3600000 is 29519999.999999996, so an entry of exactly 8 h 12 min compares wrong. ${advice} If the number is always whole or is no number of hours, write a // hours-fraction: <reason> comment above the line.`,

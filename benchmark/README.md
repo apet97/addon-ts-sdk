@@ -241,7 +241,7 @@ and `other`.
 - grades every reference solution, which must pass under the run sandbox, and the wrong ones, which must fail.
 
 A platform reference solution exists for each of the 33 tasks, and a raw one for t11, t12, t17, t19, t23 and
-t26–t32. So the dry run shows that both conditions can pass. This includes t12 and t19,
+t26–t33. So the dry run shows that both conditions can pass. This includes t12 and t19,
 which depend most on twin gaps: the ranged entry list for a user outside UTC, and a 404 for an
 unknown project. The dry run also runs the isolation probe above. On macOS the probe must pass. Another system has no
 sandbox, so there the dry run says "not checked on this system" and counts the probe neither as a pass nor as a failure.

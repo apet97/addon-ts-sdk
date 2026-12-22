@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { format } from "prettier";
 import ts from "typescript";
 import schema from "../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
+import { shapeRows, shapes } from "../create-clockify-addon/src/shapes.mjs";
 import { compileSpec } from "../create-clockify-addon/src/compile.mjs";
 import { project, skillFiles } from "../create-clockify-addon/src/project.mjs";
 import { generateFromSpec } from "../create-clockify-addon/src/spec.mjs";
@@ -857,6 +858,8 @@ const sections = [
   ["Outside service", schema.definitions.outside],
   ["Operator variable", schema.definitions.variable],
   ["Migration", schema.definitions.migration],
+  ["Decision", schema.definitions.decision],
+  ["Question", schema.definitions.question],
 ];
 const anchor = (title) => title.toLowerCase().replaceAll(" ", "-");
 const linked = {
@@ -876,6 +879,8 @@ const linked = {
   migration: "Migration",
   outside: "Outside service",
   variable: "Operator variable",
+  decision: "Decision",
+  question: "Question",
 };
 const named = {
   name: "text",
@@ -1116,7 +1121,7 @@ function references(types, scripts, projects) {
       json("rules"),
       stub("rules", "components.rules"),
       stub("rules", "components.rules.actions.save"),
-      "`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. It also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`), and a field without `required: true` that the `body` of the action declares without `?` (`E_FIELD_EMPTY`).",
+      "`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. `npm run ready` calls each action as a plain member with the ID of another person's record, and refuses one that changes such a record (`actions.access`). Clockify checks the calls of `ctx.clockify` in an action, but not what a job does or what you write into your own tables: compare the person with `ctx.userId`, use `isAdmin(ctx)`, or set `accessLevel` to `ADMINS`. When every member may do it, say why in `forOthers` of the action. `verify` also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`), and a field without `required: true` that the `body` of the action declares without `?` (`E_FIELD_EMPTY`).",
       `The handler type is \`ComponentHandler<"components.<id>">\`. An action handler has the type \`ActionHandler<"components.<id>.actions.<action>">\` and gets the same context. It returns \`{ ok: true }\` or \`{ message }\`.\n\n${members(context("ComponentContext"))}`,
       [
         "Let the SDK check the request instead of parsing it in the handler:",
@@ -1144,7 +1149,8 @@ function references(types, scripts, projects) {
         "| `localPeriod(day, { timeZone, period, weekStart })` | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the first day's start and of the next day's start. A week starts on `weekStart` (default `MONDAY`), so a date on that day starts its own week. |",
         "| `dayIn(instant, timeZone)` | The local day of an instant, such as today: `dayIn(ctx.now(), timeZone)`. |",
         "| `parseTime(text, timeZone)` | The instant of a date and time that a person or a file wrote, such as `2026-12-05 09:00`, as `{ time, skipped }`. |",
-        "| `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each time entry of the user that starts in the period, or of every user without `userId`. It needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`. |",
+        "| `timeEntriesIn(ctx.clockify, period, { userId, types })` | Each time entry of the user that starts in the period, or of every user without `userId`: 300 users take about 8 seconds. It needs `timeEntries.listForUser` in `uses`, and `users.list` for every user. It skips running timers unless you pass `running: true`, which adds those that started in the period. An entry that began earlier is not among them, also when it ended in the period. |",
+        "| `listAll(ctx.clockify.timeEntries.listInProgress)` | Every timer that runs now, for all users at once, also one that started weeks ago. |",
         "| `clockHourIn(day, hour, timeZone)` | The instant when a clock in the zone shows `hour` on `day`: 9 is 09:00 and 9.5 is 09:30. |",
         "| `viewerCalendar(ctx.clockify, ctx.claims)` | The viewer's `{ timeZone, weekStart, assumed }`. It needs `users.getCurrentUser` in `uses`. |",
         "| `hoursToMilliseconds(hours)` | A limit in hours as whole milliseconds, to compare with `entryMilliseconds(entry)`. |",
@@ -1154,6 +1160,7 @@ function references(types, scripts, projects) {
       "The first two come from `@apet97/clockify115-sdk/dates`, the others from `@apet97/clockify-addon-sdk/define`.",
       "## Whose day it is",
       "In a page, a view or an action, `viewerCalendar` gives the time zone and the first day of the week of the viewer. `ctx.timeZone` and `ctx.days(from, to)` hold the zone of the viewer's token, and UTC when the token names none. The one token that was recorded, of a workspace owner, names none. `npm run spec:check` refuses both when the spec records `viewer` for `period.timeZone`. So `viewerCalendar` then asks the profile, and it gets the week start there too, because no token has it. When Clockify does not answer the profile, the page still opens: UTC and Monday stand in, and `assumed` names them. Write the time zone beside the figures. Use a zone the request names instead when it names one. In a job or webhook handler there is no viewer, so read the user's `settings` from `users.list`.",
+      "For people in several zones, read each person with a window of their own: `timeEntriesIn(ctx.clockify, localPeriod(day, { timeZone: user.settings.timeZone }), { userId: user.id, types })`. One read for all of them needs a window that is a day longer on each side, and `dayIn(start, timeZone)` then gives each entry its day. Such a window can be in UTC. Write `// wide-window: <reason>` above it, because `npm run spec:check` refuses a zone that the decision does not name.",
       json("local"),
       stub("local", "components.week.views.total"),
       "## Which entries count",
@@ -1285,14 +1292,16 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         '| Who works here now? | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })` |',
         "| Whose time counts? | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window, { types })` reads them without `userId`. |",
         "| What is the person called? | `userNames(ctx.clockify)`, people who left included. |",
+        '| Who is the owner or an admin? | `isWorkspaceAdmin(user)` for a person of `users.list` with `"include-roles": true`. The list calls the owner `WORKSPACE_OWN`. For the person who uses the page, `isAdmin(ctx)`. |',
         "| Who manages this project? | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`. |",
-        "| Who manages this person? | `teamManagers(ctx.clockify, userId)`. |",
+        "| Who manages this person? | `teamManagers(ctx.clockify)`, then `await managersOf(userId)`. |",
         '| Is the viewer a team manager? | The roles of `ctx.userId` in `users.list` with `"include-roles": true`. The token does not say it. |',
       ].join("\n"),
       "Do not use `userNames` as the list of employees: a reminder to people without entries then also goes to people who left. Do not use the list of active people for a total: it misses the hours of a person who left in the middle of the month. The answer to `people.inactiveUsers` in `decisions` tells which list the request means.",
       "Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows.",
-      'Clockify documents that the user list omits limited and deleted accounts, also with `status: "ALL"`. No list names the `userId` in an entry of such a person. Show it with `names.get(id) ?? id`, and do not drop the row. To read the entries of such a person, give the ID in `userIds` to `timeEntriesIn`.',
+      'Clockify documents that the user list omits limited and deleted accounts, also with `status: "ALL"`. `listAll(ctx.clockify.users.list, { "account-statuses": "LIMITED" })` asks for the limited ones; no recording has such an account. No list has the deleted ones: Clockify refuses that status (measured). Show an unknown `userId` with `names.get(id) ?? id`, and do not drop the row. To read the entries of such a person, give the ID in `userIds` to `timeEntriesIn`.',
       "## The manager of a project or of a person",
+      "`projectManagers` and `teamManagers` read the list of people once: two requests for 300 people. Call the helper once, before a loop, and then `managersOf` for each project or person.",
       json("managers"),
       stub("managers", "webhooks.timers"),
       "`people` is never empty. For a project or person without an active manager, it holds the owner and the admins, and `standIn` is true. Say this in the message. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when no active manager exists.",
@@ -1495,7 +1504,7 @@ assert.equal(entry.description, "General work");`,
       [
         "| Step | Command | Done when |",
         "| --- | --- | --- |",
-        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. |',
+        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. You read the list of shapes that it prints, and started from the one that fits, or without one. |',
         "| propose | `create-clockify-addon <dir> --workflow propose` | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. After an approval it also lists what changed since then. |",
         '| approve | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed. |',
         "| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install` | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist. |",
@@ -1578,6 +1587,14 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 The recipes are in the installed creator package, in \`${recipesPath}\`. Read only the recipe for the current task.
 
+## Start from a shape
+
+Five kinds of add-ons have a working start. \`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes the spec, the handlers, the page, the invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no row fits the request, start with the workflow below.
+
+${shapeTable}
+
+The spec holds each question that a request must answer with \`"by": "open"\`, its options and what the code does now. Ask the requester. Change the code where the answer differs, then set \`by\` to \`answered\`. The approval is refused while a question is open.
+
 ## Workflow
 
 For a plain-language request that a person must approve, follow \`request-workflow.md\`. It adds to the steps below a reviewed proposal (spec, invariants and plan of API effects), an approval, verification in the twin and the local host, the audit and a preview bundle. \`create-clockify-addon <dir> --workflow run\` reports where it stopped.
@@ -1610,6 +1627,15 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 `;
 }
 
+const creatorReadme = "create-clockify-addon/README.md";
+/** The one table of the shapes, for the skill and the creator's README. */
+const shapeTable = [
+  "| Shape | Take it for | Do not take it |",
+  "| --- | --- | --- |",
+  ...shapeRows.map(
+    ({ name, take, leave }) => `| \`${name}\` | ${take} | ${leave} |`,
+  ),
+].join("\n");
 const verifySkill = ".claude/skills/verify-clockify-addon-invariants/SKILL.md";
 const verifySkillCopy =
   ".agents/skills/verify-clockify-addon-invariants/SKILL.md";
@@ -1655,7 +1681,7 @@ const llmsReference = [
   ],
   [
     "Creator reference",
-    "create-clockify-addon/README.md",
+    creatorReadme,
     "every command, spec field, readiness check and refusal code",
   ],
   [
@@ -1819,7 +1845,7 @@ export async function renderLlms(
     "- Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id",
     "  <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall",
     "  revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every",
-    "  `INSTALLED` and never key data by `addonId` ([token facts](" +
+    "  `INSTALLED` and never key data by `addonId` alone ([token facts](" +
       raw +
       "addon-sdk/docs/token-validation.md)).",
     "- Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,",
@@ -1847,6 +1873,14 @@ export function recipeProjects() {
   return projects;
 }
 
+/** The creator's README with the rows of the shapes in its table. */
+function readmeWithShapes() {
+  const readme = readFileSync(join(repository, creatorReadme), "utf8");
+  const table = /^\| Shape .*?(?=\n\n)/ms;
+  if (!table.test(readme)) fail(`${creatorReadme} has no table of the shapes.`);
+  return readme.replace(table, () => shapeTable);
+}
+
 /** Render the skill, its references, the repository copies of the skill and llms.txt. */
 export async function renderAgentDocs() {
   const projects = recipeProjects();
@@ -1861,9 +1895,18 @@ export async function renderAgentDocs() {
     ),
   };
   for (const copy of skillFiles) files[copy] = files[`${skill}/SKILL.md`];
+  files[creatorReadme] = readmeWithShapes();
   for (const [name, text] of Object.entries(files))
     files[name] = await format(text, { filepath: name });
   files["llms.txt"] = await renderLlms(files);
+  // A shape has copies of the files that it shares with an example.
+  for (const { name, shared } of shapes)
+    for (const [dir, copies] of Object.entries(shared))
+      for (const file of copies)
+        files[`create-clockify-addon/shapes/${name}/${file}`] = readFileSync(
+          join(repository, "examples", dir, file),
+          "utf8",
+        );
   // The verification skill is hand-written in .claude/skills; .agents/skills holds a generated copy.
   files[verifySkillCopy] = readFileSync(join(repository, verifySkill), "utf8");
   return files;

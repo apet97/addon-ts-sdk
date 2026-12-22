@@ -19,6 +19,36 @@ The default is `--runtime node --features all`. Give the key of your add-on in t
 in place of `team-time`. Without `--key`, the manifest key is the placeholder
 `replace-with-your-unique-addon-key`. Set your key before you install the add-on.
 
+## Start from a shape
+
+A shape is a small working add-on of one kind. Use it when a request asks for that kind:
+
+```bash
+npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./team-hours --shape team-report --request "<what the add-on should do>"
+cd team-hours
+npm install
+npm run verify
+```
+
+| Shape              | Take it for                                                               | Do not take it                                                                                               |
+| ------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `team-report`      | A page that adds up the time of several people for a range of days.       | Not for one person's own hours, for a check of rules or for a file.                                          |
+| `threshold-alert`  | A message, once, when a total reaches a share of its limit.               | Not for a page that only shows the total, or for a reminder at a fixed time.                                 |
+| `bulk-fix`         | A person starts one change of many existing records, after a preview.     | Not for a change that the add-on makes by itself when a record is saved.                                     |
+| `import`           | A person uploads a file once, checks the rows and starts the import.      | Not for a source that Clockify must follow, such as a calendar (recipe `import-in-step.md`).                 |
+| `scheduled-export` | Another tool, such as Excel or payroll, fetches the data again and again. | Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape. |
+
+The project has the spec, handlers, a page, `workflow/invariants.ts` and `tests/planted.test.ts`, which plants bugs
+that the invariants must find. `npm run verify` and `npm run ready` pass as it is. The spec holds each question that
+the request must answer, with `"by": "open"` and what the code does now: known ones in `decisions`, and ones of this
+kind in `questions` with their options. `--workflow approve` refuses while one is open.
+
+`--workflow start` lists the same rows. Choose the row that fits the request, or start without a shape.
+
+A shape is a spec project, and there is no `--template` option. `--shape` takes no `--runtime`, `--features` or
+`--plan`: change those in the spec. The command without `--shape` or `--spec` makes the plain project of the quick
+start, which has no spec.
+
 ## Generate from a spec
 
 Use a v2 spec to keep routes, settings, storage and the operations allowed in each
@@ -188,6 +218,14 @@ of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMP
 for a form field that a person may leave empty when the `body` of its action refuses
 an empty one: declare `string?`, or give the field `required: true`.
 
+`ctx.clockify` in an action has the rights of the person who calls, so Clockify
+refuses what that person may not do. Clockify checks nothing that a job does,
+because a job has the rights of the add-on, and nothing that a handler writes
+into its own tables. There the handler must look at who asks. `--ready` fails
+with `actions.access` when a plain member can change what belongs to another
+person. When every member may do that, say why in `forOthers` of the action. The
+proposal shows the reason.
+
 Nested actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
 `path` when two pages declare the same ID.
 
@@ -298,6 +336,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                                                        |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                                                             |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook. It keeps the files that you edited.                                                                                           |
+| `E_SHAPE`                                          | Choose one of the shapes that the message lists.                                                                                                                                                                             |
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                                                                                                                 |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                                                                                                         |
 
@@ -356,7 +395,8 @@ that a tool can read. The checks are:
   whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or
-  is no number of hours. A read of `amount` of a detailed report row fails with
+  is no number of hours. A value with the name of an `INTEGER` column is whole,
+  when no input for a fraction has that name. A read of `amount` of a detailed report row fails with
   `E_ROUNDED_AMOUNT` (`// rounded-amount: <reason>` accepts it), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
@@ -401,6 +441,13 @@ that a tool can read. The checks are:
   that has a button and answers HTTP 400 to that, because it needs fields, fails.
   Declare the fields under `body` of the action, so that it gets no button, and
   draw a form with that action.
+- `actions.access`: the check calls each action that every member can call as a
+  plain member, with the ID of a time entry, an approval or a user of somebody
+  else, or of a row that the add-on keeps about somebody else. The action fails
+  when a job that it starts then changes such a record in Clockify, or when a row
+  about it changes in a table of the add-on and no call for the member named the
+  record. `forOthers` of the action in the spec gives the reason when this is
+  meant. An action whose body the spec does not declare is a warning.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
@@ -589,7 +636,10 @@ that reads other entry types than `period.entryTypes` records. With the choice `
 time only from reports or from a projection without timers. `ctx.days` without a time zone and
 `ctx.timeZone` hold the zone of the viewer's token, which is UTC for a workspace owner, so they do not
 count as `viewer`: take the zone from `viewerCalendar`. That zone also counts for `user`, because on a
-page of the viewer's own entries both are one person. The proposal lists a risk when `people.viewers`
+page of the viewer's own entries both are one person. The plain dates `from` and `through` of
+`localPeriod` are the same in each zone, so they contradict nothing. One read for people in several
+zones needs a window that is a day longer on each side, and `dayIn` then gives each entry its day.
+Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The proposal lists a risk when `people.viewers`
 and the access level of a page disagree. The kit cannot check the other answers in code; the reviewer
 and the invariants cover them.
 `decisionPoints` exports the questions, the rules that raise them and their options.
