@@ -214,7 +214,8 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
 | `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not.                 |
-| `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and no job has `every`. Schedule the job that sends, so that a waiting message goes out.           |
+| `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and no job with `every` sends or starts the job that does. A waiting message then never goes out.  |
+| `E_RAW_SEND`                                       | The code sends a request with its own `fetch`. Send a message to another service with `ctx.deliver` from a job.                       |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
@@ -259,7 +260,9 @@ that a tool can read. The checks are:
   process's own clock in the code a handler reaches (`Date.now()`, `new Date()`
   without an argument, `performance.timeOrigin`) fails with `E_RAW_CLOCK`,
   unless a `// raw-clock: <reason>` comment above it accepts it: a handler
-  reads the time from `ctx.now()`. It fails when it cannot run.
+  reads the time from `ctx.now()`. A request that a handler sends with `fetch`
+  itself fails with `E_RAW_SEND`, unless a `// raw-send: <reason>` comment above
+  it accepts it. A read is allowed. It fails when it cannot run.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its

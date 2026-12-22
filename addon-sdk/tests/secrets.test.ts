@@ -1,4 +1,4 @@
-import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { emulateAddon, type AddonEmulator } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   createClockifyAesGcmTokenCodec,
@@ -6,7 +6,7 @@ import {
   type ClockifyTokenCodec,
 } from "../src/clockify/clockify-installation-store";
 import { action, defineAddon, type HandlerContext } from "../src/define";
-import { sql } from "../src/stores/sql";
+import { sql, sqlText } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 
 const newCodec = async () =>
@@ -38,10 +38,13 @@ async function bench(store: "sqlite" | "memory", codec: ClockifyTokenCodec | und
     },
   });
   const { manifest } = await addon.compile();
-  const clock = emulateAddon({ manifest, handler: (request) => app.fetchHandler(request) });
+  const clock: AddonEmulator = emulateAddon({
+    manifest,
+    handler: (request) => app.fetchHandler(request),
+  });
   onTestFinished(() => clock.close());
   const errors: string[] = [];
-  const boot = (next = codec) =>
+  const boot = (next = codec): ReturnType<typeof addon.instantiate> =>
     addon.instantiate({
       parentOrigin: "https://app.clockify.me",
       publicKey: clock.publicKeyPem,
@@ -50,7 +53,7 @@ async function bench(store: "sqlite" | "memory", codec: ClockifyTokenCodec | und
       codec: next,
       onError: (error) => errors.push(String(error)),
     });
-  let app = await boot();
+  let app: Awaited<ReturnType<typeof boot>> = await boot();
   expect((await clock.sendLifecycle("INSTALLED")).ok).toBe(true);
   return {
     db: db!,
@@ -86,7 +89,7 @@ describe("ctx.secrets", () => {
     // A value that is copied to another name does not open.
     await it.db.run(
       sql("UPDATE clockify_addon_data SET value_json = ? WHERE item_key = 'signing'", [
-        rows[1]!.value_json!,
+        sqlText(rows[1]!.value_json, "value_json"),
       ]),
     );
     await expect(it.use(({ secrets }) => secrets.get("signing"))).rejects.toThrow("HTTP 500");
@@ -100,6 +103,23 @@ describe("ctx.secrets", () => {
     ).toEqual([true, false]);
     expect((await it.clock.sendLifecycle("DELETED")).ok).toBe(true);
     expect(await stored()).toEqual([]);
+  });
+
+  it("does not open a value that another installation saved", async () => {
+    const codec = await newCodec();
+    const [first, second] = [await bench("sqlite", codec), await bench("sqlite", codec)];
+    expect(first.clock.workspaceId).toBe(second.clock.workspaceId);
+    expect(first.clock.addonId).not.toBe(second.clock.addonId);
+    for (const { use } of [first, second])
+      await use(({ secrets }) => secrets.put("signing", "kept"));
+    const [saved] = await first.db.run(sql("SELECT value_json FROM clockify_addon_data"));
+    await second.db.run(
+      sql("UPDATE clockify_addon_data SET value_json = ?", [
+        sqlText(saved!.value_json, "value_json"),
+      ]),
+    );
+    await expect(second.use(({ secrets }) => secrets.get("signing"))).rejects.toThrow("HTTP 500");
+    expect(second.errors.join()).toContain("Cannot read the secret signing");
   });
 
   it("reads a secret after the key was rotated", async () => {

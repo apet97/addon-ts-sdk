@@ -654,8 +654,8 @@ function references(types, scripts, projects) {
       "The signed test starts each job and, on Node SQL stores, waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
     ]),
     "send-outside.md": recipe("Send to a service outside Clockify", [
-      "Send each message with `ctx.deliver` from a job. Do not call `fetch` yourself. The kit stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it, follows `Retry-After`, never follows a redirect and sends only to https addresses on public hosts. A call sends at most once and never waits.",
-      "One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `E_DELIVERY_UNSCHEDULED` when no job runs on a schedule.",
+      "Send each message with `ctx.deliver` from a job. `npm run spec:check` reports a request that you send with `fetch` yourself as `E_RAW_SEND`. Write `// raw-send: <reason>` above the call only when the add-on needs the answer of the service and a repeat does no harm. The kit stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it, follows `Retry-After`, never follows a redirect and sends only to https addresses on public hosts. A call sends at most once and never waits.",
+      "One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `E_DELIVERY_UNSCHEDULED` when no job with `every` sends or starts the job that does.",
       json("outside"),
       stub("outside", "jobs.summary"),
       [
@@ -664,8 +664,8 @@ function references(types, scripts, projects) {
         "| `delivered` | The receiver answered 2xx, whatever happened to the body after that. | Final. |",
         "| `refused` | The receiver refused this message, for example with 422. It does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
         "| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer. | Keep the message. A later run calls `ctx.deliver` for it again. |",
-        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. | Keep the message and show `reason`. It goes out when `url` changes, or when a person asks for it and you raise `attempt`. |",
-        "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message. | Final without `readBack`. Show it. |",
+        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when `url` changes, or when a person asks for it and you raise `attempt`. |",
+        "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message. | With `leave` final without `readBack`. Show it. With `readBack`, a later call asks again. |",
       ].join("\n"),
       `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
       "Keep a signing secret, a bot token or an address that holds a token in `ctx.secrets`, not in a table or in `ctx.storage`. The kit encrypts it with the key that protects the installation token. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Check a typed address with `await addressProblem(address)` before you save it.",

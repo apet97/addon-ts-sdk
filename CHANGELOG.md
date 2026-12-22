@@ -462,21 +462,25 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 - `ctx.deliver` of a `/define` job sends a message to an address outside Clockify. It stores the exact
   body before the first send and posts the same text again under the same ID, signs it, follows
-  `Retry-After` without waiting in the job, holds the other messages to an address that hangs, keeps a
-  message whose address was wrong until the address changes, limits the sends, and reads a send that a
-  restart cut off as a lost answer. `readBack` asks the receiver after a lost answer. The state is in the
+  `Retry-After` without waiting in the job, holds the other messages to an address that hangs and sends them
+  before the one that failed, keeps a message whose address was wrong until the address changes, limits the
+  sends, and reads a send that a restart cut off as a lost answer. With `send-again`, a person can start a
+  message over after the limit. `readBack` asks the receiver after a lost answer. The state is in the
   table `clockify_addon_deliveries` (kit migration 4). `addressProblem` says why a typed address is
   not allowed.
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer
   was lost. The proposal asks it when the request names another service and the spec has a job, and the
   generated `addon.ts` carries it. `create-clockify-addon --check` reports `E_DELIVERY_UNDECIDED` for code that
-  calls `ctx.deliver` without it, and `E_DELIVERY_UNSCHEDULED` when no job runs on a schedule.
+  calls `ctx.deliver` without it, and `E_DELIVERY_UNSCHEDULED` when no job with `every` sends or starts the job
+  that does.
+- `create-clockify-addon --check` reports `E_RAW_SEND` for a request that a handler sends with `fetch` or `boundedFetch`
+  itself, unless a `// raw-send: <reason>` comment above the call accepts it. A `GET` or `HEAD` is allowed.
 - `ctx.secrets` in every handler and job keeps the add-on's own secrets, such as a signing secret or a bot
   token, encrypted with the key that protects the installation token. `create-clockify-addon --ready` has the
   check `secrets.stored`: it types a value into each `secret` form field and fails when a table holds it in plain
   text.
 - `testReceiver` in `@apet97/clockify-addon-sdk/testing` is a local server for the tests of an add-on that sends to
-  another service. It can refuse, answer 429 with `Retry-After`, 500 or 504, break the body after the
+  another service. It can refuse, redirect, answer 429 with `Retry-After`, 500 or 504, break the body after the
   status, close the connection and never answer.
 - The examples `budget-alerts`, `weekly-report` and `approval-payroll` send with `ctx.deliver`, and the first two keep
   their signing secret in `ctx.secrets`. Their first migration changed, so start them with a new database.

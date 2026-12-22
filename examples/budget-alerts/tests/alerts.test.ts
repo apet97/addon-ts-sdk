@@ -406,6 +406,48 @@ for (const store of stores) {
     assert.equal(posts[2]?.[1], posts[3]?.[1]);
   });
 
+  test(`${store}: saving the same settings again sends an alert that the address refused`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    it.inbox.answer(404);
+    const start = Date.now() - 2 * DAY;
+    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 5));
+    assert.equal((await it.alerts()).at(-1)?.delivery, "blocked");
+    await it.configure({ secret: "" });
+    await it.settled("alerts");
+    assert.deepEqual(
+      (await it.alerts()).map(({ delivery }) => delivery),
+      ["delivered"],
+    );
+    assert.deepEqual(
+      it.inbox.received.map(({ path }) => path),
+      ["/alerts", "/alerts"],
+    );
+  });
+
+  test(`${store}: an alert whose send was cut off does not hold up the others after the URL changed`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const start = Date.now() - 2 * DAY;
+    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 5));
+    await it.alerts();
+    // What a process that stops during the send leaves.
+    await it.db.atomic([
+      sql(
+        "UPDATE clockify_addon_deliveries SET state = 'sending', claim = 'gone', due_at = 0",
+      ),
+      sql("UPDATE alerts SET delivery = 'pending'"),
+    ]);
+    await it.configure({ destination: it.inbox.origin + "/right", secret: "" });
+    await it.settled("alerts");
+    await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, start + DAY, 3));
+    assert.deepEqual(
+      (await it.alerts()).map(({ delivery }) => delivery),
+      ["uncertain", "delivered"],
+    );
+    assert.equal(it.inbox.received.length, 2);
+  });
+
   test(`${store}: a delivery run that starts again does not send an alert twice`, async (t) => {
     const it = await lab(t, store);
     await it.configure();

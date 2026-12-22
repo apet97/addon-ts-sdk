@@ -35,14 +35,16 @@ export interface DeliveryMessage {
   readonly sign?: { readonly header: string; readonly secret: string };
   /**
    * An address of the receiver that tells whether it has the message: 200 when it has it, 404 when it never accepted
-   * it and will not accept it later. After a lost answer the add-on asks there before it decides anything.
+   * it and will not accept it later. After a lost answer the add-on asks there before it decides anything. When `url`
+   * changed since the send, the add-on does not ask: another receiver cannot say what the first one has.
    */
   readonly readBack?: string;
   /** The most sends to one address. 10 when omitted. */
   readonly maxSends?: number;
   /**
    * A person's decision to try a message again: a higher number than before. It starts over a message that the
-   * receiver does not have, with the body of this call. It never repeats a delivered message or a lost answer.
+   * receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have
+   * arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
    */
   readonly attempt?: number;
   /** One loopback origin that may receive messages over http, for tests and local runs. */
@@ -57,7 +59,8 @@ export type DeliveryResult =
   | { readonly status: "refused"; readonly reason: string; readonly sends: number }
   /**
    * Not delivered yet. Keep the message and call `ctx.deliver` for it in each later run: the call sends it when it is
-   * due. `until` is the time of the next send. `null` waits for a person: correct the address or raise `attempt`.
+   * due. `until` is the time of the next send. `null` waits for a person: the address or a repeat was refused, or the
+   * limit of sends is reached. Correct the address or raise `attempt`.
    */
   | {
       readonly status: "waiting";
@@ -67,14 +70,17 @@ export type DeliveryResult =
       readonly mayHaveArrived: boolean;
       readonly sends: number;
     }
-  /** The answer was lost and the message is not sent again. The receiver may have it. With `readBack`, a later call asks again. */
+  /**
+   * The answer was lost, and the receiver may have the message. With `leave` it is not sent again. With `readBack`, a
+   * later call asks the receiver again.
+   */
   | { readonly status: "unknown"; readonly reason: string; readonly sends: number };
 
 /**
  * Bring one message to an address outside Clockify, across job runs and restarts. Each call sends at most once and
  * never waits: a message that has to wait stays stored, and a later call for the same `id` sends it when it is due.
  * After a 429 or an address that does not answer, other messages to the same address wait too, so a receiver that
- * hangs holds up a run once.
+ * hangs holds up a run once. When they may go again, a message that waited goes before one that failed.
  */
 export interface Deliver {
   (message: DeliveryMessage): Promise<DeliveryResult>;
@@ -94,6 +100,7 @@ export const DELIVERIES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clockify_addon_d
         reason TEXT,
         due_at BIGINT,
         hold_until BIGINT NOT NULL,
+        tried_at BIGINT,
         updated_at BIGINT NOT NULL,
         PRIMARY KEY (workspace_id, addon_id, message_id),
         FOREIGN KEY (workspace_id, addon_id)
@@ -144,6 +151,7 @@ type Outcome =
 
 interface Row {
   readonly state: "waiting" | "sending" | "delivered" | "refused" | "unknown";
+  readonly address: string;
   readonly body: string | undefined;
   readonly sends: number;
   readonly mayHaveArrived: boolean;
@@ -155,6 +163,7 @@ interface Row {
 function rowOf(row: SqlRow): Row {
   return {
     state: sqlText(row.state, "state") as Row["state"],
+    address: sqlText(row.address, "address"),
     body: sqlOptionalText(row.body, "body"),
     sends: sqlInt(row.sends, "sends"),
     mayHaveArrived: sqlInt(row.may_have_arrived, "may_have_arrived") === 1,
@@ -315,7 +324,11 @@ export function deliveries({
     // The address can hold a token, as a Slack webhook URL does, so the table keeps only its digest.
     const address = hex(await crypto.subtle.digest("SHA-256", bytes(url)));
 
-    /** Store a new message, start over one that a person changed, and read it with the hold on its address. */
+    /**
+     * Store a new message, start over one that a person changed, and read it with the hold on its address. `behind` is
+     * true when another message to the address is due, was tried less recently, and is still called for: since the last
+     * call for this message, a call found it waiting. `updated_at` keeps the time of that call.
+     */
     async function open() {
       const time = now();
       const results = await atomic([
@@ -331,19 +344,32 @@ export function deliveries({
           `UPDATE clockify_addon_deliveries SET
              body = CASE WHEN attempt < ? AND may_have_arrived = 0 THEN ? ELSE body END,
              attempt = CASE WHEN attempt < ? THEN ? ELSE attempt END, address = ?, state = 'waiting', sends = 0,
-             reason = NULL, due_at = ?, hold_until = 0, updated_at = ?
+             reason = NULL, due_at = ?, hold_until = 0, tried_at = NULL, updated_at = ?
            WHERE ${WHERE} AND ((attempt < ? AND state IN ('waiting', 'refused')) OR (address <> ? AND state = 'waiting'))`,
           [attempt, text, attempt, attempt, address, time, time, ...key, attempt, address],
         ),
         sql(`SELECT * FROM clockify_addon_deliveries WHERE ${WHERE}`, key),
         sql(
-          "SELECT MAX(hold_until) AS hold_until FROM clockify_addon_deliveries WHERE workspace_id = ? AND addon_id = ? AND address = ?",
+          "SELECT COALESCE(MAX(hold_until), 0) AS hold_until FROM clockify_addon_deliveries WHERE workspace_id = ? AND addon_id = ? AND address = ?",
           [...scope, address],
+        ),
+        sql(
+          `SELECT other.message_id FROM clockify_addon_deliveries AS mine JOIN clockify_addon_deliveries AS other
+             ON other.workspace_id = mine.workspace_id AND other.addon_id = mine.addon_id AND other.address = mine.address
+           WHERE mine.workspace_id = ? AND mine.addon_id = ? AND mine.message_id = ?
+             AND other.state IN ('waiting', 'unknown') AND other.due_at <= ? AND other.updated_at >= mine.updated_at
+             AND COALESCE(other.tried_at, 0) < COALESCE(mine.tried_at, 0) LIMIT 1`,
+          [...key, time],
+        ),
+        sql(
+          `UPDATE clockify_addon_deliveries SET updated_at = ? WHERE ${WHERE} AND state IN ('waiting', 'unknown')`,
+          [time, ...key],
         ),
       ]);
       return {
         row: rowOf(results[2]![0]!),
         hold: sqlInt(results[3]![0]!.hold_until, "hold_until"),
+        behind: results[4]!.length > 0,
       };
     }
 
@@ -387,10 +413,10 @@ export function deliveries({
       const time = now();
       const [taken] = await atomic([
         sql(
-          `UPDATE clockify_addon_deliveries SET state = 'sending', claim = ?, due_at = ?, updated_at = ?,
+          `UPDATE clockify_addon_deliveries SET state = 'sending', claim = ?, due_at = ?, tried_at = ?, updated_at = ?,
              sends = sends + ${sending ? 1 : 0}, may_have_arrived = ${sending ? "may_have_arrived" : 1}
            WHERE ${WHERE} AND state = ? AND sends = ? AND claim IS NOT DISTINCT FROM ? RETURNING sends`,
-          [claim, time + DELIVERY_CLAIM_MS, time, ...key, row.state, row.sends, row.claim],
+          [claim, time + DELIVERY_CLAIM_MS, time, time, ...key, row.state, row.sends, row.claim],
         ),
       ]);
       return taken!.length > 0;
@@ -401,24 +427,39 @@ export function deliveries({
     const stopped = (reason: string, sends: number) =>
       `${reason} The add-on stopped after ${sends} ${sends === 1 ? "send" : "sends"}.`;
 
-    /** After a lost answer: ask the receiver when it can be asked, then do what the spec decided. */
+    const holdUntil = (outcome: Outcome) =>
+      "hold" in outcome && outcome.hold ? now() + Math.max(outcome.wait ?? 0, FIRST_RETRY_MS) : 0;
+
+    /**
+     * After a lost answer: ask the receiver when it can be asked, then do what the spec decided. `canAsk` is false for
+     * a message that went to another address. `askNow` is false while the messages to the address wait.
+     */
     async function lost(
       claim: string,
       sends: number,
-      { reason, wait, hold }: { reason: string; wait?: number; hold?: boolean },
+      { reason, wait, held = 0 }: { reason: string; wait?: number; held?: number },
+      { canAsk, askNow }: { canAsk: boolean; askNow: boolean },
     ) {
-      const held = hold ? now() + Math.max(wait ?? 0, FIRST_RETRY_MS) : 0;
       let absent = false;
-      if (readBack !== undefined) {
-        const status = (await addressProblem(readBack, localOrigin))
-          ? undefined
-          : (await exchange(readBack, { method: "GET", headers: custom })).status;
-        if (status === 200)
-          return settle(claim, { state: "delivered", reason: null, mayHaveArrived: true });
-        absent = status === 404;
+      let hold = held;
+      if (readBack !== undefined && canAsk) {
+        const answer =
+          askNow && !(await addressProblem(readBack, localOrigin))
+            ? await exchange(readBack, { method: "GET", headers: custom })
+            : undefined;
+        if (answer) hold = Math.max(held, holdUntil(classify(answer)));
+        if (answer?.status === 200)
+          return settle(claim, { state: "delivered", reason: null, mayHaveArrived: true, hold });
+        absent = answer?.status === 404;
         // It cannot say: a repeat could be the second copy, so the next call asks again.
         if (!absent)
-          return settle(claim, { state: "unknown", reason, mayHaveArrived: true, hold: held });
+          return settle(claim, {
+            state: "unknown",
+            reason,
+            mayHaveArrived: true,
+            dueAt: now(),
+            hold,
+          });
       }
       if (lostAnswer === "leave")
         return absent
@@ -426,21 +467,16 @@ export function deliveries({
               state: "refused",
               reason: `${reason} It does not have the message.`,
               mayHaveArrived: false,
+              hold,
             })
-          : settle(claim, { state: "unknown", reason, mayHaveArrived: true, hold: held });
-      if (sends < maxSends)
-        return settle(claim, {
-          state: "waiting",
-          reason,
-          mayHaveArrived: !absent,
-          dueAt: now() + backoff(sends, wait),
-          hold: held,
-        });
+          : settle(claim, { state: "unknown", reason, mayHaveArrived: true, hold });
+      const last = sends >= maxSends;
       return settle(claim, {
-        state: absent ? "waiting" : "unknown",
-        reason: stopped(reason, sends),
+        state: "waiting",
+        reason: last ? stopped(reason, sends) : reason,
         mayHaveArrived: !absent,
-        hold: held,
+        ...(!last && { dueAt: now() + backoff(sends, wait) }),
+        hold,
       });
     }
 
@@ -457,9 +493,10 @@ export function deliveries({
         case "delivered":
           return settle(claim, { state: "delivered", reason: null, mayHaveArrived: true });
         case "refused":
-          // An earlier send may have arrived, so this answer does not prove that the receiver lacks the message.
+          // An earlier send may have arrived, so this answer does not prove that the receiver lacks the message. The
+          // same text gets the same answer, so only a person starts it over.
           return settle(claim, {
-            state: mayHaveArrived ? "unknown" : "refused",
+            state: !mayHaveArrived ? "refused" : lostAnswer === "leave" ? "unknown" : "waiting",
             reason: outcome.reason,
             mayHaveArrived,
           });
@@ -473,11 +510,16 @@ export function deliveries({
             reason: last ? stopped(outcome.reason, sends) : outcome.reason,
             mayHaveArrived,
             ...(!last && { dueAt: now() + wait }),
-            hold: outcome.hold ? now() + Math.max(outcome.wait ?? 0, FIRST_RETRY_MS) : 0,
+            hold: holdUntil(outcome),
           });
         }
         case "lost":
-          return lost(claim, sends, outcome);
+          return lost(
+            claim,
+            sends,
+            { ...outcome, held: holdUntil(outcome) },
+            { canAsk: true, askNow: true },
+          );
         default:
           return assertNever(outcome);
       }
@@ -486,8 +528,9 @@ export function deliveries({
     const claim = crypto.randomUUID();
     let acted = false;
     for (let read = 0; read < READS_OF_ROW; read++) {
-      const { row, hold } = await open();
+      const { row, hold, behind } = await open();
       const { state, reason, sends, mayHaveArrived } = row;
+      const canAsk = readBack !== undefined && row.address === address;
       switch (state) {
         case "delivered":
           return { status: state, sends };
@@ -503,13 +546,19 @@ export function deliveries({
               sends,
             };
           if (await take(row, claim, false))
-            await lost(claim, sends, { reason: "The add-on stopped during the send." });
+            await lost(
+              claim,
+              sends,
+              { reason: "The add-on stopped during the send." },
+              { canAsk, askNow: hold <= now() },
+            );
           acted = true;
           continue;
         case "unknown": {
-          const again = readBack !== undefined || (lostAnswer === "send-again" && sends < maxSends);
-          if (acted || !again) return { status: state, reason, sends };
-          if (await take(row, claim, false)) await lost(claim, sends, { reason });
+          const settled = canAsk ? hold > now() || behind : lostAnswer === "leave";
+          if (acted || settled) return { status: state, reason, sends };
+          if (await take(row, claim, false))
+            await lost(claim, sends, { reason }, { canAsk, askNow: true });
           acted = true;
           continue;
         }
@@ -529,6 +578,11 @@ export function deliveries({
             return waiting(
               hold,
               "The receiver asked to wait, or it did not answer another message.",
+            );
+          if (behind)
+            return waiting(
+              row.dueAt,
+              "Another message to this address waited longer and goes first.",
             );
           await send(row, claim);
           acted = true;

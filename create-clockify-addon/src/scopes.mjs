@@ -466,7 +466,7 @@ function analyse(ts, directory, catalog, library = false) {
       branch = optional;
       visit(node);
     }
-    return { calls, dynamic, raw, clocks, shown };
+    return { calls, dynamic, raw, clocks, shown, nodes: [...visited.keys()] };
   }
   return {
     program,
@@ -474,6 +474,7 @@ function analyse(ts, directory, catalog, library = false) {
     walk,
     own,
     where,
+    escapeReason,
     /** The helper manifests that name a helper for an operation: the kit's, then the client's. */
     manifests: [!library && manifestOf(sdk), sdkManifest],
     reach(name) {
@@ -493,6 +494,7 @@ function analyse(ts, directory, catalog, library = false) {
  * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The result lists the accepted ones as escapes.
+ * So is a request that the code sends with `fetch` itself, unless a `// raw-send: <reason>` comment accepts it.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
 export async function checkAddonScopes(options = {}) {
@@ -695,9 +697,14 @@ export async function checkAddonScopes(options = {}) {
       calls: [...called.keys()].sort(),
     };
   }
-  findings.push(
-    ...deliveryFindings(ts, analysis, analysis.own, analysis.where, spec),
+  const delivery = deliveryFindings(
+    ts,
+    analysis,
+    plan.slots.filter(({ start }) => !start).map(({ id }) => id),
+    spec,
   );
+  findings.push(...delivery.findings);
+  escapes.push(...delivery.escapes);
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {

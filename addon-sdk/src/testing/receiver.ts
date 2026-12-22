@@ -2,13 +2,17 @@ import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 /**
- * How a test receiver answers one request: an HTTP status, a status with `Retry-After`, or a fault. `broken-body`
+ * How a test receiver answers one request: an HTTP status, a status with `Retry-After` or `Location`, or a fault. `broken-body`
  * answers 200 and breaks the connection inside the body. `drop` takes the request and closes the connection without an
  * answer. `no-answer` takes the request and never answers.
  */
 export type ReceiverAnswer =
   | number
-  | { readonly status: number; readonly retryAfter: number | string }
+  | {
+      readonly status: number;
+      readonly retryAfter?: number | string;
+      readonly location?: string;
+    }
   | "broken-body"
   | "drop"
   | "no-answer";
@@ -48,7 +52,15 @@ function respond(response: ServerResponse, answer: ReceiverAnswer) {
       return;
     default:
       if (typeof answer === "number") response.writeHead(answer).end();
-      else response.writeHead(answer.status, { "retry-after": String(answer.retryAfter) }).end();
+      else {
+        const { status, retryAfter, location } = answer;
+        response
+          .writeHead(status, {
+            ...(retryAfter !== undefined && { "retry-after": String(retryAfter) }),
+            ...(location !== undefined && { location }),
+          })
+          .end();
+      }
   }
 }
 

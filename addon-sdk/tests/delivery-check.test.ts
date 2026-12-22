@@ -1,14 +1,19 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   checkAddonScopes,
   generateFromSpec,
   proposeAddon,
   startAddonRequest,
-} from "../../create-clockify-addon/src/index.mjs";
-import { secretForms, submissions } from "../../create-clockify-addon/src/secret-fields.mjs";
+  type AddonSpec,
+} from "create-clockify-addon";
+import {
+  saveSecrets,
+  secretForms,
+  submissions,
+} from "../../create-clockify-addon/src/secret-fields.mjs";
 import { text, link, checkbox, number } from "../src/define";
 import { form, secret } from "../src/ui/blocks";
 
@@ -21,11 +26,12 @@ const base = {
   runtime: "node",
   store: "sqlite",
 };
-const spec = (every: string | undefined, decisions?: object) => ({
-  ...base,
-  jobs: { send: { concurrency: "one-per-workspace", ...(every && { every }) } },
-  ...(decisions && { decisions }),
-});
+const spec = (every: string | undefined, decisions?: object) =>
+  ({
+    ...base,
+    jobs: { send: { concurrency: "one-per-workspace", ...(every && { every }) } },
+    ...(decisions && { decisions }),
+  }) as AddonSpec;
 const lostAnswer = (choice: string) => ({
   "delivery.lostAnswer": { choice, by: "answered", reason: "The receiver drops a repeat." },
 });
@@ -47,6 +53,29 @@ async function folder() {
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
+
+/** A generated project that `write` fills, and its findings for a spec. */
+async function checked(next: AddonSpec, files: Readonly<Record<string, string>>) {
+  const directory = await folder();
+  await generateFromSpec({ directory, spec: next });
+  await symlink(join(repository, "node_modules"), join(directory, "node_modules"), "junction");
+  for (const [name, source] of Object.entries(files)) {
+    await mkdir(dirname(join(directory, name)), { recursive: true });
+    await writeFile(join(directory, name), source);
+  }
+  const { findings, escapes } = await checkAddonScopes({ directory });
+  return { codes: findings.map(({ code }) => code), findings, escapes };
+}
+const job = (name: string, body: string) =>
+  `import type { JobHandler } from "../generated/handlers.js";
+import { boundedFetch } from "@apet97/clockify115-sdk/bounded-fetch";
+
+const handler: JobHandler<"jobs.${name}"> = async (ctx) => {
+  ${body}
+};
+export default handler;
+export const used = boundedFetch;
+`;
 
 describe("messages to an address outside Clockify", { timeout: 120_000 }, () => {
   it("need a decision for a lost answer and a schedule, and the generated add-on carries the decision", async () => {
@@ -90,6 +119,74 @@ export const report = (bring: Deliver) => bring({ id: "1", url: "https://example
     expect((await checkAddonScopes({ directory })).findings).toEqual([]);
   });
 
+  it("need a scheduled job that sends them or starts the job that does", async () => {
+    const send = `await ctx.deliver({ id: "1", url: "https://example.com/hook", body: {} });`;
+    const jobs = (body: string, sent = send) =>
+      checked(
+        {
+          ...spec(undefined, lostAnswer("leave")),
+          jobs: {
+            send: { concurrency: "one-per-workspace" },
+            middle: { concurrency: "one-per-workspace" },
+            cleanup: { concurrency: "one-per-workspace", every: "day" },
+          },
+        } as AddonSpec,
+        {
+          "src/handlers/jobs.send.ts": job("send", sent),
+          "src/handlers/jobs.middle.ts": job("middle", `await ctx.jobs.start("send");`),
+          "src/handlers/jobs.cleanup.ts": job("cleanup", body),
+        },
+      );
+    const [unrelated, direct, through, computed] = await Promise.all([
+      jobs("await ctx.fence();"),
+      jobs(`await ctx.jobs.start("send");`),
+      jobs(`await ctx.jobs.start("middle");`),
+      jobs(`const name: string = "se" + "nd"; await ctx.jobs.start(name);`),
+    ]);
+    expect(unrelated.codes).toEqual(["E_DELIVERY_UNSCHEDULED"]);
+    expect(unrelated.findings[0]?.at).toMatch(/^src\/handlers\/jobs\.send\.ts:\d$/);
+    expect([direct.codes, through.codes, computed.codes]).toEqual([[], [], []]);
+  });
+
+  it("are found when the code names ctx.deliver by a string", async () => {
+    const byName = await checked(spec("hour"), {
+      "src/handlers/jobs.send.ts": job(
+        "send",
+        `await ctx["deliver"]({ id: "1", url: "https://example.com/hook", body: {} });`,
+      ),
+    });
+    expect(byName.codes).toEqual(["E_DELIVERY_UNDECIDED"]);
+  });
+
+  it("must not go out with the add-on's own fetch, unless a comment gives the reason", async () => {
+    const send = (body: string) =>
+      checked(spec("hour"), { "src/handlers/jobs.send.ts": job("send", body) });
+    const url = `"https://hooks.example.com/x"`;
+    const own = await Promise.all(
+      [
+        `await fetch(${url}, { method: "POST", body: "{}" });`,
+        `await globalThis.fetch(${url}, { method: "PUT" });`,
+        `const post = boundedFetch({ deadlineMs: 1_000 }); await post(${url}, { method: "POST" });`,
+        `const init: RequestInit = { method: "POST" }; await fetch(${url}, init);`,
+        `const more: RequestInit = {}; await fetch(${url}, { method: "GET", ...more });`,
+        `await fetch(new Request(${url}, { method: "POST" }));`,
+      ].map(send),
+    );
+    expect(own.map(({ codes }) => codes)).toEqual(own.map(() => ["E_RAW_SEND"]));
+    expect(own[0]?.findings[0]?.message).toContain("Send it with ctx.deliver from a job.");
+    const [read, accepted, empty] = await Promise.all([
+      send(`await fetch(${url}); await fetch(new URL(${url}), { method: "GET", headers: {} });`),
+      send(`// raw-send: the service answers a search\n  await fetch(${url}, { method: "POST" });`),
+      send(`// raw-send:\n  await fetch(${url}, { method: "POST" });`),
+    ]);
+    expect([read.codes, read.escapes]).toEqual([[], []]);
+    expect(accepted.codes).toEqual([]);
+    expect(accepted.escapes).toEqual([
+      expect.objectContaining({ code: "E_RAW_SEND", reason: "the service answers a search" }),
+    ]);
+    expect(empty.findings[0]?.message).toContain("gives no reason");
+  });
+
   it("are a question of the proposal, which shows the choice and its reason", async () => {
     const directory = await folder();
     await startAddonRequest({
@@ -125,6 +222,27 @@ export const invariants = defineInvariants({
 });
 
 describe("the readiness check of typed secrets", () => {
+  it("submits every form, also when two share an action and a field name", async () => {
+    const draw = (service: string) =>
+      form({
+        id: service,
+        action: "/actions/save",
+        fields: [
+          text({ id: "service", name: "Service", value: service }),
+          secret({ id: "token", name: "Token", set: false }),
+        ],
+        submit: "Save",
+      }).value;
+    const posted: unknown[] = [];
+    const post = (_action: string, body: unknown) => Promise.resolve(posted.push(body) > 0);
+    const result = await saveSecrets([draw("slack") + draw("teams")], post, "typed");
+    expect(posted).toEqual([
+      { service: "slack", token: "typed" },
+      { service: "teams", token: "typed" },
+    ]);
+    expect(result).toEqual({ saved: ["token of /actions/save"], refused: [] });
+  });
+
   it("fills a form of the kit as its page shows it, with the secret in each secret field", () => {
     const { value: html } = form({
       id: "save",

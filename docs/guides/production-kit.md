@@ -148,15 +148,20 @@ const sent = await ctx.deliver({
   `Retry-After` says, else 5 minutes, doubled after each send. A later call for the same ID sends it.
   So call `ctx.deliver` in a scheduled job for each message that is not final.
 - **A slow receiver holds up a run once.** A request ends after 10 seconds. The other messages to
-  that address then wait too, and messages to other addresses go out.
+  that address then wait too, also when only `readBack` got no answer. Messages to other addresses go
+  out. In the next run, a message that waited goes before one that failed.
 - **A wrong address loses nothing.** After a redirect, 401, 403, 404 or another answer about the
   address, the message waits with `until: null`. It goes out when `url` changes, or when `attempt` rises,
   for example after a person saved the settings again.
 - **A lost answer is a decision.** After a 5xx, a broken connection, no answer or a process that
   stopped during the send, the receiver may have the message. The decision `delivery.lostAnswer` in the spec
   says whether the add-on sends it again (`send-again`) or not (`leave`). With `readBack`, the add-on asks the
-  receiver first.
-- **A limit.** After 10 sends to one address, or `maxSends`, the add-on stops.
+  receiver first, unless `url` changed since the send: another receiver cannot say what the first one has.
+- **A limit.** After 10 sends to one address, or `maxSends`, the add-on stops, and the message waits with
+  `until: null`. The same happens with `send-again` when the receiver refuses a repeat, for example with 409.
+- **No other way out.** `create-clockify-addon --check` reports `E_RAW_SEND` for a request that a handler sends
+  with `fetch` itself. When the add-on needs the answer of the service and a repeat does no harm, such as a
+  search by POST, write `// raw-send: <reason>` above the call. The check lists the accepted calls.
 
 The recipe `send-outside.md` in the project's skill shows a complete job and each result.
 

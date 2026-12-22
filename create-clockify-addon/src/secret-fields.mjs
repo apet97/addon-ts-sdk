@@ -66,18 +66,15 @@ export function submissions({ fields }, value) {
 
 /** Save `value` in each secret field that the pages show. Returns the fields that took it and those that did not. */
 export async function saveSecrets(pages, post, value) {
-  const saved = [];
-  const refused = [];
-  const seen = new Set();
+  const saved = new Set();
+  const refused = new Set();
   for (const html of pages)
     for (const form of secretForms(html)) {
-      if (seen.has(form.action)) continue;
-      seen.add(form.action);
       const names = form.secrets.map((name) => `${name} of ${form.action}`);
       let ok = false;
       for (const body of submissions(form, value))
         if ((ok = await post(form.action, body))) break;
-      (ok ? saved : refused).push(...names);
+      for (const name of names) (ok ? saved : refused).add(name);
     }
-  return { saved, refused };
+  return { saved: [...saved], refused: [...refused] };
 }
