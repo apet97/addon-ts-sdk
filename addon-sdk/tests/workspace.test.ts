@@ -104,8 +104,10 @@ it("holds people with no, one and two managers, and entries and a timer that a r
     detailedFilter: { page: 1, pageSize: 50 },
   });
   expect(status).toBe(200);
-  const running = clock.state.entries.filter(({ timeInterval }) => timeInterval?.end === null);
-  expect(running.length).toBeGreaterThan(0);
+  const ends = clock.state.entries.map(
+    ({ timeInterval }) => (timeInterval as { end: unknown }).end,
+  );
+  expect(ends).toContain(null);
 });
 
 it("makes a delivery about a record that is gone and one about a record that is there", () => {
