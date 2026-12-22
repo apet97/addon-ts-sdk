@@ -35,7 +35,7 @@ Run them from the repository root. You need Node 24.15 or later to build an add-
 - `npm run verify:formal`: Check the bounded models in `formal/`. Every group must pass. The [verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md) has the selectors and counterexamples.
 - `npm run bench:agents -- --dry-run`: Validate the benchmark tasks and grade the reference solutions. It starts no agent.
 - `npm run verify:full`: Run before a push: the paired build, all tests except those of the examples, type check, lint, format, and the public API, generated, docs, formal and proofs checks.
-- `npm run ci:verify`: The complete gate, `verify:formal` included. It needs much memory and time. CI runs its parts in parallel: `ci:sdk`, `test:creator:1` to `test:creator:3`, `verify:examples:1` to `verify:examples:9`, and `ci:packages` with `verify:formal`.
+- `npm run ci:verify`: The complete gate, `verify:formal` included. It needs much memory and time. CI runs its parts in parallel: `ci:sdk`, `test:creator:1` to `test:creator:3`, `verify:examples:1` to `verify:examples:10`, and `ci:packages` with `verify:formal`.
 - `npm run proofs`: List the registered checks. `npm run proofs:check` checks that list. [Quality gates](docs/maintainers/quality-gates.md) describes every gate.
 
 Some changes need a second step:
