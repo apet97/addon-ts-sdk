@@ -10,7 +10,7 @@ import { addon, errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { assertNever } from "../shared/assert-never";
 import { cloneOf } from "../shared/clone";
-import { unnamedRecord, markUnnamed } from "../shared/unnamed-record";
+import { markUnnamed } from "../shared/unnamed-record";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import { refusedOnce, refuseKnownInput, sentBody, stoppedWrite } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
@@ -301,6 +301,13 @@ async function isRead(operation: string): Promise<boolean> {
   return operations().get(operation)?.effect === "read";
 }
 
+/** The record that this write changes without naming it. The body is read only for an operation that can do that. */
+async function unnamedRecord(operation: string, request: Request) {
+  const { currentRecord, operations } = await loadOperations();
+  const called = operations().get(operation);
+  return called?.actsOnCurrent && currentRecord(called, { body: await sentBody(request) });
+}
+
 const OWN_LIMIT = errors.match.filter(({ id }) => /^http\.\w+\.limit$/.test(id));
 
 const REQUEST_TIMEOUT = 408;
@@ -385,9 +392,7 @@ export function createBridgeGuard({
     );
     const send = async () => {
       if (route.write) await refuseKnownInput(route.operation, request);
-      const record = route.write
-        ? await unnamedRecord(request.method, path, () => sentBody(request))
-        : undefined;
+      const record = route.write ? await unnamedRecord(route.operation, request) : undefined;
       const fence = repeatFence && (await isRead(route.operation)) ? repeatFence : undefined;
       const budget = repeatBudget(input) ?? { fixed: false, limit: 0, spent: 0 };
       if (fence && !budget.fixed) budget.limit = Math.max(budget.limit, addon.waits);
