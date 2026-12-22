@@ -3,9 +3,9 @@ import { builtinModules } from "node:module";
 import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { checkAddonScopes } from "create-clockify-addon";
+import { older, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { generateFromSpec } from "../../create-clockify-addon/src/spec.mjs";
 import {
   missingInWorkers,
@@ -31,6 +31,8 @@ const names = spawnSync(
 
 /** Those that workerd does not have. */
 async function measure(compatibilityFlags: string[]): Promise<string[]> {
+  // miniflare does not load on the oldest Node of the packages.
+  const { convertV4MiniflareOptions, Miniflare } = await import("miniflare");
   const runtime = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
@@ -86,14 +88,17 @@ export default handler;
 }
 
 describe("the globals of a Worker project", { timeout: 120_000 }, () => {
-  it("lists what workerd does not have", async () => {
-    const [plain, compat] = await Promise.all([measure([]), measure(["nodejs_compat"])]);
-    // The list is for each supported Node, and an older one does not have every name.
-    const inThisNode = new Set<string>(JSON.parse(names) as string[]);
-    const here = (list: string[]) => list.filter((name) => inThisNode.has(name)).sort();
-    expect(here(Object.keys(missingInWorkers))).toEqual(plain);
-    expect(here(missingWithNodejsCompat)).toEqual(compat);
-  });
+  it.skipIf(older(process.versions.node, projectNode))(
+    "lists what workerd does not have",
+    async () => {
+      const [plain, compat] = await Promise.all([measure([]), measure(["nodejs_compat"])]);
+      // The list is for each supported Node, and an older one does not have every name.
+      const inThisNode = new Set<string>(JSON.parse(names) as string[]);
+      const here = (list: string[]) => list.filter((name) => inThisNode.has(name)).sort();
+      expect(here(Object.keys(missingInWorkers))).toEqual(plain);
+      expect(here(missingWithNodejsCompat)).toEqual(compat);
+    },
+  );
 
   it("refuses code that only Node can run, in a handler and in its library", async () => {
     const directory = await project(

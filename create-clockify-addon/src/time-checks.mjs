@@ -1,4 +1,5 @@
 import { client, peer, sdk } from "./compile.mjs";
+import { betweenReadAndSave } from "./read-last.mjs";
 import { bare, wraps } from "./syntax.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
 
@@ -308,6 +309,44 @@ export function timeChecks({
     });
   }
 
+  /** The functions of the project that `read` in the options of writeOnce can be. */
+  function readFunctions(options) {
+    const declared = checker
+      .getTypeAtLocation(options)
+      .getProperty("read")?.valueDeclaration;
+    if (!declared || !own(declared)) return [];
+    if (ts.isMethodDeclaration(declared)) return [declared];
+    if (ts.isPropertyAssignment(declared))
+      return functionsOf(declared.initializer);
+    const held =
+      ts.isShorthandPropertyAssignment(declared) &&
+      checker.getShorthandAssignmentValueSymbol(declared)?.valueDeclaration;
+    if (!held) return [];
+    return ts.isFunctionDeclaration(held)
+      ? [held]
+      : functionsOf(held.initializer);
+  }
+  /** A Clockify call that runs between the last read of the record and its update. */
+  function callBetween(read, write, operation) {
+    const { path } = rows.get(operation);
+    const list = path.replace(/\/\{\w+\}$/, "");
+    const [service] = operation.split(".");
+    return betweenReadAndSave(
+      { ts, checker, own, callsOf },
+      {
+        read,
+        write,
+        save: operation,
+        reads(name) {
+          const row = rows.get(name);
+          if (row?.method !== "GET") return false;
+          if ([path, list].includes(row.path)) return true;
+          return name.startsWith(`${service}.`) ? undefined : false;
+        },
+      },
+    );
+  }
+
   /** An update that replaces a record, sent again after a pause with the body from before the pause. */
   function staleResend(node, declaration) {
     if (!ts.isCallExpression(node) || !node.arguments.length) return;
@@ -333,9 +372,20 @@ export function timeChecks({
           says: (id, at) =>
             `${id} gives ${name} a write at ${at} that the check cannot follow, so an update could be sent again with an old body. Write the function where ${name} is called, or give it by the name of a function of the project.`,
         };
+      if (!operation) continue;
       // A write function that reads the record itself does so before every send.
-      if (!operation || readsRecord(sent, operation)) continue;
-      if (read && usesRecord(write)) continue;
+      if (readsRecord(sent, operation) || (read && usesRecord(write))) {
+        const between = (read ? readFunctions(options) : [undefined])
+          .map((from) => callBetween(from, write, operation))
+          .find(Boolean);
+        if (!between) continue;
+        return {
+          code: "E_STALE_RESEND",
+          operation,
+          says: (id, at) =>
+            `${id} calls ${between.operation} at ${between.at} after it read the record that ${name} saves at ${at}. That call can wait most of a minute after a 429, and ${operation} then puts back every field as it was before a change that a person made meanwhile. Read the record last, after every other call that the save needs. When such a call needs a value of the record, read the record once more after it.`,
+        };
+      }
       return {
         code: "E_STALE_RESEND",
         operation,

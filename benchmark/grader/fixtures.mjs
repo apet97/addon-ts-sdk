@@ -13,6 +13,7 @@ let counter = 0;
 /**
  * A finished seeded entry with every key that Clockify returns. `hours` or `end` sets its end. Rates are in minor units.
  * As on Clockify, a rate that is not set is 0, and so is the hourly rate of an entry that is not billable.
+ * @param {{ start: string, hours?: number, end?: string, user?: string, project?: string | null, billable?: boolean, rate?: number, cost?: number, description?: string }} values
  */
 export function entry({
   user = OWNER,

@@ -50,6 +50,10 @@ print them.
 A number field of the settings form raises `settings.zero`. Clockify stores a field that an admin
 empties as 0, so the proposal asks what 0 does.
 
+A request that names Cloudflare, Node.js, PostgreSQL or SQLite raises `hosting.platform` when the
+spec has another `runtime` or `store`. The creator then refuses a spec that does not have the
+recorded answer.
+
 Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
 it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.
 `approve` refuses with `E_WORKFLOW_UNDECIDED` until each question has an entry. The project's code
