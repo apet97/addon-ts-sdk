@@ -9875,6 +9875,7 @@ export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxCon
     reserve: (id: string, settled: Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
     trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
+    pause: (id: string, wait: Promise<void>) => Promise<void>;
     shutdown: () => Promise<void>;
     running(id: string, slot: Extract<{
         status: "starting";
@@ -10066,6 +10067,7 @@ export declare function jobLifecycle(maxJobs: number, waitMs: number): {
     reserve: (id: string, settled: Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
     trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
+    pause: (id: string, wait: Promise<void>) => Promise<void>;
     shutdown: () => Promise<void>;
     running(id: string, slot: Extract<Slot, {
         status: "running";
@@ -11065,6 +11067,8 @@ export type WaitUntil = (task: Promise<unknown>) => void;
 export interface Fence {
     readonly kind: "request" | "job";
     readonly check: () => Promise<void>;
+    /** Wait without a place among the running jobs. */
+    readonly pause?: (ms: number) => Promise<void>;
 }
 export declare const continuation: unique symbol;
 type ContextRequest = AddonRequest & {
@@ -11099,6 +11103,14 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         readonly workspaceId: string;
         readonly addonId: string;
     }, waitUntil?: WaitUntil) => import("./jobs.js").AddonJobs;
+    startSetup: (identity: {
+        readonly workspaceId: string;
+        readonly addonId: string;
+    }, waitUntil?: WaitUntil) => Promise<void>;
+    resumeSetup: (identity: {
+        readonly workspaceId: string;
+        readonly addonId: string;
+    }, waitUntil?: WaitUntil) => Promise<void>;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
     linkContext: (request: ContextRequest, route: LinkRoute, credential: string) => Promise<LinkContext<Uses> | undefined>;
     verification: {
@@ -12096,9 +12108,10 @@ export declare function checkSchedule(machine: Omit<Machine, "table">): void;
 /**
  * Start each due scheduled job once. A job is due when its period has passed since its last run started, however long
  * that run took, and when no run is open. A scheduled run uses the job name as its subject ID and expects the revision
- * it judged due, so processes that share a store start it once per period.
+ * it judged due, so processes that share a store start it once per period. `resume` first starts a set-up that did not
+ * finish.
  */
-export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => AddonJobs, now: () => number): Promise<ScheduleOutcome[]>;
+export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => AddonJobs, now: () => number, resume?: (identity: Identity) => Promise<void>): Promise<ScheduleOutcome[]>;
 export {};
 ```
 
@@ -12109,7 +12122,7 @@ import { type JobConcurrency, type JobContext, type JobRow, type JobRunnerOption
 import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
-import type { Fence } from "./context.js";
+import type { Fence, WaitUntil } from "./context.js";
 import { type JobProgress, type Kit } from "./kit.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
@@ -12200,8 +12213,13 @@ export declare const scopedSubjectId: (workspaceId: string, addonId: string, id:
 export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
-export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit): Promise<{
-    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, 
+/** The job that each installation starts. */
+setup?: string): Promise<{
+    setup: string | undefined;
+    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: WaitUntil) => AddonJobs;
+    startSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
+    resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;

@@ -487,6 +487,8 @@ export interface ScopeCheckOptions {
 export interface ScopeFinding {
   readonly code:
     | "E_CALL_UNDECLARED"
+    | "E_HANDLER_DELETE_CLOCKIFY"
+    | "E_HANDLER_INSTALL_CLOCKIFY"
     | "E_OPERATION_UNUSED"
     | "E_CALL_DYNAMIC"
     | "E_CALL_UNFOLLOWED"

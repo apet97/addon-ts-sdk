@@ -78,14 +78,14 @@ named invariant.
 Every input the app's `src` reads, the values the runs give it, and the planted change that ignores it and must
 fail.
 
-| Input                                | Values varied                                                                                   | Where                                      | Planted                                          |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------ |
-| Entry `timeInterval.start`, `end`    | 1 s to 4 h in whole seconds; changed lengths                                                    | minutes and match-with-Clockify invariants | minutes rounded to nearest                       |
-| Running entry (`end` null)           | a seeded running timer                                                                          | match-with-Clockify invariant              | running entry recorded as 0 s                    |
-| Entry `userId`, users list           | every member of the twin                                                                        | match-with-Clockify invariant              | wrong person                                     |
-| Entry `id`, webhook event            | created, changed, deleted; delivered or lost; stopped, split, restored in `independent.test.ts` | total and match-with-Clockify invariants   | reconcile never removes; removal keeps the total |
-| Setting `minimumMinutes`             | 0, 5, 30                                                                                        | match-with-Clockify and page invariants    | minimum ignored                                  |
-| Workspace `name`, lifecycle `status` | stored only; no output reads them                                                               | —                                          | —                                                |
+| Input                             | Values varied                                                                                   | Where                                      | Planted                                          |
+| --------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------ |
+| Entry `timeInterval.start`, `end` | 1 s to 4 h in whole seconds; changed lengths                                                    | minutes and match-with-Clockify invariants | minutes rounded to nearest                       |
+| Running entry (`end` null)        | a seeded running timer                                                                          | match-with-Clockify invariant              | running entry recorded as 0 s                    |
+| Entry `userId`, users list        | every member of the twin                                                                        | match-with-Clockify invariant              | wrong person                                     |
+| Entry `id`, webhook event         | created, changed, deleted; delivered or lost; stopped, split, restored in `independent.test.ts` | total and match-with-Clockify invariants   | reconcile never removes; removal keeps the total |
+| Setting `minimumMinutes`          | 0, 5, 30                                                                                        | match-with-Clockify and page invariants    | minimum ignored                                  |
+| Lifecycle `status`                | stored only; no output reads it                                                                 | —                                          | —                                                |
 
 ## Commands
 

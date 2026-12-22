@@ -130,7 +130,7 @@ function fixture(runtime, store, events) {
       other: { events, path: "/webhooks/other" },
     },
     lifecycle: {
-      installed: { uses: ["workspaces.get"] },
+      installed: durable ? { start: "backfill" } : {},
       deleted: {},
       settingsUpdated: {},
       statusChanged: {},

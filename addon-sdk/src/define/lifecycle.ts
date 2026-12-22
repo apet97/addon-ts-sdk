@@ -14,18 +14,10 @@ import { assertNever } from "../shared/assert-never";
 import { settingValues, type Values } from "./settings";
 import { upgradeInstallation } from "./kit";
 import { reportAddonError } from "../shared/addon";
-import type { JobRefusal } from "../jobs/runner";
 
 export type Router = ClockifyAddon<AddonPlan["manifest"]>;
 
 type Callback<P> = (context: Passed<LifecycleContext<P, Uses>>) => Result;
-
-/** The refusals of a start that mean that a run is open already, here or in another process. */
-const RUNNING: ReadonlySet<JobRefusal["reason"]> = new Set([
-  "already-running",
-  "open-subject-exists",
-  "conflict",
-]);
 
 export function registerLifecycle(router: Router, services: Services) {
   const { definition, plan, stores, verification, env, verifyOrigins, context, kit, observe } =
@@ -80,10 +72,7 @@ export function registerLifecycle(router: Router, services: Services) {
       return response(handler({ ...ctx, payload } as Parameters<typeof handler>[0]));
     }
     const { workspaceId, addonId } = claims;
-    const jobs = services.installationJobs({ workspaceId, addonId }, request[continuation]);
-    const started = await jobs.start(hook.start, { subjectId: hook.start });
-    if (started.status === "refused" && !RUNNING.has(started.reason))
-      throw new Error(`The installation could not start the job ${hook.start}: ${started.reason}.`);
+    await services.startSetup({ workspaceId, addonId }, request[continuation]);
     return { status: 204 };
   }
 

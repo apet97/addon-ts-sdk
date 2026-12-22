@@ -1,8 +1,21 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { defineAddon, job, writeOnce, type CompiledAddon, type RuntimeEnv } from "../src/define";
+import {
+  defineAddon,
+  job,
+  writeOnce,
+  type AddonInstance,
+  type CompiledAddon,
+  type RuntimeEnv,
+} from "../src/define";
 import { awaitActivation, TOKEN_ACTIVATION_MS } from "../src/define/activation";
 import { createSqliteDatabase, sql } from "../src/stores/sqlite";
+import {
+  buildInstalledPayload,
+  createTestLifecycleRequest,
+  generateTestKeys,
+  signTestToken,
+} from "../src/testing";
 
 const base = {
   key: "standard-tags",
@@ -16,9 +29,17 @@ const refusal = () => Response.json({ code: 401, message: "Not active" }, { stat
 /** A Clockify that refuses the installation token until the add-on has answered INSTALLED, and then `lag` more calls. */
 async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv } = {}) {
   const { manifest } = await addon.compile();
-  const emulator = emulateAddon({ manifest, handler: (request) => addon.fetchHandler(request) });
   const db = createSqliteDatabase(":memory:");
-  const state = { answered: false, refused: 0, gone: false };
+  const state = {
+    answered: false,
+    refused: 0,
+    gone: false,
+    app: undefined as AddonInstance | undefined,
+  };
+  const emulator = emulateAddon({
+    manifest,
+    handler: (request) => (state.app ?? addon).fetchHandler(request),
+  });
   const app = await addon.ready({
     parentOrigin,
     publicKey: emulator.publicKeyPem,
@@ -56,7 +77,14 @@ async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv }
     );
   const receipts = async () =>
     (await db.run(sql("SELECT status FROM clockify_job_receipts"))).map((row) => row.status);
-  return { app, emulator, state, send, ended, receipts };
+  /** The installations whose set-up has not finished. */
+  const marks = async () =>
+    (
+      await db.run(
+        sql("SELECT item_key FROM clockify_addon_data WHERE collection = 'clockify:setup'"),
+      )
+    ).length;
+  return { app, db, emulator, state, send, ended, receipts, marks };
 }
 
 function latch() {
@@ -65,7 +93,7 @@ function latch() {
   return { ready, release };
 }
 
-describe("onInstalled: { start }", () => {
+describe("onInstalled: { start }", { timeout: 20_000 }, () => {
   it("starts the job, which waits until the token works, in one run and with a write as its first call", async () => {
     const results: string[] = [];
     const addon = defineAddon({
@@ -191,29 +219,264 @@ describe("onInstalled: { start }", () => {
     expect(state.refused).toBe(1);
   });
 
-  it("answers 500 and says why when the job cannot start", async () => {
-    const onError = vi.fn();
+  const oneSlot = "one-per-workspace";
+  it.each([
+    ["all places are taken", { env: { jobOptions: { maxConcurrentJobs: 1 } } }, {}],
+    ["another job has the only open run of the workspace", {}, { concurrency: oneSlot }],
+  ] as const)(
+    "starts the set-up later when %s",
+    async (_, { env = {} }: { env?: object }, slot) => {
+      const onError = vi.fn();
+      const gate = latch();
+      let runs = 0;
+      const addon = defineAddon({
+        ...base,
+        onInstalled: { start: "setup" },
+        jobs: {
+          setup: job({ ...slot, run: () => void runs++ }),
+          busy: job({ ...slot, every: "hour", run: () => gate.ready }),
+        },
+      });
+      const { app, send, ended, marks } = await install(addon, { env: { onError, ...env } });
+      expect(await send()).toBe(204);
+      await ended();
+      await vi.waitFor(async () => expect((await app.runSchedules())[0]?.status).toBe("started"));
+      // The second installation finds the slot taken, and is answered, since its set-up is stored.
+      expect(await send()).toBe(204);
+      expect(await marks()).toBe(1);
+      expect(runs).toBe(1);
+      gate.release();
+      await vi.waitFor(() => expect(runs).toBe(2));
+      await vi.waitFor(async () => expect(await marks()).toBe(0));
+      expect(onError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("gives its place to other jobs while it waits for the token, and takes one back before it goes on", async () => {
     const gate = latch();
+    const order: string[] = [];
     const addon = defineAddon({
       ...base,
       onInstalled: { start: "setup" },
       jobs: {
-        setup: job({ run: () => undefined }),
-        busy: job({ every: "hour", run: () => gate.ready }),
+        setup: job({
+          uses: ["workspaces.get"],
+          async run(ctx) {
+            await ctx.clockify.workspaces.get();
+            order.push("setup");
+          },
+        }),
+        busy: job({
+          every: "hour",
+          async run() {
+            await gate.ready;
+            order.push("busy");
+          },
+        }),
       },
     });
-    const { app, send } = await install(addon, {
-      env: { onError, jobOptions: { maxConcurrentJobs: 1 } },
+    const { app, send, state, ended } = await install(addon, {
+      lag: 1,
+      env: { jobOptions: { maxConcurrentJobs: 1 } },
     });
     expect(await send()).toBe(204);
+    await vi.waitFor(() => expect(state.refused).toBe(1));
     await vi.waitFor(async () => expect((await app.runSchedules())[0]?.status).toBe("started"));
-    const status = await send();
+    // Longer than the first wait: the set-up is ready to go on and has no place.
+    await new Promise((done) => setTimeout(done, 900));
+    expect(order).toEqual([]);
     gate.release();
-    expect(status).toBe(500);
+    expect(await ended()).toBe("succeeded");
+    expect(order).toEqual(["busy", "setup"]);
+  });
+
+  it("goes on with the token of a repeated INSTALLED", async () => {
+    const addon = defineAddon({
+      ...base,
+      onInstalled: { start: "setup" },
+      jobs: {
+        setup: job({
+          uses: ["workspaces.get"],
+          run: async (ctx) => (await ctx.clockify.workspaces.get()).id,
+        }),
+      },
+    });
+    const { manifest } = await addon.compile();
+    const keys = await generateTestKeys();
+    const ids = { workspaceId: "w1", addonId: "a1" };
+    const payload = buildInstalledPayload(ids);
+    const sign = (claims: object = {}) =>
+      signTestToken(keys.privateKey, base.key, { ...ids, ...claims });
+    const services = {
+      user: payload.addonUserId,
+      backendUrl: payload.apiUrl,
+      reportsUrl: "https://reports.api.clockify.me",
+    };
+    const [signature, first, second] = await Promise.all([
+      sign(),
+      sign({ ...services, issue: 1 }),
+      sign({ ...services, issue: 2 }),
+    ]);
+    const tokens: (string | null)[] = [];
+    const db = createSqliteDatabase(":memory:");
+    const app = await addon.instantiate({
+      parentOrigin,
+      publicKey: keys.publicKey,
+      db,
+      fetch: async (input, init) => {
+        const token = new Request(input, init).headers.get("x-addon-token");
+        tokens.push(token);
+        return token === second ? Response.json({ id: ids.workspaceId, name: "One" }) : refusal();
+      },
+    });
+    onTestFinished(async () => {
+      await app.shutdown();
+      await db.close();
+    });
+    const { path } = manifest.lifecycle!.find(({ type }) => type === "INSTALLED")!;
+    const send = async (authToken: string) =>
+      (await app.handle(createTestLifecycleRequest(signature, { ...payload, authToken }, { path })))
+        .status;
+    expect(await send(first)).toBe(204);
+    await vi.waitFor(() => expect(tokens).toEqual([first]));
+    expect(await send(second)).toBe(204);
+    const receipts = () => db.run(sql("SELECT status FROM clockify_job_receipts"));
+    await vi.waitFor(async () => expect(await receipts()).toEqual([{ status: "succeeded" }]), {
+      timeout: 4_000,
+    });
+    expect(tokens).toEqual([first, second]);
+  });
+
+  it.each([
+    ["a missing permission", "Addon with id 64a does not have permission TAG_READ."],
+    ["a closed operation", "API is not accessible"],
+  ])("sends a call that %s refuses for good once in the first minute", async (_, message) => {
+    let sends = 0;
+    const addon = defineAddon({
+      ...base,
+      onInstalled: { start: "setup" },
+      jobs: { setup: job({ uses: ["tags.list"], run: (ctx) => ctx.clockify.tags.list() }) },
+    });
+    const { send, ended } = await install(addon, {
+      env: {
+        onError: vi.fn(),
+        fetch: async () => {
+          sends++;
+          return Response.json({ code: 401, message }, { status: 401 });
+        },
+      },
+    });
+    expect(await send()).toBe(204);
+    expect(await ended()).toBe("failed");
+    expect(sends).toBe(1);
+  });
+
+  it("leaves no unhandled rejection when the job catches a refusal of withRawResponse()", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    onTestFinished(() => void process.off("unhandledRejection", unhandled));
+    const addon = defineAddon({
+      ...base,
+      onInstalled: { start: "setup" },
+      jobs: {
+        setup: job({
+          uses: ["tags.list"],
+          run: (ctx) =>
+            ctx.clockify.tags
+              .list()
+              .withRawResponse()
+              .then(
+                () => "read",
+                () => "refused",
+              ),
+        }),
+      },
+    });
+    const { send, ended } = await install(addon, {
+      env: { fetch: async () => Response.json({ message: "Forbidden" }, { status: 403 }) },
+    });
+    expect(await send()).toBe(204);
+    expect(await ended()).toBe("succeeded");
+    await new Promise((done) => setTimeout(done, 20));
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it("answers a status change at once when Clockify refuses its token in the first minute", async () => {
+    const addon = defineAddon({
+      ...base,
+      onStatusChanged: {
+        uses: ["workspaces.get"],
+        handler: async (ctx) => void (await ctx.clockify.workspaces.get()),
+      },
+    });
+    const { send, state, emulator } = await install(addon, { env: { onError: vi.fn() } });
+    expect(await send()).toBe(204);
+    state.gone = true;
+    const { status } = await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" });
+    expect([status, state.refused]).toEqual([500, 1]);
+  });
+
+  it("answers 500 and says why when the set-up can never start", async () => {
+    const onError = vi.fn();
+    const addon = defineAddon({
+      ...base,
+      onInstalled: { start: "setup" },
+      jobs: { setup: job({ run: () => undefined }), other: job({ run: () => undefined }) },
+      onStatusChanged: async (ctx) => void (await ctx.jobs.start("other", { subjectId: "setup" })),
+    });
+    const { send, ended, emulator, db } = await install(addon, { env: { onError } });
+    expect(await send()).toBe(204);
+    await ended();
+    await db.run(sql("DELETE FROM clockify_job_receipts"));
+    await db.run(sql("DELETE FROM clockify_job_leases"));
+    await db.run(sql("DELETE FROM clockify_job_subjects"));
+    await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" });
+    await ended();
+    expect(await send()).toBe(500);
     expect(onError.mock.calls[0]?.[0].message).toBe(
-      "The installation could not start the job setup: too-many-jobs.",
+      "The installation could not start the job setup: conflict.",
     );
   });
+
+  it.each(["a page or an event", "a check of the schedules"])(
+    "starts a set-up again that its process left, at %s",
+    async (at) => {
+      const gate = latch();
+      let runs = 0;
+      let later = 0;
+      const addon = defineAddon({
+        ...base,
+        onInstalled: { start: "setup" },
+        onStatusChanged: () => undefined,
+        jobs: { setup: job({ run: () => (runs++ ? undefined : gate.ready) }) },
+      });
+      const { app, send, ended, marks, emulator, state } = await install(addon, {
+        env: { now: () => Date.now() + later, jobOptions: { autoRenew: false } },
+      });
+      onTestFinished(gate.release);
+      expect(await send()).toBe(204);
+      // The first process is gone: a second instance has the same database, and the lease ends.
+      const second = await addon.instantiate({
+        parentOrigin,
+        publicKey: emulator.publicKeyPem,
+        db: app.stores.db!,
+        fetch: emulator.fetch,
+        now: () => Date.now() + later,
+      });
+      onTestFinished(() => second.shutdown());
+      expect(await marks()).toBe(1);
+      later = 600_000;
+      if (at === "a check of the schedules") await second.runSchedules();
+      else {
+        state.app = second;
+        const { status } = await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" });
+        expect(status).toBe(204);
+      }
+      await vi.waitFor(() => expect(runs).toBe(2));
+      expect(await ended()).toBe("succeeded");
+      expect(await marks()).toBe(0);
+    },
+  );
 
   const noop = () => undefined;
   it.each<[object, string]>([
@@ -257,7 +520,12 @@ it("gives up after the limit when the add-on's clock stands still", async () => 
   onTestFinished(() => void vi.useRealTimers());
   const error = Object.assign(new Error("Unauthorized"), { statusCode: 401 });
   const get = vi.fn(() => ({ withRawResponse: () => Promise.reject(error) }));
-  const client = awaitActivation({ workspaces: { get } }, 0, () => 0);
+  const client = awaitActivation(
+    { workspace: { workspaces: { get } }, token: "a", installedAt: 0 },
+    (current) => Promise.resolve(current),
+    () => 0,
+    (ms) => new Promise((done) => setTimeout(done, ms)),
+  );
   const call = expect(client.workspaces.get()).rejects.toBe(error);
   await vi.advanceTimersByTimeAsync(TOKEN_ACTIVATION_MS - 1);
   const sends = get.mock.calls.length;

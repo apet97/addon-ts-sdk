@@ -98,20 +98,23 @@ async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {
 /**
  * Start each due scheduled job once. A job is due when its period has passed since its last run started, however long
  * that run took, and when no run is open. A scheduled run uses the job name as its subject ID and expects the revision
- * it judged due, so processes that share a store start it once per period.
+ * it judged due, so processes that share a store start it once per period. `resume` first starts a set-up that did not
+ * finish.
  */
 export async function runSchedules(
   db: SqlDatabase | undefined,
   machines: readonly Machine[],
   jobsFor: (identity: Identity) => AddonJobs,
   now: () => number,
+  resume?: (identity: Identity) => Promise<void>,
 ): Promise<ScheduleOutcome[]> {
   const scheduled = machines.flatMap(({ name, spec }) =>
     spec.every ? [{ name, period: JOB_PERIOD_MS[spec.every] }] : [],
   );
   const outcomes: ScheduleOutcome[] = [];
-  if (!db || !scheduled.length) return outcomes;
+  if (!db || !(scheduled.length || resume)) return outcomes;
   for await (const identity of activeInstallations(db)) {
+    await resume?.(identity);
     const jobs = jobsFor(identity);
     for (const { name, period } of scheduled) {
       const at = { ...identity, job: name };

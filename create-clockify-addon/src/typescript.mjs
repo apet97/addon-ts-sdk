@@ -1,5 +1,6 @@
 import { actionsScript, pageStyle } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
+import { clientless } from "./schema.mjs";
 import { webhookExample } from "./webhook-example.mjs";
 import { webhookStub } from "./webhook-records.mjs";
 
@@ -41,9 +42,6 @@ function literal(value, render = literal) {
   if (value === null || typeof value !== "object") return quote(value);
   return "{" + members(value, render) + "}";
 }
-
-/** The hooks that Clockify calls while the installation token does not work. */
-const clientless = new Set(["lifecycle.installed", "lifecycle.deleted"]);
 
 function context({ id, type, descriptor }) {
   if (id === "lifecycle.deleted") return "SDK.DeletedContext";
@@ -88,7 +86,7 @@ function contexts(slots, managed, { outside, variables }) {
   ${
     slots.some((s) => s.id !== "lifecycle.deleted")
       ? `${
-          slots.some((s) => !clientless.has(s.id))
+          slots.some((s) => !Object.hasOwn(clientless, s.id))
             ? `
   import type { operations } from "./operations.js";
   type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];`

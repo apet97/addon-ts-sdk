@@ -16,7 +16,7 @@ import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { project } from "./project.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
-import { refuse } from "./schema.mjs";
+import { clientless, refuse } from "./schema.mjs";
 import { formatted, sameText } from "./text.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
@@ -338,6 +338,12 @@ function analyse(ts, directory, catalog, library = false) {
       ? isWorkspace(parent.initializer)
       : (ts.isParameter(parent) && flow.isClient(parent)) ||
         isWorkspaceType(checker.getTypeAtLocation(parent.name), parent.name);
+  /** Whether `clockify` of this object is the client, or a name that its type does not have, as in `ctx` of a hook without a client. */
+  function isClientOf(owner, node) {
+    if (owner.flags & ts.TypeFlags.Any) return false;
+    const type = member(owner, "clockify", node);
+    return !type || isWorkspaceType(type, node);
+  }
   const packages = new Map();
   /** The name of the package that holds a file. */
   const packageOf = (file) => {
@@ -634,6 +640,8 @@ function analyse(ts, directory, catalog, library = false) {
     flow = resourceFlow(ts, checker, own, (node) => bare(ts, node));
     const outside = [];
     const timing = [];
+    /** The places that take the client from a context. */
+    const clients = [];
     const note = (finding, node) =>
       finding &&
       timing.push({
@@ -754,6 +762,11 @@ function analyse(ts, directory, catalog, library = false) {
           reason: escapeReason(node, "raw-clock"),
         });
       const key = memberName(ts, node);
+      if (
+        key === "clockify" &&
+        isClientOf(checker.getTypeAtLocation(bare(ts, node.expression)), node)
+      )
+        clients.push(where(node));
       if (key !== undefined) {
         const held = resourcesOf(node.expression);
         for (const { name, type } of held.named)
@@ -778,6 +791,8 @@ function analyse(ts, directory, catalog, library = false) {
           // The use of a rest object names the operation.
           if (element.dotDotDotToken) continue;
           const name = elementName(ts, element);
+          if (name === "clockify" && isClientOf(type, element))
+            clients.push(where(element));
           if (name === undefined) {
             if (named.length || unnamed || isWorkspacePattern(node))
               dynamic.push(where(element));
@@ -835,6 +850,7 @@ function analyse(ts, directory, catalog, library = false) {
       shown,
       outside,
       timing,
+      clients,
       unfollowed: [...unfollowed].map(([node, what]) => ({
         what,
         at: where(node),
@@ -968,8 +984,21 @@ export async function checkAddonScopes(options = {}) {
     const shown = [];
     const clocks = [];
     const timing = [];
+    const hook = Object.hasOwn(clientless, id) ? clientless[id] : undefined;
     for (const file of group.files) {
-      const found = analysis.reach(file);
+      const reached = analysis.reach(file);
+      const clients = hook ? new Set(reached?.clients) : new Set();
+      for (const at of clients)
+        findings.push({
+          code: hook.code,
+          item: id,
+          at,
+          message: `${id} uses the Clockify client at ${at}, but it has none. ${hook.reason} ${hook.callAdvice}`,
+        });
+      // The hook has no uses to add an operation to, so these findings would give the wrong advice.
+      const found = clients.size
+        ? { ...reached, calls: [], dynamic: [], unfollowed: [], left: [] }
+        : reached;
       for (const { operation, at, may } of found?.calls ?? []) {
         const calls = may ? optional : called;
         if (!calls.has(operation)) calls.set(operation, at);

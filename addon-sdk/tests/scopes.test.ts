@@ -108,6 +108,47 @@ it(
   timeoutMs,
 );
 
+it.each([
+  ["ctx.clockify", "await ctx.clockify.tags.list();"],
+  ["a cast", "await (ctx as any).clockify.tags.list();"],
+  ["a pattern", "const { clockify } = ctx as any; await clockify.tags.list();"],
+  ["a helper", "await tagsOf(ctx as never);"],
+])(
+  "refuses a hook without a client that calls Clockify through %s, and names the way out",
+  async (_, call) => {
+    const directory = await variant(async (at) => {
+      for (const hook of ["installed", "deleted"])
+        await writeFile(
+          at(`src/handlers/lifecycle.${hook}.ts`),
+          `import type { JobHandler, LifecycleHandler } from "../generated/handlers.js";
+const tagsOf = (ctx: Parameters<JobHandler<"jobs.reconcile">>[0]) => (ctx.clockify as any).tags.list();
+const handler: LifecycleHandler<"lifecycle.${hook}"> = async (ctx) => {
+  void tagsOf;
+  ${call}
+};
+export default handler;
+`,
+        );
+    });
+    const { findings } = await check(directory);
+    expect(new Set(findings.map(({ code, item }) => `${code} ${item}`))).toEqual(
+      new Set([
+        "E_HANDLER_INSTALL_CLOCKIFY lifecycle.installed",
+        "E_HANDLER_DELETE_CLOCKIFY lifecycle.deleted",
+      ]),
+    );
+    const { message } = findings.find(({ item }) => item === "lifecycle.installed")!;
+    expect(message).toContain("Clockify refuses the new installation token until");
+    expect(message).toContain('start it with "installed": { "start": "<job>" }');
+    const cli = spawnSync(process.execPath, [creator, directory, "--check", "--strict"], {
+      encoding: "utf8",
+    });
+    expect(cli.status).toBe(1);
+    expect(cli.stderr).toContain("E_HANDLER_INSTALL_CLOCKIFY");
+  },
+  timeoutMs,
+);
+
 const PAGE = `import { form, html, list, rowPart, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import * as blocks from "@apet97/clockify-addon-sdk/ui/blocks";
 import { sql, type SqlDatabase, type SqlRow } from "@apet97/clockify-addon-sdk/stores/sql";
