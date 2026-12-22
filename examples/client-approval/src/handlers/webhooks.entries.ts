@@ -5,10 +5,11 @@ import { database, sync } from "../lib/reviews.js";
 
 const MAX_RECHECKS = policy.addon.entryRechecks;
 
+// An open review counts too: the changed entry can bring time for a client that has no link yet.
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const rows = await database(ctx.db).run(
     sql(
-      "SELECT request_id FROM reviews WHERE workspace_id = ? AND owner_id = ? AND phase = 'decided' GROUP BY request_id ORDER BY MAX(period_start) DESC, request_id LIMIT ?",
+      "SELECT request_id FROM reviews WHERE workspace_id = ? AND owner_id = ? AND phase IN ('open', 'decided', 'changed') GROUP BY request_id ORDER BY MAX(period_start) DESC, request_id LIMIT ?",
       [ctx.workspaceId, ctx.payload.userId, MAX_RECHECKS],
     ),
   );
