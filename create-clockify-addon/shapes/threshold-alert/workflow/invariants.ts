@@ -143,6 +143,17 @@ async function read(world: InvariantWorld, caption: string) {
   return { page, rows: rows.filter(([first]) => first !== "Project") };
 }
 
+/** What the page says about the message of each alert, by month, project and percent. */
+async function messages(world: InvariantWorld) {
+  const { rows } = await read(world, "Alerts, newest first");
+  return new Map<string, string>(
+    rows.map(([name, month, percent = "", , message = ""]) => {
+      const project = projectsOf(world).find((one) => one.name === name);
+      return [`${month} ${project?.id} ${parseInt(percent)}`, message];
+    }),
+  );
+}
+
 /** Clockify keeps the start and the end of an entry in whole seconds. */
 const iso = (at: number) =>
   new Date(Math.floor(at / 1000) * 1000).toISOString();
@@ -221,24 +232,33 @@ export const invariants = defineInvariants({
     {
       name: "each threshold that is reached sends one message in a month",
       description:
-        "After an hourly check, the receiver has exactly one message for each threshold that the hours of a project have reached in this month or in the month before, with the name of the project, these hours and the limit. A month is compared with the limit and the thresholds that it had. The same holds after a crash and when the receiver fails for some time. No other threshold has a message, and a project without a limit has none.",
-      check(world) {
-        const sent = done(world)
-          .taken.map(({ body }) => {
-            const { month, project, threshold, hours, limitHours } =
-              JSON.parse(body);
-            return `${month} ${project.id} ${project.name} ${threshold}: ${hours} of ${limitHours} hours`;
-          })
-          .sort()
-          .join(", ");
-        const wanted = [...done(world).due.values()]
-          .map(
-            ({ month, project, percent, time, limit }) =>
-              `${month} ${project} ${nameOf(world, project)} ${percent}: ${time / HOUR} of ${limit} hours`,
-          )
-          .sort()
-          .join(", ");
-        if (sent !== wanted) return `Sent [${sent}], due [${wanted}].`;
+        "After an hourly check, each threshold that the hours of a project have reached in this month or in the month before has one alert. The receiver has its message once, with the name of the project, these hours and the limit, or the page says why not. A month is compared with the limit and the thresholds that it had. The same holds after a crash. No other threshold has a message, and a project without a limit has none.",
+      async check(world) {
+        const { due, taken } = done(world);
+        const sent = new Set<string>();
+        for (const { body } of taken) {
+          const { month, project, threshold, hours, limitHours } =
+            JSON.parse(body);
+          const key = `${month} ${project.id} ${threshold}`;
+          if (sent.has(key)) return `The receiver has two messages for ${key}.`;
+          sent.add(key);
+          const said = `${hours} of ${limitHours} hours for ${project.name}`;
+          const alert = due.get(key);
+          const right =
+            alert &&
+            `${alert.time / HOUR} of ${alert.limit} hours for ${nameOf(world, alert.project)}`;
+          if (said !== right)
+            return `The message for ${key} says ${said}. Due: ${right}.`;
+        }
+        const page = await messages(world);
+        for (const key of due.keys()) {
+          const message = page.get(key) ?? "";
+          const right = sent.has(key)
+            ? /^(Delivered|Sent, without a confirmation)/
+            : /^(Waits|Refused: The receiver answered HTTP 422|Sent, without a confirmation)/;
+          if (!right.test(message))
+            return `The receiver has ${sent.has(key) ? "the" : "no"} message for ${key}, and the page says "${message}".`;
+        }
       },
     },
     {
@@ -299,6 +319,20 @@ export const invariants = defineInvariants({
           .sort();
         if (shown.join() !== wanted.join())
           return `The page lists [${shown.join()}], due are [${wanted.join()}].`;
+      },
+    },
+  ],
+  async settle(world) {
+    done(world).lost = false;
+    // A receiver can ask the add-on to wait for up to two hours.
+    for (let hour = 0; hour < 4; hour++) await check(world);
+  },
+  settled: [
+    {
+      name: "no message waits when the receiver works",
+      async check(world) {
+        for (const [key, message] of await messages(world))
+          if (message.startsWith("Waits")) return `${key}: ${message}`;
       },
     },
   ],

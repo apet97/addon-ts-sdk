@@ -4,13 +4,13 @@ This add-on keeps a copy of every finished time entry in a workspace and shows t
 `create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json). It is the smallest example of a
 projection: it has no webhook, job or sync code of its own.
 
-| Spec feature           | Here                                                                                                       |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Projection             | `entries`: finished time entries. The SDK owns the table, the webhooks, the hourly job and the deletes     |
-| Component              | `components.ledger`, an admin sidebar with a `backfill` action that starts the projection's job            |
-| Settings               | Managed settings with one number, `minimumMinutes`, that can be a fraction                                 |
-| Storage and migrations | Migrations 1 to 3 hold the ledger of the first releases. Migration 4 moves it into the projection          |
-| Lifecycle              | `installed` (reads the workspace name), `statusChanged`, `settingsUpdated` and `deleted` (removes the row) |
+| Spec feature           | Here                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Projection             | `entries`: finished time entries. The SDK owns the table, the webhooks, the hourly job and the deletes        |
+| Component              | `components.ledger`, an admin sidebar with a `backfill` action that starts the projection's job               |
+| Settings               | Managed settings with one number, `minimumMinutes`, that can be a fraction                                    |
+| Storage and migrations | Migrations 1 to 3 hold the ledger of the first releases. Migration 4 moves it into the projection             |
+| Lifecycle              | `installed` (creates the workspace's row), `statusChanged`, `settingsUpdated` and `deleted` (removes the row) |
 
 [`csv-time-import`](../csv-time-import/addon.spec.json) shows a job that resumes.
 

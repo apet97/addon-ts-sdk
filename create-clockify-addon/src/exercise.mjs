@@ -1,13 +1,22 @@
 import { tableTexts } from "./cleanup.mjs";
 import { actionsScript } from "./compile.mjs";
 import { memberAccess } from "./member-access.mjs";
+import { asks } from "./page-forms.mjs";
+import { pageUse, personIn } from "./page-use.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { saveSecrets } from "./secret-fields.mjs";
 import { routeEvidence } from "./stubs.mjs";
 import { unmet } from "./traffic.mjs";
+import { workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
 const settleMs = 15_000;
+/** Longer than any schedule waits, so that every scheduled job is due again. */
+const nextScheduleMs = 8 * 24 * 3_600_000;
+/** After this time each job that runs every hour or more often is due again. Links and viewers last longer. */
+const nextHourMs = 61 * 60_000;
+/** How often the check presses the buttons that the last ones and the jobs left on the pages. */
+const maxRounds = 4;
 const pollMs = 20;
 const shownReason = 100;
 const token = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
@@ -62,7 +71,10 @@ async function reason(response) {
   let said = text;
   try {
     const body = JSON.parse(text);
-    said = body.message ?? body.reason ?? body.error ?? text;
+    const fields = Object.entries(body.errors ?? {}).map(
+      ([name, message]) => `${name}: ${message}`,
+    );
+    said = body.message ?? body.reason ?? body.error ?? (join(fields) || text);
   } catch {
     // Not JSON: the text itself is the answer.
   }
@@ -70,6 +82,18 @@ async function reason(response) {
     .replace(token, "[token]")
     .replace(/\s+/g, " ")
     .slice(0, shownReason);
+}
+
+/** What a refusal says about each field of a form (`errors`), or about the whole request (`message`). */
+async function refusalOf(response) {
+  const reply = await response
+    .clone()
+    .json()
+    .catch(() => undefined);
+  if (reply?.errors && typeof reply.errors === "object")
+    return { errors: reply.errors };
+  const message = reply?.message ?? reply?.error;
+  return typeof message === "string" ? { message } : {};
 }
 
 /**
@@ -134,6 +158,15 @@ function sampleOf({ route, descriptor }, clock, all, recordId) {
     ...(body && { body }),
   };
 }
+
+/** Whether a request to `path` goes to the route `pattern`, such as /api/imports/:id/undo. */
+const fits = (pattern, path) => {
+  const [parts, given] = [pattern, path].map((text) => text.split("/"));
+  return (
+    parts.length === given.length &&
+    parts.every((part, index) => part.startsWith(":") || part === given[index])
+  );
+};
 
 const urlOf = (path, query) => {
   const search = new URLSearchParams(
@@ -233,6 +266,72 @@ export function createExercise(options) {
       usual.set(`GET ${path}`, { response: value, calls });
     }
   }
+  /** What each action answered to the forms and buttons of the pages, by the name of its route. */
+  const sent = new Map();
+  /** The forms that send to no action, and the pages that broke after a form or a button was used. */
+  const strays = new Set();
+  const broken = new Map();
+  /** Whether an action did what it says. One that starts a job says in its answer whether the job started. */
+  async function did(slot, response) {
+    if (!response.ok || !slot.start) return response.ok;
+    const reply = await response
+      .clone()
+      .json()
+      .catch(() => undefined);
+    return reply?.status === "started";
+  }
+  const use = pageUse({
+    pages,
+    world: personIn(clock, typed, recordNames),
+    async visit(path) {
+      const name = `GET ${path}`;
+      const { value: response, calls } = await runs.during(name, () =>
+        visit(path),
+      );
+      if (response.ok) {
+        if (usual.has(name))
+          usual.set(name, { response: response.clone(), calls });
+        return { html: await response.text() };
+      }
+      const first = usual.get(`GET ${path.split("?")[0]}`).response;
+      if (broke(response) && first.ok && !unmet(calls))
+        broken.set(
+          name.split("?")[0],
+          `${name.split("?")[0]} (${response.status} ${await reason(response.clone())})`,
+        );
+      return refusalOf(response);
+    },
+    async send(form, { path, body }, guessed) {
+      const slot = slots.find(
+        ({ type, route }) => type === "Action" && fits(route.path, path),
+      );
+      if (!slot) {
+        strays.add(`"${form.button || form.id}" (${path})`);
+        return {};
+      }
+      const name = nameOf(slot);
+      const ask = () => runs.during(name, () => call(slot, { path, body }));
+      const from = errors.length;
+      // What the emulator cannot answer about a value of this check says nothing about the add-on's own requests.
+      const { value: response, calls } = await (guessed.size
+        ? traffic.withoutRefusals(ask)
+        : ask());
+      if (guessed.size && calls.some(({ unanswered }) => unanswered))
+        for (const error of errors.slice(from)) error.expected = true;
+      const ok = await did(slot, response);
+      if (!sent.has(name)) sent.set(name, []);
+      sent
+        .get(name)
+        .push({ ok, path, body, response, calls, asked: asks(form) });
+      return { ok, ...(await refusalOf(response)) };
+    },
+  });
+  /** What a form of a page sent to an action: the last request that the action took, or else the last one. */
+  function formOf(slot) {
+    const tries = sent.get(nameOf(slot));
+    return tries?.findLast(({ ok }) => ok) ?? tries?.at(-1);
+  }
+
   /**
    * Judge a request that a wrong input must not break. One that breaks without it too is named by "routes.success" or
    * "components.render". What the add-on needed counts only when the correct request did not get it either.
@@ -271,20 +370,36 @@ export function createExercise(options) {
     );
   }
 
-  async function routes() {
-    const evidence = await routeEvidence(directory, plan);
-    const generated = (route) =>
-      evidence.untouched.some(
-        ({ method, path }) => method === route.method && path === route.path,
-      );
-    const failures = [];
-    const warnings = [];
-    const buttonPaths = await buttons();
-    const refusedButtons = [];
-    for (const slot of slots) {
+  const evidence = routeEvidence(directory, plan);
+  /** What this check found out about the views and actions, for its three verdicts about them. */
+  const found = { failures: [], warnings: [], refusedButtons: [] };
+  const examined = new Set();
+  /** Judge an answer without success: `text` says what it was. */
+  async function refusedBy({ route }, text) {
+    const { untouched, named } = await evidence;
+    const generated = untouched.some(
+      ({ method, path }) => method === route.method && path === route.path,
+    );
+    if (generated && !named(route)) found.failures.push(text);
+    else found.warnings.push(text);
+  }
+  /** The paths of the actions that a page has a button for. */
+  let buttonPaths = new Set();
+  /** Press the buttons that the script of a page adds. They send a JSON object without fields. */
+  async function generatedButtons() {
+    buttonPaths = await buttons();
+    await exampleRequests(
+      slots.filter(({ route }) => buttonPaths.has(route.path)),
+      true,
+    );
+  }
+  /** Send an example request to each view and action of `chosen`. */
+  async function exampleRequests(chosen, button) {
+    const { named } = await evidence;
+    for (const slot of chosen) {
       const name = nameOf(slot);
-      const shown = evidence.named(slot.route);
-      const button = slot.type === "Action" && buttonPaths.has(slot.route.path);
+      if (examined.has(name)) continue;
+      examined.add(name);
       for (const all of [false, true]) {
         const sample = sampleOf(slot, clock, all);
         const ask = () => runs.during(name, () => call(slot, sample));
@@ -293,76 +408,124 @@ export function createExercise(options) {
           ? traffic.withoutRefusals(ask)
           : ask());
         if (!all) usual.set(name, { response: response.clone(), calls });
-        const started =
-          !slot.start ||
-          (await response
-            .clone()
-            .json()
-            .then(
-              (reply) => reply.status === "started",
-              () => false,
-            ));
         const missing = unmet(calls);
         const said =
-          (response.status >= 500 && missing) || (await reason(response));
+          (response.status >= 500 && missing) ||
+          (await reason(response.clone()));
         const text = `${name} (${response.status} ${said})`;
-        if (response.ok && started) {
+        if (await did(slot, response)) {
           const unanswered = calls.find((each) => each.unanswered)?.unanswered;
-          if (!sample.real && !shown)
-            warnings.push(`${name} (its path got no ID of a record)`);
+          if (!sample.real && !named(slot.route))
+            found.warnings.push(`${name} (its path got no ID of a record)`);
           else if (sample.madeUp && unanswered)
-            warnings.push(
+            found.warnings.push(
               `${name} (${response.status}, but a call got no answer: ${unanswered})`,
             );
           break;
         }
         // The first request is the one that the button sends: a JSON object without fields.
-        if (
-          !all &&
-          button &&
-          (await wantsFields(slot, usual.get(name).response))
-        ) {
-          refusedButtons.push(`${slot.id} (400 ${said})`);
+        if (!all && button && (await wantsFields(slot, response))) {
+          found.refusedButtons.push(`${slot.id} (400 ${said})`);
           break;
         }
         if (broke(response) && !missing) {
-          failures.push(text);
+          found.failures.push(text);
           break;
         }
-        if (!all) continue;
-        if (generated(slot.route) && !shown) failures.push(text);
-        else warnings.push(text);
+        if (all) await refusedBy(slot, text);
       }
     }
+  }
+  /** Judge what the forms and buttons of the pages got from an action. */
+  async function judgeForms(slot) {
+    const name = nameOf(slot);
+    const tries = sent.get(name);
+    const broken = tries.find(
+      ({ response, calls }) => broke(response) && !unmet(calls),
+    );
+    const { ok, response, calls } = broken ?? formOf(slot);
+    const missing = unmet(calls);
+    const said =
+      (response.status >= 500 && missing) || (await reason(response.clone()));
+    const text = `${name} (${response.status} ${said})`;
+    if (broken) found.failures.push(text);
+    else if (!ok) await refusedBy(slot, text);
+  }
+
+  async function routes() {
+    const { untouched } = await evidence;
+    const shown = slots.filter((slot) => sent.has(nameOf(slot)));
+    for (const slot of shown) {
+      await judgeForms(slot);
+      usual.set(nameOf(slot), formOf(slot));
+    }
+    await exampleRequests(slots.filter((slot) => !shown.includes(slot)));
+    const names = (asked) =>
+      shown.filter((slot) => formOf(slot).asked === asked).map(({ id }) => id);
+    const forms = names(true);
+    const pressed = [
+      ...names(false),
+      ...slots
+        .filter(({ route }) => buttonPaths.has(route.path))
+        .map(({ id }) => id),
+    ];
     checks.push(
       verdict("tests.routes", {
         none: slots.length ? undefined : "The add-on has no view or action.",
-        warnings: evidence.untouched.map(
-          ({ method, path }) => `${method} ${path}`,
-        ),
+        warnings: untouched.map(({ method, path }) => `${method} ${path}`),
         warned:
           "The test of these routes in tests/routes.test.ts is still the generated one, which accepts every answer below 500. Check the exact answer:",
         passed: "No route test is still the generated one.",
       }),
       verdict("routes.success", {
         none: slots.length ? undefined : "The add-on has no view or action.",
-        failures,
+        failures: found.failures,
         failed:
-          "Nothing shows that these routes work. One that answers HTTP 500 to example values has a bug. One that refused them needs a test that calls it and gets the wanted answer: its test in tests/routes.test.ts is still the generated one, and no other test calls it. Routes:",
-        warnings,
+          "Nothing shows that these routes work. One that answers HTTP 500 has a bug. One that refused what this check sent needs a test that calls it and gets the wanted answer: its test in tests/routes.test.ts is still the generated one, and no other test calls it. Routes:",
+        warnings: found.warnings,
         warned:
           "This check did not get the wanted answer of these routes, so only your own tests can show that they work:",
-        passed:
-          "Every view and action answered an example request with success.",
+        passed: shown.length
+          ? `Every view and action answered with success. This check sent the forms of the pages with what they offer (${join([...forms, ...names(false)])})${shown.length < slots.length ? ", and an example request to the other routes" : ""}.`
+          : "Every view and action answered an example request with success.",
       }),
-      verdict("pages.buttons", {
-        none: buttonPaths.size ? undefined : "No page has a button.",
-        failures: refusedButtons,
-        failed:
-          "The page has a button for each of these actions. A button sends no fields, only the empty JSON object {}, and the action needs some, so a click always gets HTTP 400. Declare the fields under body of the action in addon.spec.json and draw a form with that action on the page, or do not read ctx.body in its handler:",
-        passed: "No action refuses what its button sends.",
-      }),
+      buttonCheck(forms, pressed),
     );
+  }
+  /** What the pages did with their forms and buttons. */
+  function buttonCheck(forms, pressed) {
+    const id = "pages.buttons";
+    const wrong = [
+      found.refusedButtons.length &&
+        `The page has a button for each of these actions. A button sends no fields, only the empty JSON object {}, and the action needs some, so a click always gets HTTP 400. Declare the fields under body of the action in addon.spec.json and draw a form with that action on the page, or do not read ctx.body in its handler: ${join(found.refusedButtons)}.`,
+      strays.size &&
+        `These forms send to a path that is no action of the add-on, so they always get HTTP 404: ${join(strays)}. The actions are ${
+          join(
+            slots
+              .filter(({ type }) => type === "Action")
+              .map(({ route }) => route.path),
+          ) || "none"
+        }.`,
+      broken.size &&
+        `These pages open in a new workspace and break after somebody used a form or a button: ${join(broken.values())}.`,
+    ].filter(Boolean);
+    if (wrong.length) return { id, status: "fail", message: wrong.join(" ") };
+    if (!forms.length && !pressed.length)
+      return {
+        id,
+        status: "skip",
+        message:
+          "No page has a form, a button in a row, or a button that the kit adds for an action without fields.",
+      };
+    const did = [
+      forms.length && `filled in the forms of ${join(forms)}`,
+      pressed.length && `pressed the buttons of ${join(pressed)}`,
+    ].filter(Boolean);
+    return {
+      id,
+      status: "pass",
+      message: `This check ${did.join(" and ")}. No page broke after that${buttonPaths.size ? ", and each button that the kit adds sends all that its action needs" : ""}.`,
+    };
   }
 
   async function webhooks() {
@@ -414,10 +577,10 @@ export function createExercise(options) {
     );
   }
 
-  async function scheduledJobs() {
-    const failures = [];
-    const warnings = [];
-    const refusals = new Map();
+  /** Why a scheduled job did not start the last time that it was due. */
+  const refusals = new Map();
+  /** Run the scheduled jobs that are due. */
+  async function runSchedules() {
     // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
     for (let turn = 0; turn < (schedules?.length ?? 0); turn++) {
       const { value: outcomes } = await runs.during("the schedule", () =>
@@ -427,6 +590,12 @@ export function createExercise(options) {
         refusals.set(job, refusal);
       if (!outcomes.some(({ status }) => status === "refused")) break;
     }
+  }
+
+  async function scheduledJobs() {
+    const failures = [];
+    const warnings = [];
+    await runSchedules();
     for (const job of schedules ?? []) {
       // A job that something else started before its time is the same job: its last run counts.
       const last = runs.of(job).at(-1);
@@ -458,8 +627,13 @@ export function createExercise(options) {
   function work() {
     const failures = [];
     const warnings = [];
+    const worked = [];
     for (const { job, uses } of jobs) {
       const started = runs.of(job);
+      const calledOne = ({ calls }) =>
+        !uses.length || calls.some(({ operation }) => uses.includes(operation));
+      if (started.some((run) => run.status === "succeeded" && calledOne(run)))
+        worked.push(job);
       for (const { status, startedBy, calls } of started) {
         if (status === "succeeded") continue;
         const missing = unmet(calls);
@@ -474,14 +648,17 @@ export function createExercise(options) {
           );
       }
       if (!started.length) warnings.push(`${job} (nothing started it)`);
-      else if (
-        uses.length &&
-        !started.some(({ calls }) =>
-          calls.some(({ operation }) => uses.includes(operation)),
-        )
-      )
+      else if (!started.some(calledOne))
         warnings.push(`${job} (it called none of ${uses.join(", ")})`);
     }
+    const declared = unique(
+      [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
+    ).filter((operation) => options.isWrite?.(operation));
+    const taken = new Set(
+      (clock.requests ?? [])
+        .filter(({ status }) => status < 300)
+        .map(({ action }) => action),
+    );
     checks.push(
       verdict("jobs.work", {
         none: jobs.length ? undefined : "The add-on has no job.",
@@ -492,6 +669,12 @@ export function createExercise(options) {
           "This run did not show the work of these jobs. A job that fails, or that returns before its first call, proves nothing, so test each with the settings and records it needs:",
         passed:
           "Every job ran without an error and called Clockify where its uses say so.",
+      }),
+      workSeen({
+        declared,
+        written: declared.filter((operation) => taken.has(operation)),
+        jobs: jobs.map(({ job }) => job),
+        worked,
       }),
     );
   }
@@ -520,7 +703,8 @@ export function createExercise(options) {
   async function wrongInput() {
     const found = { failures: [], warnings: [] };
     for (const slot of slots) {
-      const sample = sampleOf(slot, clock);
+      const { path, body } = formOf(slot) ?? {};
+      const sample = { ...sampleOf(slot, clock), ...(body && { path, body }) };
       for (const { label, ...wrong } of wrongRequests(slot, sample))
         await judge(
           nameOf(slot),
@@ -654,18 +838,51 @@ export function createExercise(options) {
     });
   }
 
+  /**
+   * Use the pages as a person does: fill in the forms, let the jobs work on what they saved, press the buttons that
+   * the pages have then, and so on until nothing new is there.
+   */
+  async function usePages() {
+    let taken = await use.walk();
+    await webhooks();
+    await runSchedules();
+    await generatedButtons();
+    for (let round = 0; round < maxRounds; round++) {
+      const more = await use.walk({ all: true });
+      if (!more) break;
+      taken += more;
+      await clock.advance(nextHourMs);
+      await runSchedules();
+    }
+    return taken;
+  }
+
+  /** The forms gave the add-on an address and a secret, so the next runs of its jobs can send messages. */
+  async function messages() {
+    if (!options.sends) return;
+    await clock.advance(nextScheduleMs);
+    await runSchedules();
+  }
+
   return {
     async run() {
       await runs.settle();
       await visitPages();
+      const taken = await usePages();
       await routes();
-      await webhooks();
+      if (taken) {
+        // A button can have removed what the forms saved. The next jobs and the removal of the add-on need it again.
+        use.again();
+        await use.walk();
+        await clock.advance(nextScheduleMs);
+      }
       await scheduledJobs();
       work();
       lists();
       await wrongInput();
       await outage();
       await typedSecrets();
+      await messages();
       await runs.settle();
       await access();
       return checks;

@@ -8,6 +8,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Breaking
 
+- A handler of `installed` has no Clockify client. Clockify refuses the new installation token until the add-on has
+  answered `INSTALLED`, so an add-on that called Clockify there could not be installed. `create-clockify-addon` refuses
+  `uses` on `lifecycle.installed` with `E_HANDLER_INSTALL_CLOCKIFY`, and `defineAddon` refuses it on `onInstalled`.
+  `InstalledContext` types the handler. Migration: do the work in a job and start it as described under Added.
 - Uninstall now deletes every row that names the installation. After `DELETED` removes the stored
   installation, the `/define` runtime deletes the rows of that workspace (and add-on, where the table
   has `addon_id`) from every SQL table with a `workspace_id` column, then calls `onDeleted`. An
@@ -297,6 +301,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists and, unless it reports a new record, about one that is gone. `lifecycle.cleanup` warns about each table
   that held no row to delete. Requests to addresses outside the machine are answered locally with an empty 200, and
   those to a service in `outside` with `{}`. A run that fails after such a request is a warning that names it.
+- `--ready` uses the pages of an add-on as a person does. It fills in each form with what the page offers, corrects a
+  field that the action refuses by what `errors` says about it, lets the jobs work on what was saved, and presses
+  the buttons that the pages show then. An action that no page shows still gets example values. So a job that waits
+  for the data of a form is no warning, and an error that needs a saved row is found. `pages.buttons` names the
+  forms and buttons, and fails for a page that breaks after one was used and for a form that sends to no action.
+- `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
+  other checks then say only that nothing broke.
+- The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the
+  same workspace. Clockify signs the tokens of all add-ons with one key, so an add-on that checks the signature only
+  accepts them. The check now calls the views and the actions too, not only the installation, the pages and the webhooks.
 - `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member, with the
   ID of another person's time entry, approval, user or row, and fails when a started job or a table of the add-on then
   changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
@@ -465,6 +479,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `--trigger` with a time-off event or `BALANCE_UPDATED` failed with "Value for number of days is not allowed".
 - `--ready`, `--workflow verify` and `--deploy` run the project's tests also when a `node --test` process calls
   them. Before, the tests inherited `NODE_TEST_CONTEXT`, skipped every file and passed.
+- A job that calls Clockify right after an installation waits until Clockify accepts the new token. Clockify refuses the
+  token with 401 and code 4017 until the add-on has answered `INSTALLED`, and accepts it 1 to 2 ms after the answer
+  (measured on 2026-12-22 with two installations). The first pause is 100 ms, and the wait ends after a minute. Before,
+  such a call failed the run. Every other 401 fails the call at once. A removed or disabled add-on ends the job. The wait
+  takes no place among the running jobs. When Clockify sends `INSTALLED` again with another token, the run goes on with
+  that token.
+- When Clockify refuses a call because the installation lacks a scope, the error that the kit reports names the scope.
+- `time-ledger` installs without a call to Clockify. It needs the scope `WORKSPACE_READ` no more.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
   waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
   random and at most 64 ms long.
@@ -952,6 +974,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- An installation can start a job: `"lifecycle": { "installed": { "start": "<job>" } }` in the spec, or
+  `onInstalled: { start: "<job>" }` in `defineAddon`. It needs no handler file. One run is open at a time when Clockify
+  sends `INSTALLED` again. The generated signed test and `checkInvariants` wait for the job. A set-up without a free
+  place, or whose process or Worker ended, starts later: when another job ends, at the next check of the schedules, or at
+  the next event of the installation.
+- `create-clockify-addon --check` reports a use of `ctx.clockify` in the handler of `installed` or `deleted`, with
+  `E_HANDLER_INSTALL_CLOCKIFY` or `E_HANDLER_DELETE_CLOCKIFY` and the way out.
 - Projections: a copy of the workspace's time entries that the SDK keeps correct. `defineProjection`
   from `@apet97/clockify-addon-sdk/define` declares the copy, and `defineAddon({ projections })` adds its
   table, five webhooks and an hourly reconcile job. `rows(ctx, filter)` reads it. `changed` runs after a
@@ -1053,6 +1082,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `outsideReceiver()` in `/testing` provides one. It records each call and can refuse or redirect it, answer 429 with
   `Retry-After`, break the body after the status, close the connection or never answer. The generated tests, `checkInvariants`
   (`world.outside`), the local host and the readiness check use it.
+- The outside services of a test fail by themselves. In a run of a job, `checkInvariants` can refuse a message of
+  `ctx.deliver`, answer 5xx or 429, or take the message and lose the answer, as the seed chooses. Every service works
+  again before the settled rules. When a job has several messages for a service, `checkInvariants` also refuses the first
+  one and fails if the job does not send the others. `create-clockify-addon --ready` shows the result as `jobs.messages`.
 - The recipe `outside-service.md` has a complete add-on that declares two services, sends them messages from a job and
   lets a person type an address. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with
   `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
@@ -1491,6 +1524,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `invalid headers`, for `onError` and the stderr line. Before, it replaced the whole message with
   `[redacted]`. Tokens, JWTs, long IDs, query strings, claims and the other credential patterns are
   still redacted.
+- The line of a failure keeps the code that a service answers at the end of a text, such as `token_revoked`, and names
+  the route of a failed Clockify request also when the request had a query. Before, both were `[redacted]`.
+- `startTwin`, `checkInvariants` and `--ready` show an error of the add-on with its own text, without tokens. The author
+  of a test needs it, and a log hides a text such as "Give each row a unique key."
 - A parent origin that is not exact, such as one with a trailing slash, fails with a message that
   names `parentOrigin` and `CLOCKIFY_PARENT_ORIGIN` and asks "Did you mean" with the parsed origin.
 - A signed request for services outside the parent origin is reported to `onError` with source

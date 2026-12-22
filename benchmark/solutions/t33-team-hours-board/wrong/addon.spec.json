@@ -28,7 +28,7 @@
       }
     }
   },
-  "lifecycle": { "installed": { "uses": [] } },
+  "lifecycle": { "installed": { "start": "fill" } },
   "migrations": [
     {
       "version": 1,

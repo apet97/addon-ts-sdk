@@ -51,9 +51,22 @@ export type ScheduleOutcome = Identity & { readonly job: string } & (
     | { readonly status: "refused"; readonly reason: JobRefusal["reason"] }
   );
 
-/** A scheduled job runs again after it ends, so its start kind must leave each final state. */
+/** A job that the SDK starts again under the same subject ID, so its start kind must leave each final state. */
+export function checkRestart(
+  { name, source, kind }: Pick<Machine, "name" | "source" | "kind">,
+  purpose: string,
+) {
+  const start = source.kinds[kind];
+  const ends = new Set([source.initial, start.succeeded, start.failed, start.interrupted]);
+  const missing = [...ends].filter((state) => !start.from.includes(state));
+  if (missing.length)
+    throw new AddonDefinitionError(
+      `Job ${name}: kind ${kind} must also start from ${missing.join(", ")} to ${purpose}.`,
+    );
+}
+
 export function checkSchedule(machine: Omit<Machine, "table">) {
-  const { name, spec, source, kind } = machine;
+  const { name, spec } = machine;
   const every: unknown = spec.every;
   if (every === undefined) return;
   if (typeof every !== "string" || !Object.hasOwn(JOB_PERIOD_MS, every))
@@ -62,13 +75,7 @@ export function checkSchedule(machine: Omit<Machine, "table">) {
     );
   if (typeof spec.run !== "function")
     throw new AddonDefinitionError(`Job ${name}: a scheduled job needs its run method.`);
-  const start = source.kinds[kind];
-  const ends = new Set([source.initial, start.succeeded, start.failed, start.interrupted]);
-  const missing = [...ends].filter((state) => !start.from.includes(state));
-  if (missing.length)
-    throw new AddonDefinitionError(
-      `Job ${name}: kind ${kind} must also start from ${missing.join(", ")} to run on a schedule.`,
-    );
+  checkRestart(machine, "run on a schedule");
 }
 
 async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {
@@ -99,7 +106,8 @@ async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {
  * Start each due scheduled job once. A job is due when its period has passed between the check that started its last run
  * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
  * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
- * subject ID and expects the revision it judged due, so the processes start it once per period.
+ * subject ID and expects the revision it judged due, so the processes start it once per period. `resume` first starts a
+ * set-up that did not finish.
  */
 export async function runSchedules(
   db: SqlDatabase | undefined,
@@ -107,13 +115,15 @@ export async function runSchedules(
   jobsFor: (identity: Identity) => ScheduledJobs,
   /** The time of this check, and how long before the end of its period a job may start. */
   { at: checkedAt, marginMs }: { readonly at: number; readonly marginMs: number },
+  resume?: (identity: Identity) => Promise<void>,
 ): Promise<ScheduleOutcome[]> {
   const scheduled = machines.flatMap(({ name, spec }) =>
     spec.every ? [{ name, period: JOB_PERIOD_MS[spec.every] }] : [],
   );
   const outcomes: ScheduleOutcome[] = [];
-  if (!db || !scheduled.length) return outcomes;
+  if (!db || !(scheduled.length || resume)) return outcomes;
   for await (const identity of activeInstallations(db)) {
+    await resume?.(identity);
     const jobs = jobsFor(identity);
     for (const { name, period } of scheduled) {
       const at = { ...identity, job: name };

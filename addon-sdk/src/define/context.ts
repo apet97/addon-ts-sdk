@@ -19,7 +19,9 @@ import {
   type TokenSource,
 } from "../clockify115";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
+import { takesOwnErrors } from "../shared/own-errors";
 import type { AddonRequest } from "../shared/request";
+import { sleepOrAbort } from "../shared/retry";
 import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
 import type { HandlerContext } from "./handlers";
@@ -32,6 +34,7 @@ import {
   type LinkRoute,
 } from "./links";
 import type { OperationList, Uses } from "./policy";
+import { awaitActivation, type Connection } from "./activation";
 import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
 import { addonSecrets } from "./secrets";
@@ -77,6 +80,8 @@ export type WaitUntil = (task: Promise<unknown>) => void;
 export interface Fence {
   readonly kind: "request" | "job";
   readonly check: () => Promise<void>;
+  /** Wait without a place among the running jobs. */
+  readonly pause?: (ms: number) => Promise<void>;
 }
 export const continuation = Symbol("waitUntil");
 
@@ -90,8 +95,9 @@ function checkEachDispatch(dispatch: typeof fetch, check: () => Promise<void>) {
 type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };
 
 export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
+  const own = takesOwnErrors(onError);
   return (error, { source, request }) => {
-    onError(redactClockifyError(error), {
+    onError(own ? error : redactClockifyError(error), {
       source,
       ...(request && { request: { method: request.method, path: request.path, headers: {} } }),
     });
@@ -177,20 +183,44 @@ export function services(
       const budgeted = budget.wrap(workspaceId, env.fetch, {
         retryReads: tokenSource.kind === "viewer",
       });
-      const bridge = await createClockifyBridgeClient({
-        ...origins,
-        parser,
-        tokenSource,
-        expectedWorkspaceId: workspaceId,
-        expectedAddonId: addonId,
-        scopeGuard: plan.policy.guard(spec),
-        // Ownership is checked before each send, then the workspace request budget applies.
-        fetch: fence?.kind === "job" ? checkEachDispatch(budgeted, fence.check) : budgeted,
-        writeFence: fence?.check,
-        writes: fence ? undefined : writes,
-        repeatFence: fence?.kind === "job" ? fence.check : undefined,
-      });
-      return bridge.workspace;
+      const connect = async (source: TokenSource) => {
+        const { workspace } = await createClockifyBridgeClient({
+          ...origins,
+          parser,
+          tokenSource: source,
+          expectedWorkspaceId: workspaceId,
+          expectedAddonId: addonId,
+          scopeGuard: plan.policy.guard(spec),
+          // Ownership is checked before each send, then the workspace request budget applies.
+          fetch: fence?.kind === "job" ? checkEachDispatch(budgeted, fence.check) : budgeted,
+          writeFence: fence?.check,
+          writes: fence ? undefined : writes,
+          repeatFence: fence?.kind === "job" ? fence.check : undefined,
+        });
+        return workspace;
+      };
+      const workspace = await connect(tokenSource);
+      // A person or Clockify waits for the answer of a request, so only a job waits for the token.
+      if (fence?.kind !== "job" || !record) return workspace;
+      const reconnect = async (current: Connection<typeof workspace>) => {
+        const latest = await stores.installations.load(workspaceId, addonId);
+        // Without an installation the fence refuses the next send.
+        if (!latest) return current;
+        const { authToken: token, installedAt } = latest;
+        return token === current.token
+          ? { ...current, installedAt }
+          : {
+              workspace: await connect({ kind: "installation", record: latest }),
+              token,
+              installedAt,
+            };
+      };
+      return awaitActivation(
+        { workspace, token: record.authToken, installedAt: record.installedAt },
+        reconnect,
+        now,
+        fence.pause ?? ((ms) => sleepOrAbort(ms, [])),
+      );
     }
     /**
      * Storage is bound to the installation generation read here (or the one the caller already
@@ -284,6 +314,7 @@ export function services(
       if (current?.value.nonce !== claims.nonce) return;
     }
     const bind = binding(workspaceId, addonId, undefined, writes);
+    jobs.resumeSetup({ workspaceId, addonId }, bind, request[continuation]);
     return {
       workspaceId,
       addonId,
@@ -314,6 +345,14 @@ export function services(
     );
   }
 
+  type Identity = { readonly workspaceId: string; readonly addonId: string };
+  /** Start the job that sets up a new installation. See `JobService.startSetup`. */
+  const startSetup = (identity: Identity, waitUntil?: WaitUntil) =>
+    jobs.startSetup(identity, binding(identity.workspaceId, identity.addonId), waitUntil);
+  /** Start the set-up of an installation again when it did not finish. */
+  const resumeSetup = (identity: Identity, waitUntil?: WaitUntil) =>
+    jobs.resumeSetup(identity, binding(identity.workspaceId, identity.addonId), waitUntil);
+
   async function context(
     request: ContextRequest,
     claims: ClockifyLifecycleMatchedClaims,
@@ -339,6 +378,7 @@ export function services(
   ): Promise<HandlerContext<Uses>> {
     const { workspaceId, addonId } = claims;
     const bind = binding(workspaceId, addonId, viewer, writes);
+    jobs.resumeSetup({ workspaceId, addonId }, bind, request[continuation]);
     return {
       workspaceId,
       addonId,
@@ -369,6 +409,8 @@ export function services(
     stores,
     context,
     installationJobs,
+    startSetup,
+    resumeSetup,
     links,
     linkContext,
     verification,

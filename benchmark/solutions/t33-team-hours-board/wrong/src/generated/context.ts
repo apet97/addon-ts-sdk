@@ -5,11 +5,6 @@ import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
 export interface Context {
-  "lifecycle.installed": SDK.LifecycleContext<
-    import("@apet97/clockify-addon-sdk").ClockifyInstalledLifecyclePayload,
-    Uses<"lifecycle.installed">,
-    Settings
-  >;
   "components.board.views.teamHours": SDK.ComponentContext<
     Uses<"components.board.views.teamHours">,
     Settings

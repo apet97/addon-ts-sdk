@@ -27,8 +27,8 @@ says which summary report (`amountShown`) and which field of its totals and grou
 
 ## What a feed guarantees
 
-- **BASIC is the lowest plan of the add-on.** A feed can cover up to 366 days, and Clockify's documentation gives a
-  report over more than 31 days from BASIC on. This was not measured on a FREE workspace.
+- **BASIC is the lowest plan of the add-on**, because a feed can cover up to 366 days. Measured: a FREE workspace refuses
+  a report over 40 days. The exact limit, 31 days, is from Clockify's documentation.
 - **Money always carries its currency.** Amounts come only from Clockify's per-currency lists. Each money value is one
   line per currency, and no total adds two currencies together. Amounts are in minor units, rounded once.
 - **Unknown stays unknown.** A value Clockify hides from the caller (`hidden`), does not report (`not-reported`) or

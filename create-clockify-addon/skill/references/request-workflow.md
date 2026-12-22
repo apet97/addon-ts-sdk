@@ -25,6 +25,7 @@ Read `spec.md`. Map each sentence of the request to the spec:
 | What does it store besides?                                     | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows.                                                                     |
 | What does an admin set?                                         | `settings`                                                                                                                                                     |
 | What runs in the background?                                    | `jobs`                                                                                                                                                         |
+| What must the add-on do in Clockify when it is installed?       | A job, named in `start` of `lifecycle.installed`                                                                                                               |
 | Does it say where the add-on runs?                              | `runtime` and `store`: `worker` with `d1` for Cloudflare, `node` with `sqlite` or `postgres` for a server                                                      |
 | Does it name another service, such as mail, chat or a calendar? | `outside`, with what the add-on sends or reads there                                                                                                           |
 
