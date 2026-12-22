@@ -34,8 +34,10 @@ npx create-clockify-addon ./my-addon --workflow propose
 npx create-clockify-addon ./my-addon --workflow approve --by "<reviewer>"
 ```
 
-`propose` writes `workflow/PROPOSAL.md` with the spec, the plan of API effects from the behaviour
-model, the invariants and the risks; a person reviews it and approves it by running `approve` in
+`propose` writes `workflow/PROPOSAL.md` with the questions that the request leaves open, the spec, the
+plan of API effects from the behaviour model, the invariants and the risks. Ask the requester the open
+questions, write the answers in `decisions` in the spec and propose again: `approve` refuses while a
+question has no answer. A person reviews it and approves it by running `approve` in
 their own terminal and typing the one-time code it shows. An agent cannot complete that step; a run
 with no person present can only record an approval marked unattended with `--unattended`. After approval,
 `--workflow generate` writes the project and `--workflow run` takes every remaining step (verify,
