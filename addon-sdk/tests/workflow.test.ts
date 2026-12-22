@@ -549,7 +549,7 @@ Object.defineProperty(invariants, "steps", {
 
       // Every listed entry gets the wrong length, and the options of Node leave the tests out.
       const code = join(directory, "src/lib/short.ts");
-      const seconds = "[workspaceId, entry.id, entry.userId, seconds]";
+      const seconds = "[workspaceId, entry.id, entry.userId, userName, seconds]";
       const right = await readFile(code, "utf8");
       expect(right).toContain(seconds);
       await writeFile(code, right.replace(seconds, seconds.replace("seconds", "seconds + 1")));
