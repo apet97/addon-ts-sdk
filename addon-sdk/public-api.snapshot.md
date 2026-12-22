@@ -9073,7 +9073,8 @@ export interface FillableWorkspace {
  * Give an add-on that calls `uses` something to do in the testkit's emulator. Each list operation in `uses` that
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
- * younger; an add-on that reads reports gets no timer. The entries lie in the days before the emulator's clock.
+ * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
+ * clock.
  */
 export declare function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void;
 /** One example delivery of a webhook event, and what it is about. */
