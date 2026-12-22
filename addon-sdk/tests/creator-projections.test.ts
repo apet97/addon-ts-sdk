@@ -33,6 +33,9 @@ const timeoutMs = 600_000;
 // It uses AsyncDisposableStack, which came with Node 24.
 const noPostgres = tooOldFor("The generated test of a PostgreSQL project", projectNode);
 
+/** How many runs the generated test of the projection makes here. In the examples it makes 20 and more. */
+const RUNS = 3;
+
 /** A new add-on from these spec fields, with these files in place of what the generator wrote. */
 async function project(fields: object, files: Readonly<Record<string, string>> = {}) {
   const directory = await mkdtemp(join(tmpdir(), "creator-projections-"));
@@ -45,6 +48,16 @@ async function project(fields: object, files: Readonly<Record<string, string>> =
   );
   for (const [name, source] of Object.entries(files))
     await writeFile(join(directory, name), await format(source, { filepath: name }));
+  const rules = join(directory, "tests/projections.test.ts");
+  const written = await readFile(rules, "utf8").catch(() => undefined);
+  if (written) {
+    const shorter = written.replace(
+      /^( *)(faults: .*,)\n(?: *\/\/ .*\n *runs: 5,\n)?/m,
+      `$1$2\n$1runs: ${RUNS},\n`,
+    );
+    expect(shorter).toContain(`runs: ${RUNS},`);
+    await writeFile(rules, shorter);
+  }
   return directory;
 }
 

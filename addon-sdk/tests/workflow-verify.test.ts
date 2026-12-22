@@ -86,6 +86,7 @@ describe("the verification of the request-to-add-on workflow", { timeout: 600_00
       "The readiness audit has not passed since the last verification. Run --workflow audit until it passes.",
     ]);
     const audit = await auditAddon({ directory });
+    expect(audit.checks.filter(({ status }) => status === "fail")).toEqual([]);
     expect(audit.checks.find(({ id }) => id === "approval")?.status).toBe("pass");
     expect(audit.checks.find(({ id }) => id === "invariants")?.status).toBe("pass");
     expect((await buildPreview({ directory })).ok).toBe(true);
