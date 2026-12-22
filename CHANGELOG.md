@@ -1247,6 +1247,22 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - The proposal lists as a risk each recorded answer that no rule and no step of the invariants tries, with the record
   that is missing, such as an entry that still runs. `proposeAddon` returns them as `untested`, `--workflow propose`
   prints them, and the readiness check `decisions.tested` warns while no test of the project has the record either.
+- The proposal asks four more questions that the spec raises, without a word of the request: what a new setting does to a
+  period that is over and to a message that waits (`settings.change`), what happens to a value that somebody set by hand
+  and that a webhook or a scheduled job writes (`records.handEdits`), from which day a new rate counts
+  (`money.rateSince`), and whether a figure for a time-off balance is the new balance or is added (`records.balance`).
+- With a word of the request it also asks what happens to the rest of a limit when its period ends (`limits.carryOver`),
+  which budget counts, with or without expenses and for a project or its tasks (`limits.budget`), whether time counts that is
+  not billable (`period.billable`) or that somebody logs after its period has ended (`period.lateTime`), when a record is a
+  duplicate (`records.duplicates`), and what taking back does with a record that somebody changed (`records.undo`).
+- `request.measure` asks which figure a word stands for, such as "far below", "forgotten" or "normal working day", when no
+  number field of the settings form gives the figure.
+- `period.weekStart` takes `setting`, the weekday that an admin sets in the add-on. `money.currency` takes `per-record`:
+  each amount has the currency of its project or client, and nothing is added up.
+- `decisions.tested` and the proposal also name `period.billable` without an entry that is not billable, `limits.budget`
+  without a budget that has an option set, and `money.rateSince` with the choice `from-date` without such a rate.
+- A rule of `decisionPoints` can have the conditions `scheduled`, `unattended`, `sends`, `saves` and `unmeasured`, and a point
+  the fields `commonWords` and `unlisted`.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
   spec contradict each other.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
