@@ -86,8 +86,7 @@ function declaredBug(
   if (source === undefined) return `there is no ${file}. ${outdated}`;
   const parts = source.split(from);
   const count = parts.length - 1;
-  if (!count)
-    return `${file} does not contain the text of "from". ${outdated}`;
+  if (!count) return `${file} does not contain the text of "from". ${outdated}`;
   if (count > 1 && !all)
     return `${file} contains the text of "from" ${count} times. If the bug belongs at each of these places, add "all": true to the entry. If it belongs at one of them, make "from" longer.`;
   if (from === to) return '"to" is the same text as "from".';
@@ -95,9 +94,13 @@ function declaredBug(
   const [error] = typeErrors(file, changed);
   if (error)
     return `${file} does not compile with "to", so no test could meet the bug: ${error}`;
-  const lines = parts
-    .slice(1)
-    .map((_, at) => parts.slice(0, at + 1).join(from).split("\n").length);
+  const lines = parts.slice(1).map(
+    (_, at) =>
+      parts
+        .slice(0, at + 1)
+        .join(from)
+        .split("\n").length,
+  );
   return {
     kind: "declared",
     places: [...new Set(lines)].map((line) => `${file}:${line}`),
