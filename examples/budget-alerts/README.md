@@ -6,26 +6,17 @@ acknowledge it. `create-clockify-addon` generated it from [`addon.spec.json`](ad
 
 ## What each path guarantees
 
-**Time entry webhooks.** A delivery is a notification that an entry changed. It can arrive late, twice or out of
-order, so the add-on does not store its payload:
+**The copy of the time entries.** The `projections` block of the spec declares it, and the SDK keeps it equal to
+Clockify. A webhook delivery only says that an entry changed, so the SDK reads the entry again and stores what Clockify
+returns. A late, repeated or reordered delivery changes nothing. Every hour, and after each settings save, a job lists
+every user's entries, adds missed ones, corrects changed ones and removes deleted ones.
+[Projections](../../docs/maintainers/projections.md) has the rules.
 
-- For `TIME_ENTRY_DELETED`, it marks the entry deleted at once, without a read.
-- For every other event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
-  time the read started. A stored entry changes only for a read that started later.
-- When Clockify refuses the read, for example with 400, 403 or 404, the entry stays as it is, and the next delivery
-  for it or the next recompute settles it. A deleted entry has nothing to read, so it stays deleted until Clockify
-  returns it again after a restore.
-- When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the
-  event again.
-- A second delivery of an identical payload runs nothing (`"mode": "once"`).
+After each change, the add-on evaluates the time budgets of the projects that the entry is on and was on. It decides
+each crossing from the stored entries, never from a payload, so a late delivery of an older version raises no alert.
 
-After it stores the entry, the add-on evaluates the time budgets of the projects that the entry is on and was on.
-It decides each crossing from the stored entries, never from a payload, so a late delivery of an older version
-raises no alert.
-
-**Recompute.** Every hour, and after each settings save, a job reads the detailed report of each budget period,
-brings the entries and the money totals to it, and evaluates every budget. It keeps what a webhook changed in the
-last 15 minutes, because the report can lag behind a change.
+**Recompute.** After the hourly job corrected the copy, it reads the budgets of the projects and the money totals of
+each budget period from the detailed report, and evaluates every budget.
 
 **Alerts.** Each crossing of a threshold in a budget period raises one alert, numbered in the workspace. A threshold
 arms again when use falls below it, and a new budget period arms every threshold.
@@ -43,3 +34,6 @@ have delivered it, so it is not sent again. Only https addresses on public hosts
 **Signing secret.** The settings page shows only whether a secret is saved, never the secret. An empty field keeps
 the saved secret, also when the webhook URL is removed. Only the clear box removes it, and a webhook URL needs a
 secret.
+
+**Upgrade.** Migration 2 moves the entries that the first release stored into the copy, so the budgets are right before
+the first recompute.

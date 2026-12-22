@@ -3,7 +3,6 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.recompute.js";
 import { alerts, configOf, evaluate, type Budget } from "../src/lib/budgets.js";
 import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
 import { alertLabel } from "../src/lib/views.js";
@@ -106,7 +105,7 @@ for (const store of stores) {
     assert.deepEqual(summary(await it.alerts()), ["time 50/1", "time 80/1"]);
     assert.equal(it.inbox.received.length, 2);
     await it.db.run(
-      sql("UPDATE entries SET observed_at = observed_at + ?", [HOUR]),
+      sql("UPDATE time_entries SET observed_at = observed_at + ?", [HOUR]),
     );
     await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 10));
     assert.deepEqual(
@@ -156,14 +155,14 @@ for (const store of stores) {
     });
     const ledger = (n: number, startedAt: string, hours: number) =>
       sql(
-        "INSERT INTO entries (workspace_id, entry_id, project_id, billable, state, started_at, seconds, version, source, observed_at) VALUES (?, ?, ?, 1, 'finished', ?, ?, ?, 'webhook', ?)",
+        "INSERT INTO time_entries (workspace_id, id, user_id, project_id, billable, started_at, ended_at, observed_at, gone) VALUES (?, ?, ?, ?, 1, ?, ?, ?, 0)",
         [
           ws,
           id(n),
+          it.clock.userId,
           SITE,
           Date.parse(startedAt),
-          hours * 3600,
-          String(n),
+          Date.parse(startedAt) + hours * HOUR,
           Date.now(),
         ],
       );
@@ -218,7 +217,7 @@ for (const store of stores) {
     assert.equal(it.inbox.received.length, 6);
   });
 
-  test(`${store}: recompute brings the ledger to the detailed report and keeps fresh webhook changes`, async (t) => {
+  test(`${store}: recompute corrects missed, changed and removed entries`, async (t) => {
     const now = Date.now();
     const missed = entry(id(1), SITE, now - 3 * DAY, 3);
     const it = await lab(t, store, { entries: [missed] });
@@ -236,21 +235,12 @@ for (const store of stores) {
     );
     assert.deepEqual(summary(await it.alerts()), ["time 50/1"]);
     it.change(entry(id(2), SITE, now - 2 * DAY, 2), false);
-    await it.recompute();
-    assert.ok(
-      ((await site())?.used ?? 0) >= 6 * 3600,
-      "A fresh webhook change outweighs a report that lags.",
-    );
-    await it.db.run(
-      sql("UPDATE entries SET observed_at = observed_at - ?", [
-        WEBHOOK_PRECEDENCE_MS + MINUTE,
-      ]),
-    );
+    it.change(running(id(3), SITE, now - HOUR), false);
     await it.recompute();
     assert.equal(
       (await site())?.used,
       3 * 3600,
-      "The report removes the deleted entry and the timer it does not list.",
+      "Removed entries and timers do not count.",
     );
     await it.deliver("NEW_TIME_ENTRY", entry(id(4), SITE, now - DAY, 2));
     assert.deepEqual(summary(await it.alerts()), ["time 50/1", "time 50/2"]);
@@ -437,7 +427,7 @@ for (const store of stores) {
     assert.deepEqual(await it.tables(), {
       config: 0,
       budgets: 0,
-      entries: 0,
+      time_entries: 0,
       thresholds: 0,
       alerts: 0,
     });
@@ -546,13 +536,78 @@ for (const store of stores) {
   });
 }
 
+for (const store of stores)
+  test(`${store}: an upgrade keeps the use of the first release, before and after the next recompute`, async (t) => {
+    const now = Date.now();
+    const held = [
+      entry(id(1), SITE, now - DAY, 2),
+      running(id(2), SITE, now - HOUR),
+    ];
+    const it = await lab(t, store, {
+      entries: held,
+      // What the first release stored: a budget, a finished entry, a running timer and a deleted entry.
+      earlier: (workspaceId) => [
+        sql(
+          "INSERT INTO budgets (workspace_id, project_id, unit, project_name, amount, billable_only, expenses, reset, reset_month, reset_day, reset_hour) VALUES (?, ?, 'time', 'Site', 36000, 0, 0, 'none', 1, 1, 0)",
+          [workspaceId, SITE],
+        ),
+        ...held.map(({ id, timeInterval: { start, end } }) =>
+          sql(
+            "INSERT INTO entries (workspace_id, entry_id, project_id, billable, state, started_at, seconds, version, source, observed_at) VALUES (?, ?, ?, 1, ?, ?, ?, '', 'webhook', ?)",
+            [
+              workspaceId,
+              id,
+              SITE,
+              end ? "finished" : "running",
+              Date.parse(start),
+              end ? (Date.parse(end) - Date.parse(start)) / 1000 : 0,
+              now - HOUR,
+            ],
+          ),
+        ),
+        sql(
+          "INSERT INTO entries (workspace_id, entry_id, project_id, billable, state, started_at, seconds, version, source, observed_at) VALUES (?, ?, ?, 1, 'deleted', ?, 0, '', 'webhook', ?)",
+          [workspaceId, id(3), SITE, now - 2 * HOUR, now],
+        ),
+      ],
+    });
+    assert.deepEqual(
+      (
+        await it.db.run(
+          sql(
+            "SELECT id, billable, gone, ended_at - started_at AS length FROM time_entries ORDER BY id",
+          ),
+        )
+      ).map(({ length, ...row }) => ({
+        ...row,
+        length: length === null ? null : Number(length),
+      })),
+      [
+        { id: id(1), billable: 1, gone: 0, length: 2 * HOUR },
+        { id: id(2), billable: 1, gone: 0, length: null },
+        { id: id(3), billable: 1, gone: 1, length: null },
+      ],
+    );
+    const check = async (when: string) => {
+      const site = (await it.budgets()).find(({ unit }) => unit === "time");
+      const live = (site?.used ?? 0) - 2 * 3600;
+      assert.ok(live >= 3600 && live < 3600 + 60, `${when}: ${live}`);
+    };
+    await it.late("TIME_ENTRY_UPDATED", entry(id(3), SITE, now - 2 * HOUR, 1));
+    await it.deliver("TIME_ENTRY_UPDATED", held[0]!);
+    await check("after webhooks of a deleted and of a kept entry");
+    await it.recompute();
+    await check("after the recompute");
+  });
+
 test("recompute waits out a rate limit on each read and fails after the last wait", async (t) => {
   const it = await lab(t, "sqlite");
   await it.configure();
   const reads = [
+    "users.list",
+    "timeEntries.listForUser",
     "workspaces.get",
     "projects.list",
-    "timeEntries.listInProgress",
     "reports.detailed",
   ];
   for (const operation of reads)

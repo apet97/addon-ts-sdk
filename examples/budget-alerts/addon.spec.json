@@ -9,39 +9,24 @@
   "components": { "alerts": { "type": "sidebar", "accessLevel": "ADMINS" } },
   "settings": {
     "kind": "hosted",
-    "actions": { "recompute": { "start": "recompute" } }
+    "actions": { "recompute": { "start": "projection.time_entries" } }
   },
   "actions": {
     "configure": { "accessLevel": "ADMINS" },
     "acknowledge": { "accessLevel": "ADMINS" }
   },
-  "webhooks": {
-    "entries": {
-      "events": [
-        "NEW_TIME_ENTRY",
-        "NEW_TIMER_STARTED",
-        "TIMER_STOPPED",
-        "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED"
-      ],
-      "mode": "once",
-      "uses": ["timeEntries.get"]
+  "projections": {
+    "time_entries": {
+      "source": "timeEntries",
+      "fields": ["projectId", "billable"],
+      "running": true,
+      "changed": {},
+      "reconciled": {
+        "uses": ["workspaces.get", "projects.list", "reports.detailed"]
+      }
     }
   },
-  "jobs": {
-    "recompute": {
-      "concurrency": "one-per-workspace",
-      "every": "hour",
-      "uses": [
-        "workspaces.get",
-        "projects.list",
-        "reports.detailed",
-        "timeEntries.listInProgress"
-      ]
-    },
-    "deliver": { "concurrency": "one-per-job" }
-  },
+  "jobs": { "deliver": { "concurrency": "one-per-job" } },
   "lifecycle": { "deleted": {} },
   "migrations": [
     {
@@ -53,6 +38,14 @@
         "CREATE INDEX entries_by_project ON entries (workspace_id, project_id, started_at)",
         "CREATE TABLE thresholds (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, state TEXT NOT NULL CHECK (state IN ('unseen', 'armed', 'crossed', 'baseline')), crossings INTEGER NOT NULL, PRIMARY KEY (workspace_id, project_id, unit, percent))",
         "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, number INTEGER NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, crossing INTEGER NOT NULL, used BIGINT NOT NULL, budget BIGINT NOT NULL, currency TEXT, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, acknowledged_at BIGINT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, number), UNIQUE (workspace_id, project_id, unit, period_start, percent, crossing))"
+      ]
+    },
+    {
+      "version": 2,
+      "statements": [
+        "INSERT INTO time_entries (workspace_id, id, user_id, started_at, ended_at, project_id, billable, observed_at, gone) SELECT workspace_id, entry_id, '', started_at, CASE state WHEN 'finished' THEN started_at + seconds * 1000 END, project_id, billable, observed_at, CASE state WHEN 'deleted' THEN 1 ELSE 0 END FROM entries",
+        "DROP TABLE entries",
+        "CREATE INDEX time_entries_by_project ON time_entries (workspace_id, project_id, started_at)"
       ]
     }
   ],

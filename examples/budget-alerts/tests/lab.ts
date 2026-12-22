@@ -7,7 +7,11 @@ import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import { defineAddon } from "@apet97/clockify-addon-sdk/define";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
-import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
+import {
+  sql,
+  type SqlDatabase,
+  type SqlStatement,
+} from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import {
   emulateAddon,
@@ -129,6 +133,28 @@ async function receiver(t: TestContext) {
   return { origin: `http://127.0.0.1:${port}`, received, state };
 }
 
+/**
+ * Answer a detailed report without the running timers. Clockify does not list them there, and the emulator has no
+ * recording of a report while a timer runs.
+ */
+function withoutTimers(clock: AddonEmulator, next: typeof fetch): typeof fetch {
+  const { entries } = clock.state as unknown as {
+    entries: Payload[];
+  };
+  return async (input, init) => {
+    const request = new Request(input, init);
+    if (!request.url.endsWith("/reports/detailed")) return next(request);
+    const held = [...entries];
+    const finished = held.filter(({ timeInterval: { end } }) => end !== null);
+    entries.splice(0, entries.length, ...finished);
+    try {
+      return await next(request);
+    } finally {
+      entries.splice(0, entries.length, ...held);
+    }
+  };
+}
+
 function withoutRates(clock: AddonEmulator): typeof fetch {
   const report = `${clock.reportsUrl}/workspaces/${clock.workspaceId}/reports/detailed`;
   return async (input, init) => {
@@ -178,12 +204,14 @@ export async function lab(
   t: TestContext,
   store: (typeof stores)[number],
   options: {
-    readonly entries?: readonly ReturnType<typeof entry>[];
+    readonly entries?: readonly Payload[];
     /**
      * Answer 403 to a detailed report with amounts, as Clockify does for a role that may not see rates. The emulator
      * records that answer only for its one-minute control report.
      */
     readonly amountsForbidden?: boolean;
+    /** Install the first release, store what it kept, and upgrade. */
+    readonly earlier?: (workspaceId: string) => readonly SqlStatement[];
   } = {},
 ) {
   const { db, close } = await open(store);
@@ -210,30 +238,41 @@ export async function lab(
       fetch(server.url + request.url.slice(manifest.baseUrl.length), request),
   });
   t.after(() => clock.close());
-  const server = await serve(
-    store === "sqlite"
-      ? addon
-      : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-        defineAddon({ ...addon.definition, store }),
-    {
-      env: {},
-      port: 0,
-      publicOrigin: manifest.baseUrl,
-      parentOrigin: "https://app.clockify.me",
-      publicKey: clock.publicKeyPem,
-      fetch: options.amountsForbidden ? withoutRates(clock) : clock.fetch,
-      db,
-      codec: tokenCodec(
-        Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
-          "base64",
-        ),
-      ),
-      schedule: "manual",
-    },
+  const codec = tokenCodec(
+    Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
   );
+  const start = (release: number): ReturnType<typeof serve> =>
+    serve(
+      // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
+      defineAddon({
+        ...addon.definition,
+        store,
+        migrations: addon.definition.migrations?.slice(0, release),
+      }),
+      {
+        env: {},
+        port: 0,
+        publicOrigin: manifest.baseUrl,
+        parentOrigin: "https://app.clockify.me",
+        publicKey: clock.publicKeyPem,
+        fetch: withoutTimers(
+          clock,
+          options.amountsForbidden ? withoutRates(clock) : clock.fetch,
+        ),
+        db,
+        codec,
+        schedule: "manual",
+      },
+    );
+  let server = await start(options.earlier ? 1 : Infinity);
   t.after(() => server.close());
   t.after(close);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+  if (options.earlier) {
+    await db.atomic(options.earlier(clock.workspaceId));
+    await server.close();
+    server = await start(Infinity);
+  }
   const jobs = server.addon.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read needs no Clockify client.")),
@@ -328,13 +367,11 @@ export async function lab(
     },
     /**
      * Change an entry in Clockify and deliver its event. `late` delivers an event without the change, after Clockify
-     * has moved on, and `change` makes a change whose event never arrives. A timer stays in the emulator only while
-     * its webhook is handled, because the emulator's detailed report refuses a running entry.
+     * has moved on, and `change` makes a change whose event never arrives.
      */
     async deliver(event: string, payload: Payload) {
       apply(payload, event !== "TIME_ENTRY_DELETED");
       await send(event, payload);
-      if (payload.timeInterval.end === null) apply(payload, false);
     },
     late: send,
     change: apply,
@@ -352,7 +389,7 @@ export async function lab(
     tables: async () =>
       Object.fromEntries(
         await Promise.all(
-          ["config", "budgets", "entries", "thresholds", "alerts"].map(
+          ["config", "budgets", "time_entries", "thresholds", "alerts"].map(
             async (table) =>
               [
                 table,
