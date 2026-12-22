@@ -44,6 +44,8 @@ function excluded(relative) {
     relative === "verification_report.md" ||
     relative === "addon-sdk/public-api.snapshot.md" ||
     relative.startsWith("docs/archive/") ||
+    // The sources of the skill have placeholders. This check reads the pages that scripts/agent-docs.mjs makes of them.
+    relative.startsWith("scripts/recipes/") ||
     /^MARKETPLACE_DOCS\/\d{2}-.*\.md$/.test(relative)
   );
 }

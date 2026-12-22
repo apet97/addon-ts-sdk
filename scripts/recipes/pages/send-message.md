@@ -1,0 +1,23 @@
+# Send a message from a job
+
+`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits. So call it in a scheduled job for each message that is not final. Read the message and its address again directly before each call: a person can change them while the job sends. Note each result and go on: a refusal or an error at one message must not stop the others. Go through all messages in each run: a delivered one is not sent again. With D1, one run sends about 280 messages, and the next schedule check goes on with the rest.
+
+Make the `id` of a message from the record that it is about, or store it with the record: the same message has the same ID in each call. `npm run spec:check -- --strict` reports an ID with the time or a random part (`E_MESSAGE_ID`), because each call then brings a new message, and a result that the code drops (`E_RESULT_UNREAD`).
+
+**Ask the requester one question.** When the answer of the receiver is lost, it may or may not have the message. `send-again` can bring a message twice, and `leave` can lose one. Record the answer as the decision `delivery.lostAnswer`. Without it, `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED`, and `npm run ready` too while it is `open`. `E_DELIVERY_UNSCHEDULED` means that no job with `every` and no `reconciled` of a projection sends or starts the job that does.
+
+{{handler outside jobs.summary}}
+
+| Result                       | What it means                                                                                                                                                                                        | What to do                                                                                                                                                                          |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delivered`                  | The receiver answered 2xx, whatever happened to the body after that. With `readAnswer`, the body says that the service took the message.                                                             | Final.                                                                                                                                                                              |
+| `refused`                    | The receiver refused this message, for example with 422, or `readAnswer` said so, or the message has more than 1 MiB. The receiver does not have it.                                                 | Final. Show `reason`. A higher `attempt` starts over with a new body.                                                                                                               |
+| `waiting`, `until` is a time | A 429, nobody listens at the address, or `later` from `readAnswer`. Or the address or its credentials are wrong now, for example 401, 404 or a redirect. With `send-again` also after a lost answer. | Keep the message and show `reason`. A later run calls `ctx.deliver` for it again. A changed address or a higher `attempt` sends it at once.                                         |
+| `waiting`, `until` is `null` | The limit of sends is reached, or the address that a person typed is not allowed. With `send-again` also a repeat that the receiver refused.                                                         | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`.                                                     |
+| `unknown`                    | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message.                    | Show it. With `readBack`, a later call asks the service again. When the service cannot be asked, it is final with `leave`, and with `send-again` a higher `attempt` sends it again. |
+
+The fields of a message:
+
+{{fields DeliveryMessage}}
+
+The kit judges an answer by its status. When the service answers 200 for a failure too, as the Slack Web API and a GraphQL API do, read `slack-message.md`.

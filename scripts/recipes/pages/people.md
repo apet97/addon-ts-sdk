@@ -1,0 +1,57 @@
+# Find people: who works here, who left, who manages
+
+| Question                             | Read                                                                                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who works here now?                  | `listAll(ctx.clockify.users.list, { status: "ACTIVE", "include-roles": false })`                                                                                                |
+| Whose time counts?                   | Everyone who has entries, people who left included. `timeEntriesIn(ctx.clockify, window, { types })` reads them without `userId`.                                               |
+| What is the person called?           | `userNames(ctx.clockify)`, people who left included.                                                                                                                            |
+| Who is the owner or an admin?        | `isWorkspaceAdmin(user)` for a person of `users.list` with `"include-roles": true`. The list calls the owner `WORKSPACE_OWN`. For the person who uses the page, `isAdmin(ctx)`. |
+| Who manages this project?            | `projectManagers(ctx.clockify)`, then `managersOf(projectId)`.                                                                                                                  |
+| Who manages this person?             | `teamManagers(ctx.clockify)`, then `await managersOf(userId)`.                                                                                                                  |
+| On which days does this person work? | `workingDays` of `ctx.clockify.memberProfiles.get({ userId })`, such as `["MONDAY", "TUESDAY"]`.                                                                                |
+| Is the viewer a team manager?        | The roles of `ctx.userId` in `users.list` with `"include-roles": true`. The token does not say it.                                                                              |
+
+Do not use `userNames` as the list of employees: a reminder to people without entries then also goes to people who left. Do not use the list of active people for a total: it misses the hours of a person who left in the middle of the month. The answer to `people.inactiveUsers` in `decisions` tells which list the request means.
+
+A reminder on a working day needs `workingDays`: without it, a person who works part time gets a message on a free day. Each person takes one request, so read the profile only of those who would get the message.
+
+Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows.
+
+Clockify documents that the user list omits limited and deleted accounts, also with `status: "ALL"`. `listAll(ctx.clockify.users.list, { "account-statuses": "LIMITED" })` asks for the limited ones; no recording has such an account. No list has the deleted ones: Clockify refuses that status (measured). Show an unknown `userId` with `names.get(id) ?? id`, and do not drop the row. To read the entries of such a person, give the ID in `userIds` to `timeEntriesIn`.
+
+## The manager of a project or of a person
+
+`projectManagers` and `teamManagers` read the list of people once: two requests for 300 people. Call the helper once, before a loop, and then `managersOf` for each project or person.
+
+{{json managers}}
+
+{{handler managers webhooks.timers}}
+
+`people` is never empty. For a project or person without an active manager, it holds the owner and the admins, and `standIn` is true. Say this in the message. If the request wants no message in this case, test `standIn`. A workspace admin is not a manager of each project: the admins stand in only when no active manager exists.
+
+`projectManagers` reads the projects in `entities` of the role. Clockify gives the people of a team manager in this form (measured). No recording shows the projects of a project manager, so check one in a developer workspace first. The helper throws when a project manager comes without this list.
+
+The emulator starts with two people, the owner and a member, and without a manager. In a test, add the people that the rule needs:
+
+```ts
+const twin = await startTwin(t);
+const [project] = (await twin.user("GET", "/projects")).body;
+const ivan = twin.addPerson({ name: "Ivan" });
+const lea = twin.addPerson({ name: "Lea", manages: [ivan, project.id] });
+twin.addPerson({ name: "Former lead", manages: [ivan], left: true });
+twin.addPerson({ name: "Ada", role: "admin" });
+// Each call returns the ID. Call the add-on as this person:
+const page = await twin.call("/api/team", { user: lea });
+```
+
+Test a project with two managers, a project without a manager and a project whose manager is deactivated. To deactivate somebody in a test, set `membershipStatus: "INACTIVE"` in the `memberships` of the person and leave `status` at `ACTIVE`, as Clockify does (measured).
+
+## A view for team managers
+
+`ctx.claims.workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER`. The token of a team manager says `REGULAR_USER`, like the token of a plain member (measured). So give the view or action `accessLevel: "EVERYONE"` and ask Clockify for the roles of the viewer. `entities` names the people of the team. The owner and the admins see everyone here:
+
+{{json team}}
+
+{{handler team views.people}}
+
+In a test, call it as a person: `call("/api/team", { user: userId })`. The emulator signs the role that this person has.

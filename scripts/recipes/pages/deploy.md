@@ -1,0 +1,60 @@
+# Deploy
+
+## Variables
+
+On Node, `npm start` runs `{{start}}`. Set the variables in the host environment, or in `.env` on Node and `.dev.vars` on Workers.
+
+{{variables}}
+
+`.env.example` lists the variables of the spec: those in `variables` and those of the services in `outside`. The add-on does not start while one is missing or malformed.
+
+## Deploy a Workers project
+
+Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run and a failed set-up waits for the next event. One run of it serves about 75 installations with a small job: `scheduled-job.md` says how to get more. Never put `ADDON_KEY` in `wrangler.toml`.
+
+1. Sign in with `wrangler login`. The deploy goes to that Cloudflare account.
+2. Set each secret and service address from `.env.example` in the environment of the deploy command. The command stores them as Worker secrets.
+3. Set the other variables of `.env.example` under `[vars]` in `wrangler.toml`.
+4. Run `npm run deploy`.
+
+`npm run deploy` does this:
+
+- It refuses the placeholder `key` in the spec.
+- It runs `npm run verify` and stops when that fails. `npm run deploy -- --force` deploys without it.
+- With the `d1` store, the first deploy creates the D1 database and writes its ID over the placeholder in `wrangler.toml`.
+- It applies a `migrations/` folder with `wrangler d1 migrations apply`. The SDK applies the `migrations` of the spec on the first request of the Worker.
+- With a database store, if the Worker has no `ADDON_KEY` secret, it sets one from the environment or from new random bytes.
+- If `PUBLIC_BASE_URL` is not set under `[vars]`, it writes the `workers.dev` URL there.
+- It checks that the deployed `/manifest` answers 200 and validates. Then it prints the URL to install in Clockify.
+- It never prints a secret.
+
+Without `CLOCKIFY_PARENT_ORIGIN` under `[vars]`, the Worker runs for a developer workspace.
+
+Cloudflare limits the queries, the requests and the time of one run. `scheduled-job.md` has the numbers. The free plan allows 50 D1 queries in one run, and a job soon needs more.
+
+## Deploy a Node project
+
+A Node project has no deploy command.
+
+1. Run `npm run verify`.
+2. Bundle `src/index.ts` with esbuild (`--platform=node --format=esm`).
+3. Start the bundle on your host with the variables above.
+
+`docs/guides/deployment-and-operations.md` in the repository `apet97/addon-ts-sdk` has the exact commands.
+
+## Install in Clockify
+
+In the Developer Portal, add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so give a local server a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.
+
+## Request limit
+
+Clockify allows an add-on 50 requests per second in one workspace, for all isolates and processes together. The default request budget (`requestBudget`) is 40 per second:
+
+- On D1 and PostgreSQL, the database shares the budget, so any number of Worker isolates or Node processes stay under it.
+- On SQLite, the budget is per process. Run one process per database file, or set `requestBudget: { shared: true }` when several processes share it.
+
+## Failures and keys
+
+Without `onError`, the runtime writes each failure to stderr as one redacted line (`{{name logAddonError}}`). It hides a text that has a word such as `token` or `key`, but keeps a code at the end of a text, such as `token_revoked`. To send failures elsewhere, pass `onError` to `serve` or `worker`. An `{{name AddonStorageError}}` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.
+
+To change `ADDON_KEY`, pass `{{name createRotatingClockifyTokenCodec}}(newCodec, oldCodec)` as the codec. It writes with the new key and reads with either key.
