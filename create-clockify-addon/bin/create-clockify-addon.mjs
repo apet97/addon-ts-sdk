@@ -81,7 +81,7 @@ Options:
   --tunnel-name <name>         With --tunnel: the named tunnel. Default: the hostname's first label.
   --trigger <event>            With --host: make the twin send only this declared webhook event (repeatable).
                                By default the host triggers every declared event, as a user's change in
-                               Clockify would, and fails if a handler errors or none is delivered.
+                               Clockify would, and fails if a handler errors or did not run.
   --offline                    With --host on macOS, also deny all outbound network access at the OS level.
   --no-offline                 With --workflow verify or run: skip the OS-level sandbox, which is the default on
                                macOS. Use it when the command already runs inside a sandbox that sandbox-exec

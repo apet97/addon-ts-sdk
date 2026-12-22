@@ -311,6 +311,30 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     },
   );
 
+  // A manifest takes at most 20 webhooks. The second group has every time-off event and BALANCE_UPDATED.
+  it.each([0, 20, 40])(
+    "delivers the 20 events from number %i on, one after the other on one host",
+    { timeout: 60_000 },
+    async (first) => {
+      const events = CLOCKIFY_WEBHOOK_EVENT_NAMES.slice(first, first + 20);
+      const host = await started({
+        addon: defineAddon({
+          key: "host-many-events",
+          name: "Host many events",
+          store: "sqlite",
+          webhooks: { all: webhook({ events, handler: () => "ok" }) },
+        }),
+      });
+      await host.install();
+      const began = host.emulator.now();
+      const runs = [];
+      for (const event of events) runs.push(await host.trigger(event));
+      expect(runs.filter(({ status }) => status !== "delivered")).toEqual([]);
+      // Time off that lies ahead would move the clock when it starts, and with it all later work of the add-on.
+      expect(host.emulator.now()).toBe(began);
+    },
+  );
+
   it("has a trigger recipe for every webhook event Clockify sends", () => {
     expect([...HOST_TRIGGERS].sort()).toEqual([...CLOCKIFY_WEBHOOK_EVENT_NAMES].sort());
   });
@@ -363,6 +387,32 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
         triggers: ["TIME_ENTRY_DELETED"],
       });
       expect(only.webhooks.map(({ event }) => event)).toEqual(["TIME_ENTRY_DELETED"]);
+    },
+  );
+
+  it(
+    "fails --host when a declared event was not triggered, and names the handler that did not run",
+    { timeout: 180_000 },
+    async () => {
+      // A member submits time, but only an owner or admin decides on it.
+      const report = await runLocalHost({
+        directory: join(import.meta.dirname, "../../examples/client-approval"),
+        role: "member",
+        triggers: ["NEW_TIME_ENTRY", "APPROVAL_REQUEST_STATUS_UPDATED"],
+      });
+      expect(report.webhooks).toMatchObject([
+        { event: "NEW_TIME_ENTRY", status: "delivered" },
+        {
+          event: "APPROVAL_REQUEST_STATUS_UPDATED",
+          paths: ["/webhooks/approval-request-status-updated"],
+          status: "not-triggered",
+          reason: expect.stringContaining("Only an owner or admin makes the change"),
+        },
+      ]);
+      expect(report.failures).toEqual([
+        "The handler of APPROVAL_REQUEST_STATUS_UPDATED at /webhooks/approval-request-status-updated did not run: Only an owner or admin makes the change behind APPROVAL_REQUEST_STATUS_UPDATED; switch the role to owner or admin.",
+      ]);
+      expect(report.ok).toBe(false);
     },
   );
 

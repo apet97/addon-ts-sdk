@@ -1251,7 +1251,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
       ok: report.ok,
       message: report.ok
         ? `The local host installed the add-on, opened ${report.pages?.length ?? 0} pages, uninstalled it and found no data left (${report.isolation}).`
-        : `The local host failed: ${JSON.stringify(report.failures ?? report, null, 1).slice(0, 2000)}`,
+        : `The local host found a problem. ${report.failures.join(" ")}`,
       report,
     });
     for (const line of (report.refusals ?? []).flatMap(refusalLines))
