@@ -128,7 +128,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `NEW_TIME_ENTRY` needs `TIMER_STOPPED` and `TIME_ENTRY_UPDATED`, those two need each other, and `TIME_ENTRY_SPLIT`
   needs all three. An add-on with `migrations` that follows a record needs every event that adds, changes, removes or
   restores it. To leave an event out on purpose, give the reason in the new webhook field `without`; the proposal shows
-  it. Every command that reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
+  it. The events of a time-off request are one record too: a policy without approval approves a request at the moment that
+  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. Every command that
+  reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
   `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
   (`E_WEBHOOK_MODE`), such as `TIME_ENTRY_UPDATED` or `TIME_ENTRY_DELETED`: 1 h, 2 h, 1 h ended at 2 h.
