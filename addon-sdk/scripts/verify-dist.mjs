@@ -97,6 +97,7 @@ const subpaths = {
   define: [
     "AddonDefinitionError",
     "defineAddon",
+    "redefineAddon",
     "handlersFor",
     "httpResponse",
     "json",

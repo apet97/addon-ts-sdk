@@ -787,6 +787,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `redefineAddon(addon, changes)` in `/define` gives the same add-on with other parts: the migrations of an earlier
+  release, another store, or jobs that a tool watches. `checkInvariants` uses it for `upgrade`, which refused an add-on
+  with a projection.
 - `parseCsv` and `parseTime` in `/define` read a file that a person imports. `parseCsv` gives the records of a CSV text, or
   the row whose quote does not close. `parseTime` reads a date and time in a time zone. It refuses one that does not
   exist, such as 30 February, and says when a clock change skipped it.

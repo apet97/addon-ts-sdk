@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { canPerform } from "@apet97/clockify115-sdk/capabilities";
 import { expect, it } from "vitest";
-import { uses } from "../../create-clockify-addon/src/ready.mjs";
+import { uses } from "../../create-clockify-addon/src/spec-rules.mjs";
 
 type Operation = Parameters<typeof canPerform>[0];
 const examples = resolve(import.meta.dirname, "../../examples");
