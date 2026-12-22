@@ -56,6 +56,13 @@ export function openLine(decisions) {
   );
 }
 
+/** The values that `choice` can have. A question without an entry is always one of the kit. */
+const choicesOf = (decision) =>
+  decisionPoints
+    .find(({ id }) => id === decision)
+    .options.map(({ id }) => id)
+    .join(" | ");
+
 /**
  * The questions that the spec raises and that have no entry in it, as `--workflow propose` asks them. A project without
  * a proposal never sees that list.
@@ -67,7 +74,7 @@ function neverAsked(decisions) {
     `This spec raises ${counted(missing.length, "question")} without an answer in "decisions" of addon.spec.json, so nobody checked that the code does what the requester wants. Find each answer in the request, or ask the requester. Then record it there, and test it:`,
     ...missing.map(
       ({ id, question, triggers }) =>
-        `- ${id}: ${question} (${triggers.join("; ")})`,
+        `- ${id}: ${question} (${triggers.join("; ")}) "choice" is ${choicesOf(id)}.`,
     ),
   ].join("\n");
 }

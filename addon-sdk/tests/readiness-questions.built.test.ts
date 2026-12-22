@@ -65,6 +65,9 @@ it(
       expect(status).toBe("warn");
       expect(message).toContain("without an answer");
       expect(named).toEqual(proposed.map(({ id }) => id));
+      expect([...message.matchAll(/ "choice" is (.+)\.$/gm)].map(([, values]) => values)).toEqual(
+        proposed.map(({ options }) => options.map(({ id }) => id).join(" | ")),
+      );
     }
     expect(bare.named).toEqual(["period.runningTimers", "settings.zero"]);
     expect(asked.named).toEqual([...bare.named, "records.handEdits"]);
