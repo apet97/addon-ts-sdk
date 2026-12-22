@@ -70,3 +70,35 @@ it(
   },
   readinessTimeoutMs,
 );
+
+it(
+  "passes a job that goes on where the kit stopped it, and fails one that starts over",
+  async () => {
+    const [rows, again] = await Promise.all([
+      peopleCheck(`for (const { sql, params } of statements) {
+    const rowKey = params[1];
+    await ctx.processRow({
+      rowKey,
+      marker: rowKey,
+      async send(marker) {
+        await ctx.db.run({ sql, params });
+        return { status: "created", value: { id: marker } };
+      },
+    });
+  }`),
+      // The handler catches the error of the stop, and says that it succeeded.
+      peopleCheck(
+        "for (const statement of statements)\n    for (let turn = 0; turn < 4; turn++) await ctx.fencedAtomic([statement]).catch(() => undefined);",
+      ),
+    ]);
+    expect(rows).toMatchObject({
+      status: "pass",
+      message: expect.stringMatching(/ their next run did the rest: store\.$/),
+    });
+    expect(again).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(/to D1: store \(1,2\d\d queries .*the next run starts over/),
+    });
+  },
+  readinessTimeoutMs,
+);

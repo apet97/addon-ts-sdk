@@ -19,6 +19,8 @@ const settleMs = 15_000;
 const nextScheduleMs = 8 * 24 * 3_600_000;
 /** After this time each job that runs every hour or more often is due again. Links and viewers last longer. */
 const nextHourMs = 61 * 60_000;
+/** How soon the timer of a Worker checks the schedules again. */
+const nextCheckMs = 5 * 60_000;
 /** How often the check presses the buttons that the last ones and the jobs left on the pages. */
 const maxRounds = 4;
 const pollMs = 20;
@@ -150,15 +152,16 @@ const urlOf = (path, query) => {
  * one.
  */
 function jobRuns(db, traffic, workspaceId) {
+  /** Wait until no job runs. It gives false when one still does. */
   async function settle() {
-    if (!db) return;
+    if (!db) return true;
     const until = performance.now() + settleMs;
     for (;;) {
       const running = await db.run({
         sql: "SELECT id FROM clockify_job_receipts WHERE status = 'running'",
         params: [],
       });
-      if (!running.length || performance.now() > until) return;
+      if (!running.length || performance.now() > until) return !running.length;
       await new Promise((done) => setTimeout(done, pollMs));
     }
   }
@@ -167,8 +170,7 @@ function jobRuns(db, traffic, workspaceId) {
     /** Run `act` under `label` and wait for the jobs that it started. */
     async during(label, act) {
       const result = await traffic.during(label, act);
-      await settle();
-      return result;
+      return { ...result, settled: await settle() };
     },
     of: (job, own = true) =>
       traffic.jobs.filter(
@@ -207,7 +209,7 @@ export function createExercise(options) {
     ...plan.slots
       .filter(({ type }) => type === "Job")
       .map(({ id, uses }) => ({ job: id.replace(/^jobs\./, ""), uses })),
-    ...plan.kept.map((one) => ({ ...one, kept: true })),
+    ...plan.kept,
   ];
   const runs = jobRuns(
     jobs.length ? storage.db : undefined,
@@ -567,14 +569,33 @@ export function createExercise(options) {
   const refusals = new Map();
   /** Run the scheduled jobs that are due. */
   async function runSchedules() {
-    // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
-    for (let turn = 0; turn < (schedules?.length ?? 0); turn++) {
-      const { value: outcomes } = await runs.during("the schedule", () =>
-        app.runSchedules(),
+    if (!schedules?.length) return;
+    // A job can wait until another one has ended, and the kit stops one before the limit of D1. Then it starts, or goes
+    // on, when the schedules are checked again.
+    for (let turn = 0; turn <= schedules.length; turn++) {
+      const { value: outcomes, settled } = await runs.during(
+        "the schedule",
+        () => app.runSchedules(),
       );
-      for (const { job, reason: refusal } of outcomes)
+      let waits = false;
+      for (const {
+        job,
+        workspaceId,
+        status,
+        reason: refusal,
+        completion,
+      } of outcomes) {
         refusals.set(job, refusal);
-      if (!outcomes.some(({ status }) => status === "refused")) break;
+        waits ||= status === "refused";
+        if (!settled) continue;
+        // A handler can catch the error of that stop, so ask the kit how the run ended.
+        const ended = await completion?.catch(() => undefined);
+        if (ended?.reason !== "query-limit") continue;
+        waits = true;
+        const run = runs.of(job, workspaceId === clock.workspaceId).at(-1);
+        if (run) run.atLimit = true;
+      }
+      if (!waits) break;
     }
   }
 
@@ -905,7 +926,11 @@ export function createExercise(options) {
 
   /** Open each page and view once in a workspace with many people, and let the jobs of a Worker run once more there. */
   async function manyPeople() {
-    const before = jobs.map(({ job }) => [...runs.of(job)]);
+    const seen = new Map(jobs.map(({ job }) => [job, runs.of(job).length]));
+    const before = jobs.map(({ job }) => ({
+      job,
+      worked: runs.of(job).some(({ status }) => status === "succeeded"),
+    }));
     options.addPeople();
     // What waits or breaks there is a finding of these two checks only.
     const there = (act) => traffic.withoutTime(() => expecting(act));
@@ -926,29 +951,41 @@ export function createExercise(options) {
     );
     checks.push(pagesCheck(visits));
     if (!options.worker || !jobs.length) return;
-    await there(async () => {
-      use.again();
-      await use.walk();
-      for (const slot of slots.filter(({ route }) =>
-        buttonPaths.has(route.path),
-      ))
-        await runs.during(nameOf(slot), () =>
-          call(slot, sampleOf(slot, clock, false)),
-        );
-      await clock.advance(nextScheduleMs);
-      await runSchedules();
-      await runs.settle();
-    });
-    checks.push(
-      peopleCheck(
-        jobs.map(({ job, kept }, at) => ({
-          job,
-          kept,
-          worked: before[at].some(({ status }) => status === "succeeded"),
-          runs: runs.of(job).slice(before[at].length),
-        })),
-      ),
-    );
+    let first = true;
+    /** Let these jobs run once, and give the runs of each since the last round. */
+    const work = async (wanted) => {
+      await there(async () => {
+        // The forms save what a job needs, and they start one that has no schedule.
+        if (first || !wanted.every(({ job }) => schedules?.includes(job))) {
+          use.again();
+          await use.walk();
+          for (const slot of slots.filter(({ route }) =>
+            buttonPaths.has(route.path),
+          ))
+            await runs.during(nameOf(slot), () =>
+              call(slot, sampleOf(slot, clock, false)),
+            );
+        }
+        // The kit starts a job that goes on at the next check of the schedules, and any other one after its period.
+        for (const wait of first
+          ? [nextScheduleMs]
+          : [nextCheckMs, nextScheduleMs]) {
+          await clock.advance(wait);
+          await runSchedules();
+          if (wanted.every(({ job }) => runs.of(job).length > seen.get(job)))
+            break;
+        }
+        await runs.settle();
+      });
+      first = false;
+      return wanted.map(({ job }) => {
+        const all = runs.of(job);
+        const from = seen.get(job);
+        seen.set(job, all.length);
+        return all.slice(from);
+      });
+    };
+    checks.push(await peopleCheck(before, work, options.worker.withoutStop));
   }
 
   /** Give the add-on an address and a secret again, so that the next runs of its jobs can send messages. */
