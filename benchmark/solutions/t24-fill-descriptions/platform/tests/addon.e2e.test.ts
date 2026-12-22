@@ -106,8 +106,9 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     body,
   } of routes) {
     const response = await clock.sendFromComponent(url, { method, body });
-    // A sample path parameter may name nothing, so such a route only has to accept the caller.
-    if (params)
+    // A sample path parameter or body may name nothing (a 404 is a fine answer), so a route only has to
+    // accept the caller and not fail. tests/routes.test.ts checks what each route answers.
+    if (params || !start)
       assert.ok(
         response.status < 500 && ![401, 403, 405].includes(response.status),
         path + " returned " + response.status,

@@ -24,22 +24,22 @@ For a plain-language request that a person must approve, follow `request-workflo
 
 ## Commands
 
-| Command                | Purpose                                                                                                                                  |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`          | Rerun the signed offline test on each change.                                                                                            |
-| `npm run start`        | Start the add-on. It needs the variables in `deploy.md`.                                                                                 |
-| `npm run typecheck`    | Type-check the project.                                                                                                                  |
-| `npm run spec:check`   | Check that the spec, handlers and generated files agree. Read-only.                                                                      |
-| `npm run doctor`       | Check the spec and list missing or unused handler files. Read-only.                                                                      |
-| `npm run ready`        | Check Marketplace readiness, with the add-on running in the emulator.                                                                    |
-| `npm run studio`       | Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.                                                |
-| `npm run regenerate`   | Rebuild `src/generated/`, `manifest.json` and the skill, and add missing handler files.                                                  |
-| `npm run lint`         | Run ESLint.                                                                                                                              |
-| `npm run format`       | Format every file with Prettier. The Claude Stop hook runs it first.                                                                     |
-| `npm run format:check` | Check the format with Prettier. When it fails, run `npm run format`.                                                                     |
-| `npm run test`         | Run the tests in `tests/`.                                                                                                               |
-| `npm run verify:fast`  | Type-check and check the generated files. It lists an unwritten handler as `pending`. The Claude Stop hook runs it, then `npm run lint`. |
-| `npm run verify`       | Run all checks and the signed offline test. It fails while a handler that lists `uses` is still the generated stub.                      |
+| Command                | Purpose                                                                                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`          | Rerun the signed offline test on each change.                                                                                                                                                                                                           |
+| `npm run start`        | Start the add-on. It needs the variables in `deploy.md`.                                                                                                                                                                                                |
+| `npm run typecheck`    | Type-check the project.                                                                                                                                                                                                                                 |
+| `npm run spec:check`   | Check that the spec, handlers and generated files agree. A file that an older generator wrote fails; run `npm run regenerate`. Read-only.                                                                                                               |
+| `npm run doctor`       | Check the spec and list missing or unused handler files. Read-only.                                                                                                                                                                                     |
+| `npm run ready`        | Check Marketplace readiness, with the add-on running in the emulator.                                                                                                                                                                                   |
+| `npm run studio`       | Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.                                                                                                                                                               |
+| `npm run regenerate`   | Rebuild `src/generated/`, `manifest.json` and the skill, replace each file that an older generator wrote and you did not edit, and add missing handler files. A `kept` line names a file that you edited and that the generator now writes differently. |
+| `npm run lint`         | Run ESLint.                                                                                                                                                                                                                                             |
+| `npm run format`       | Format every file with Prettier. The Claude Stop hook runs it first.                                                                                                                                                                                    |
+| `npm run format:check` | Check the format with Prettier. When it fails, run `npm run format`.                                                                                                                                                                                    |
+| `npm run test`         | Run the tests in `tests/`.                                                                                                                                                                                                                              |
+| `npm run verify:fast`  | Type-check and check the generated files. It lists an unwritten handler as `pending`. The Claude Stop hook runs it, then `npm run lint`.                                                                                                                |
+| `npm run verify`       | Run all checks and the signed offline test. It fails while a handler that lists `uses` is still the generated stub.                                                                                                                                     |
 
 Every command and refusal code is in `node_modules/create-clockify-addon/README.md`.
 

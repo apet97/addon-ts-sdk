@@ -106,8 +106,9 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     body,
   } of routes) {
     const response = await clock.sendFromComponent(url, { method, body });
-    // A sample path parameter may name nothing, so such a route only has to accept the caller.
-    if (params)
+    // A sample path parameter or body may name nothing (a 404 is a fine answer), so a route only has to
+    // accept the caller and not fail. tests/routes.test.ts checks what each route answers.
+    if (params || !start)
       assert.ok(
         response.status < 500 && ![401, 403, 405].includes(response.status),
         path + " returned " + response.status,
@@ -151,11 +152,28 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     if (type === "SETTINGS_UPDATED")
       assert.ok((await clock.sendLifecycle(type, { settings: [] })).ok, type);
   }
+  // Each example names a record the emulator holds, so a handler that reads the entity again finds it.
+  const tables = [
+    [/TIMER|TIME_ENTRY/, "entries"],
+    [/PROJECT/, "projects"],
+    [/CLIENT/, "clients"],
+    [/TAG/, "tags"],
+  ] as const;
+  const seeded = (event: string) => {
+    const table = tables.find(([pattern]) => pattern.test(event))?.[1];
+    const record = table ? clock.state[table][0] : undefined;
+    return record
+      ? {
+          id: record.id,
+          ...(typeof record.userId === "string" && { userId: record.userId }),
+        }
+      : {};
+  };
   for (const { event, path, payload, once } of webhookExamples) {
     const send = () =>
       clock.sendWebhook(
         event,
-        { ...payload, workspaceId: clock.workspaceId },
+        { ...payload, ...seeded(event), workspaceId: clock.workspaceId },
         { path },
       );
     const delivery = await send();
