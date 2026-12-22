@@ -358,9 +358,8 @@ test("the right people are told", async (t) => {
         `${imports}
 test("the new link opens the same page after the old one ended", async (t) => {
   const day = 86_400_000;
-  const began = Date.now();
-  t.mock.timers.enable({ apis: ["Date"], now: began });
-  const { call, anonymous } = await startTwin(t);
+  const { call, anonymous, now, advance } = await startTwin(t);
+  const began = now();
   const renew = async () => {
     const { status, body } = await call("/actions/renew", { method: "POST", body: { client: "client-42" } });
     assert.equal(status, 200, JSON.stringify(body));
@@ -371,10 +370,10 @@ test("the new link opens the same page after the old one ended", async (t) => {
   };
   const first = await renew();
   assert.equal(first.until, new Date(began + 30 * day).toISOString().slice(0, 10));
-  t.mock.timers.setTime(began + 29 * day);
+  await advance(29 * day);
   const second = await renew();
   assert.equal((await first.open()).status, 200);
-  t.mock.timers.setTime(began + 31 * day);
+  await advance(2 * day);
   assert.equal((await first.open()).status, 401);
   const page = await second.open();
   assert.equal(page.status, 200);
