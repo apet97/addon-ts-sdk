@@ -121,14 +121,17 @@ describe("the verification of the request-to-add-on workflow", { timeout: 600_00
     const file = join(directory, "workflow/invariants.ts");
     const runs = directory + "-runs.log";
     onTestFinished(() => rm(runs, { force: true }));
-    // The test spreads the invariants when it runs, not when the file loads.
+    // Each run of the suite has a process of its own. The workflow also loads the suite for its names, and checks no rule.
     await writeFile(
       file,
       `import { appendFileSync } from "node:fs";\n${await readFile(file, "utf8")}
-const { steps } = invariants;
-Object.defineProperty(invariants, "steps", {
-  enumerable: true,
-  get: () => (appendFileSync(${JSON.stringify(runs)}, "run\\n"), steps),
+const [rule] = invariants.invariants;
+const { check } = rule!;
+Object.assign(rule!, {
+  check(world: InvariantWorld) {
+    appendFileSync(${JSON.stringify(runs)}, \`\${process.pid}\\n\`);
+    return check(world);
+  },
 });
 `,
     );
@@ -143,7 +146,7 @@ Object.defineProperty(invariants, "steps", {
       await rm(runs, { force: true });
       const { checks } = await verifyAddon({ directory, offline: false });
       expect(checks.filter(({ ok }) => !ok).map(({ id }) => id)).toEqual(["scripts"]);
-      return (await readFile(runs, "utf8")).trim().split("\n").length;
+      return new Set((await readFile(runs, "utf8")).trim().split("\n")).size;
     };
     expect(await verified()).toBe(1);
 

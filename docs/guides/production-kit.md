@@ -140,6 +140,11 @@ minute too. When such a call needs a value of the record, read the record once m
 Clockify SDK's `runWrite` or `resendRefusedWrite` sends again with an old body, and another call
 between the read and the update. A create needs no `read`.
 
+A job needs `writeOnce` for each write that Clockify applies again when it comes again, such as a create or
+`balances.update`: the job runs again after an error, and a sent write whose answer was lost would happen twice. Store
+which writes were sent, so that the next run leaves them out. `--check` reports a job's write of this kind without a
+helper as `E_BARE_WRITE`.
+
 An update replaces the record, or a whole list such as the members of a project. Clockify resets what the body leaves
 out, and its answer does not say so: `projects.update` with a name and a rate makes the project private and not
 billable. Build each body from the record with the helper of `@apet97/clockify115-sdk/updates` that the handler stub

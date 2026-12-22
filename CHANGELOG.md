@@ -128,6 +128,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   asks for the next one. Clockify's rows do not say that there are more, so such an add-on missed every row after the
   first 50. Migration: read the list with `listAll`, ask for the next pages, or give the reason in a
   `// first-page: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_BARE_WRITE` for a write of a job that Clockify applies again each time that it
+  comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or `resendRefusedWrite` sends it.
+  A job runs again after an error, so a lost answer gave a person the same days twice. The check follows the write through
+  the functions of the project, and says when it cannot. Migration: send the write with `writeOnce` and store that it was
+  sent, or give the reason in a `// bare-write: <reason>` comment above the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
@@ -521,6 +526,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   caught the error passed both. `checkAddonReadiness({ invariants: false })` leaves the invariants out.
   The local host's report and `state()` list the refused requests in `refusals`. The runtime checks now
   run the twin with `decisions: "model"`, as `checkInvariants` does.
+- `twin.refusals` warns when the `transport` of the project's tests answers a write of the add-on itself. The emulator
+  never got such a write, but the check said that it had "a measured answer for each request". `startTwin` and
+  `checkInvariants` write one line `warning E_TWIN_STAND_IN <operation>` for each such operation.
+- `checkInvariants` takes the faults that no step has met yet away while its rules run, and puts them back for the next
+  step. Before, a rule that opened a page could meet the fault that a step was to meet.
 - `checkInvariants` aims each twin fault at the add-on's own requests (those that send
   `X-Addon-Token`) unless the fault sets `caller`, and so does `world.clock.inject` inside a run.
   Before, an injected fault such as `clockify-429` took the next matching request from any caller,
@@ -560,6 +570,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `workflow/PROPOSAL.md` lists each rule, step and fault of the loaded invariants. It read them from the text of the file,
+  so the person who approves did not see one that code makes, such as `...kinds.map((kind) => ({ name: … }))`.
+- A request to the add-on that gets no answer in time names its path, the time and the Clockify request that it waited for.
+  Before, a test with `sendComponent` and the other send functions of the emulator ended with `error: ''`.
 - `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
   a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, and each approval
   event submits a week of its own with an hour on a project, so all of them arrive in one run, in any order, and a

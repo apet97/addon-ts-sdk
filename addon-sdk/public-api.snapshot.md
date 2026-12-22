@@ -8690,7 +8690,10 @@ export interface CheckInvariantsOptions {
      * its hourly job runs after this.
      */
     settle?(world: InvariantWorld): unknown;
-    /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
+    /**
+     * Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. One
+     * that no request has met waits for a later step: it never hits what a rule opens.
+     */
     readonly faults?: readonly InvariantFault[];
     /** The chance of a fault before each step, and of one of an outside service for each message. The default is 0.3. */
     readonly faultRate?: number;
@@ -9110,14 +9113,23 @@ export interface RefusalLog {
      * log is added and written as a warning. A request without an add-on token is a person's and is not logged.
      */
     watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch;
+    /**
+     * Put the result in the place of a test's `transport`. It answers the same. When the transport itself answers a write
+     * of the add-on with a success, the twin never gets the write, so no refusal can say that its answer is not measured.
+     * Each such operation is written as a warning, once.
+     */
+    standIns<T extends readonly unknown[]>(transport: Transport<T>): Transport<T>;
 }
+type Transport<T extends readonly unknown[]> = (request: Request, ...others: T) => Promise<Response>;
 /** Collect the requests of an add-on that the twin refuses. */
 export declare function refusalLog(): RefusalLog;
 /**
  * One line that starts with `warning E_TWIN_REFUSAL`. `create-clockify-addon` finds it in the output of a project's
- * tests: `npm run verify` shows it, and `--ready` and `--workflow verify` fail.
+ * tests: `npm run verify` shows it, and `--ready` and `--workflow verify` fail. They only name the lines with
+ * `warning E_TWIN_STAND_IN`.
  */
 export declare function formatRefusal({ operation, method, path, reason }: TwinRefusal): string;
+export {};
 ```
 
 ### testing/updates.d.ts
@@ -9293,8 +9305,19 @@ export declare function emulatorRefusals(clock: Emulator): {
  * the add-on.
  */
 export declare function letPeopleWait(clock: Emulator, time: VirtualTime): typeof fetch;
+/**
+ * The emulator gives up on an add-on that answers too late, with an error that names no request and no cause. Let the
+ * error say which request it was, how long it waited and what Clockify still owed. Returns a function through which each
+ * request of the add-on to Clockify must go.
+ */
+export declare function explainTimeouts(clock: Emulator): (request: Request, send: () => Promise<Response>) => Promise<Response>;
 /** A fault hits the add-on's own requests unless it names a caller, so a person of a test never gets one. */
 export declare function aimFaults(clock: Pick<InvariantEmulator, "inject">): void;
+/**
+ * Take the queued faults away while the result runs its work, and put them back after it. A rule often opens a page, and
+ * a fault that no request of the steps has met yet would make that page fail in a right add-on.
+ */
+export declare function holdFaults(clock: Pick<InvariantEmulator, "inject" | "clearFaults">): <T>(work: () => Promise<T>) => Promise<T>;
 export {};
 ```
 
