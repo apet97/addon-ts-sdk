@@ -9,6 +9,10 @@ const wanted = (entry: { description?: string | null }) =>
 
 const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
   const { start, end, userIds } = ctx.data as SweepData;
+  const inRange = (entry: { timeInterval: { start: string } }) => {
+    const at = Date.parse(entry.timeInterval.start);
+    return at >= Date.parse(start) && at < Date.parse(end);
+  };
   const wrong = async () => {
     const found = [];
     for await (const entry of timeEntriesIn(
@@ -29,7 +33,7 @@ const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
       for (const entry of left) {
         const timeEntryId = entry.id;
         await ctx.fence();
-        // A person can edit the entry while the write waits after a 429, so each send reads it again.
+        // A person can edit or move the entry while the sweep writes others, so each send reads it again.
         await writeOnce(
           (current) =>
             ctx.clockify.timeEntries.update({
@@ -43,7 +47,9 @@ const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
               const current = await ctx.clockify.timeEntries.get({
                 timeEntryId,
               });
-              return current.billable === wanted(current) ? undefined : current;
+              return current.billable === wanted(current) || !inRange(current)
+                ? undefined
+                : current;
             },
           },
         );
