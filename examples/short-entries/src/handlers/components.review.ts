@@ -12,13 +12,13 @@ const minutes = (seconds: number) =>
   `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 
 const handler: ComponentHandler<"components.review"> = async (ctx) => {
-  const [workspace, entries] = await Promise.all([
+  const [workspace, { entries, total }] = await Promise.all([
     ctx.clockify.workspaces.get(),
     shortEntries(
       database(ctx.db),
       ctx.workspaceId,
       ctx.settings.minimumMinutes,
-      MAX_ROWS + 1,
+      MAX_ROWS,
     ),
   ]);
   return defineComponent({
@@ -28,16 +28,10 @@ const handler: ComponentHandler<"components.review"> = async (ctx) => {
         ${workspace.name ?? ""}: entries shorter than
         ${String(ctx.settings.minimumMinutes)} minutes.
       </p>`,
-      ...(entries.length > MAX_ROWS
-        ? [
-            html`<p>
-              Only the ${String(MAX_ROWS)} shortest entries are listed.
-            </p>`,
-          ]
-        : []),
       blocks({
         label: "Short entries",
-        items: entries.slice(0, MAX_ROWS),
+        items: entries,
+        total,
         empty: "No short entries.",
         key: (entry) => entry.entryId,
         order: (a, b) => a.seconds - b.seconds,

@@ -24,7 +24,7 @@ request workflow made it from [`workflow/request.md`](workflow/request.md); its 
   is not there by then is missing until it is next saved.
 - An entry that Clockify shows and then does not find for 1.5 seconds counts as deleted. It comes back when it is next
   saved.
-- The page lists at most 1000 entries, the shortest ones, and says when there are more.
+- The page lists at most 1000 entries, the shortest ones, and says how many there are.
 
 ## Tests
 
