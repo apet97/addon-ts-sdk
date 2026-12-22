@@ -484,6 +484,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   read that Clockify refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
+- `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
+  every field of the entry. Before, an edit that a person made during the tag calls was lost, and an entry that they
+  shortened became long again.
 - `time-ledger` counts a stopped timer, a restored entry and the first part of a split entry at
   once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
 - `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
@@ -840,6 +843,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   the CLI's structured fields and stderr prefix (never the agent's answer), t28's re-run test
   compares entry state and `changed` rather than counting update requests, and new reference
   solutions cover t12 and t19 (raw) and t26–t30 (platform).
+- The platform reference solutions of t09, t27 and t28 read the record directly before they save it, and decide again from
+  that read. Before, they wrote a tag name that a person had just changed, flagged an entry that had moved to a working
+  day, and swept an entry that had moved out of the month. `solution-edits.built.test.ts` changes the record during the
+  add-on's other calls.
 - `npm run generate:behavior` also copies the model's `errors.match` matchers. `npm run docs:agents`
   reads documented constants through the type checker, so a constant that reads the model renders
   its value.
