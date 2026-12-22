@@ -281,8 +281,11 @@ export interface OutsideTarget {
   readonly address: string;
   /** Why the add-on does not call a typed address, as far as its text tells. `call` throws it too. */
   readonly refused: OutsideAddressError | undefined;
-  /** Call it. `leaves` runs directly before the request leaves, so a call that fails without it sent nothing. */
-  call(init?: RequestInit, leaves?: () => void): Promise<Response>;
+  /**
+   * Call it. `leaves` runs directly before the request leaves, so a call that fails without it sent nothing. A larger
+   * answer than `maxAnswerBytes` fails.
+   */
+  call(init?: RequestInit, leaves?: () => void, maxAnswerBytes?: number): Promise<Response>;
 }
 
 export interface OpenedOutside {
@@ -373,14 +376,14 @@ export async function openOutside(
     return {
       address: href,
       refused,
-      async call(init, leaves) {
+      async call(init, leaves, maxAnswerBytes = MAX_ANSWER_BYTES) {
         if (refused) throw refused;
         const url = new URL(href);
         return boundedFetch({
           deadlineMs: /^(?:get|head)$/i.test(init?.method ?? "GET")
             ? READ_DEADLINE_MS
             : SEND_DEADLINE_MS,
-          maxResponseBytes: MAX_ANSWER_BYTES,
+          maxResponseBytes: maxAnswerBytes,
           // The lookup of the name runs under the deadline and the caller's signal, and nothing is sent when it throws.
           fetch: async (input, options) => {
             if (typed) await checkName(url.hostname);

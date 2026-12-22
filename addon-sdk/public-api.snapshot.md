@@ -8753,7 +8753,10 @@ export interface OutsideReceiver extends AsyncDisposable {
     readonly calls: readonly OutsideCall[];
     /** Answer the next calls with these, in this order. After them, `answer` answers. */
     answerNext(...answers: OutsideAnswer[]): void;
-    /** How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200 with `{}`. */
+    /**
+     * How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200
+     * with `{"ok":true}`, which is also what the Slack Web API says about a message that it took.
+     */
     answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
     /** Close the server and every connection that still waits. */
     close(): Promise<void>;
@@ -10212,7 +10215,7 @@ export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMi
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
 export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery } from "./deliveries.js";
-export type { Deliver, DeliveryMessage, DeliveryResult, LostAnswer } from "./deliver.js";
+export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
 export type { AddonSecrets } from "./secrets.js";
 export { workedDays, workShifts, type WorkShift } from "./shifts.js";
@@ -10678,6 +10681,7 @@ export {};
 
 ```ts
 import type { FencedAtomic } from "../jobs/fence.js";
+import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type OpenedOutside } from "./outside.js";
 /**
@@ -10686,6 +10690,15 @@ import { type OpenedOutside } from "./outside.js";
  * may be lost. The spec records the choice as the decision `delivery.lostAnswer`.
  */
 export type LostAnswer = "send-again" | "leave";
+/**
+ * What a 2xx answer means: the service took the message, it refused this message for good, or the credentials or the
+ * address are wrong and a person must correct them. The reason becomes the `reason` of the result.
+ */
+export type DeliveryAnswer = "accepted" | {
+    readonly refused: string;
+} | {
+    readonly blocked: string;
+};
 /** One message to a service outside Clockify. */
 export interface DeliveryMessage {
     /**
@@ -10715,6 +10728,14 @@ export interface DeliveryMessage {
      * say what the first one has.
      */
     readonly readBack?: string;
+    /**
+     * What a 2xx answer means, from its parsed JSON body. Give it for a service that answers 200 for a failure too and
+     * names the failure in the body, as the Slack Web API does with `"ok": false`. Without it, each 2xx answer counts as
+     * `delivered`. `refused` ends the message, and `blocked` lets it wait for a person with `until: null`. When the body
+     * does not tell whether the service has the message, throw: the message is then `unknown`, and `onError` gets the
+     * error. It is `unknown` too when the body breaks off, is not JSON or has more than 1 MiB.
+     */
+    readonly readAnswer?: (body: unknown) => DeliveryAnswer;
     /** The most sends to one address. 10 when omitted. */
     readonly maxSends?: number;
     /**
@@ -10751,8 +10772,9 @@ export type DeliveryResult =
     readonly sends: number;
 }
 /**
- * The answer was lost, and the receiver may have the message. With `leave` it is not sent again. With `readBack`, a
- * later call asks the receiver again.
+ * The receiver may have the message, and nobody knows: its answer was lost, or it answered 2xx and `readAnswer` could
+ * not read that answer. With `leave`, and after a 2xx answer, the add-on does not send it again by itself. With
+ * `readBack`, a later call asks the receiver again.
  */
  | {
     readonly status: "unknown";
@@ -10770,7 +10792,7 @@ export type DeliveryResult =
 export interface Deliver<Service extends string = string> {
     (service: Service, message: DeliveryMessage): Promise<DeliveryResult>;
 }
-export declare const DELIVERIES_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_addon_deliveries (\n        workspace_id TEXT NOT NULL,\n        addon_id TEXT NOT NULL,\n        service TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        address TEXT NOT NULL,\n        body TEXT,\n        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'delivered', 'refused', 'unknown')),\n        sends INTEGER NOT NULL,\n        may_have_arrived INTEGER NOT NULL,\n        claim TEXT,\n        reason TEXT,\n        due_at BIGINT,\n        hold_until BIGINT NOT NULL,\n        tried_at BIGINT,\n        updated_at BIGINT NOT NULL,\n        PRIMARY KEY (workspace_id, addon_id, service, message_id),\n        FOREIGN KEY (workspace_id, addon_id)\n          REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE\n      )";
+export declare const DELIVERIES_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_addon_deliveries (\n        workspace_id TEXT NOT NULL,\n        addon_id TEXT NOT NULL,\n        service TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        address TEXT NOT NULL,\n        body TEXT,\n        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'delivered', 'refused', 'unknown')),\n        sends INTEGER NOT NULL,\n        may_have_arrived INTEGER NOT NULL,\n        unread INTEGER NOT NULL DEFAULT 0,\n        claim TEXT,\n        reason TEXT,\n        due_at BIGINT,\n        hold_until BIGINT NOT NULL,\n        tried_at BIGINT,\n        updated_at BIGINT NOT NULL,\n        PRIMARY KEY (workspace_id, addon_id, service, message_id),\n        FOREIGN KEY (workspace_id, addon_id)\n          REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE\n      )";
 export declare const DEFAULT_MAX_SENDS = 10;
 /** A send without a recorded answer after this time belongs to a run that stopped. */
 export declare const DELIVERY_CLAIM_MS = 60000;
@@ -10782,12 +10804,13 @@ export interface DeliveryRules {
     readonly target: OpenedOutside["target"];
 }
 /** `ctx.deliver` of one job run. A send starts only in a transaction that checks that the run owns its job. */
-export declare function deliveries({ db, now, workspaceId, addonId, atomic, lostAnswer, target, }: DeliveryRules & {
+export declare function deliveries({ db, now, workspaceId, addonId, atomic, lostAnswer, target, onError, }: DeliveryRules & {
     readonly db: SqlDatabase;
     readonly now: () => number;
     readonly workspaceId: string;
     readonly addonId: string;
     readonly atomic: FencedAtomic;
+    readonly onError: AddonErrorReporter | undefined;
 }): Deliver;
 ```
 
@@ -12211,8 +12234,11 @@ export interface OutsideTarget {
     readonly address: string;
     /** Why the add-on does not call a typed address, as far as its text tells. `call` throws it too. */
     readonly refused: OutsideAddressError | undefined;
-    /** Call it. `leaves` runs directly before the request leaves, so a call that fails without it sent nothing. */
-    call(init?: RequestInit, leaves?: () => void): Promise<Response>;
+    /**
+     * Call it. `leaves` runs directly before the request leaves, so a call that fails without it sent nothing. A larger
+     * answer than `maxAnswerBytes` fails.
+     */
+    call(init?: RequestInit, leaves?: () => void, maxAnswerBytes?: number): Promise<Response>;
 }
 export interface OpenedOutside {
     /** `ctx.outside`. Its type is `never`, which fits the typed services of every handler. */

@@ -141,6 +141,29 @@ const specs = {
       },
     },
   },
+  slack: {
+    outside: {
+      slack: {
+        address: { url: "https://slack.com/api" },
+        sends: ["a greeting for each day"],
+      },
+    },
+    components: {
+      panel: {
+        type: "sidebar",
+        accessLevel: "ADMINS",
+        actions: { connect: {} },
+      },
+    },
+    jobs: { greet: { every: "hour" } },
+    decisions: {
+      "delivery.lostAnswer": {
+        choice: "leave",
+        by: "answered",
+        reason: "Slack does not drop a repeated message.",
+      },
+    },
+  },
   worker: {
     runtime: "worker",
     store: "d1",
@@ -174,6 +197,38 @@ const specs = {
       },
     },
   },
+};
+
+// The part of outside-service.md about Slack. The project `slack` compiles and runs it.
+const slackCode = {
+  answer: `const slackAnswer = (answer: unknown): DeliveryAnswer => {
+  const { ok, error = "no code" } = answer as { ok?: boolean; error?: string };
+  if (ok) return "accepted";
+  const reason = \`Slack answered \${error}.\`;
+  // Slack can answer these after it posted the message, so nobody knows whether it is there.
+  if (error === "internal_error" || error === "fatal_error")
+    throw new Error(reason);
+  // A code about the text is about this message. Each other code is about the token, the channel or the app.
+  return /text|msg|blocks/.test(error)
+    ? { refused: reason }
+    : { blocked: reason };
+};`,
+  message: `// The action that saves the token writes this record after it, so each save raises the revision.
+const slack = await ctx.storage.get<{ channel: string }>("settings", "slack");
+const token = await ctx.secrets.get("slackToken");
+if (slack && token)
+  results.push(
+    await ctx.deliver("slack", {
+      id,
+      to: "chat.postMessage",
+      headers: { authorization: \`Bearer \${token}\` },
+      // The ID of a channel. The ID of a person sends a direct message.
+      body: { channel: slack.value.channel, text },
+      // A message that a wrong token blocked goes out after the next save.
+      attempt: slack.revision,
+      readAnswer: slackAnswer,
+    }),
+  );`,
 };
 
 // Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
@@ -278,6 +333,25 @@ const handler: ActionHandler<"components.panel.actions.connect"> = async (
     throw new FormError({ hook: "The address did not accept a test message." });
   await ctx.secrets.put("hook", address);
   return { message: "Saved." };
+};
+export default handler;
+`,
+  },
+  slack: {
+    "src/handlers/jobs.greet.ts": `import type {
+  DeliveryAnswer,
+  DeliveryResult,
+} from "@apet97/clockify-addon-sdk/define";
+import type { JobHandler } from "../generated/handlers.js";
+
+${slackCode.answer}
+
+const handler: JobHandler<"jobs.greet"> = async (ctx) => {
+  const id = "greeting-" + new Date(ctx.now()).toISOString().slice(0, 10);
+  const text = "Good morning";
+  const results: DeliveryResult[] = [];
+  ${slackCode.message}
+  return results;
 };
 export default handler;
 `,
@@ -1047,14 +1121,20 @@ function references(types, scripts, projects) {
       [
         "| Result | What it means | What to do |",
         "| --- | --- | --- |",
-        "| `delivered` | The receiver answered 2xx, whatever happened to the body after that. | Final. |",
-        "| `refused` | The receiver refused this message, for example with 422. It does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
+        "| `delivered` | The receiver answered 2xx, whatever happened to the body after that. With `readAnswer`, the body says that the service took the message. | Final. |",
+        "| `refused` | The receiver refused this message, for example with 422, or `readAnswer` said so. It does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
         "| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer. | Keep the message. A later run calls `ctx.deliver` for it again. |",
-        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
-        "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message. | Show it. Without `readBack` it is final. With `readBack`, a later call asks the service again. |",
+        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404, a redirect or a `blocked` from `readAnswer`, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
+        "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message. | Show it. Without `readBack` it is final. With `readBack`, a later call asks the service again. |",
       ].join("\n"),
-      'The kit judges an answer by its status and does not read the body. Some services answer 200 for a failure and name it in the body, as the Slack Web API does with `"ok": false`. `ctx.deliver` takes that answer for `delivered`. Use a call that answers a failure with 4xx, such as a Slack incoming webhook.',
       `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
+      "## A service that answers 200 for a failure",
+      'The kit judges an answer by its status. Some services answer 200 for a failure too and name it in the body: the Slack Web API with `"ok": false`, and a GraphQL API with `errors`. Without `readAnswer` such an answer counts as `delivered`: nobody gets the message, and nothing says so. `npm run verify` rejects a message to the Slack Web API without it (`E_ANSWER_UNREAD`). For another service, read in its documentation how it answers a failure.',
+      'A direct message in Slack goes only through this API. Declare `"slack": { "address": { "url": "https://slack.com/api" }, "sends": ["…"] }`, and keep the token of the Slack app in `ctx.secrets`. This function says what an answer means:',
+      block("ts", slackCode.answer),
+      "In the loop of the job above, the message to Slack is:",
+      block("ts", slackCode.message),
+      "Slack documents no way to drop a repeated message, so with `send-again` a lost answer can bring it twice. An action that calls such a service with `ctx.outside.<id>.fetch()` reads the body itself, because `ok` of a `Response` is true for each 2xx answer.",
       "## Let a person type an address",
       "The page has a `secret` field, because an address such as a chat webhook holds a token:",
       stub("outside", "components.panel"),
@@ -1065,9 +1145,10 @@ function references(types, scripts, projects) {
       "Tests and local runs send nothing to the internet. `OUTSIDE_LOCAL_ORIGIN` holds one loopback origin that gets every call to an outside service, with the path and query of the real address. The generated tests set it, and `twin.outside` is the receiver there. In `workflow/invariants.ts` the same receiver is `world.outside`. The local host and `npm run ready` start one too. For a test that starts the add-on itself, `outsideReceiver` from `@apet97/clockify-addon-sdk/testing` gives one: pass its `variables` to the add-on.",
       block(
         "ts",
-        `// The next five calls get these answers, in this order.
-twin.outside.answerNext({ status: 429, retryAfter: 60 }, 504, "broken-body", "drop", "no-answer");
-// Every other call gets this one. The default is HTTP 200 with {}.
+        `// The next calls get these answers, in this order. The last one is how the Slack Web API answers a failure.
+const failure = Response.json({ ok: false, error: "invalid_auth" });
+twin.outside.answerNext({ status: 429, retryAfter: 60 }, 504, "broken-body", "drop", "no-answer", failure);
+// Every other call gets this one. The default is HTTP 200 with {"ok":true}, a success of the Slack Web API.
 twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json({ ok: true }));
 // Run the job, then read twin.outside.calls: method, path, headers and body of each call.`,
       ),

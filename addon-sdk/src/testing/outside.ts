@@ -37,7 +37,10 @@ export interface OutsideReceiver extends AsyncDisposable {
   readonly calls: readonly OutsideCall[];
   /** Answer the next calls with these, in this order. After them, `answer` answers. */
   answerNext(...answers: OutsideAnswer[]): void;
-  /** How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200 with `{}`. */
+  /**
+   * How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200
+   * with `{"ok":true}`, which is also what the Slack Web API says about a message that it took.
+   */
   answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
   /** Close the server and every connection that still waits. */
   close(): Promise<void>;
@@ -122,7 +125,7 @@ export async function outsideReceiver(
     },
     calls,
     answerNext: (...answers) => void next.push(...answers),
-    answer: () => new Response("{}", { headers: { "content-type": "application/json" } }),
+    answer: () => Response.json({ ok: true }),
     close,
     [Symbol.asyncDispose]: close,
   };

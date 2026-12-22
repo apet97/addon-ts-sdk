@@ -702,6 +702,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   reads a send that a restart cut off as a lost answer. With `send-again`, a person can start a message over after the
   limit. `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
   migration 4).
+- `readAnswer` of a message says what the body of a 2xx answer means, for a service that answers 200 for a failure too,
+  such as the Slack Web API: accepted, refused, or blocked by a wrong token or address. When nobody can read the answer,
+  the message is `unknown` and is not sent again by itself. Without the function, each 2xx answer counts as delivered.
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer was lost. The
   proposal asks it when the request names another service and the spec has a job, and the generated `addon.ts` carries it.
 - `variables` in the spec declares an operator variable that belongs to no outside service. A handler reads it on
@@ -712,10 +715,11 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   each `secret` form field and fails when a table holds it in plain text.
 - `create-clockify-addon --check` reports a call that goes around `ctx.outside` and `ctx.deliver`, or a message to a
   service that the spec does not declare (`E_OUTSIDE_UNDECLARED`), an address in the code (`E_OUTSIDE_ADDRESS`), a body or
-  a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service without a use (`E_OUTSIDE_UNUSED`) and a
-  variable read from the environment (`E_VARIABLE_UNDECLARED`). It also reports `ctx.deliver` without the decision
-  (`E_DELIVERY_UNDECIDED`), or when no job with `every` sends or starts the job that does (`E_DELIVERY_UNSCHEDULED`). An
-  add-on that calls another host must declare it. `npm run ready` warns with the npm packages that the handlers use.
+  a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service without a use (`E_OUTSIDE_UNUSED`), a
+  message to the Slack Web API without `readAnswer` (`E_ANSWER_UNREAD`) and a variable read from the environment
+  (`E_VARIABLE_UNDECLARED`). It also reports `ctx.deliver` without the decision (`E_DELIVERY_UNDECIDED`), or when no job
+  with `every` sends or starts the job that does (`E_DELIVERY_UNSCHEDULED`). An add-on that calls another host must
+  declare it. `npm run ready` warns with the npm packages that the handlers use.
 - `create-clockify-addon --check` reports a send with `ctx.outside` in a job, a webhook or a lifecycle hook, where nobody
   waits for the answer (`E_RAW_SEND`). `ctx.deliver` is the way there. A `// raw-send: <reason>` comment above the call
   accepts one whose answer the handler needs. The check, `npm run ready` and the verify step of the workflow list each

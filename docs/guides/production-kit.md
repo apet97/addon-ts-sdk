@@ -186,6 +186,11 @@ const sent = await ctx.deliver("receiver", {
 - **A wrong address loses nothing.** After a redirect, 401, 403, 404 or another answer about the
   address, the message waits with `until: null`. It goes out when the address changes, or when `attempt` rises,
   for example after a person saved the settings again.
+- **A 200 can be a failure.** The kit judges an answer by its status. Some services answer 200 for a failure too
+  and name it in the body, as the Slack Web API does. `readAnswer` of the message gets the body of a 2xx answer and
+  returns `"accepted"`, `{ refused: reason }` or `{ blocked: reason }`. A refused message ends, and a blocked one
+  waits with `until: null`. When nobody can read the answer, the message is `unknown`, and the add-on does not send
+  it again by itself.
 - **A lost answer is a decision.** After a 5xx, a broken connection, no answer or a process that
   stopped during the send, the receiver may have the message. The decision `delivery.lostAnswer` in the spec
   says whether the add-on sends it again (`send-again`) or not (`leave`). With `readBack`, the add-on asks the

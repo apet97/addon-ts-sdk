@@ -454,6 +454,7 @@ export async function startRunners(
                   workspaceId,
                   addonId,
                   atomic: context.fencedAtomic,
+                  onError,
                   ...delivery!,
                 }),
                 async sleep(ms) {

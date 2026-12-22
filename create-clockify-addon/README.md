@@ -253,6 +253,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                  |
 | `E_OUTSIDE_SENDS`                                  | Say in `outside.<id>.sends` what the add-on sends there. A message or a call with a body is refused without it.                                                                                                              |
 | `E_OUTSIDE_UNUSED`                                 | Use the declared service, or remove it from `outside`.                                                                                                                                                                       |
+| `E_ANSWER_UNREAD`                                  | Give the message to the Slack Web API `readAnswer`. Slack answers 200 for a failure too, and without the function the message counts as delivered.                                                                           |
 | `E_VARIABLE_UNDECLARED`                            | Declare the variable in `variables` and read `ctx.variables`, or in `outside.<id>.variables` for a service.                                                                                                                  |
 | `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not.                                                                                                        |
 | `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and no job with `every` sends or starts the job that does. A waiting message then never goes out.                                                                                         |
@@ -307,14 +308,15 @@ that a tool can read. The checks are:
   without an argument, `performance.timeOrigin`) fails with `E_RAW_CLOCK`,
   unless a `// raw-clock: <reason>` comment above it accepts it: a handler
   reads the time from `ctx.now()`. A call to a host that does not go through
-  `ctx.outside` or `ctx.deliver`, a variable read from the environment, an update that is sent
-  again with an old body (`E_STALE_RESEND`) and a stop of whichever timer runs
-  (`E_RECORD_UNNAMED`) fail too, and have no such comment. A limit in hours with
-  a fraction fails with `E_HOURS_FRACTION`, unless a `// hours-fraction: <reason>`
-  comment above it says why the number is whole or is no number of hours. A send
-  with `ctx.outside` where nobody waits for the answer fails with `E_RAW_SEND`,
-  unless a `// raw-send: <reason>` comment above it accepts it. It fails when it
-  cannot run.
+  `ctx.outside` or `ctx.deliver`, a message to the Slack Web API without
+  `readAnswer` (`E_ANSWER_UNREAD`), a variable read from the environment, an
+  update that is sent again with an old body (`E_STALE_RESEND`) and a stop of
+  whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
+  A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
+  `// hours-fraction: <reason>` comment above it says why the number is whole or
+  is no number of hours. A send with `ctx.outside` where nobody waits for the
+  answer fails with `E_RAW_SEND`, unless a `// raw-send: <reason>` comment above
+  it accepts it. It fails when it cannot run.
 - `outside`: for an add-on with `outside` or `variables` in its spec, the
   services that it talks to and the variables that the operator sets.
 - `packages`: a warning that names the npm packages whose code the handlers run.

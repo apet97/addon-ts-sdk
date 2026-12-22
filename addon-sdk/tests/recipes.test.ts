@@ -391,6 +391,99 @@ test("the new link opens the same page after the old one ended", async (t) => {
 });
 
 it.concurrent(
+  "outside-service.md reads what Slack answers, and sends a blocked message after the token is corrected",
+  async () => {
+    const directory = await recipe(
+      "slack",
+      `${imports}
+test("a 200 of Slack counts as its body says", async (t) => {
+  let now = new Date().setUTCHours(1, 0, 0, 0);
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { call, outside, server } = await startTwin(t);
+  const save = async (token: string) =>
+    assert.equal((await call("/actions/connect", { method: "POST", role: "admin", body: { token } })).status, 200);
+  const nextRun = async (hours = 1) => {
+    t.mock.timers.setTime((now += hours * 3_600_000));
+    const [outcome] = await server.addon.runSchedules();
+    assert.equal(outcome?.status, "started");
+    const done = await outcome.completion;
+    assert.equal(done.status, "succeeded");
+    return done.result;
+  };
+  outside.answer = ({ headers }) =>
+    Response.json(headers.get("authorization") === "Bearer right" ? { ok: true } : { ok: false, error: "invalid_auth" });
+  assert.deepEqual(await nextRun(), []);
+  await save("wrong");
+  const blocked = [
+    { status: "waiting", reason: "Slack answered invalid_auth.", until: null, mayHaveArrived: false, sends: 1 },
+  ];
+  assert.deepEqual(await nextRun(), blocked);
+  assert.deepEqual(await nextRun(), blocked);
+  assert.equal(outside.calls.length, 1);
+  await save("right");
+  assert.deepEqual(await nextRun(), [{ status: "delivered", sends: 1 }]);
+  assert.deepEqual(
+    outside.calls.map(({ path, body }) => [path, JSON.parse(body)]),
+    Array.from({ length: 2 }, () => ["/api/chat.postMessage", { channel: "U0123456789", text: "Good morning" }]),
+  );
+
+  // The next days: Slack does not want the text, and then it fails after it perhaps posted the message.
+  outside.answerNext(Response.json({ ok: false, error: "msg_too_long" }));
+  assert.deepEqual(await nextRun(24), [{ status: "refused", reason: "Slack answered msg_too_long.", sends: 1 }]);
+  outside.answerNext(Response.json({ ok: false, error: "internal_error" }));
+  const unknown = [
+    { status: "unknown", reason: "The receiver answered HTTP 200, but readAnswer could not tell what its body means.", sends: 1 },
+  ];
+  assert.deepEqual(await nextRun(24), unknown);
+  assert.deepEqual(await nextRun(), unknown);
+  assert.equal(outside.calls.length, 4);
+});`,
+    );
+    const field = (set: string) =>
+      `secret({ id: "token", name: "Token of the Slack app", set: ${set} })`;
+    for (const [file, text] of [
+      [
+        "components.panel.ts",
+        `import { form, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+
+const handler: ComponentHandler<"components.panel"> = async (ctx) =>
+  defineComponent({
+    ...page("components.panel"),
+    body: form({
+      id: "connect",
+      action: "/actions/connect",
+      fields: [${field('(await ctx.secrets.get("slackToken")) !== undefined')}],
+      submit: "Save",
+    }),
+  })(ctx);
+export default handler;
+`,
+      ],
+      [
+        "components.panel.actions.connect.ts",
+        `import { parseForm, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+import type { ActionHandler } from "../generated/handlers.js";
+
+const handler: ActionHandler<"components.panel.actions.connect"> = async (ctx) => {
+  const { token } = parseForm([${field("false")}], ctx.body);
+  if (token.kind === "replace") await ctx.secrets.put("slackToken", token.secret);
+  await ctx.storage.put("settings", "slack", { channel: "U0123456789" });
+  return { message: "Saved." };
+};
+export default handler;
+`,
+      ],
+    ] as const)
+      await writeFile(join(directory, "src/handlers", file), text);
+    await passes(directory);
+  },
+  timeoutMs,
+);
+
+it.concurrent(
   "outside-service.md sends the mail once when a person corrects the address of the chat",
   async () => {
     const directory = await recipe(

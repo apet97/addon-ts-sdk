@@ -1,4 +1,5 @@
 import type { FencedAtomic } from "../jobs/fence";
+import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { assertNever } from "../shared/assert-never";
 import {
   sql,
@@ -17,6 +18,13 @@ import { OutsideAddressError, type OpenedOutside, type OutsideTarget } from "./o
  * may be lost. The spec records the choice as the decision `delivery.lostAnswer`.
  */
 export type LostAnswer = "send-again" | "leave";
+
+/**
+ * What a 2xx answer means: the service took the message, it refused this message for good, or the credentials or the
+ * address are wrong and a person must correct them. The reason becomes the `reason` of the result.
+ */
+export type DeliveryAnswer =
+  "accepted" | { readonly refused: string } | { readonly blocked: string };
 
 /** One message to a service outside Clockify. */
 export interface DeliveryMessage {
@@ -44,6 +52,14 @@ export interface DeliveryMessage {
    * say what the first one has.
    */
   readonly readBack?: string;
+  /**
+   * What a 2xx answer means, from its parsed JSON body. Give it for a service that answers 200 for a failure too and
+   * names the failure in the body, as the Slack Web API does with `"ok": false`. Without it, each 2xx answer counts as
+   * `delivered`. `refused` ends the message, and `blocked` lets it wait for a person with `until: null`. When the body
+   * does not tell whether the service has the message, throw: the message is then `unknown`, and `onError` gets the
+   * error. It is `unknown` too when the body breaks off, is not JSON or has more than 1 MiB.
+   */
+  readonly readAnswer?: (body: unknown) => DeliveryAnswer;
   /** The most sends to one address. 10 when omitted. */
   readonly maxSends?: number;
   /**
@@ -74,8 +90,9 @@ export type DeliveryResult =
       readonly sends: number;
     }
   /**
-   * The answer was lost, and the receiver may have the message. With `leave` it is not sent again. With `readBack`, a
-   * later call asks the receiver again.
+   * The receiver may have the message, and nobody knows: its answer was lost, or it answered 2xx and `readAnswer` could
+   * not read that answer. With `leave`, and after a 2xx answer, the add-on does not send it again by itself. With
+   * `readBack`, a later call asks the receiver again.
    */
   | { readonly status: "unknown"; readonly reason: string; readonly sends: number };
 
@@ -102,6 +119,7 @@ export const DELIVERIES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clockify_addon_d
         state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'delivered', 'refused', 'unknown')),
         sends INTEGER NOT NULL,
         may_have_arrived INTEGER NOT NULL,
+        unread INTEGER NOT NULL DEFAULT 0,
         claim TEXT,
         reason TEXT,
         due_at BIGINT,
@@ -125,6 +143,7 @@ export const FIRST_RETRY_MS = 5 * MINUTE_MS;
 const MAX_RETRY_MS = DAY_MS / 2;
 /** The longest `Retry-After` that the add-on follows. */
 const MAX_RETRY_AFTER_MS = 7 * DAY_MS;
+/** The largest message, and the largest answer that `readAnswer` gets: an answer can repeat the message. */
 const MAX_BODY_BYTES = 1_048_576;
 const READS_OF_ROW = 5;
 const messageId = /^[\x21-\x7e]{1,200}$/;
@@ -152,6 +171,8 @@ type Outcome =
       readonly reason: string;
       readonly wait?: number;
       readonly hold: boolean;
+      /** A 2xx answer that nobody can read. The message is not sent again by itself, whatever the spec decided. */
+      readonly unread?: boolean;
     };
 
 interface Row {
@@ -160,6 +181,8 @@ interface Row {
   readonly body: string | undefined;
   readonly sends: number;
   readonly mayHaveArrived: boolean;
+  /** The last send got a 2xx answer that nobody could read. */
+  readonly unread: boolean;
   readonly claim: string | null;
   readonly reason: string;
   readonly dueAt: number | null;
@@ -172,6 +195,7 @@ function rowOf(row: SqlRow): Row {
     body: sqlOptionalText(row.body, "body"),
     sends: sqlInt(row.sends, "sends"),
     mayHaveArrived: sqlInt(row.may_have_arrived, "may_have_arrived") === 1,
+    unread: sqlInt(row.unread, "unread") === 1,
     claim: sqlOptionalText(row.claim, "claim") ?? null,
     reason: sqlOptionalText(row.reason, "reason") ?? "The message is not sent yet.",
     dueAt: row.due_at === null ? null : sqlInt(row.due_at, "due_at"),
@@ -209,16 +233,36 @@ function neverConnected(error: unknown): boolean {
   return false;
 }
 
+const timedOut = (error: unknown) => error instanceof Error && /timeout/i.test(error.name);
+
+/** The outcome of a 2xx answer when nobody can read what it says. */
+const unreadable = (status: number, why: string, hold = false): Outcome => ({
+  kind: "lost",
+  reason: `The receiver answered HTTP ${status}, but ${why}.`,
+  hold,
+  unread: true,
+});
+
+/** What the message's own function says about the body of a 2xx answer. */
+type Judge = (body: unknown, status: number) => Outcome;
+
 type Answer =
-  | { readonly status: number; readonly wait: number | undefined }
+  | {
+      readonly status: number;
+      readonly wait: number | undefined;
+      /** What the body of a 2xx answer says, when the message has a function that reads it. */
+      readonly says: Outcome | undefined;
+    }
   /** `sent` is false when the request did not leave the add-on. */
   | { readonly status: undefined; readonly error: unknown; readonly sent: boolean };
 
-/** Send one request. The status decides: the body of an answer is never read. */
-async function exchange(target: OutsideTarget, init: RequestInit): Promise<Answer> {
-  const { parseRetryAfterMs } = await import("@apet97/clockify115-sdk/bounded-fetch");
+/** Send one request. The status decides, and only a `judge` gets the body of a 2xx answer. */
+async function exchange(target: OutsideTarget, init: RequestInit, judge?: Judge): Promise<Answer> {
+  const { parseRetryAfterMs, ResponseTooLargeError } =
+    await import("@apet97/clockify115-sdk/bounded-fetch");
   let status: number | undefined;
   let retryAfter: string | null = null;
+  let says: Outcome | undefined;
   let sent = false;
   try {
     const answer = await target.call(
@@ -226,21 +270,30 @@ async function exchange(target: OutsideTarget, init: RequestInit): Promise<Answe
       () => {
         sent = true;
       },
+      judge && MAX_BODY_BYTES,
     );
     status = answer.status;
     retryAfter = answer.headers.get("retry-after");
-    void answer.body?.cancel().catch(() => undefined);
+    if (judge && answer.ok) says = judge(await answer.json(), status);
+    else void answer.body?.cancel().catch(() => undefined);
   } catch (error) {
-    // An answer with a status that is too large to read is still an answer.
-    const answered =
+    // An answer with a status is an answer, also when its body is too large, breaks off or is not JSON.
+    status ??=
       error instanceof Error && "statusCode" in error ? Number(error.statusCode) : Number.NaN;
-    if (!(answered >= 200)) return { status: undefined, error, sent };
-    status = answered;
+    if (!(status >= 200)) return { status: undefined, error, sent };
+    const problem =
+      error instanceof SyntaxError
+        ? "is not JSON"
+        : error instanceof ResponseTooLargeError
+          ? "is too large"
+          : "did not arrive";
+    says = judge && unreadable(status, `its body ${problem}`, timedOut(error));
   }
   const wait = parseRetryAfterMs(retryAfter);
   return {
     status,
     wait: wait === undefined ? undefined : Math.min(wait, MAX_RETRY_AFTER_MS),
+    says,
   };
 }
 
@@ -254,16 +307,38 @@ function classify(answer: Answer): Outcome {
           kind: "lost",
           reason: "The receiver did not answer.",
           // A dropped connection says nothing about the next message. A deadline does.
-          hold: answer.error instanceof Error && /timeout/i.test(answer.error.name),
+          hold: timedOut(answer.error),
         };
   const { status, wait } = answer;
   const reason = `The receiver answered HTTP ${status}.`;
-  if (status >= 200 && status < 300) return { kind: "delivered" };
+  if (status >= 200 && status < 300) return answer.says ?? { kind: "delivered" };
   if (TRY_LATER.has(status)) return { kind: "later", reason, wait, hold: status === 429 };
   if (REFUSES_MESSAGE.has(status)) return { kind: "refused", reason };
   // A redirect, or an answer about the address or the credentials, such as 401 or 404.
   if (status < 500) return { kind: "address", reason };
   return { kind: "lost", reason, wait, hold: wait !== undefined };
+}
+
+/** Ask the message's own function what a 2xx answer means. It gets data from outside, so it can fail. */
+function judged(
+  readAnswer: NonNullable<DeliveryMessage["readAnswer"]>,
+  onError?: AddonErrorReporter,
+): Judge {
+  return (body, status) => {
+    try {
+      const answer: unknown = readAnswer(body);
+      if (answer === "accepted") return { kind: "delivered" };
+      const { refused, blocked } = Object(answer) as { refused?: unknown; blocked?: unknown };
+      if (typeof refused === "string") return { kind: "refused", reason: refused };
+      if (typeof blocked === "string") return { kind: "address", reason: blocked };
+      throw new TypeError(
+        'readAnswer must return "accepted", { refused: reason } or { blocked: reason }.',
+      );
+    } catch (error) {
+      reportAddonError(onError, error, { source: "job" });
+      return unreadable(status, "readAnswer could not tell what its body means");
+    }
+  };
 }
 
 function checkMessage({ id, headers, sign, attempt = 1, maxSends = 1 }: DeliveryMessage) {
@@ -294,12 +369,14 @@ export function deliveries({
   atomic,
   lostAnswer,
   target,
+  onError,
 }: DeliveryRules & {
   readonly db: SqlDatabase;
   readonly now: () => number;
   readonly workspaceId: string;
   readonly addonId: string;
   readonly atomic: FencedAtomic;
+  readonly onError: AddonErrorReporter | undefined;
 }): Deliver {
   const scope = [workspaceId, addonId];
   const WHERE = "workspace_id = ? AND addon_id = ? AND service = ? AND message_id = ?";
@@ -310,7 +387,7 @@ export function deliveries({
         'ctx.deliver needs the answer to one question: after a lost answer, send a message again or not? Record the decision "delivery.lostAnswer" in addon.spec.json and run npm run regenerate.',
       );
     const custom = checkMessage(message);
-    const { id, sign, attempt = 1 } = message;
+    const { id, sign, attempt = 1, readAnswer } = message;
     const receiver = target(service, message.to, true);
     const readBack =
       message.readBack === undefined ? undefined : target(service, message.readBack, false);
@@ -324,6 +401,12 @@ export function deliveries({
     const key = [...scope, service, id];
     // The address can hold a token, as a Slack webhook URL does, so the table keeps only its digest.
     const address = hex(await crypto.subtle.digest("SHA-256", bytes(receiver.address)));
+    // After a 2xx answer that nobody could read, only a person may repeat the message, and only if the spec allows a
+    // repeat. A receiver that can be asked answers first.
+    const startsOver =
+      lostAnswer === "send-again" && !readBack
+        ? "(state IN ('waiting', 'refused') OR (state = 'unknown' AND unread = 1))"
+        : "state IN ('waiting', 'refused')";
 
     /**
      * Store a new message, start over one that a person changed, and read it with the hold on its address. `behind` is
@@ -345,8 +428,8 @@ export function deliveries({
           `UPDATE clockify_addon_deliveries SET
              body = CASE WHEN attempt < ? AND may_have_arrived = 0 THEN ? ELSE body END,
              attempt = CASE WHEN attempt < ? THEN ? ELSE attempt END, address = ?, state = 'waiting', sends = 0,
-             reason = NULL, due_at = ?, hold_until = 0, tried_at = NULL, updated_at = ?
-           WHERE ${WHERE} AND ((attempt < ? AND state IN ('waiting', 'refused')) OR (address <> ? AND state = 'waiting'))`,
+             unread = 0, reason = NULL, due_at = ?, hold_until = 0, tried_at = NULL, updated_at = ?
+           WHERE ${WHERE} AND ((attempt < ? AND ${startsOver}) OR (address <> ? AND state = 'waiting'))`,
           [attempt, text, attempt, attempt, address, time, time, ...key, attempt, address],
         ),
         sql(`SELECT * FROM clockify_addon_deliveries WHERE ${WHERE}`, key),
@@ -384,6 +467,7 @@ export function deliveries({
         readonly state: Row["state"];
         readonly reason: string | null;
         readonly mayHaveArrived: boolean;
+        readonly unread?: boolean;
         readonly dueAt?: number;
         readonly hold?: number;
       },
@@ -392,13 +476,14 @@ export function deliveries({
       const keep = next.state === "waiting" || next.state === "unknown";
       await db.run(
         sql(
-          `UPDATE clockify_addon_deliveries SET state = ?, reason = ?, may_have_arrived = ?, due_at = ?,
+          `UPDATE clockify_addon_deliveries SET state = ?, reason = ?, may_have_arrived = ?, unread = ?, due_at = ?,
              hold_until = ?, claim = NULL, updated_at = ?${keep ? "" : ", body = NULL"}
            WHERE ${WHERE} AND state = 'sending' AND claim = ?`,
           [
             next.state,
             next.reason,
             next.mayHaveArrived ? 1 : 0,
+            next.unread ? 1 : 0,
             next.dueAt ?? null,
             next.hold ?? 0,
             now(),
@@ -433,12 +518,18 @@ export function deliveries({
 
     /**
      * After a lost answer: ask the receiver when it can be asked, then do what the spec decided. `canAsk` is false for
-     * a message that went to another address. `askNow` is false while the messages to the address wait.
+     * a message that went to another address. `askNow` is false while the messages to the address wait. After an
+     * `unread` 2xx answer, only the receiver's word or a person makes the add-on send it again.
      */
     async function lost(
       claim: string,
       sends: number,
-      { reason, wait, held = 0 }: { reason: string; wait?: number; held?: number },
+      {
+        reason,
+        wait,
+        held = 0,
+        unread = false,
+      }: { reason: string; wait?: number; held?: number; unread?: boolean },
       { canAsk, askNow }: { canAsk: boolean; askNow: boolean },
     ) {
       let absent = false;
@@ -457,19 +548,20 @@ export function deliveries({
             state: "unknown",
             reason,
             mayHaveArrived: true,
+            unread,
             dueAt: now(),
             hold,
           });
       }
+      if (!absent && (unread || lostAnswer === "leave"))
+        return settle(claim, { state: "unknown", reason, mayHaveArrived: true, unread, hold });
       if (lostAnswer === "leave")
-        return absent
-          ? settle(claim, {
-              state: "refused",
-              reason: `${reason} It does not have the message.`,
-              mayHaveArrived: false,
-              hold,
-            })
-          : settle(claim, { state: "unknown", reason, mayHaveArrived: true, hold });
+        return settle(claim, {
+          state: "refused",
+          reason: `${reason} It does not have the message.`,
+          mayHaveArrived: false,
+          hold,
+        });
       const last = sends >= maxSends;
       return settle(claim, {
         state: "waiting",
@@ -488,7 +580,11 @@ export function deliveries({
       if (sign) headers.set(sign.header, await signature(sign.secret, row.body!));
       if (!(await take(row, claim, true))) return;
       const outcome = classify(
-        await exchange(receiver, { method: "POST", headers, body: row.body! }),
+        await exchange(
+          receiver,
+          { method: "POST", headers, body: row.body! },
+          readAnswer && judged(readAnswer, onError),
+        ),
       );
       const { mayHaveArrived } = row;
       switch (outcome.kind) {
@@ -531,7 +627,7 @@ export function deliveries({
     let acted = false;
     for (let read = 0; read < READS_OF_ROW; read++) {
       const { row, hold, behind } = await open();
-      const { state, reason, sends, mayHaveArrived } = row;
+      const { state, reason, sends, mayHaveArrived, unread } = row;
       const canAsk = readBack !== undefined && row.address === address;
       switch (state) {
         case "delivered":
@@ -551,16 +647,16 @@ export function deliveries({
             await lost(
               claim,
               sends,
-              { reason: "The add-on stopped during the send." },
+              { reason: "The add-on stopped during the send.", unread },
               { canAsk, askNow: hold <= now() },
             );
           acted = true;
           continue;
         case "unknown": {
-          const settled = canAsk ? hold > now() || behind : lostAnswer === "leave";
+          const settled = canAsk ? hold > now() || behind : unread || lostAnswer === "leave";
           if (acted || settled) return { status: state, reason, sends };
           if (await take(row, claim, false))
-            await lost(claim, sends, { reason }, { canAsk, askNow: true });
+            await lost(claim, sends, { reason, unread }, { canAsk, askNow: true });
           acted = true;
           continue;
         }

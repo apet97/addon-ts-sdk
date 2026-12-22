@@ -499,6 +499,7 @@ export interface ScopeFinding {
     | "E_OUTSIDE_ADDRESS"
     | "E_OUTSIDE_UNUSED"
     | "E_OUTSIDE_SENDS"
+    | "E_ANSWER_UNREAD"
     | "E_VARIABLE_UNDECLARED"
     | "E_RAW_SEND"
     | "E_DELIVERY_UNDECIDED"
@@ -573,8 +574,8 @@ export interface ScopeReport {
  * and the entry types that `timeEntriesIn` reads against `period.entryTypes`.
  * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
  * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
- * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, and a variable read
- * from the environment E_VARIABLE_UNDECLARED.
+ * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, a message to the
+ * Slack Web API without `readAnswer` E_ANSWER_UNREAD, and a variable read from the environment E_VARIABLE_UNDECLARED.
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
  */

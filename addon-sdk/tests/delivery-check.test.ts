@@ -207,6 +207,48 @@ export const message = (now: number): DeliveryMessage =>
     ]);
   });
 
+  it("need readAnswer when they go to the Slack Web API, which answers 200 for a failure too", async () => {
+    const sends = ["the hours of each person"];
+    const services = {
+      slack: { address: { url: "https://slack.com/api" }, sends },
+      workspace: { address: { url: "https://acme.slack.com/api/chat.postMessage" }, sends },
+      // An incoming webhook answers a failure with 4xx.
+      webhook: { address: { url: "https://hooks.slack.com/services/T0/B0" }, sends },
+      other: { address: { url: "https://slack.example.com/api" }, sends },
+      // The check does not know an address that the operator sets or a person types.
+      variable: { address: { variable: "SLACK_URL" }, sends },
+    };
+    const { findings } = await checked(
+      { ...spec("hour", lostAnswer("leave")), outside: services },
+      {
+        "src/handlers/jobs.send.ts": job(
+          "send",
+          `const message = { id: "1", to: "", body: {} };
+  const readAnswer = () => "accepted" as const;
+  await ctx.deliver("slack", message);
+  await ctx.deliver("workspace", { ...message, readBack: "/x" });
+  await ctx.deliver("webhook", message);
+  await ctx.deliver("other", message);
+  await ctx.deliver("variable", message);
+  await ctx.deliver("slack", { ...message, readAnswer });
+  await ctx.deliver("slack", bot(message));
+  await ctx.deliver("slack", helper(message));
+  await ctx.deliver(ctx.now() > 1 ? "slack" : "other", message);`,
+          'import { bot, helper } from "../lib/slack.js";',
+        ),
+        // The type of the first helper does not say whether the message has the function, so only the second one counts.
+        "src/lib/slack.ts": `import type { DeliveryMessage } from "@apet97/clockify-addon-sdk/define";
+export const bot = (message: DeliveryMessage): DeliveryMessage => message;
+export const helper = <M>(message: M) => ({ ...message, headers: { authorization: "Bearer x" } });
+`,
+      },
+    );
+    expect(findings.map(({ code, at }) => [code, at])).toEqual(
+      [6, 7, 13, 14].map((line) => ["E_ANSWER_UNREAD", `src/handlers/jobs.send.ts:${line}`]),
+    );
+    expect(findings[0]!.message).toContain("Give the message readAnswer");
+  });
+
   it("need a scheduled job that sends them or starts the job that does", async () => {
     const send = `await ctx.deliver("chat", { id: "1", to: "/messages", body: {} });`;
     const jobs = (body: string) =>

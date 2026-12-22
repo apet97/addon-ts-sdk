@@ -33,6 +33,9 @@ const keepsStart = new Set([
 ]);
 /** More ways to start than this are not told apart. */
 const MAX_STARTS = 64;
+/** The Slack Web API: the main host or the host of a workspace. An incoming webhook answers a failure with 4xx. */
+const slackWebApi =
+  /^https:\/\/(?!hooks\.)(?:[a-z0-9-]+\.)*slack\.com(?:[/:?]|$)/i;
 /** The handlers whose answer a person waits for, by their ID. That person sees that a call failed. */
 const attended = /^(?:actions|components|links|settings|views)\b/;
 
@@ -505,8 +508,18 @@ export function outsideReader({
     }
     if (!address) return;
     const callee = bare(ts, node.expression);
-    if (isKitType(typeOf(callee), "Deliver"))
-      return { kind: "message", services: literals(address) };
+    if (isKitType(typeOf(callee), "Deliver")) {
+      const message = init && typeOf(init);
+      return {
+        kind: "message",
+        services: literals(address),
+        // A type such as DeliveryMessage has the function as an option, so it does not tell.
+        unread:
+          Boolean(message) &&
+          !(message.flags & ts.TypeFlags.Any) &&
+          !message.getProperty("readAnswer"),
+      };
+    }
     const types = fetchOf(callee);
     if (!types.length) return;
     const written = addressIn(address);
@@ -587,7 +600,7 @@ export function outsideReader({
  */
 export function outsideFinding(
   item,
-  { kind, how, name, typed, services, body, sends, at, reason },
+  { kind, how, name, typed, services, unread, body, sends, at, reason },
   outside = {},
 ) {
   /** The finding for data that goes to a service whose declaration does not say so. */
@@ -612,7 +625,22 @@ export function outsideFinding(
       };
     case "message": {
       const undeclared = services?.find((id) => !Object.hasOwn(outside, id));
-      if (services && undeclared === undefined) return unsaid("a message");
+      if (services && undeclared === undefined) {
+        const slack =
+          unread &&
+          services.find((id) => slackWebApi.test(outside[id].address?.url));
+        return (
+          unsaid("a message") ||
+          (slack
+            ? {
+                code: "E_ANSWER_UNREAD",
+                item,
+                at,
+                message: `${item} sends a message to outside.${slack} at ${at} without readAnswer. The Slack Web API answers 200 for a failure too and names it in the body, so the message counts as delivered when nobody gets it. Give the message readAnswer, which says what the body means. The recipe outside-service.md shows it for Slack.`,
+              }
+            : undefined)
+        );
+      }
       return {
         code: "E_OUTSIDE_UNDECLARED",
         item,

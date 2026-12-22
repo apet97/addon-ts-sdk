@@ -1,5 +1,7 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
@@ -88,6 +90,7 @@ async function bench(
   const clock = emulateAddon({ manifest, handler: (request) => app.fetchHandler(request) });
   onTestFinished(() => clock.close());
   let time = Date.parse("2026-12-14T09:00:00Z");
+  const errors: string[] = [];
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
     "encrypt",
     "decrypt",
@@ -102,7 +105,7 @@ async function bench(
       db,
       codec: createClockifyAesGcmTokenCodec(key),
       now: () => time,
-      onError: () => undefined,
+      onError: (error) => void errors.push((error as Error).message),
     });
   let app: AddonInstance = await boot();
   onTestFinished(() => app.shutdown());
@@ -136,6 +139,8 @@ async function bench(
     db,
     clock,
     receiver,
+    /** The messages of the errors that the add-on reported to `onError`. */
+    errors,
     start,
     message,
     /** Stop the add-on and start it again on the same database, with other variables when a test gives some. */
@@ -190,6 +195,15 @@ async function bench(
     },
   };
 }
+
+/** Read a 2xx answer of a service that answers 200 for a failure too, as the Slack Web API does. */
+const readAnswer: DeliveryMessage["readAnswer"] = (answer) => {
+  const { ok, error } = answer as { ok: boolean; error?: string };
+  if (ok) return "accepted";
+  const reason = `The service says ${error}.`;
+  return error === "invalid_auth" ? { blocked: reason } : { refused: reason };
+};
+const failure = (error: string) => Response.json({ ok: false, error });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -572,6 +586,160 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
       }
     });
 
+    it("does not take a 200 for delivered when readAnswer finds a refusal in its body", async () => {
+      const it = await bench("send-again", store);
+      it.receiver.answerNext(failure("too_long"));
+      const refused = { status: "refused", reason: "The service says too_long.", sends: 1 };
+      expect(await it.deliver({ readAnswer })).toEqual(refused);
+      it.later(DAY);
+      expect(await it.deliver({ readAnswer, body: { hours: 8 } })).toEqual(refused);
+      expect(it.receiver.calls).toHaveLength(1);
+      expect(await it.deliver({ readAnswer, body: { hours: 8 }, attempt: 2 })).toEqual({
+        status: "delivered",
+        sends: 1,
+      });
+      expect(it.receiver.calls.map(({ body }) => body)).toEqual(['{"hours":7.5}', '{"hours":8}']);
+      // Without the function the status decides, and it always decides over another answer than 2xx.
+      it.receiver.answerNext(failure("too_long"));
+      expect(await it.deliver({ id: "report-2" })).toEqual({ status: "delivered", sends: 1 });
+      it.receiver.answerNext(new Response("null", { status: 404 }));
+      expect(await it.deliver({ id: "report-3", readAnswer })).toMatchObject({
+        status: "waiting",
+        reason: "The receiver answered HTTP 404.",
+      });
+      expect(it.errors).toEqual([]);
+    });
+
+    it("keeps a message that wrong credentials blocked in a 200, and sends it when the secret changed", async () => {
+      const it = await bench("leave", store, {
+        answer: ({ headers }) =>
+          headers.get("authorization") === "Bearer right"
+            ? Response.json({ ok: true })
+            : failure("invalid_auth"),
+      });
+      const saved = (token: string, saves: number) =>
+        it.deliver({
+          readAnswer,
+          headers: { authorization: `Bearer ${token}` },
+          attempt: saves,
+        });
+      const waiting = {
+        status: "waiting",
+        reason: "The service says invalid_auth.",
+        until: null,
+        mayHaveArrived: false,
+        sends: 1,
+      };
+      expect(await saved("wrong", 1)).toEqual(waiting);
+      it.later(2 * DAY);
+      expect(await saved("wrong", 1)).toEqual(waiting);
+      expect(it.receiver.calls).toHaveLength(1);
+      expect(await saved("right", 2)).toEqual({ status: "delivered", sends: 1 });
+      expect(it.receiver.calls).toHaveLength(2);
+    });
+
+    it.each<LostAnswer>(["leave", "send-again"])(
+      "sends once when nobody can read a 2xx answer, and only a person starts it over: %s",
+      async (choice) => {
+        const it = await bench(choice, store);
+        const large = JSON.stringify("x".repeat(1_048_576));
+        const answers: [OutsideAnswer, string][] = [
+          ["broken-body", "its body did not arrive"],
+          [204, "its body is not JSON"],
+          [new Response("<html>"), "its body is not JSON"],
+          [new Response(large), "its body is too large"],
+          [
+            new Response(large, { headers: { "content-length": String(large.length) } }),
+            "its body is too large",
+          ],
+          // The function cannot read this one, so it throws.
+          [Response.json(null), "readAnswer could not tell what its body means"],
+        ];
+        const unknown = (why: string, status = 200) => ({
+          status: "unknown",
+          reason: `The receiver answered HTTP ${status}, but ${why}.`,
+          sends: 1,
+        });
+        for (const [n, [answer, why]] of answers.entries()) {
+          const fields = { id: `report-${n}`, readAnswer };
+          const expected = unknown(why, answer === 204 ? 204 : 200);
+          it.receiver.answerNext(answer);
+          expect(await it.deliver(fields)).toEqual(expected);
+          const triedAt = async () =>
+            (await it.rows()).find((row) => row.message_id === fields.id)!.tried_at;
+          const sent = await triedAt();
+          it.later(DAY);
+          expect(await it.deliver(fields)).toEqual(expected);
+          expect(await it.deliver({ ...fields, to: `${hook}/other` })).toEqual(expected);
+          // A later call takes no claim, so another run never reads that a send is on its way.
+          expect(await triedAt()).toEqual(sent);
+        }
+        expect(it.receiver.calls).toHaveLength(answers.length);
+        expect(it.errors).toEqual([expect.stringContaining("null")]);
+
+        const again = await it.deliver({
+          id: "report-0",
+          readAnswer,
+          body: { hours: 8 },
+          attempt: 2,
+        });
+        const [first, ...others] = it.receiver.calls
+          .filter(({ headers }) => headers.get("idempotency-key") === "report-0")
+          .map(({ body }) => body);
+        // As after each lost answer: the person decides over `send-again` only, and the text stays the same.
+        if (choice === "leave") expect(again).toEqual(unknown("its body did not arrive"));
+        else expect(again).toEqual({ status: "delivered", sends: 1 });
+        expect(others).toEqual(choice === "leave" ? [] : [first]);
+      },
+    );
+
+    it("asks the receiver after a 2xx answer that nobody can read, and follows what it says", async () => {
+      let lookup = 500;
+      const it = await bench("send-again", store, {
+        answer: ({ method }) => (method === "GET" ? lookup : Response.json({ ok: true })),
+      });
+      const fields = { readAnswer, readBack: `${hook}/report-1` };
+      // Another receiver cannot say what the first one has.
+      const elsewhere = { ...fields, to: `${hook}/other` };
+      const unknown = { status: "unknown", sends: 1 };
+      it.receiver.answerNext("broken-body");
+      expect(await it.deliver(fields)).toMatchObject(unknown);
+      expect(await it.deliver(elsewhere)).toMatchObject(unknown);
+      // It is asked before a person's decision counts, and it still cannot say.
+      expect(await it.deliver({ ...fields, attempt: 2 })).toMatchObject(unknown);
+      expect(await it.deliver(elsewhere)).toMatchObject(unknown);
+      // A run stops before it records what the receiver said.
+      const stop = () => Promise.reject(new Error("The run stops."));
+      it.before(/SET state = \?, reason/, stop);
+      await expect(it.deliver(fields)).rejects.toThrow();
+      it.later(DELIVERY_CLAIM_MS);
+      expect(await it.deliver(elsewhere)).toMatchObject(unknown);
+      const posts = () => it.receiver.calls.filter(({ method }) => method === "POST");
+      expect(posts()).toHaveLength(1);
+
+      lookup = 404;
+      expect(await it.deliver(fields)).toMatchObject({ status: "waiting", mayHaveArrived: false });
+      it.later(FIRST_RETRY_MS);
+      expect(await it.deliver(fields)).toEqual({ status: "delivered", sends: 2 });
+      expect(posts()).toHaveLength(2);
+    });
+
+    it("counts the answer of the last send only when a person repeats an unread message", async () => {
+      const it = await bench("send-again", store);
+      it.receiver.answerNext("broken-body");
+      expect(await it.deliver({ readAnswer })).toMatchObject({ status: "unknown" });
+      const stop = () => Promise.reject(new Error("The run stops."));
+      it.before(/SET state = \?, reason/, stop);
+      await expect(it.deliver({ readAnswer, attempt: 2 })).rejects.toThrow();
+      it.later(DELIVERY_CLAIM_MS);
+      // The second send has a lost answer, and the spec says what follows.
+      expect(await it.deliver({ readAnswer, attempt: 2 })).toMatchObject({
+        status: "waiting",
+        until: it.now + FIRST_RETRY_MS,
+        mayHaveArrived: true,
+      });
+    });
+
     it("lets one of two runs send a message", async () => {
       const it = await bench("leave", store);
       const results = await Promise.all(
@@ -667,6 +835,40 @@ describe("ctx.deliver", () => {
       "waiting",
     ]);
   }, 30_000);
+
+  it("reads the body of an answer until the deadline, once for a run", async () => {
+    const hanging = createServer((_request, response) => void response.writeHead(200).write("{"));
+    await new Promise<void>((resolve) => hanging.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      hanging.closeAllConnections();
+      hanging.close();
+    });
+    const it = await bench();
+    await it.restart({
+      variables: {
+        ...it.receiver.variables,
+        OUTSIDE_LOCAL_ORIGIN: `http://127.0.0.1:${(hanging.address() as AddressInfo).port}`,
+      },
+    });
+    const started = performance.now();
+    expect(await it.run({ id: "1", readAnswer }, { id: "2", readAnswer })).toEqual([
+      "unknown",
+      "waiting",
+    ]);
+    expect(performance.now() - started).toBeLessThan(15_000);
+    it.later(FIRST_RETRY_MS);
+    // Without the function the body does not matter.
+    expect(await it.run({ id: "3" })).toEqual(["delivered"]);
+  }, 30_000);
+
+  it("reports a readAnswer that does not say what the answer means", async () => {
+    const it = await bench("send-again");
+    const late = (() => Promise.resolve("accepted")) as unknown as typeof readAnswer;
+    expect(await it.deliver({ readAnswer: late })).toMatchObject({ status: "unknown" });
+    expect(it.errors).toEqual([
+      'readAnswer must return "accepted", { refused: reason } or { blocked: reason }.',
+    ]);
+  });
 
   it("does not follow a redirect", async () => {
     const it = await bench();
