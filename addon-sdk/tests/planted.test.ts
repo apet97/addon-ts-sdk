@@ -459,6 +459,8 @@ const spec = {
       },
     },
   },
+  // checkInvariants watches the jobs of an add-on. The planted check has to see such an add-on as well.
+  jobs: { hourly: { every: "hour" } },
   // What the handler below does. An approval needs an answer to each question that the spec raises.
   decisions: {
     "period.timeZone": { choice: "fixed", by: "answered" },
@@ -483,7 +485,7 @@ const handler: ViewHandler<"components.hours.views.lastWeek"> = async (ctx) => {
   const people = await ctx.clockify.users.list({ "include-roles": false, status: "ALL", "page-size": 200 });
   const lengths = new Map<string, number>();
   let longest = 0;
-  for await (const entry of timeEntriesIn(ctx.clockify, week, { userIds: people.map(({ id }) => id) })) {
+  for await (const entry of timeEntriesIn(ctx.clockify, week, { types: "all", userIds: people.map(({ id }) => id) })) {
     const seconds = (Date.parse(entry.timeInterval.end ?? "") - Date.parse(entry.timeInterval.start)) / 1000;
     longest = seconds > longest ? seconds : longest;
     lengths.set(entry.userId, (lengths.get(entry.userId) ?? 0) + seconds);
@@ -494,6 +496,10 @@ const handler: ViewHandler<"components.hours.views.lastWeek"> = async (ctx) => {
     users: people.map(({ id }) => ({ userId: id, hours: (lengths.get(id) ?? 0) / 3600 })),
   });
 };
+export default handler;
+`;
+const idleJob = `import type { JobHandler } from "../generated/handlers.js";
+const handler: JobHandler<"jobs.hourly"> = () => Promise.resolve();
 export default handler;
 `;
 const lazyInvariants = `import { defineInvariants, type InvariantWorld } from "@apet97/clockify-addon-sdk/testing";
@@ -597,6 +603,7 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
       join(directory, "src/handlers/components.hours.views.lastWeek.ts"),
       await format(handler, { parser: "typescript" }),
     );
+    await writeFile(join(directory, "src/handlers/jobs.hourly.ts"), idleJob);
     report = await checkPlantedBugs({ directory });
   }, runTimeoutMs);
   afterAll(() => rm(directory, { recursive: true, force: true }));
@@ -618,6 +625,14 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
   it("is reported for the wrong week, in the kit's helper and in the add-on's own arithmetic", () => {
     expect(missed(report, /^timeEntriesIn reads the period one week early/)).toHaveLength(1);
     expect(missed(report, /^`Date\.parse\(thisWeek\.start\) - DAY` is/)).toHaveLength(1);
+  });
+
+  it("is reported for an entry at the very end of the week, which only the world of the invariants has", () => {
+    const [end] = missed(
+      report,
+      /^timeEntriesIn takes an entry that starts exactly when the period ends/,
+    );
+    expect(end?.difference?.what).toBe("GET /api/last-week answered 200");
   });
 
   it("is not reported for a change that nobody can see", () => {
@@ -644,7 +659,8 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
     expect(check?.status).toBe("fail");
     expect(check?.message).toContain("timeEntriesIn reads the period one week early");
     expect(ready.ready).toBe(false);
-    expect(verified.checks.find(({ id }) => id === "verify")?.ok).toBe(true);
+    const scripts = verified.checks.find(({ id }) => id === "verify");
+    expect(scripts?.ok, scripts?.message).toBe(true);
     expect(verified.checks.find(({ id }) => id === "planted")).toMatchObject({
       ok: false,
       message: expect.stringContaining("timeEntriesIn reads the period one week early") as string,
@@ -825,7 +841,7 @@ type Client = Parameters<typeof timeEntriesIn>[0];
 const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
 export async function ids(client: Client) {
   const found: (string | undefined)[] = [];
-  for await (const entry of timeEntriesIn(client, window, { userIds: ["u1"] })) found.push(entry.id);
+  for await (const entry of timeEntriesIn(client, window, { types: "all", userIds: ["u1"] })) found.push(entry.id);
   return found;
 }
 `,
@@ -1011,11 +1027,13 @@ describe("a lazy add-on that shows nothing", { timeout: runTimeoutMs }, () => {
     );
     expect(stored).toContain("ctx.storage.put");
     await writeFile(join(directory, "src/handlers/components.hours.views.lastWeek.ts"), stored);
+    await writeFile(join(directory, "src/handlers/jobs.hourly.ts"), idleJob);
     await writeFile(
       join(directory, "src/handlers/webhooks.entries.ts"),
       `import type { WebhookHandler } from "../generated/handlers.js";
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
-  await ctx.storage.put("deleted", ctx.payload.id, true);
+  if (ctx.event === "TIME_ENTRY_DELETED") await ctx.storage.put("deleted", ctx.payload.id, true);
+  else await ctx.storage.delete("deleted", ctx.payload.id);
 };
 export default handler;
 `,
