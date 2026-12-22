@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { missedText } from "./planted/report.mjs";
+import { plantedCheck } from "./planted/report.mjs";
 import { checkPlantedBugs } from "./planted/run.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
@@ -425,17 +425,8 @@ async function planted(directory, signal) {
     if (!(error instanceof AddonSpecError)) throw error;
     return { id: "planted", status: "fail", message: error.reason };
   }
-  return report.ok
-    ? {
-        id: "planted",
-        status: "pass",
-        message: `The tests and invariants notice ${report.noticed} of ${report.tried} planted bugs. The others changed nothing that a test could see.`,
-      }
-    : {
-        id: "planted",
-        status: "fail",
-        message: report.missed.map(missedText).join("\n"),
-      };
+  const { ok, message } = plantedCheck(report);
+  return { id: "planted", status: ok ? "pass" : "fail", message };
 }
 
 /** Check a spec project against the Marketplace review rules that local code can show. */

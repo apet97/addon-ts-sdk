@@ -180,6 +180,18 @@ test("skips a row whose entry is already in Clockify", async () => {
             projectId: null,
             timeInterval: { start: "2026-12-04T11:00:00Z", end: null },
           },
+          // The entry of row 3, but of the other member.
+          {
+            id: "000000000000000000003005",
+            userId: MEMBER.id,
+            description: "Not there",
+            projectId: null,
+            timeInterval: {
+              start: "2026-12-04T10:00:00Z",
+              end: "2026-12-04T11:00:00Z",
+              duration: "PT1H",
+            },
+          },
           // It starts as the span of the file's rows ends.
           {
             id: "000000000000000000003004",

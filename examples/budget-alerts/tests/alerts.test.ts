@@ -235,6 +235,12 @@ for (const store of stores) {
       `A running timer counts until now: ${live}`,
     );
     assert.deepEqual(summary(await it.alerts()), ["time 50/1"]);
+    it.change(entry(id(2), SITE, now - 2 * DAY, 1), true);
+    await it.recompute();
+    assert.ok(
+      ((await site())?.used ?? 0) >= 6 * 3600,
+      "A report that still shows the old length does not replace a fresh webhook change.",
+    );
     it.change(entry(id(2), SITE, now - 2 * DAY, 2), false);
     await it.recompute();
     assert.ok(

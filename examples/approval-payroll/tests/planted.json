@@ -2,8 +2,8 @@
   {
     "bug": "a settings form that accepts any export address",
     "file": "src/lib/settings.ts",
-    "from": "  if (problem) return { error: problem };",
-    "to": "  if (problem && false) return { error: problem };"
+    "from": "if (problem) return { error: problem };",
+    "to": "if (problem && problem === destination) return { error: problem };"
   },
   {
     "bug": "ignoring a change to approved time",

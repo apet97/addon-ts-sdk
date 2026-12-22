@@ -216,13 +216,20 @@ The full `npm run ci:verify` sequence runs in this order.
     `curl $PUBLIC_BASE_URL/manifest` step needs a public HTTPS URL, so the gate leaves it out.
 22. **`npm run verify:examples:1`** — runs `npm run verify` in the examples of the first shard. Each
     example type-checks, checks that its spec, handlers and generated files agree
-    (`spec:check`, except `examples/e2e`, which has no spec), lints, checks formatting, runs its
-    tests and tries the [planted bugs](../../create-clockify-addon/README.md#planted-bugs). In a
-    project a bug that no test notices is a warning; `scripts/verify-examples.mjs` fails on it.
-    `npm run verify:examples` runs both shards.
+    (`spec:check`, except `examples/e2e`, which has no spec), lints, checks formatting and runs its
+    tests. `scripts/verify-examples.mjs` leaves out the last part of the `verify` script, the planted
+    bugs. `npm run verify:examples` runs both shards.
 23. **`npm run verify:examples:2`** — runs the same checks in the examples of the second shard. Add
     a new example to the shard that takes less time in CI.
-24. **`npm run verify:formal`** — checks the bounded models. See [Independent checks](#independent-checks).
+24. **`npm run verify:planted:1`** — tries every
+    [planted bug](../../create-clockify-addon/README.md#planted-bugs) in the examples of the first
+    part, without a time limit. In a project a bug that no test notices is a warning;
+    `scripts/verify-examples.mjs` fails on it. `npm run verify:planted` runs all four parts.
+25. **`npm run verify:planted:2`** — does the same for the second part.
+26. **`npm run verify:planted:3`** — does the same for the third part.
+27. **`npm run verify:planted:4`** — does the same for the fourth part. Add a new example to the part
+    that takes least time in CI.
+28. **`npm run verify:formal`** — checks the bounded models. See [Independent checks](#independent-checks).
 
 ### Independent checks
 
@@ -316,13 +323,15 @@ jobs build first, so `npm run build` and then `npm run <script>` repeat a red jo
 | `ci:sdk` | 24.x | The static checks, the SDK suite with coverage and the audits |
 | `ci:packages` | 24.x | The package contents, lint and consumers, the scaffolds and the quick starts |
 | `verify:examples:1`, `verify:examples:2` | 24.x | One shard of the examples each |
+| `verify:planted:1` to `verify:planted:4` | 24.x | The planted bugs of some examples each |
 | `verify:formal` | 24.x | The formal checks. Only this job installs TLC. |
 | `ci:minimum` | 22.13.0 | `npm run type-check`, then `npm run test:minimum` |
 
 `ci:verify` is the Node 24.x scripts in this order. `ci:minimum` repeats a part of
 the suite on the oldest Node, so `ci:verify` leaves it out. `addon-sdk/tests/ci-workflow.test.ts`
 fails when a step of `ci:verify` runs in no job or in two jobs, when a build comes before
-`verify:generated`, and when an example is in no shard or in two shards.
+`verify:generated`, and when an example is in no shard or in two shards. The same holds for the parts of
+`verify:planted`.
 
 The workflow has no `concurrency` setting, as in `clockify-ts-sdk`. So a newer push cancels no run,
 and each pushed commit gets its own result.

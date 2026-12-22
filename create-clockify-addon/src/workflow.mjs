@@ -16,7 +16,8 @@ import { basename, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { format } from "prettier";
 import { compileSpec, peer } from "./compile.mjs";
-import { plantedVerdict } from "./planted/report.mjs";
+import { plantedCheck, plantedVerdict } from "./planted/report.mjs";
+import { checkPlantedBugs } from "./planted/run.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
@@ -974,6 +975,15 @@ async function approvedInvariants(directory, state) {
   }
 }
 
+async function everyPlantedBug(directory) {
+  try {
+    return plantedCheck(await checkPlantedBugs({ directory }));
+  } catch (error) {
+    if (!(error instanceof AddonSpecError)) throw error;
+    return { ok: false, message: error.reason };
+  }
+}
+
 /**
  * Run the project's checks and tests, the approved invariants and the offline local host.
  * The invariants run from the approved file, so an edited tests/invariants.test.ts or verify
@@ -1001,9 +1011,12 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
           ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });
-  // npm run verify only warns about a bug that no check notices. Here it fails.
+  // npm run verify only warns about a bug that no check notices, and it has a time limit. Here every bug is tried.
   if (verify.code === 0)
-    checks.push({ id: "planted", ...plantedVerdict(verify.output) });
+    checks.push({
+      id: "planted",
+      ...(plantedVerdict(verify.output) ?? (await everyPlantedBug(target))),
+    });
   // npm scripts run project code, so read the approval again before trusting the files it covers.
   const after = await approvalState(target);
   checks.push(

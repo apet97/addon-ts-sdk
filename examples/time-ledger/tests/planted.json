@@ -39,7 +39,7 @@
     "bug": "a list walk that takes a rate-limited page for the end of the list",
     "file": "src/lib/sync.ts",
     "from": "        \"page-size\": page[\"page-size\"],\n      }),",
-    "to": "        \"page-size\": page[\"page-size\"],\n      }).catch((error: { statusCode?: number }) => {\n          if (error.statusCode === 429) return [];\n          throw error;\n        }),"
+    "to": "        \"page-size\": page[\"page-size\"],\n      }).catch((error: unknown) => {\n          if ((error as { statusCode?: number }).statusCode === 429) return [];\n          throw error;\n        }),"
   },
   {
     "bug": "a running entry recorded as zero seconds",

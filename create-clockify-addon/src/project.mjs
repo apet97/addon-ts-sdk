@@ -133,7 +133,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       // verify:fast lists an unwritten handler as pending, so that the Stop hook passes while the work goes on.
       // verify runs the same checks and fails on it.
       verify:
-        "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check && npm run planted",
+        "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check && npm run planted -- --within 60",
       ...(worker && { deploy: "create-clockify-addon --deploy" }),
     },
     dependencies: {

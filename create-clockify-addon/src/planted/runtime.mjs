@@ -1,6 +1,7 @@
 // Copied into a temporary copy of an add-on's src while its tests run with a planted bug. Never part of an add-on:
 // the project's own src does not import it, and no package exports it.
 import { appendFileSync, readFileSync } from "node:fs";
+import { steady } from "./steady.mjs";
 
 /** The bug of this copy: `{ helper, bug }`, or `{}` for a copy without a bug in a helper. */
 const planted = JSON.parse(
@@ -16,8 +17,12 @@ const seen = new Map();
 let called = false;
 let applied = false;
 const users = new Set();
+/** The add-on's ID in the emulator, which is a random one for each run. */
+const addons = new Set();
 
 process.on("exit", () => {
+  const known = (text) =>
+    [...addons].reduce((all, id) => all.replaceAll(id, "~addon"), text);
   if (record)
     appendFileSync(
       record,
@@ -25,7 +30,10 @@ process.on("exit", () => {
         sites,
         called,
         applied,
-        seen: [...seen].map(([what, bodies]) => [what, [...bodies]]),
+        seen: [...seen].map(([what, bodies]) => [
+          known(what),
+          [...bodies].map(known),
+        ]),
       }) + "\n",
     );
 });
@@ -40,12 +48,19 @@ const operators = {
   "+": [(a, b) => a + b, (a, b) => a - b],
   "-": [(a, b) => a - b, (a, b) => a + b],
 };
-const note = (id, differs) => (sites[id] = sites[id] || differs);
+/** True: the bug would give another value. False: it would not. Null: this is text, where the bug means nothing. */
+const note = (id, differs) =>
+  (sites[id] = sites[id] || (differs ?? sites[id] ?? null));
 
 export function either(id, left, operator, right) {
   const [run, wrong] = operators[operator];
   const value = run(left, right);
-  note(id, typeof value !== "string" && !Object.is(value, wrong(left, right)));
+  note(
+    id,
+    typeof value === "string"
+      ? undefined
+      : !Object.is(value, wrong(left, right)),
+  );
   return value;
 }
 
@@ -56,14 +71,6 @@ export function zero(id, value) {
 
 // What the add-on does that somebody can see.
 
-const words =
-  /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b[\w+/-]{32,}={0,2}|nonce(=|-)["']?[\w+/=-]+/gi;
-/** Text without tokens, random values and readings of the clock, which differ from run to run. */
-const steady = (text) =>
-  text
-    .replace(words, "~")
-    .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.(?!000)\d{3}Z/g, "~now")
-    .replace(/\b1[6-9]\d{8}(?!000)\d{3}(\.\d+)?\b/g, "~now");
 const asText = (body) =>
   body === undefined || body === null
     ? ""
@@ -73,31 +80,32 @@ const asText = (body) =>
         ? new TextDecoder().decode(body)
         : JSON.stringify(body);
 
-function saw(what, body) {
+function saw(what, body, now) {
   if (!record) return;
-  const key = steady(what);
+  const key = steady(what, now);
   let bodies = seen.get(key);
   if (!bodies) seen.set(key, (bodies = new Set()));
-  bodies.add(steady(asText(body)));
+  bodies.add(steady(asText(body), now));
 }
 
-function rememberUser(token) {
+function remember(token) {
   try {
-    const { user } = JSON.parse(
+    const { user, addonId } = JSON.parse(
       Buffer.from(token.split(".")[1], "base64url").toString(),
     );
     if (typeof user === "string") users.add(user);
+    if (typeof addonId === "string") addons.add(addonId);
   } catch {
     // Not a token.
   }
 }
 
-function watchedFetch(send = globalThis.fetch) {
+function watchedFetch(now, send = globalThis.fetch) {
   return async (input, init) => {
     const request = new Request(input, init);
     const { pathname } = new URL(request.url);
     if (request.method !== "GET")
-      saw(`${request.method} ${pathname}`, await request.clone().text());
+      saw(`${request.method} ${pathname}`, await request.clone().text(), now());
     const response = await send(request);
     if (request.method === "GET" && pathname.endsWith("/users") && response.ok)
       for (const { id } of await response
@@ -109,14 +117,14 @@ function watchedFetch(send = globalThis.fetch) {
   };
 }
 
-function watchedDatabase(db, tables) {
+function watchedDatabase(now, db, tables) {
   const watch = (statements) => {
     for (const { sql, params } of statements)
       if (
         /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i.test(sql) &&
         tables.some((table) => sql.includes(table))
       )
-        saw(sql.replace(/\s+/g, " ").trim(), params);
+        saw(sql.replace(/\s+/g, " ").trim(), params, now());
   };
   return {
     dialect: db.dialect,
@@ -142,45 +150,65 @@ const tablesOf = (migrations = []) =>
 
 const header = (request, name) => [request.headers[name]].flat()[0] ?? "";
 
+/** The add-on's webhooks without what they do on a delete event. The kit still answers and deduplicates it. */
+function withoutDeletes(webhooks) {
+  if (typeof webhooks === "function")
+    return (make) => withoutDeletes(webhooks(make));
+  const deaf = (spec) => ({
+    ...spec,
+    handler: (ctx) => {
+      called = true;
+      if (!ctx.event.endsWith("_DELETED")) return spec.handler(ctx);
+      applied = true;
+    },
+  });
+  if (Array.isArray(webhooks)) return webhooks.map(deaf);
+  return Object.fromEntries(
+    Object.entries(webhooks ?? {}).map(([id, spec]) => [id, deaf(spec)]),
+  );
+}
+
+/** The kit's own table that `ctx.storage` writes to. */
+const storageTable = "clockify_addon_data";
+
 /** `defineAddon` of the kit, with what the add-on does noted and, for "deletes", each delete event lost. */
 export function watchedAddon(defineAddon) {
   return (input) => {
-    const addon = defineAddon(input);
-    const tables = tablesOf(addon.definition.migrations);
+    const addon = defineAddon(
+      planted.bug === "deletes"
+        ? { ...input, webhooks: withoutDeletes(input.webhooks) }
+        : input,
+    );
+    const tables = [storageTable, ...tablesOf(addon.definition.migrations)];
     const environments = new WeakMap();
     const environment = (env = {}) => {
+      const now = env.now ?? Date.now;
       let own = environments.get(env);
       if (!own)
         environments.set(
           env,
           (own = {
             ...env,
-            fetch: watchedFetch(env.fetch),
-            ...(env.db && { db: watchedDatabase(env.db, tables) }),
+            fetch: watchedFetch(now, env.fetch),
+            ...(env.db && { db: watchedDatabase(now, env.db, tables) }),
           }),
         );
       return own;
     };
     const watched = new WeakSet();
-    const watch = (instance) => {
+    const watch = (instance, { now = Date.now } = {}) => {
       if (watched.has(instance)) return instance;
       watched.add(instance);
       const handle = instance.handle.bind(instance);
       instance.handle = async (request) => {
-        rememberUser(request.query?.get("auth_token") ?? "");
-        rememberUser(header(request, "x-addon-token"));
-        const event = header(request, "clockify-webhook-event-type");
-        if (planted.bug === "deletes") {
-          called = true;
-          if (event.endsWith("_DELETED")) {
-            applied = true;
-            return { status: 200 };
-          }
-        }
+        remember(request.query?.get("auth_token") ?? "");
+        for (const name of Object.keys(request.headers))
+          remember(header(request, name));
         const response = await handle(request);
         saw(
           `${request.method} ${request.path} answered ${response.status ?? 200}`,
           response.body,
+          now(),
         );
         return response;
       };
@@ -189,14 +217,16 @@ export function watchedAddon(defineAddon) {
     return Object.freeze({
       ...addon,
       instantiate: async (env) =>
-        watch(await addon.instantiate(environment(env))),
-      ready: async (env) => watch(await addon.ready(env && environment(env))),
+        watch(await addon.instantiate(environment(env)), env),
+      ready: async (env) =>
+        watch(await addon.ready(env && environment(env)), env),
       fetchHandler: (value) =>
         value instanceof Request
           ? addon.ready().then((app) => watch(app).fetchHandler(value))
           : async (request) =>
               watch(
                 await addon.ready(value && environment(value)),
+                value,
               ).fetchHandler(request),
     });
   };
@@ -223,7 +253,6 @@ const stopped = (entry) => ({
     duration: "PT1H",
   },
 });
-const otherUser = (id) => [...users].find((other) => other !== id);
 
 /** Every item but the last one, as when a loop ends one page too early. */
 async function* withoutLast(items) {
@@ -273,10 +302,18 @@ async function* entries({ read, raw, userIds, window, wantsRunning }) {
       const right = [];
       for await (const entry of read(userIds, window, true))
         right.push(entry.id);
+      // The kit's reader applies the options of the call, which the raw list does not know.
+      const wanted = new Set();
+      const wide = {
+        ...window,
+        start: moved(window.start, -DAY),
+        end: moved(window.end, DAY),
+      };
+      for await (const entry of read(userIds, wide, true)) wanted.add(entry.id);
       const wrong = [];
       for (const userId of await userIds())
         for await (const entry of rawEntries(raw, userId, window))
-          wrong.push(entry);
+          if (wanted.has(entry.id)) wrong.push(entry);
       if (
         wrong.length !== right.length ||
         wrong.some((entry) => !right.includes(entry.id))
@@ -315,11 +352,17 @@ async function* entries({ read, raw, userIds, window, wantsRunning }) {
       for (const id of ids) users.add(id);
       const label = ids.length > 1;
       for (const id of ids) {
-        const other = otherUser(id);
-        applied = true;
-        if (other === undefined) continue;
-        for await (const entry of read(() => [other], window, wantsRunning))
-          yield label ? { ...entry, userId: id } : entry;
+        const others = [...users].filter((other) => other !== id);
+        let found = false;
+        for (const other of others) {
+          for await (const entry of read(() => [other], window, wantsRunning)) {
+            applied = found = true;
+            yield label ? { ...entry, userId: id } : entry;
+          }
+          if (found) break;
+        }
+        // An empty list would show that entries are lost, not whose they are.
+        if (!found) yield* read(() => [id], window, wantsRunning);
       }
       return;
     }
@@ -403,8 +446,10 @@ const makers = {
       return entries({
         read: async function* (from, span, withRunning) {
           yield* real(clockify, span, {
+            ...options,
+            userId: undefined,
             userIds: await from(),
-            ...(withRunning && { running: true }),
+            running: withRunning,
           });
         },
         raw: clockify.timeEntries,
@@ -424,6 +469,24 @@ const makers = {
         raw: reader,
         userIds: async () => [userId],
         window,
+        wantsRunning: true,
+      });
+    },
+  entriesInPeriod:
+    (real) =>
+    (reader, { users, period, ...request }, ...rest) => {
+      called = true;
+      return entries({
+        read: async function* (from, span) {
+          yield* real(
+            reader,
+            { ...request, users: await from(), period: span },
+            ...rest,
+          );
+        },
+        raw: reader,
+        userIds: async () => users,
+        window: period,
         wantsRunning: true,
       });
     },

@@ -323,7 +323,7 @@ export interface ReadinessOptions {
   readonly directory?: string;
   /** Run npm audit on production dependencies. Defaults to true. */
   readonly audit?: boolean;
-  /** Plant bugs and run the project's tests against each, which takes up to about a minute. Defaults to true. */
+  /** Plant bugs and run the project's tests against each, which can take some minutes. Defaults to true. */
   readonly planted?: boolean;
   /** Stop the checks and their processes. The call then rejects with the abort reason. */
   readonly signal?: AbortSignal;
@@ -443,22 +443,38 @@ export interface MissedBug extends PlantedBug {
 
 export interface PlantedReport {
   readonly directory: string;
-  /** True when a check noticed every bug that has an effect. */
+  /** True when a check noticed every tried bug that has an effect, and at least one of them. */
   readonly ok: boolean;
+  /** The bugs to try. `tried` is smaller when the time limit ended the run. */
+  readonly planned: number;
   readonly tried: number;
   readonly noticed: number;
   /** Bugs that no test and no invariant noticed. */
   readonly missed: readonly MissedBug[];
+  /** Bugs that no test noticed and whose effect is hidden, because the answers in the test differ from run to run. */
+  readonly undecided: readonly MissedBug[];
   /** Bugs that changed nothing that anybody could see in any test. They are not counted as missed. */
-  readonly unseen: readonly PlantedBug[];
+  readonly unseen: readonly MissedBug[];
+  /** Comparisons that tests run, but never with a value exactly on the limit, and lengths that are always 0 in tests. */
+  readonly untested: readonly PlantedSite[];
   /** Comparisons and lengths in src that no test runs. */
-  readonly unreached: readonly string[];
-  /** Test files that fail in an unchanged copy of the project. They were not used. */
+  readonly unreached: readonly PlantedSite[];
+  /** Comparisons and lengths beyond the 20 that one run tries. */
+  readonly untried: readonly PlantedSite[];
+  /** Test files that were not used: they fail in an unchanged copy, or (`unstable`) do not always give the same result. */
   readonly skipped: readonly {
     readonly test: string;
     readonly output: string;
+    readonly unstable?: true;
   }[];
   readonly ms: number;
+}
+
+/** A place in the add-on's own code where no bug was tried. */
+export interface PlantedSite {
+  /** The file and line, as `src/lib/hours.ts:12`. */
+  readonly place: string;
+  readonly code: string;
 }
 
 /**
@@ -469,6 +485,8 @@ export interface PlantedReport {
 export function checkPlantedBugs(options?: {
   readonly directory?: string;
   readonly signal?: AbortSignal;
+  /** End after this many seconds. The bugs that show a weak test most often are tried first. */
+  readonly within?: number;
 }): Promise<PlantedReport>;
 
 /** The report as the lines that `create-clockify-addon --planted` prints. */

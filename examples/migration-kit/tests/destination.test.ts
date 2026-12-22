@@ -111,3 +111,26 @@ test("the read-back of an uncertain create finds only the finished entry of its 
     { id: "e1" },
   );
 });
+
+test("the read-back of one person's create does not take the same entry of another person", async () => {
+  const destination = clockifyDestination({
+    timeEntries: {
+      listForUser: async ({ userId }: { userId: string }) =>
+        userId === "u2"
+          ? [
+              {
+                id: "other",
+                userId,
+                description: "marker",
+                timeInterval: { start: body.start, end: body.end },
+              },
+            ]
+          : [],
+    },
+    projects: {},
+  } as unknown as Parameters<typeof clockifyDestination>[0]);
+  assert.deepEqual(await destination.findEntry({ ...body, userId: "u2" }), {
+    id: "other",
+  });
+  assert.equal(await destination.findEntry(body), undefined);
+});

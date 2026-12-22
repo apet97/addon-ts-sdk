@@ -33,8 +33,76 @@ export const helperBugs = {
     dayIn: ["day", "utc"],
     localPeriod: periodBugs,
     entriesStartingIn: entryBugs,
+    entriesInPeriod: entryBugs,
   },
   [iter]: { iterAll: ["page"], iterPages: ["page"] },
+};
+
+const declares = "It declares a part of the add-on and gives no data.";
+const carries = "It carries a value that the add-on made, unchanged.";
+const instant =
+  "It turns text into an instant or a day. It reads no records and no zone.";
+
+/** The functions of the same modules that get no bug, and why. A function is in exactly one of the two lists. */
+export const helpersWithoutBug = {
+  [define]: {
+    AddonDefinitionError: carries,
+    HttpError: carries,
+    action: declares,
+    checkbox: declares,
+    csv: carries,
+    defineAddon:
+      'It gets the bug "deletes" when the add-on receives delete events.',
+    defineProjection: declares,
+    dropdown: declares,
+    dropdownMultiple: declares,
+    group: declares,
+    handlersFor: declares,
+    header: declares,
+    hostedSettings: declares,
+    httpResponse: carries,
+    isAdmin: "The signed offline tests try each access level.",
+    isDay: instant,
+    job: declares,
+    json: carries,
+    jsonLogger: carries,
+    link: declares,
+    linkPage: declares,
+    managedSettings: declares,
+    number: declares,
+    readBody: carries,
+    readQuery: carries,
+    round:
+      "A length that is always 0 is tried where the add-on works it out, before it is rounded.",
+    tab: declares,
+    text: declares,
+    userDropdown: declares,
+    userDropdownMultiple: declares,
+    view: declares,
+    webhook: declares,
+    workspaceCurrency:
+      "It gives one name of a currency, which has no end to lose and no 0.",
+    writeOnce: "The faults of checkInvariants try a lost answer of a write.",
+  },
+  [dates]: {
+    entryListBounds:
+      "Its bounds are wider than the period on purpose. The filter after it, entryStartsIn, is code of the add-on's choice.",
+    entryStartsIn:
+      "The bugs of the window that the add-on gives it are tried where the window is made.",
+    isExactWeeklyRange: instant,
+    parseWeeklyDateTime: instant,
+    resolveInstant: instant,
+    resolvePeriod: instant,
+    resolveRelativeDay: instant,
+  },
+  [iter]: {
+    IncompletePagesError: carries,
+    RepeatedPageError: carries,
+    mapPage: carries,
+    readCompleteRecord: carries,
+    readPage:
+      "It reads one page. The add-on's own loop over pages is its code.",
+  },
 };
 
 /** The argument (and its property) that holds the time zone. A call without one, or with "UTC", has no zone to ignore. */
@@ -91,7 +159,8 @@ export const helperBugTexts = {
     bug: "reads another user's entries",
     check:
       "Save entries for two users, with different lengths, and check whose entries the result holds.",
-    needs: "a user whose entries the add-on reads",
+    needs:
+      "a second user, whom the add-on also meets, with entries in the period",
   },
   zero: {
     bug: "gives 0 for every entry",

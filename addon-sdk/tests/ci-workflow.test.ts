@@ -114,6 +114,25 @@ describe("the ci:verify gate and the CI jobs", () => {
     expect(rootScripts["verify:examples"]!.split(" && ")).toEqual(shards);
   });
 
+  it("tries the planted bugs of each example with a spec in exactly one part", () => {
+    const planted = readdirSync(resolve(repoRoot, "examples"))
+      .map((folder) => resolve(repoRoot, "examples", folder, "package.json"))
+      .filter((file) => existsSync(file))
+      .map((file) => JSON.parse(readFileSync(file, "utf8")) as { name: string; scripts: object })
+      .filter(({ scripts }) => "planted" in scripts)
+      .map(({ name }) => name);
+    const plantedParts = ciSteps("ci:verify").filter((step) =>
+      step.startsWith("npm run verify:planted"),
+    );
+    const tried = plantedParts.flatMap((part) => {
+      const [command, ...names] = rootScripts[part.replace("npm run ", "")]!.split(" -w ");
+      expect(command).toBe("node scripts/verify-examples.mjs --planted");
+      return names;
+    });
+    expect(tried.toSorted()).toEqual(planted.toSorted());
+    expect(rootScripts["verify:planted"]!.split(" && ")).toEqual(plantedParts);
+  });
+
   it("packs without the prepack chain, because ci:verify runs each of its steps", () => {
     expect(rootScripts["pack:dry-run"]!.split(" && ")).toEqual(
       ["@apet97/clockify-addon-sdk", "create-clockify-addon"].map(

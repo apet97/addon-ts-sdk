@@ -287,7 +287,7 @@ The approval covers exactly the reviewed files. If the request, the spec or the 
 `--workflow verify` does these steps in order:
 
 1. It checks that `package.json` still holds the generated verify scripts.
-2. It runs `npm run verify`. Its last step, `npm run planted`, changes one thing in a copy of the project and runs the tests on it: the period one week early, the last entry lost, a length that is always 0. A bug that no test notices fails the `planted` check of the workflow. Write the check that the message names, with expected values that the test works out itself. Do not weaken a test. List bugs of your own in `tests/planted.json` as `{ bug, file, from, to }`.
+2. It runs `npm run verify`. Its last step, `npm run planted -- --within 60`, changes one thing in a copy of the project and runs the tests on it: the period one week early, the last entry lost, a length that is always 0. A bug that no test notices fails the `planted` check of the workflow, which tries the bugs that the time limit left out. Write the check that the message names, with expected values that the test works out itself. Do not weaken a test. List bugs of your own in `tests/planted.json` as `{ bug, file, from, to }`.
 3. It runs the approved `workflow/invariants.ts` from a runner that it writes from the generator template. So an edited `tests/invariants.test.ts` cannot hide a broken rule. The hash of the file must still match the approval.
 4. It runs the local host with `--offline`.
 

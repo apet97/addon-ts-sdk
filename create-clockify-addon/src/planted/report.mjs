@@ -1,7 +1,16 @@
 /** The words of the planted-bug report: what npm run verify prints, and what the workflow reads back from it. */
 
 const missedCode = "E_PLANTED_BUG";
+const undecidedCode = "E_PLANTED_UNSTABLE";
+const nothingCode = "E_PLANTED_NONE";
 const summaryStart = "Planted bugs: ";
+
+/** Whether all bugs were tried. A run with a time limit can end before that. */
+const complete = ({ tried, planned }) => tried === planned;
+
+/** Whether the tests noticed no bug at all, although every one was tried. */
+export const nothingNoticed = (report) =>
+  complete(report) && report.tried > 0 && !report.noticed;
 
 const quoted = (text) =>
   text === undefined ? "nothing" : JSON.stringify(text);
@@ -17,51 +26,118 @@ function evidence({ why, difference }) {
 export const missedText = (missed) =>
   `${missed.places.join(", ")}: no test and no invariant notices this planted bug: ${missed.bug}${evidence(missed)} ${missed.check}`;
 
+/** One sentence group for a bug whose effect the test's own changing answers hide. */
+const undecidedText = ({ places, bug, difference }) =>
+  `${places.join(", ")}: no test and no invariant notices this planted bug: ${bug} Nobody can tell whether it changes an answer, because two runs without the bug also differ: ${difference.what} gives ${quoted(difference.is)} or ${quoted(difference.was)}. Give the test fixed data.`;
+
+const nothingText = ({ tried }) =>
+  `No test and no invariant notices any of the ${tried} planted bugs, so nothing shows that they can fail. Compare an answer of the add-on with a value that the test works out itself, or list a bug that a test must notice in tests/planted.json.`;
+
+/** What makes a run fail, by its code. */
+const failures = (report) => [
+  ...report.missed.map((item) => [missedCode, missedText(item)]),
+  ...report.undecided.map((item) => [undecidedCode, undecidedText(item)]),
+  ...(nothingNoticed(report) && !report.missed.length
+    ? [[nothingCode, nothingText(report)]]
+    : []),
+];
+
 /** The first failed test in the TAP output of a test file and its error, on one line. */
 function failure(output) {
   const [, name, error] =
     /not ok \d+ - (.*)\n[^]*?error: (?:\|-)?([^]*?)\n\s*code:/.exec(output) ??
     [];
-  return name
+  return name && error
     ? `It failed in ${quoted(name)}: ${error.replace(/\s+/g, " ").trim().slice(0, 300)}`
     : `Its output ends with ${quoted(output.trim().slice(-300))}.`;
 }
 
-const some = (places) =>
-  places.slice(0, 5).join(", ") +
-  (places.length > 5 ? ` and ${places.length - 5} more` : "");
+const some = (sites) =>
+  sites.map(({ place, code }) => `${place} \`${code}\``).join(", ");
 
-/** The lines that `create-clockify-addon --planted` prints. */
-export function plantedLines(report) {
-  const { tried, noticed, missed, unseen, unreached, skipped, ms } = report;
-  return [
-    ...missed.map((item) => `warning ${missedCode} ${missedText(item)}`),
-    ...skipped.map(
-      ({ test, output }) =>
-        `warning E_PLANTED_TEST ${test} fails in an unchanged copy of the project, so it was not run against the planted bugs. A test must not read or change the text of src: list a bug of your own in tests/planted.json. ${failure(output)}`,
-    ),
-    ...unseen.map(
-      ({ places, bug }) =>
-        `note ${places.join(", ")}: ${bug} This changed nothing that a test could see.`,
-    ),
-    ...(unreached.length
-      ? [`note No test runs these comparisons and lengths: ${some(unreached)}.`]
-      : []),
-    `${summaryStart}${tried} tried, ${noticed} noticed, ${missed.length} missed, ${unseen.length} without a visible effect (${Math.round(ms / 1000)} s).`,
-  ];
+function leftOut({ test, output, unstable }) {
+  const why = unstable
+    ? `${test} does not give the same result each time when another test runs beside it, so a failure of it proves nothing. It was not used against the planted bugs. Use free ports and own files, and do not wait for real time.`
+    : `${test} fails in an unchanged copy of the project, so it was not run against the planted bugs. A test must not read or change the text of src: list a bug of your own in tests/planted.json.`;
+  return `warning E_PLANTED_TEST ${why} ${failure(output)}`;
 }
 
-/** What the output of `npm run verify` says about the planted bugs. It must hold the last line of a finished run. */
+/** The numbers of a run in one sentence. */
+function numbers(report) {
+  const { tried, planned, noticed, missed, undecided, unseen, ms } = report;
+  const of = complete(report)
+    ? `${tried} tried`
+    : `${tried} of ${planned} tried`;
+  return (
+    `${of}, ${noticed} noticed, ${missed.length} missed, ` +
+    (undecided.length ? `${undecided.length} undecided, ` : "") +
+    `${unseen.length} without a visible effect (${Math.round(ms / 1000)} s).`
+  );
+}
+
+/** What the tests do not show, although it is no failure. */
+const notes = ({ untested, unreached, untried }) => [
+  ...(untested.length
+    ? [
+        `No test has a value exactly on these limits, or a number that changes these results, so no bug was tried there: ${some(untested)}.`,
+      ]
+    : []),
+  ...(unreached.length
+    ? [`No test runs these comparisons and lengths: ${some(unreached)}.`]
+    : []),
+  ...(untried.length
+    ? [
+        `No bug was tried here, because a run takes at most 20 places of the add-on's own code: ${some(untried)}.`,
+      ]
+    : []),
+];
+
+/** The lines that `create-clockify-addon --planted` prints. */
+export const plantedLines = (report) => [
+  ...failures(report).map(([code, text]) => `warning ${code} ${text}`),
+  ...report.skipped.map(leftOut),
+  ...report.unseen.map(
+    ({ places, bug, why = "This changed nothing that a test could see." }) =>
+      `note ${places.join(", ")}: ${bug} ${why}`,
+  ),
+  ...notes(report).map((text) => `note ${text}`),
+  ...(complete(report)
+    ? []
+    : ["note The time limit ended this run. npm run ready tries every bug."]),
+  summaryStart + numbers(report),
+];
+
+/** The report as a check of --ready and of --workflow verify. */
+export const plantedCheck = (report) =>
+  report.ok
+    ? {
+        ok: true,
+        message: [summaryStart + numbers(report), ...notes(report)].join(" "),
+      }
+    : {
+        ok: false,
+        message: failures(report)
+          .map((failure) => failure.join(" "))
+          .join("\n"),
+      };
+
+/**
+ * What the output of `npm run verify` says about the planted bugs, or undefined when its time limit ended the run
+ * before every bug was tried.
+ */
 export function plantedVerdict(output) {
   const lines = output.split("\n");
-  const missed = lines.filter((line) =>
-    line.startsWith(`warning ${missedCode} `),
-  );
   const summary = lines.find((line) => line.startsWith(summaryStart));
-  return {
-    ok: summary !== undefined && !missed.length,
-    message: missed.length
-      ? missed.map((line) => line.replace(/^warning /, "")).join("\n")
-      : (summary ?? "npm run verify did not try the planted bugs."),
-  };
+  if (!summary || /^\D*\d+ of \d+ tried/.test(summary)) return;
+  const failed = lines.filter((line) =>
+    [missedCode, undecidedCode, nothingCode].some((code) =>
+      line.startsWith(`warning ${code} `),
+    ),
+  );
+  return failed.length
+    ? {
+        ok: false,
+        message: failed.map((line) => line.replace(/^warning /, "")).join("\n"),
+      }
+    : { ok: true, message: summary };
 }

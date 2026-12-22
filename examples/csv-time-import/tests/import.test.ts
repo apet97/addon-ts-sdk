@@ -142,10 +142,12 @@ for (const store of stores) {
     let writes = 0;
     const faulty: Transport = (clock) => async (input, init) => {
       const request = new Request(input, init);
-      // A network sends later than the call. Then the row with the 502 waits for its page while the 429 is sent again.
-      await request.clone().text();
       const fault = isEntryWrite(request) ? faults[++writes] : undefined;
       if (fault) clock.inject(fault);
+      // The refused row of the first page is sent again last. While it waits, the time to look for the row with the
+      // 502 passes, although nobody has looked yet.
+      if (isEntryWrite(request) && writes === PAGE_SIZE + 1)
+        await clock.advance(40_000);
       return clock.fetch(request);
     };
     await using run = await lab({

@@ -46,7 +46,7 @@ const reported = (page: string) =>
     ...page.matchAll(/(\d{4}-\d\d-\d\dT[\d:]+Z) · [^<]*? · missing ([^<]+)/g),
   ].map(([, start, lacks]) => `${start} ${lacks}`);
 
-test("a backfill reports the finished entries of the last 30 days that miss a required field, each for its own user, and keeps a newer webhook report", async () => {
+test("a backfill reports the finished entries of the last 30 days that miss a required field, each for its own user, keeps a newer webhook report, and drops a deleted entry", async () => {
   const validated = validateClockifyManifest(expected);
   assert.ok(validated.ok);
   const db = createSqliteDatabase(":memory:");
@@ -131,6 +131,17 @@ test("a backfill reports the finished entries of the last 30 days that miss a re
       "2026-12-04T09:00:00Z description",
       "2026-12-02T09:00:00Z description",
     ]);
+    const example = webhookExamples.find(
+      ({ event }) => event === "TIME_ENTRY_DELETED",
+    );
+    assert.ok(example);
+    const deleted = await clock.sendWebhook(example.event, {
+      ...example.payload,
+      ...entry(7, MEMBER, "2026-12-02T09:00:00Z", "2026-12-02T10:00:00Z"),
+      workspaceId: clock.workspaceId,
+    });
+    assert.equal(deleted.status, 204);
+    assert.deepEqual(await page(MEMBER), ["2026-12-04T09:00:00Z description"]);
   } finally {
     await app.shutdown();
     await clock.close();

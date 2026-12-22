@@ -31,7 +31,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check [--strict] | --doctor]
        create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
        create-clockify-addon [directory] --ready [--plan PLAN] [--json]
-       create-clockify-addon [directory] --planted [--json]
+       create-clockify-addon [directory] --planted [--within <seconds>] [--json]
        create-clockify-addon [directory] --deploy [--force]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
@@ -52,6 +52,7 @@ Options:
   --planted                    Break a copy of the add-on on purpose, one bug at a time, run the project's tests
                                against each copy and warn for each bug that no test notices. npm run verify uses it;
                                --ready and --workflow verify fail on such a bug. Exit code 0 with warnings.
+  --within <seconds>           With --planted: end at this time and say how many of the bugs were tried.
   --json                       Print the readiness report, or the report of --planted, as JSON.
   --deploy                     Worker projects: run npm run verify, build, create the D1 database on the
                                first deploy, deploy with wrangler as the Worker named in wrangler.toml,
@@ -254,6 +255,7 @@ try {
       ready: { type: "boolean" },
       deploy: { type: "boolean" },
       planted: { type: "boolean" },
+      within: { type: "string" },
       force: { type: "boolean" },
       json: { type: "boolean" },
       studio: { type: "boolean" },
@@ -393,10 +395,20 @@ try {
   } else if (values.planted) {
     if (
       positionals.length > 1 ||
-      Object.keys(values).some((key) => !["planted", "json"].includes(key))
+      Object.keys(values).some(
+        (key) => !["planted", "within", "json"].includes(key),
+      )
     )
-      throw new Error("Use --planted with at most one directory and --json.");
-    const report = await checkPlantedBugs({ directory: positionals[0] });
+      throw new Error(
+        "Use --planted with at most one directory, --within and --json.",
+      );
+    const within = values.within && Number(values.within);
+    if (within !== undefined && !(within > 0))
+      throw new Error("Give --within a number of seconds above 0.");
+    const report = await checkPlantedBugs({
+      directory: positionals[0],
+      within,
+    });
     console.log(
       values.json
         ? JSON.stringify(report, null, 2)

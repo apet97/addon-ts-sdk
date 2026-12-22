@@ -8,7 +8,7 @@
   {
     "bug": "a lost answer treated as not sent",
     "file": "src/lib/engine.ts",
-    "from": "if (outcome.status === \"refused\")\n    return {\n      status: \"refused\",\n      reason: outcome.reason.kind === \"rate-limited\" ? RATE_LIMITED : NOT_SENT,\n    };",
+    "from": "if (outcome.status === \"refused\")\n    return {\n      status: \"refused\",\n      reason: outcome.reason.kind === \"rate-limited\" ? RATE_LIMITED : NOT_SENT,\n    };\n  return {\n    status: \"possibly-committed\",\n    cause:\n      outcome.cause === \"error-reply\"\n        ? `${REPLIED}${outcome.code ?? \"error-reply\"}`\n        : outcome.cause,\n  };",
     "to": "return { status: \"refused\", reason: NOT_SENT };"
   },
   {
@@ -56,8 +56,8 @@
   {
     "bug": "a Harvest adapter that leaves the client out of a project's name",
     "file": "src/lib/adapters/harvest.ts",
-    "from": "const base = project.client?.name",
-    "to": "const base = false"
+    "from": "const base = project.client?.name\n        ? `${project.name} (${project.client.name})`\n        : project.name;",
+    "to": "const base = project.name;"
   },
   {
     "bug": "a Harvest adapter that numbers a taken name instead of using the project's code",
@@ -128,8 +128,8 @@
   {
     "bug": "a final check that ignores the person Clockify shows",
     "file": "src/lib/engine.ts",
-    "from": "    if (entry.userId && entry.userId !== row.userId)",
-    "to": "    if (false)"
+    "from": "if (entry.userId && entry.userId !== row.userId)",
+    "to": "if (entry.userId && entry.userId !== entry.userId)"
   },
   {
     "bug": "a final check that ignores the times Clockify shows",

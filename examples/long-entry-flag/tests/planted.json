@@ -69,7 +69,7 @@
     "bug": "a flag that moves the entry off its project",
     "file": "src/handlers/webhooks.entries.ts",
     "from": "timeEntryUpdate.body(entry, { tagIds })",
-    "to": "timeEntryUpdate.body(entry, { tagIds, projectId: null })"
+    "to": "{ ...timeEntryUpdate.body(entry, { tagIds }), projectId: undefined }"
   },
   {
     "bug": "a flag that moves the entry's end",
