@@ -113,6 +113,19 @@ describe("tooling configuration", () => {
     }
   });
 
+  it("lists in the lock file what the package.json of each workspace names", () => {
+    // npm ci accepts a lock file with more dependencies than package.json names.
+    const { packages } = JSON.parse(readFileSync(resolve(repoRoot, "package-lock.json"), "utf8"));
+    const named = (item: Record<string, Record<string, string>>) =>
+      ["dependencies", "devDependencies", "peerDependencies"].map((kind) => item[kind] ?? {});
+    const workspaces = Object.keys(packages).filter((path) => !path.includes("node_modules"));
+    expect(workspaces).toEqual(expect.arrayContaining(["", "addon-sdk", "examples/time-ledger"]));
+    for (const path of workspaces) {
+      const manifest = readFileSync(resolve(repoRoot, path, "package.json"), "utf8");
+      expect(named(packages[path]), path || "the root").toEqual(named(JSON.parse(manifest)));
+    }
+  });
+
   it("keeps source tooling on its tested Node and dependency lines", () => {
     const rootPackageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
     const sdkPackageJson = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
