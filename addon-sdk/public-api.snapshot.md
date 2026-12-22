@@ -8374,10 +8374,11 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_JOB_PROGRESS, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
+export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
@@ -8766,6 +8767,7 @@ export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the i
 export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
+export declare const INVARIANT_KEPT_FIELDS = "an update keeps the fields that it does not name";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -8871,6 +8873,8 @@ export declare function outsideReceiver(outside: OutsideDeclarations | undefined
 export declare const TWIN_HEADER = "X-Clockify-Emulator";
 /** The twin refused the request, because it has no measured answer. */
 export declare const isRefusal: (response: Response) => boolean;
+/** The header that an add-on's requests carry, and a person's do not. */
+export declare const TOKEN = "X-Addon-Token";
 /**
  * A request of the add-on that the Clockify twin refused with HTTP 501, because no recording and no rule says what
  * Clockify answers. An add-on that uses the operation was not tested there, whatever its tests say.
@@ -8902,6 +8906,39 @@ export declare function refusalLog(): RefusalLog;
 export declare function formatRefusal({ operation, method, path, reason }: TwinRefusal): string;
 ```
 
+### testing/updates.d.ts
+
+```ts
+/**
+ * An update that changes more than it says. A PUT of Clockify replaces the record, and some PATCHes replace a list or a
+ * group of fields: Clockify resets what the body leaves out, and its answer does not say so. The emulator holds the
+ * record before and after a write, so a test can.
+ */
+import type { Operation } from "@apet97/clockify115-sdk/operations";
+import type { TwinEmulator } from "./emulator.js";
+/**
+ * The code that builds the body of an operation from the record as it was read (`current`), so that the fields that do
+ * not change keep their values. Undefined for an operation that resets nothing. `updates` is the module
+ * `@apet97/clockify115-sdk/updates`. The handler stubs of `create-clockify-addon` and its `--check` show it too.
+ */
+export declare function updateBody(operation: Operation, updates: object): string | undefined;
+/** What the updates of an add-on changed and did not name. */
+export interface UpdateLog {
+    /** The number of records that updates of the add-on wrote and that were compared. With 0, an empty `lost` says nothing. */
+    readonly compared: number;
+    /**
+     * One text for each operation and the fields that it lost: the record, the values before and after, and the code that
+     * keeps them. It is empty when each update of the add-on named every field that it changed.
+     */
+    readonly lost: readonly string[];
+}
+/**
+ * Compare each update that the add-on sends with what it does to the record in the emulator. A field that changed
+ * although the body did not name it is lost. The emulator's `fetch` answers as before.
+ */
+export declare function watchUpdates(clock: TwinEmulator): UpdateLog;
+```
+
 ### testing/twin.d.ts
 
 ```ts
@@ -8910,6 +8947,7 @@ import type { AddonInstance } from "../define/instance.js";
 import type { SqlDatabase } from "../stores/sql.js";
 import { type TwinEmulator } from "./emulator.js";
 import { type OutsideReceiver } from "./outside.js";
+import { type UpdateLog } from "./updates.js";
 export interface TwinReply {
     readonly status: number;
     readonly body: any;
@@ -8960,6 +8998,11 @@ export interface Twin<E extends TwinEmulator> {
     readonly outside: OutsideReceiver;
     /** Errors that the add-on reported, as text without tokens. */
     readonly errors: readonly string[];
+    /**
+     * The updates of the add-on against the records of the emulator. `updates.lost` names each field that an update reset,
+     * because its body left it out. The generated `startTwin` fails the test when there is one.
+     */
+    readonly updates: UpdateLog;
     /**
      * The time that a handler reads from `ctx.now()`: the emulator's clock. It moves when something waits, not while
      * code runs. Each request adds one millisecond, so that no two come at the same time.

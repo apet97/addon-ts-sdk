@@ -51,6 +51,7 @@ export function replacingOperations(directory) {
     );
     replacing.set(name, {
       code,
+      method: operation.method,
       fields: [...new Set([...fields, ...lost])],
       list: Boolean(body.items),
     });
@@ -58,20 +59,29 @@ export function replacingOperations(directory) {
   return replacing;
 }
 
+/** What the stub of a handler says below the call of such an operation. `alone` is its input with a body made by hand. */
+export function updateNote({ method, fields }, alone) {
+  const replaced =
+    method === "PUT"
+      ? "A PUT replaces the whole record: read it"
+      : `This PATCH replaces ${listed.format(new Set(fields.map(groupOf)))}: read the record`;
+  const rest = fields.some((field) => field.endsWith("]"))
+    ? "removes"
+    : "resets";
+  return [
+    `  ${replaced} directly before, after every other call (current), and build the body as shown,`,
+    `  with the function from "${client}/updates", so what you do not change keeps its value.`,
+    `  The body alone, ${alone}, sends only what you list, and Clockify ${rest} the others.`,
+  ];
+}
+
 /**
  * The check of the body of an update. A right body comes from a builder of the client's `updates` module or from the
  * record as it was read, or it names each field that the update would reset.
  */
-export function updateChecks({
-  ts,
-  checker,
-  directory,
-  packageOf,
-  sourcesOf,
-  callsTo,
-}) {
+export function updateChecks({ ts, checker, replacing, packageOf, values }) {
+  const { symbolOf, isOr, isAnd, valuesOf, callOf } = values;
   const inner = (node) => bare(ts, node);
-  let replacing;
 
   /** Whether a call builds a body from a record: `projectUpdate.body(…)` or `projectMembershipsBody(…)`. */
   function builds(node) {
@@ -84,10 +94,6 @@ export function updateChecks({
       /[\\/]updates\.d\.[cm]?ts$/.test(file)
     );
   }
-  const symbolOf = (node) =>
-    ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
   /** The declaration of `name` in `const { name } = record`. */
   function taken(node) {
     const declaration =
@@ -95,26 +101,6 @@ export function updateChecks({
     return declaration && ts.isBindingElement(declaration)
       ? declaration
       : undefined;
-  }
-  const isOr = (node) =>
-    ts.isBinaryExpression(node) &&
-    [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(
-      node.operatorToken.kind,
-    );
-  /** The expressions that a name, a branch, a parameter or a call of the project can stand for. */
-  function valuesOf(node) {
-    if (ts.isAwaitExpression(node)) return valuesOf(inner(node.expression));
-    if (ts.isConditionalExpression(node))
-      return [node.whenTrue, node.whenFalse];
-    if (isOr(node)) return [node.left, node.right];
-    const values = sourcesOf(node);
-    if (values.length || !ts.isIdentifier(node)) return values;
-    const parameter = symbolOf(node)?.valueDeclaration;
-    if (!parameter || !ts.isParameter(parameter)) return [];
-    const index = parameter.parent.parameters.indexOf(parameter);
-    return callsTo(parameter.parent).flatMap(
-      (call) => call.arguments[index] ?? [],
-    );
   }
   /** Whether a value is a record that was read, which has an ID, or a part of one. */
   function isRead(input, seen = new Set()) {
@@ -159,6 +145,7 @@ export function updateChecks({
       return everything;
     seen.add(node);
     if (ts.isObjectLiteralExpression(node)) return namesIn(node, seen);
+    if (isAnd(node)) return { hidden: false, has: () => false };
     const values = valuesOf(node).map((value) => namesOf(value, seen));
     if (!values.length) return named(node);
     return {
@@ -244,10 +231,8 @@ export function updateChecks({
 
   /** The body of a call: the `body` of its request, or the request itself when the fields stand beside the ID. */
   function bodyOf(access) {
-    let callee = access;
-    while (inner(callee.parent) === access) callee = callee.parent;
-    const call = callee.parent;
-    if (!ts.isCallExpression(call) || call.expression !== callee) return;
+    const call = callOf(access);
+    if (!call) return;
     const literal = (input, seen = new Set()) => {
       const node = input && inner(input);
       if (!node || seen.has(node)) return;
@@ -265,7 +250,6 @@ export function updateChecks({
 
   /** An update whose body is not made from the record, so that Clockify resets what it leaves out. */
   function partialUpdate(operation, access) {
-    replacing ??= replacingOperations(directory);
     if (!replacing.has(operation)) return;
     const { code, fields, list } = replacing.get(operation);
     const body = bodyOf(access);

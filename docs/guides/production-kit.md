@@ -140,6 +140,13 @@ minute too. When such a call needs a value of the record, read the record once m
 Clockify SDK's `runWrite` or `resendRefusedWrite` sends again with an old body, and another call
 between the read and the update. A create needs no `read`.
 
+An update replaces the record, or a whole list such as the members of a project. Clockify resets what the body leaves
+out, and its answer does not say so: `projects.update` with a name and a rate makes the project private and not
+billable. Build each body from the record with the helper of `@apet97/clockify115-sdk/updates` that the handler stub
+names. `--check` reports a body that leaves out such a field as `E_PARTIAL_UPDATE`. At run time `checkInvariants`,
+`npm run ready` (`updates.kept`) and the generated end-to-end test compare the record before and after each update, and
+fail when a field changed that the body does not name. A test of your own finds the same texts in `twin.updates.lost`.
+
 `beforeResend` runs before each resend too, ahead of `read`, and what it throws ends the helper. A
 write through a job's `ctx.clockify` checks the job's fence by itself; for a write sent another way,
 pass `beforeResend: ctx.fence`. With `deadline`, no resend starts after that time.

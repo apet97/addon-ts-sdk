@@ -9,11 +9,8 @@ const modules = resolve(import.meta.dirname, "../../node_modules");
 /** The file that `jobFindings` writes. */
 export const jobFile = "src/handlers/jobs.sync.ts";
 
-/**
- * A generated add-on with the job `sync`, which may call `uses`. The function that comes back writes that job, with
- * `body` in its handler and `lib` beside it, and gives what `--check` finds with `code`, and what it accepts.
- */
-export async function jobFindings(code: string, uses: readonly string[], imports = "", start = "") {
+/** A generated add-on with the job `sync`, which may call `uses`. `more` holds other parts of its spec. */
+export async function jobAddon(uses: readonly string[], more: object = {}) {
   const directory = await mkdtemp(join(tmpdir(), "job-findings-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const spec = {
@@ -25,9 +22,19 @@ export async function jobFindings(code: string, uses: readonly string[], imports
     store: "sqlite",
     minimalSubscriptionPlan: "PRO",
     jobs: { sync: { every: "day", uses } },
+    ...more,
   };
   await generateFromSpec({ directory, spec: spec as never });
   await symlink(modules, join(directory, "node_modules"), "junction");
+  return directory;
+}
+
+/**
+ * The function that comes back writes the job of `jobAddon`, with `body` in its handler and `lib` beside it, and gives
+ * what `--check` finds with `code`, and what it accepts.
+ */
+export async function jobFindings(code: string, uses: readonly string[], imports = "", start = "") {
+  const directory = await jobAddon(uses);
   return async (body: string, lib = "") => {
     await writeFile(
       join(directory, jobFile),

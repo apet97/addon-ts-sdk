@@ -15,7 +15,11 @@ import {
 type Json = Record<string, unknown>;
 
 const scopes = [
-  ...new Set([...operations().values()].flatMap(({ addonScope }) => addonScope.scope ?? [])),
+  ...new Set(
+    [...operations().values()].flatMap(({ addonScope }) =>
+      "scope" in addonScope ? addonScope.scope : [],
+    ),
+  ),
 ];
 const manifest = {
   schemaVersion: "1.3",
@@ -182,7 +186,7 @@ describe("watchUpdates", { timeout: 30_000 }, () => {
     expect(write).toBeUndefined();
     expect(seen.lost).toEqual([]);
 
-    clock.inject({ kind: "timeout-after-write", method: "PUT", remaining: 1 });
+    clock.inject({ kind: "timeout-after-write", operation: "projects.update", remaining: 1 });
     await expect(addon("PUT", `/projects/${PROJECT}`, { name: "Site" })).rejects.toThrow(
       /timed out/i,
     );

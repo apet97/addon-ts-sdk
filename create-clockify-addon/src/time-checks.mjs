@@ -1,4 +1,4 @@
-import { client, peer, sdk } from "./compile.mjs";
+import { client, sdk } from "./compile.mjs";
 import { betweenReadAndSave } from "./read-last.mjs";
 import { settingFields } from "./setting-advice.mjs";
 import { wholeColumns } from "./stored-tables.mjs";
@@ -39,18 +39,13 @@ export function timeChecks({
   checker,
   directory,
   catalog,
+  replacing,
   packageOf,
   program,
   own,
   callsOf,
 }) {
   const unnamed = unnamedOperations(directory);
-  let find = () => undefined;
-  try {
-    find = peer(client + "/operations", directory).findOperation;
-  } catch {
-    // An older client has no request schemas. Its updates then go unchecked.
-  }
   const rows = new Map(catalog.map((row) => [row.operation, row]));
   const inner = (node) => bare(ts, node);
   const times = (node) =>
@@ -331,14 +326,26 @@ export function timeChecks({
     look(write.body);
     return used;
   }
-  /** Whether a write function reads the record that the update changes, by its ID or in the list that holds it. */
-  function readsRecord(sent, operation) {
-    const { path } = rows.get(operation);
-    const list = path.replace(/\/\{\w+\}$/, "");
-    return sent.some((item) => {
-      const row = rows.get(item);
-      return row?.method === "GET" && [path, list].includes(row.path);
-    });
+  /**
+   * Tells of an operation whether it reads the record that an update changes, by its ID or in the list that holds it. It
+   * says `undefined` for a read of records of that kind which can be another one.
+   */
+  function readerOf(update) {
+    const { path } = rows.get(update);
+    // The update of a part of a record ends with the name of the part: /projects/{projectId}/memberships.
+    const record = path.replace(/(\{\w+\})\/[\w-]+$/, "$1");
+    const paths = [path, record, record.replace(/\/\{\w+\}$/, "")];
+    const isExact = (row) => row?.method === "GET" && paths.includes(row.path);
+    // Clockify has no read of one assignment, so each read of assignments can give the record.
+    const other = catalog.some(isExact) ? undefined : true;
+    const [service] = update.split(".");
+    return (operation) => {
+      const row = rows.get(operation);
+      if (isExact(row)) return true;
+      return row?.method === "GET" && operation.startsWith(`${service}.`)
+        ? other
+        : false;
+    };
   }
 
   /** The functions of the project that `read` in the options of writeOnce can be. */
@@ -360,22 +367,9 @@ export function timeChecks({
   }
   /** A Clockify call that runs between the last read of the record and its update. */
   function callBetween(read, write, operation) {
-    const { path } = rows.get(operation);
-    const list = path.replace(/\/\{\w+\}$/, "");
-    const [service] = operation.split(".");
     return betweenReadAndSave(
       { ts, checker, own, callsOf },
-      {
-        read,
-        write,
-        save: operation,
-        reads(name) {
-          const row = rows.get(name);
-          if (row?.method !== "GET") return false;
-          if ([path, list].includes(row.path)) return true;
-          return name.startsWith(`${service}.`) ? undefined : false;
-        },
-      },
+      { read, write, save: operation, reads: readerOf(operation) },
     );
   }
 
@@ -397,7 +391,7 @@ export function timeChecks({
       const sent = callsOf(write ?? node.arguments[0]).map(
         ({ operation }) => operation,
       );
-      const operation = sent.find((item) => find(item)?.replacedBy);
+      const operation = sent.find((item) => replacing.has(item));
       if (!write && (!sent.length || (operation && read)))
         return {
           code: "E_STALE_RESEND",
@@ -406,7 +400,7 @@ export function timeChecks({
         };
       if (!operation) continue;
       // A write function that reads the record itself does so before every send.
-      if (readsRecord(sent, operation) || (read && usesRecord(write))) {
+      if (sent.some(readerOf(operation)) || (read && usesRecord(write))) {
         const between = (read ? readFunctions(options) : [undefined])
           .map((from) => callBetween(from, write, operation))
           .find(Boolean);

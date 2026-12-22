@@ -574,6 +574,7 @@ export interface ScopeFinding {
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
     | "E_STALE_RESEND"
+    | "E_PARTIAL_UPDATE"
     | "E_HOURS_FRACTION"
     | "E_RECORD_UNNAMED"
     | "E_OTHER_STOPPED"
@@ -639,19 +640,20 @@ export interface ScopeReport {
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
    * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each sum
-   * or difference with the start of a day under `// raw-day-hour: <reason>`, and each send with `ctx.outside` under
-   * `// raw-send: <reason>`.
+   * or difference with the start of a day under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
+   * `// raw-send: <reason>`, and each update under `// partial-update: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
       | "E_RAW_TIME_WINDOW"
+      | "E_PARTIAL_UPDATE"
       | "E_RAW_CLOCK"
       | "E_HOURS_FRACTION"
       | "E_ROUNDED_AMOUNT"
       | "E_RAW_DAY_HOUR"
       | "E_RAW_SEND";
     readonly item: string;
-    /** The operation of a time-window call. */
+    /** The operation of a Clockify call. */
     readonly operation?: string;
     readonly at: string;
     readonly reason: string;
@@ -683,6 +685,7 @@ export interface ScopeReport {
  * An update that a resend helper sends again with an old body, or after another Clockify call that ran since the last
  * read of the record, is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
+ * An update whose body leaves out a field that Clockify then resets is the finding E_PARTIAL_UPDATE.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.

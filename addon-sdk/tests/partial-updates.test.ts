@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { jobFindings } from "./job-findings";
+import { jobAddon, jobFile, jobFindings } from "./job-findings";
 
 /** Gives the findings about updates of a job with this code, which holds the records that it read. */
 const addon = () =>
@@ -170,5 +172,53 @@ describe("the check of an update that replaces a record", { timeout: 300_000 }, 
     ]);
     const { findings } = await report(wrong("// partial-update:"));
     expect(findings[0]?.message).toContain("The partial-update comment above gives no reason.");
+  });
+});
+
+describe("an update that replaces a list or a group of fields", { timeout: 300_000 }, () => {
+  it("has its body from the record in the handler stub, as the update of a whole record has", async () => {
+    const directory = await jobAddon([
+      "projects.update",
+      "projects.updateMemberships",
+      "projects.updateEstimate",
+      "timeEntries.startTimer",
+    ]);
+    const stub = await readFile(join(directory, jobFile), "utf8");
+    const words = stub.replace(/\s*\n\s*(?:\/\/|\*)\s*/g, " ");
+    for (const shown of [
+      "ctx.clockify.projects.update({ projectId, body: projectUpdate.body(current, { ...changes }) }) A PUT replaces the whole record: read it directly before,",
+      "ctx.clockify.projects.updateMemberships({ projectId, body: projectMembershipsBody(current, { ...changes }) }) This PATCH replaces memberships: read the record directly before,",
+      "sends only what you list, and Clockify removes the others.",
+      "ctx.clockify.projects.updateEstimate({ projectId, body: projectEstimateBody(current, { ...changes }) }) This PATCH replaces timeEstimate and budgetEstimate: read the record directly before,",
+      "ctx.clockify.timeEntries.startTimer({ userId, hydrated?, timeViewMode?, body: current.map((entry) => ({ id: entry.id, ...timeEntryUpdate.body(entry, { ...changes }) })) })",
+      'as shown, with the function from "@apet97/clockify115-sdk/updates"',
+    ])
+      expect(words).toContain(shown);
+  });
+
+  it("is not sent again with the list from before a wait", async () => {
+    const report = await jobFindings(
+      "E_STALE_RESEND",
+      ["projects.get", "projects.updateMemberships", "tags.list"],
+      `import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { projectMembershipsBody } from "@apet97/clockify115-sdk/updates";`,
+      `  const [projectId, userId] = ["5eed00000000000000000001", "5eed00000000000000000003"];
+  const get = () => ctx.clockify.projects.get({ projectId });`,
+    );
+    const send = (body: string) =>
+      `ctx.clockify.projects.updateMemberships({ projectId, body: ${body} })`;
+    const kept = send("{ memberships: [...(project.memberships ?? []), { userId }] }");
+    const { findings } = await report(
+      `const project = await get();\n  await writeOnce(() => ${kept});`,
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]!.message).toContain(
+      "sends projects.updateMemberships through writeOnce at src/handlers/jobs.sync.ts:10 with a body from before the call.",
+    );
+    for (const right of [
+      `await writeOnce(async () => {\n    const project = await get();\n    return ${kept};\n  });`,
+      `await writeOnce((project) => ${kept}, { read: get });`,
+    ])
+      expect((await report(right)).findings, right).toEqual([]);
   });
 });
