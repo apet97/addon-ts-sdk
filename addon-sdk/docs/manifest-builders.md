@@ -1,13 +1,6 @@
 # Manifest and Component Builders
 
-This document describes how the type-safe builders are structured and generated.
-
-## Versioned Manifest Builders
-
-Builders are generated from the vendored Clockify manifest schemas for versions 1.2, 1.3, 1.4, 1.5,
-1.5.1, and 1.6. They use a **type-state pattern** to enforce that required fields are set in sequence. Schema
-descriptions are emitted as JSDoc on public generated interfaces and builder steps, so editor help
-stays tied to the provenance-checked schema source.
+The builders are generated from the vendored Clockify manifest schemas 1.2, 1.3, 1.4, 1.5, 1.5.1 and 1.6. A type-state pattern forces you to set the required fields in order: `key`, `name`, `baseUrl`, `minimalSubscriptionPlan`. The generated interfaces and builder steps carry the schema descriptions as JSDoc.
 
 ```typescript
 import { ClockifyManifest } from "@apet97/clockify-addon-sdk";
@@ -21,81 +14,36 @@ const manifest = ClockifyManifest.v1_5Builder()
   .build();
 ```
 
-Schema 1.5 is the main path for new manifests. `ClockifyManifest.builder()` is a canonical alias
-for `v1_5Builder()`. The other explicit factories are `v1_2Builder()`, `v1_3Builder()`,
-`v1_4Builder()`, `v1_5_1Builder()`, and `v1_6Builder()`. Root model type parameters and
-convenience enums default to 1.4 for Java parity. Choose matching factories and generated types
-when your manifest uses another version.
+- `ClockifyManifest.builder()` is an alias for `v1_5Builder()`. Use schema 1.5 for a new manifest.
+- The other factories are `v1_2Builder()`, `v1_3Builder()`, `v1_4Builder()`, `v1_5_1Builder()` and `v1_6Builder()`.
+- The root model type parameters and convenience enums default to 1.4 for Java parity. When your manifest uses another version, choose the matching factory and generated types.
+- `build()` throws `Error("Required field '<name>' is missing.")` when a required field is missing.
 
-A missing required field raises `Error("Required field '<name>' is missing.")` from `build()`
-before an incomplete manifest is ever constructed.
+## Enum helper methods
 
-## Enum Helper Methods
+The builders have helper methods for the schema enums. For version-specific enum constants and model types, use `generated.v1_5.*` (or the module of your version).
 
-The builders generate idiomatic helper methods from the schema enums:
+| Enum               | Methods                                                                                                                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Subscription plan  | `requireFreePlan()`, `requireBasicPlan()`, `requireStandardPlan()`, `requireProPlan()`, `requireEnterprisePlan()`                                                                                         |
+| Access level       | `allowAdmins()`, `allowEveryone()`                                                                                                                                                                        |
+| Lifecycle event    | `onInstalled()`, `onDeleted()`, `onSettingsUpdated()`, `onStatusChanged()`                                                                                                                                |
+| Component location | `sidebar()`, `widget()`, `activityTab()`, `scheduleTab()`, `teamTab()`, `projectsTab()`, `reportsTab()`, `approvalsTab()`, `timeoffTab()`, `invoicesAction()`, `timeentriesActionUiblocks()` (schema 1.6) |
 
-- **Subscription Plans**:
-  - `requireFreePlan()`
-  - `requireBasicPlan()`
-  - `requireStandardPlan()`
-  - `requireProPlan()`
-  - `requireEnterprisePlan()`
+## What each schema version adds
 
-- **Access Level**:
-  - `allowAdmins()`
-  - `allowEveryone()`
+| Version | Content                                                                                                                                                                                          |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1.5     | Webhook events such as `TIME_ENTRY_SPLIT`, lifecycle `STATUS_CHANGED`, component `invoices.action`, a self-hosted settings path (`settings("/iframe/settings")`) and structured settings objects |
+| 1.5.1   | The literal version `"1.5.1"` and the webhook `TIME_OFF_REQUEST_STARTED` (`onTimeOffRequestStarted()`). Use `ClockifyManifest.v1_5_1Builder()` and `generated.v1_5_1`.                           |
+| 1.6     | The 1.5.1 webhook and the component location `timeentries.action.uiblocks` (`timeentriesActionUiblocks()`). Use `ClockifyManifest.v1_6Builder()` and `generated.v1_6`.                           |
 
-- **Lifecycle Events**:
-  - `onInstalled()`
-  - `onDeleted()`
-  - `onSettingsUpdated()`
-  - `onStatusChanged()`
+## Validation
 
-- **Components**:
-  - `sidebar()`
-  - `widget()`
-  - `activityTab()`
-  - `scheduleTab()`
-    // and so on.
+`validateClockifyManifest()`, `assertClockifyManifest()` and `createValidatedClockifyAddon()` choose a generated static Draft-04 validator by `schemaVersion`. See [Dependency strategy](./dependency-strategy.md#published-dependency-boundary) for why these validators run in Node and Workers.
 
-## Schema 1.5 Coverage
+## Runtime Marketplace helpers
 
-The v1.5 builders are generated from the vendored schema captured from Clockify's live manifest
-schema endpoint and include:
+The builders cover the schema only. The [request verification helpers](./token-validation.md) cover webhook event headers, lifecycle token headers, `X-Addon-Token` and region-specific URL claims.
 
-- webhook events such as `TIME_ENTRY_SPLIT`
-- lifecycle `STATUS_CHANGED`
-- component `invoices.action`
-- both self-hosted settings paths (`settings("/iframe/settings")`) and structured settings objects
-
-Use `generated.v1_5.*` for version-specific enum constants and model types when you need to prove the
-value belongs to schema 1.5.
-
-## Schema 1.5.1 Coverage
-
-`ClockifyManifest.v1_5_1Builder()` emits the literal schema version `"1.5.1"`.
-Use `generated.v1_5_1` for its models and enums. Its webhook builder adds
-`onTimeOffRequestStarted()` for `TIME_OFF_REQUEST_STARTED`.
-
-## Schema 1.6 Coverage
-
-Schema 1.6 retains that webhook and adds the component location `timeentries.action.uiblocks`.
-Use `ClockifyManifest.v1_6Builder()`, `generated.v1_6`, and the component builder's
-`timeentriesActionUiblocks()` for that declaration.
-
-`validateClockifyManifest()`, `assertClockifyManifest()`, and
-`createValidatedClockifyAddon()` dispatch by `schemaVersion` to generated static Draft-04
-validators. AJV runs during repository code generation, not during request handling; the committed
-validators do not import the AJV compiler or use string code generation, so the same validation path
-works in Node and Worker runtimes.
-
-## Runtime Marketplace Helpers
-
-Manifest builders cover the schema surface only. Runtime Marketplace rules such as webhook event
-headers, lifecycle token headers, `X-Addon-Token`, and region-specific URL claims are covered by the
-request verification helpers documented in [Token Signature Verification](./token-validation.md).
-
-For structured settings, the generated builders stay faithful to the schema. The SDK also exports
-small helper creators such as `createClockifyNumberSetting()` and
-`createClockifyDropdownSingleSetting()` when you want plain schema-compatible setting objects with
-the setting type paired to the right TypeScript value type.
+For structured settings, helpers such as `createClockifyNumberSetting()` and `createClockifyDropdownSingleSetting()` make schema-compatible setting objects and pair the setting type with its TypeScript value type.

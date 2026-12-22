@@ -1,13 +1,10 @@
 # Third-Party Notices
 
-This package bundles `jose` (JWT signature verification) as its one runtime dependency. The
-generated manifest validators also include Unicode-length logic derived from AJV and
-deep-equality logic derived from fast-deep-equal — those two are not runtime dependencies, only
-ported logic. All three projects are distributed under the MIT License; their notices follow.
+This package has one runtime dependency, `jose` (JWT signature verification). The generated manifest validators also contain Unicode-length logic derived from AJV and deep-equality logic derived from fast-deep-equal. These two are ported logic, not runtime dependencies. All three projects use the MIT License. Their notices follow.
 
 ## jose
 
-- Package: `jose@^6.2.3`
+- Package: `jose`
 - Source: https://github.com/panva/jose
 
 The MIT License (MIT)

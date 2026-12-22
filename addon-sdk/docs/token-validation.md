@@ -1,8 +1,6 @@
 # Token Signature Verification
 
-All tokens signed by Clockify are JWT tokens signed with the **RS256** algorithm. The signature
-parser validates the token cryptographically, pins the accepted algorithm to `RS256`, and checks for
-required claims.
+Clockify signs every token as an RS256 JWT.
 
 ## Example
 
@@ -31,122 +29,82 @@ const env = getClockifyEnvironmentContext(result.claims);
 console.log("Clockify API URL:", env.backendUrl);
 ```
 
-## Validation Constraints
+## Validation rules
 
 The signature parser checks that:
 
-1. JWT `alg` is exactly `RS256`.
-2. Issuer is exactly `clockify`.
-3. Subject matches the manifest `key` / `addonKey`.
-4. Type claim is exactly `addon`.
+1. `alg` is exactly `RS256`.
+2. The issuer is exactly `clockify`.
+3. The subject equals the manifest `key` (`addonKey`).
+4. The `type` claim is exactly `addon`.
 5. An `exp` claim, when present, has not expired.
 
-`ClockifySignatureParser.parseClaims()` does not require an `exp` claim by itself.
-`verifyClockifyComponentRequest()` defaults `requireExpiration` to `true`, so its normal request
-path rejects a missing expiration as well as an expired token — component tokens are interactive
-and short-lived. `verifyClockifyLifecycleRequest()` and `withClockifyInstalledLifecycleRequest()`
-default `requireExpiration` to `false` for the **lifecycle header JWT**. A supplied expired
-`exp` fails verification. Set `{ requireExpiration: true }` to reject a missing `exp` as well.
-The matched `INSTALLED` body's `authToken` is a separate credential for subsequent API calls.
-The webhook
-verifier requires nonblank signed installation context but does not add a missing-expiration
-requirement; an expired `exp`, if supplied, still fails signature parsing. Low-level callers can set
-`requireExpiration` on `verifyClockifyToken()`.
+Each helper decides whether a missing `exp` passes. A supplied expired `exp` always fails.
 
-The parser verifies tokens only; it does not store secrets or perform transport. The separate
-`ClockifyAddonClient` uses a server-held installation token for Marketplace-specific token
-exchange, structured settings, and generic authenticated requests with `X-Addon-Token`.
+| Helper                                                                        | `requireExpiration` default                                                                        |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `ClockifySignatureParser.parseClaims()`                                       | Does not require `exp`                                                                             |
+| `verifyClockifyComponentRequest()`                                            | `true`: component tokens are interactive and short-lived                                           |
+| `verifyClockifyLifecycleRequest()`, `withClockifyInstalledLifecycleRequest()` | `false` for the lifecycle header JWT. Set `{ requireExpiration: true }` to reject a missing `exp`. |
+| `verifyClockifyWebhookRequest()`, `verifyClockifyRequest()`                   | Does not require `exp`                                                                             |
+| `verifyClockifyToken()`                                                       | Set `requireExpiration` yourself                                                                   |
 
-`createClockifySignatureParser(addonKey)` uses Clockify's published platform public key by default.
-Pass `{ publicKey }` only when targeting a non-production Clockify environment with a different
-signing key. The SDK also exports `CLOCKIFY_PLATFORM_PUBLIC_KEY_PEM` and
-`CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256` (the SHA-256 of the key's DER/SPKI encoding) for applications
-that need to pin or inspect the key directly.
+The `INSTALLED` body's `authToken` is a separate credential for later API calls.
+
+`createClockifySignatureParser(addonKey)` uses Clockify's published platform public key. Pass `{ publicKey }` only for a non-production Clockify environment with another signing key. To pin or inspect the key, use `CLOCKIFY_PLATFORM_PUBLIC_KEY_PEM` and `CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256` (SHA-256 of the DER/SPKI encoding). The parser verifies tokens only. It stores no secrets and sends nothing.
 
 ## Measured Claims
 
-Measured on developer.clockify.me on 2026-12-20 with an add-on installed by link by the workspace owner
-(clockify-ts-sdk `spec/evidence/recordings/addon-token.json`):
+Measured on developer.clockify.me on 2026-12-20, with an add-on that the workspace owner installed by link (clockify-ts-sdk `spec/evidence/recordings/addon-token.json`):
 
 | Token                                                                      | Claims                                                                                                                                              | Lifetime (`exp - iat`)      |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | Installation token (`INSTALLED` body `authToken`, sent as `X-Addon-Token`) | `addonId`, `backendUrl`, `exp`, `iat`, `iss`, `jti`, `locationsUrl`, `ptoUrl`, `reportsUrl`, `screenshotsUrl`, `sub`, `type`, `user`, `workspaceId` | 3,153,600,000 s (100 years) |
-| Component token (`auth_token` query parameter, owner)                      | the same, plus `language`, `theme`, `workspaceRole` (`OWNER`)                                                                                       | 1,800 s (30 minutes)        |
+| Component token (`auth_token` query parameter, owner)                      | The same, plus `language`, `theme`, `workspaceRole` (`OWNER`)                                                                                       | 1,800 s (30 minutes)        |
 
-- The installation token's `user` is the `addonUserId` of the `INSTALLED` body: the add-on's own user, not `asUser`
-  (the installer), and not a member in the workspace's user list. The kit's `INSTALLED` handler rejects a token whose
-  `user` differs from `addonUserId`.
-- The component token's `user` equals the iframe's `userId` query parameter. The iframe URL carries `auth_token`,
-  `userId` and `initialUrl`.
-- Neither token carried `timezone`, a plan or `apiUrl`. Without `timezone`, `ctx.timeZone` is `UTC`; when a
-  handler needs the viewer's zone, `viewerCalendar(ctx.clockify, ctx.claims)` reads it from the profile.
-- The developer host signs `backendUrl` as `https://developer.clockify.me/api` and `reportsUrl` as
-  `https://developer.clockify.me/report`, without `/v1`; `serviceOrigins` accepts both forms.
-- Uninstalling revokes the installation token at once: calls answer 401 with code 4017 (`Token is not valid`). A
-  reinstall sends a new token with a new `addonId` and the same `user`; store the new one from `INSTALLED` and never
-  key data by `addonId`.
-- Other roles' component tokens were not measured: opening the component as another role needs that user's login.
+- The installation token's `user` is the `addonUserId` of the `INSTALLED` body. It is the add-on's own user, not the installer (`asUser`), and not a member in the workspace's user list. The kit's `INSTALLED` handler rejects a token whose `user` differs from `addonUserId`.
+- The component token's `user` equals the `userId` query parameter of the iframe. The iframe URL carries `auth_token`, `userId` and `initialUrl`.
+- Neither token carried `timezone`, a plan or `apiUrl`. Without `timezone`, `ctx.timeZone` is `UTC`. When a handler needs the viewer's zone, `viewerCalendar(ctx.clockify, ctx.claims)` reads it from the profile.
+- The developer host signs `backendUrl` as `https://developer.clockify.me/api` and `reportsUrl` as `https://developer.clockify.me/report`, without `/v1`. `serviceOrigins` accepts both forms.
+- Uninstall revokes the installation token at once: calls answer 401 with code 4017 (`Token is not valid`). A reinstall sends a new token with a new `addonId` and the same `user`. Store the new token from `INSTALLED`, and never key data by `addonId`.
+- Component tokens of other roles were not measured: opening the component as another role needs that user's login.
 
-## Documented Token Locations
+## Documented token locations
 
-The SDK exports constants for the Marketplace wire names so routes do not hardcode subtly different
-header spellings:
+Use these constants for the Marketplace wire names. Use `getClockifyHeader(headers, name)` for case-insensitive header lookup and `getClockifyQueryParam(query, name)` for component query tokens.
 
-| Purpose                          | SDK constant                         | Wire name                     |
-| -------------------------------- | ------------------------------------ | ----------------------------- |
-| Webhook signature JWT            | `ClockifyHeaders.SIGNATURE`          | `clockify-signature`          |
-| Webhook event type               | `ClockifyHeaders.WEBHOOK_EVENT_TYPE` | `clockify-webhook-event-type` |
-| Lifecycle signature JWT          | `ClockifyHeaders.LIFECYCLE_TOKEN`    | `x-addon-lifecycle-token`     |
-| Clockify API token               | `ClockifyHeaders.ADDON_TOKEN`        | `x-addon-token`               |
-| Component user token query param | `ClockifyQueryParams.AUTH_TOKEN`     | `auth_token`                  |
+| Purpose                                | SDK constant                         | Wire name                     | Request helper                     |
+| -------------------------------------- | ------------------------------------ | ----------------------------- | ---------------------------------- |
+| Webhook signature JWT                  | `ClockifyHeaders.SIGNATURE`          | `clockify-signature`          | `verifyClockifyWebhookRequest()`   |
+| Webhook event type                     | `ClockifyHeaders.WEBHOOK_EVENT_TYPE` | `clockify-webhook-event-type` |                                    |
+| Lifecycle signature JWT                | `ClockifyHeaders.LIFECYCLE_TOKEN`    | `x-addon-lifecycle-token`     | `verifyClockifyLifecycleRequest()` |
+| Clockify API token                     | `ClockifyHeaders.ADDON_TOKEN`        | `x-addon-token`               |                                    |
+| Component user token (query parameter) | `ClockifyQueryParams.AUTH_TOKEN`     | `auth_token`                  | `verifyClockifyComponentRequest()` |
 
-Use `getClockifyHeader(headers, name)` for case-insensitive request header lookup and
-`getClockifyQueryParam(query, name)` for component query tokens.
+The `@deprecated` aliases `verifyComponentToken`, `verifyLifecycleToken` and `verifyWebhookToken` are the same functions as the three helpers above.
 
-## Webhook and Lifecycle Requests
+## Webhook and lifecycle requests
 
-`verifyClockifyWebhookRequest()` validates the JWT and asserts the Marketplace invariants that are
-easy to miss:
+The helpers return a typed result and do not throw. `verifyClockifyWebhookRequest()` also checks:
 
-- webhook event header matches the expected event
-- signed `workspaceId` and `addonId` are nonblank
-- token context matches `expectedWorkspaceId` and `expectedAddonId` when the caller supplies them
-- required stored webhook `authToken` matches the `clockify-signature` header
+- The event header equals `expectedEventType`, which is required.
+- The signed `workspaceId` and `addonId` are not blank.
+- They equal `expectedWorkspaceId` and `expectedAddonId`, when you supply these.
+- The `clockify-signature` header equals the stored webhook `authToken`, which is required.
 
-Use `verifyClockifyWebhookRequest()` for webhook routes because it requires `expectedEventType`.
-The raw verifier also requires a fixed, nonblank `expectedWebhookAuthToken`; it rejects valid signed
-tokens that do not contain nonblank `workspaceId` and `addonId` installation claims.
-`verifyClockifyRequest()` remains available as a lower-level helper for advanced cases that need a
-custom signature-header, event, or context policy. It does not require expiration presence.
-Plain JavaScript callers that omit `expectedEventType` or the fixed stored webhook token receive a
-typed failure result rather than an accidentally permissive verification result.
+A plain JavaScript caller that omits the event type or the stored token gets a typed failure. Use `verifyClockifyRequest()` only for a custom signature header, event or context policy.
 
-Lifecycle and component routes are served by `verifyClockifyLifecycleRequest()` and
-`verifyClockifyComponentRequest()`, which read the `x-addon-lifecycle-token` header and the
-`auth_token` query parameter automatically (shown below). They reject duplicate lifecycle-token
-headers or duplicate `auth_token` query parameters instead of accepting an arbitrary first value.
+The lifecycle and component helpers read their header or query parameter. They reject duplicate `x-addon-lifecycle-token` headers and duplicate `auth_token` parameters.
 
-The helper returns a typed result instead of throwing, so applications can keep their own logging and
-response policy. `withClockifyVerifiedRequest()` is a small convenience wrapper that returns `401`
-for any failed verification.
+| Wrapper                                   | Behavior                                                                                                                                                                                                                                                       |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `withClockifyVerifiedRequest()`           | Returns `401` for any failed verification                                                                                                                                                                                                                      |
+| `withClockifyVerifiedComponentRequest()`  | Verifies `auth_token` and passes the claims to the handler                                                                                                                                                                                                     |
+| `withClockifyVerifiedLifecycleRequest()`  | Verifies `X-Addon-Lifecycle-Token` and passes the claims to the handler                                                                                                                                                                                        |
+| `withClockifyInstalledLifecycleRequest()` | Also requires the installed body shape and matches the payload `workspaceId` and `addonId` to the claims                                                                                                                                                       |
+| `withClockifyVerifiedWebhookRequest()`    | Requires `expectedEventType` and exactly one token source: a fixed `expectedWebhookAuthToken` or `getExpectedWebhookAuthToken({ workspaceId, addonId, eventType })`. The lookup runs only after the JWT, the event and the nonblank installation context pass. |
 
-For common route shapes, use the narrower wrappers:
-
-- `withClockifyVerifiedComponentRequest()` reads `auth_token`, verifies the token, and passes the
-  verified claims to the handler.
-- `withClockifyVerifiedLifecycleRequest()` reads `X-Addon-Lifecycle-Token`, verifies the token, and
-  passes the verified claims to the handler.
-- `withClockifyInstalledLifecycleRequest()` also requires the installed lifecycle body shape and
-  matches the payload `workspaceId`/`addonId` to the verified claims before the handler runs.
-- `withClockifyVerifiedWebhookRequest()` requires `expectedEventType`; it can also call
-  `getExpectedWebhookAuthToken({ workspaceId, addonId, eventType })` after the first JWT pass and
-  event plus nonblank installation-context checks, then verify the resolved stored token before
-  invoking the handler. Invalid or contextless requests do not reach the lookup.
-  Configure exactly one token source for every route: either a fixed `expectedWebhookAuthToken` or
-  the lookup callback, never neither or both.
-
-For component and lifecycle routes, use the narrower helpers when you only need to verify the
-signed add-on JWT:
+For component and lifecycle routes:
 
 ```typescript
 import {
@@ -192,57 +150,18 @@ if (
 }
 ```
 
-These request helpers expect an `AddonRequest` whose `query` is a `URLSearchParams` — the shape the
-SDK's Node, Express, and Fetch adapters produce. If you already hold the raw token string (for
-example, an Express route reading `req.query.auth_token` or `req.headers['x-addon-lifecycle-token']`
-itself), call `verifyClockifyToken(parser, token, options)` directly; it returns the same typed
-result without an `AddonRequest`.
+The request helpers expect an `AddonRequest` with a `URLSearchParams` `query`, as the SDK adapters produce. If you hold the raw token string, call `verifyClockifyToken(parser, token, options)`.
 
-Lifecycle body helpers are intentionally small runtime guards. They verify the documented payload
-shape and let you bind a lifecycle body to already verified `workspaceId` and `addonId` claims before
-persisting installation data or webhook `authToken` values. After
-`clockifyLifecyclePayloadMatchesClaims()` returns true, TypeScript treats the claims as carrying
-required `workspaceId` and `addonId` strings.
+The lifecycle body guards check the documented payload shape and bind it to verified claims. Do this before you store installation data or webhook tokens. After `clockifyLifecyclePayloadMatchesClaims()` returns true, TypeScript treats `workspaceId` and `addonId` in the claims as required strings.
 
-## Wire → header → helper
+## Environments and regions
 
-`verifyClockify*Request()` reads naturally as "verify this signed request", which fits the general
-and webhook cases but reads awkwardly for the component/lifecycle cases, which are really "check
-this bearer token". The SDK also exports `@deprecated` naming aliases with the "verify ... token"
-shape for those — purely additive, never a replacement for the canonical export, and no call site in
-this package switches to them:
+Clockify issues tokens for different environments and regions. Never hardcode API, reports, locations or screenshots hosts. Read them from the verified claims, or call `getClockifyEnvironmentContext(claims)`, which also returns `ptoUrl` when Clockify includes it. A missing claim stays `undefined`: the SDK has no fallback production URL.
 
-| Wire credential                       | Header/query                               | Canonical helper                   | `@deprecated` alias    |
-| ------------------------------------- | ------------------------------------------ | ---------------------------------- | ---------------------- |
-| Component user token                  | `auth_token` query param                   | `verifyClockifyComponentRequest()` | `verifyComponentToken` |
-| Lifecycle token (no `exp` by default) | `x-addon-lifecycle-token` header           | `verifyClockifyLifecycleRequest()` | `verifyLifecycleToken` |
-| Webhook signature + stored token      | `clockify-signature` header + stored token | `verifyClockifyWebhookRequest()`   | `verifyWebhookToken`   |
+`apiUrl` comes from the verified `INSTALLED` payload and is stored in `ClockifyInstallationContext`. `backendUrl` is a signed JWT claim.
 
-Each alias is a direct reference to its canonical function (`export const verifyComponentToken =
-verifyClockifyComponentRequest`), so both names share one implementation and one set of test
-coverage — calling the alias is identical to calling the canonical export.
+- `resolveClockifyApiBaseUrl({ apiUrl, backendUrl })` gives the `/v1` entity REST base. The first valid `apiUrl` wins. Without one, it tries `backendUrl`. It trims trailing slashes and appends `/v1` only when missing.
+- `resolveClockifyReportsBaseUrl({ reportsUrl })` gives the reports base. Never derive the reports host from the API host.
+- Both accept absolute HTTPS URLs, and HTTP only for `localhost`, `127.0.0.1` and `[::1]`. They return `undefined` when no valid candidate remains: a malformed or relative value, credentials, a query, a fragment, another scheme or non-loopback HTTP.
 
-## Environments and Regions
-
-Clockify can issue tokens for different environments and regions. Do not hardcode API, reports,
-locations, or screenshots hosts. Read those URLs from the verified token claims, or use
-`getClockifyEnvironmentContext(claims)` to collect them in one object. Missing claims stay
-`undefined`; the SDK does not provide fallback production URLs.
-
-`apiUrl` comes from the verified `INSTALLED` payload and is stored in
-`ClockifyInstallationContext`; `backendUrl` is a signed JWT claim. Use
-`resolveClockifyApiBaseUrl({ apiUrl, backendUrl })` to produce the versioned `/v1` entity REST base.
-The first valid `apiUrl` wins. If `apiUrl` is missing or invalid, the resolver tries `backendUrl`.
-Trailing path slashes are trimmed, and `/v1` is appended only when missing. The resolvers accept
-absolute HTTPS URLs, plus HTTP only for
-canonical `localhost`, `127.0.0.1`, and `[::1]` loopback hosts. They return `undefined`
-for malformed or relative values, credentials, query strings, fragments, unsupported schemes, and
-non-loopback HTTP when no valid candidate remains. Use
-`resolveClockifyReportsBaseUrl({ reportsUrl })` for the reports claim; do not derive reports hosts
-from the API host.
-
-Marketplace paths under `/addon/...` use a different base contract.
-`ClockifyAddonClient` requires that verified `backendUrl`; `apiUrl` is not an interchangeable
-Marketplace endpoint base. Retain the verified `backendUrl` separately from `apiUrl` in the same installation record and persist both in one write.
-`getClockifyEnvironmentContext()` also surfaces the `ptoUrl` claim alongside the hosts listed above
-when Clockify includes it.
+Marketplace `/addon/...` paths use another base. `ClockifyAddonClient` requires that verified `backendUrl`, and `apiUrl` cannot replace it. Retain the verified `backendUrl` separately from `apiUrl` in the same installation record, and store both in one write.
