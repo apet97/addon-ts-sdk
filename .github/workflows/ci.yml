@@ -29,11 +29,13 @@ jobs:
           - node-version: 22.13.0
             script: ci:minimum
           - node-version: 22.13.0
-            script: test:creator:1
+            script: test:creator:minimum:1
           - node-version: 22.13.0
-            script: test:creator:2
+            script: test:creator:minimum:2
           - node-version: 22.13.0
-            script: test:creator:3
+            script: test:creator:minimum:3
+          - node-version: 22.13.0
+            script: test:creator:minimum:4
           - node-version: 24.x
             script: ci:sdk
           - node-version: 24.x

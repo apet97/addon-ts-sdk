@@ -126,17 +126,21 @@ describe("the ci:verify gate and the CI jobs", () => {
     const projects = [...readFileSync("vitest.config.mts", "utf8").matchAll(/ name: "(\w+)"/g)].map(
       ([, project]) => project!,
     );
-    const all = projects.flatMap((project) =>
-      ["creator", "built"].includes(project)
-        ? [1, 2, 3].map((part) => `${project} ${part}/3`)
-        : [`${project} 1/1`],
-    );
+    /** The creator is slower on the oldest Node, so its tests have one part more there. */
+    const all = (count: number) =>
+      projects.flatMap((project) =>
+        ["creator", "built"].includes(project)
+          ? Array.from({ length: count }, (_, part) => `${project} ${part + 1}/${count}`)
+          : [`${project} 1/1`],
+      );
     expect(projects).toHaveLength(4);
-    expect(shares(ciSteps("ci:verify")).toSorted()).toEqual(all.toSorted());
+    expect(shares(ciSteps("ci:verify")).toSorted()).toEqual(all(3).toSorted());
     const oldest = jobs.filter((job) => job["node-version"] !== "24.x");
     expect(new Set(oldest.map((job) => job["node-version"]))).toEqual(new Set(["22.13.0"]));
     expect(shares(oldest.flatMap(({ commands }) => commands)).toSorted()).toEqual(
-      all.filter((share) => share !== "workerd 1/1").toSorted(),
+      all(4)
+        .filter((share) => share !== "workerd 1/1")
+        .toSorted(),
     );
     for (const { steps } of Object.values(workflow.jobs))
       expect(

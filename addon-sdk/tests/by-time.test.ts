@@ -33,10 +33,12 @@ describe("the parts of the creator tests", () => {
     expect(parts.flatMap(names).toSorted()).toEqual(names(files).toSorted());
   });
 
-  it("take about the same time", async () => {
+  it.each([3, 4])("take about the same time, with %i parts", async (count) => {
     const time = (list: readonly string[]) =>
       list.reduce((sum, name) => sum + secondsOf("tests", name), 0);
-    const parts = await Promise.all([1, 2, 3].map((index) => job(index, 3).shard(files)));
+    const parts = await Promise.all(
+      Array.from({ length: count }, (_, index) => job(index + 1, count).shard(files)),
+    );
     const sums = parts.map((part) => time(names(part)));
     expect(Math.max(...sums) - Math.min(...sums)).toBeLessThan(time(slow) / 20);
   });
