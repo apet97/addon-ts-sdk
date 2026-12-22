@@ -74,8 +74,8 @@ for (const store of stores) {
     assert.equal(count(stored.values(), "created"), rows);
     assert.equal(stored.get(rows + 2), "invalid");
     const page = await run.page();
-    assert.match(page, /<textarea[^>]* name="csv"[^>]* required/);
-    assert.match(page, /The page cannot open files\./);
+    assert.match(page, /<input[^>]* name="csv" type="file"[^>]* required/);
+    assert.match(page, /Save the file as UTF-8 text\./);
     assert.match(page, /The import is complete\./);
     assert.match(page, new RegExp(`${rows} created`));
     assert.match(page, /1 not valid/);

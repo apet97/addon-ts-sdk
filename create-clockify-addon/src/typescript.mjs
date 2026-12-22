@@ -138,14 +138,18 @@ ${lines.map((line) => `//   ${line}`).join("\n")}
 `;
 }
 
-/** The form field of the kit for each declared body type. A list arrives as one comma-separated text. */
+/**
+ * The form field of the kit for each declared body type. A list arrives as one comma-separated text. An optional
+ * number is a text, because a number field always holds a number. The add-on converts and checks each value.
+ */
 const bodyFields = {
   string: "text",
   date: "date",
+  "date?": "date",
   number: "number",
   integer: "number",
   boolean: "checkbox",
-  "string[]": "text",
+  "boolean?": "checkbox",
 };
 const emptyValues = { number: 0, checkbox: false };
 
@@ -163,13 +167,13 @@ function formsPage(id, forms) {
   const used = new Set();
   const drawn = forms.map((item) => {
     const fields = Object.entries(item.body).map(([name, declared]) => {
-      const make = bodyFields[declared.replace("?", "")];
+      const make = bodyFields[declared] ?? "text";
       used.add(make);
       const list = declared.startsWith("string[]");
       const label = words(name) + (list ? ", separated by commas" : "");
       return `${make}({id:${quote(name)}, name:${quote(label)}, value:${quote(emptyValues[make] ?? "")}${declared.endsWith("?") || make === "checkbox" ? "" : ", required:true"}})`;
     });
-    return `form({id:${quote(item.id)}, action:${quote(item.path)}, fields:[${fields.join(",")}], submit:${quote(words(item.id))}${fields.length ? ", values:{}" : ""}})`;
+    return `form({id:${quote(item.id)}, action:${quote(item.path)}, fields:[${fields.join(",")}], submit:${quote(words(item.label))}${fields.length ? ", values:{}" : ""}})`;
   });
   const settings = [...used].filter((name) => name !== "date").sort();
   return {

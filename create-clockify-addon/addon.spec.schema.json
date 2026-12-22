@@ -254,6 +254,12 @@
               "$ref": "#/definitions/name",
               "description": "A job that the action starts. The action then has no handler file."
             },
+            "calledBy": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "description": "Who calls the action when no page of the add-on does, in one sentence. The proposal shows it. Without it, --check reports an action that no page can call."
+            },
             "query": {
               "$ref": "#/definitions/inputs",
               "description": "Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400."

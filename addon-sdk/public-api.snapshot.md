@@ -12356,9 +12356,9 @@ export {};
 
 ```ts
 import { type Html } from "../define/responses.js";
-import type { FormField, FormValues, HiddenField, SecretField } from "./forms.js";
+import type { FileField, FormField, FormValues, HiddenField, SecretField } from "./forms.js";
 export { unsafeHtml, type Html } from "../define/responses.js";
-export { FormError, MAX_TEXT_LENGTH, date, hidden, parseForm, parseQuery, secret, type DateField, type FormField, type FormValues, type HiddenField, type SecretChange, type SecretField, } from "./forms.js";
+export { FormError, MAX_TEXT_LENGTH, date, file, hidden, parseForm, parseQuery, secret, type DateField, type FileField, type FormField, type FormValues, type HiddenField, type SecretChange, type SecretField, } from "./forms.js";
 /** Tables and lists show this many rows on each page when pageSize is not set. */
 export declare const DEFAULT_PAGE_SIZE = 25;
 /** The largest page size of a table or list. */
@@ -12423,7 +12423,7 @@ export interface ListOptions<Item> extends RowOptions<Item> {
 }
 /** A labelled list with an empty state and pages. */
 export declare function list<Item>(options: ListOptions<Item>): Html;
-type Filled<F> = Exclude<F, SecretField | HiddenField>;
+type Filled<F> = Exclude<F, SecretField | HiddenField | FileField>;
 type Present<F extends FormField> = [Filled<F>] extends [never] ? {
     readonly values?: Record<never, never>;
 } : [Extract<F, HiddenField>] extends [never] ? {
@@ -12435,7 +12435,7 @@ type Present<F extends FormField> = [Filled<F>] extends [never] ? {
  * `values` holds what the fields show: the saved values of the record or setting that the form changes. A field that
  * `values` leaves out shows its declared value, which a person would then save over the saved one. So a form with
  * fields to fill in needs `values`: give `{}` only when nothing is saved yet. A form with a hidden field changes the
- * record that the field names, and needs the value of each field. A secret field takes no value.
+ * record that the field names, and needs the value of each field. A secret or file field takes no value.
  */
 export type FormOptions<F extends FormField> = Present<F> & {
     /** Unique on the page. The IDs of the field elements start with it. */
@@ -12446,7 +12446,7 @@ export type FormOptions<F extends FormField> = Present<F> & {
      * which parseQuery reads.
      */
     readonly action?: string;
-    /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden and secret. */
+    /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple, date, file, hidden and secret. */
     readonly fields: readonly F[];
     /** The text of the submit button. */
     readonly submit: string;
@@ -12519,8 +12519,11 @@ import type { ClockifyDropdownSetting, ClockifyTypedSetting } from "../clockify/
 import type { ClockifySetting } from "../clockify/generated/v1_6.js";
 import { type HandlerResult, type Result } from "../define/responses.js";
 import type { ValueFor } from "../define/settings.js";
-/** The maximum number of characters in a text value, after each \r\n becomes \n. */
-export declare const MAX_TEXT_LENGTH = 100000;
+/**
+ * The maximum number of characters in a text value, after each \r\n becomes \n. A request body holds at most this
+ * many bytes unless the runtime sets `maxBodyBytes`, so the form takes what the server takes.
+ */
+export declare const MAX_TEXT_LENGTH: 1048576;
 /** A form field for a saved secret, such as a signing key. Make it with secret. */
 export interface SecretField {
     readonly type: "SECRET";
@@ -12582,19 +12585,38 @@ export declare function hidden<const Id extends string>(options: {
 }): HiddenField & {
     readonly id: Id;
 };
+/** A form field for a text file, such as a CSV file. Make it with file. */
+export interface FileField {
+    readonly type: "FILE";
+    readonly id: string;
+    readonly name: string;
+    readonly description?: string;
+    readonly required?: boolean;
+    /** The files to offer, as in the accept attribute of HTML, such as `.csv,text/csv`. */
+    readonly accept?: string;
+}
+/**
+ * A form field for a text file. The page sends the text of the file, which must be UTF-8. No file gives "".
+ * The whole form can have as many bytes as a request body: 1 MiB unless the runtime sets `maxBodyBytes`.
+ */
+export declare function file<const Id extends string>(options: Omit<FileField, "type"> & {
+    readonly id: Id;
+}): FileField & {
+    readonly id: Id;
+};
 /** What a form adds to a dropdown. Clockify settings do not have it. */
 interface Labels {
     /** The text to show for each allowed value, such as a client's name for its ID. A value without one shows itself. */
     readonly labels?: Readonly<Record<string, string>>;
 }
 /**
- * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple, date, hidden or
- * secret.
+ * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple, date, file,
+ * hidden or secret.
  */
 export type FormField = SecretField | (ClockifyTypedSetting<"TXT", string> & {
     /** Show a text area that keeps line breaks. Only forms use this option. Clockify settings do not. */
     readonly multiline?: boolean;
-}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | DateField | HiddenField | (ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> & Labels) | (ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> & Labels);
+}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | DateField | FileField | HiddenField | (ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> & Labels) | (ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> & Labels);
 /** The checked values of a form submission, keyed by field ID. A secret field gives a SecretChange. */
 export type FormValues<F extends FormField> = {
     -readonly [P in F as P["id"]]: P extends {

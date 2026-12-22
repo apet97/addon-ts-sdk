@@ -151,6 +151,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
             accessLevel: "ADMINS",
             uses: ["workspaces.get"],
             views: { csv: { accessLevel: "ADMINS", uses: ["timeEntries.get"] } },
+            actions: { sync: { calledBy: "The payroll program at night." } },
           },
         },
       }),
@@ -163,6 +164,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       "- Route `components.panel.views.csv`, ADMINS, calls `timeEntries.get`.",
     );
     expect(proposal).not.toContain("Page `components.panel.views.csv`");
+    expect(proposal).toContain(
+      "- No page calls `components.panel.actions.sync`. Its caller: The payroll program at night.",
+    );
   });
 
   it("generates only from an approval that covers the current request, spec, invariants and proposal", async () => {

@@ -283,6 +283,12 @@ describe("declared inputs", () => {
       status: 200,
       body: { from: "2026-12-01", to: "2026-12-31", userIds: ["u1"] },
     });
+    // A form sends a list of values for each field, with one empty text for a field left empty.
+    const form = { from: ["2026-12-01"], to: ["2026-12-31"], userIds: ["u1"], dryRun: [""] };
+    expect(await call("/api/sweep", { method: "POST", body: form })).toMatchObject({
+      status: 200,
+      body: { from: "2026-12-01", to: "2026-12-31", userIds: ["u1"] },
+    });
     expect(
       await call("/api/sweep", {
         method: "POST",

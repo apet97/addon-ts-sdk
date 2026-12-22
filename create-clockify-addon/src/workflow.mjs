@@ -484,6 +484,12 @@ function renderProposal({ request, spec, plan, effects, outline, decisions }) {
         (slot) =>
           `- Route ${code(slot.id)}${slot.descriptor?.accessLevel ? `, ${slot.descriptor.accessLevel}` : ""}${usesOf(slot)}.`,
       ),
+      ...plan.slots
+        .filter((slot) => slot.calledBy)
+        .map(
+          (slot) =>
+            `- No page calls ${code(slot.id)}. Its caller: ${slot.calledBy}`,
+        ),
       ...Object.entries(spec.webhooks ?? {}).map(
         ([id, hook]) =>
           `- Webhook ${code("webhooks." + id)} on ${[hook.events].flat().join(", ")}, mode ${hook.mode ?? "reconcile"}${hook.uses?.length ? `, calls ${hook.uses.map(code).join(", ")}` : ""}.`,

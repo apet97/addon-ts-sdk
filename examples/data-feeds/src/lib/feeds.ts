@@ -170,10 +170,14 @@ export function queryOf(feed: FeedDefinition, now: number): DataQuery {
 }
 
 export async function feeds(storage: WorkspaceData) {
-  const { items } = await storage.list<FeedDefinition>(FEEDS, {
-    limit: MAX_FEEDS,
-  });
-  return items.map((item) => item.value);
+  const all: FeedDefinition[] = [];
+  let after: string | undefined;
+  do {
+    const page = await storage.list<FeedDefinition>(FEEDS, { after });
+    all.push(...page.items.map(({ value }) => value));
+    after = page.next;
+  } while (after);
+  return all;
 }
 
 type ListUsers = (request: {

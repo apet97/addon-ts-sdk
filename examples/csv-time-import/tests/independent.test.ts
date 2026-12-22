@@ -346,7 +346,7 @@ test("Only an admin can open the page, preview, start or cancel.", async () => {
   assert.match(await read(run), /1 waiting/);
 });
 
-test("A file can have 1000 rows and 100,000 characters, and one more is refused.", async () => {
+test("A file can have 1000 rows and 1 MiB, and one more is refused.", async () => {
   await using run = await start();
   const rows = Array.from({ length: 1001 }, (_, index) =>
     hour(`Row ${index}`, "2026-12-02 09:00"),
@@ -357,6 +357,10 @@ test("A file can have 1000 rows and 100,000 characters, and one more is refused.
   const short = file(hour("", "2026-12-02 09:00"));
   const wide = (length: number) =>
     file(hour("y".repeat(length - short.length), "2026-12-02 09:00"));
-  assert.equal((await run.preview(wide(100_000))).code, 200);
-  assert.equal((await run.preview(wide(100_001))).code, 400);
+  assert.equal((await run.preview(wide(1_000_000))).code, 200);
+  const large = await run.clock.sendFromComponent("/actions/preview", {
+    method: "POST",
+    body: { csv: wide(1_048_576) },
+  });
+  assert.equal(large.status, 413);
 });

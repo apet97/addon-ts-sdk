@@ -92,15 +92,14 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
   const earlier = imports.slice(1);
   const body = [
     html`<p>
-      Paste the text of a CSV file and press Preview. Check the rows, then press
-      Start. The import runs in the background and continues after a restart.
+      Choose a CSV file and press Preview. Check the rows, then press Start. The
+      import runs in the background and continues after a restart.
     </p>`,
     form({
       id: "preview",
       action: "/actions/preview",
       fields: PREVIEW_FIELDS,
       submit: "Preview",
-      values: {},
     }),
   ];
   if (latest) {

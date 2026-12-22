@@ -133,7 +133,7 @@ const specs = {
 // Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
 const written = {
   rules: {
-    "src/handlers/components.rules.ts": `import { number, text } from "@apet97/clockify-addon-sdk/define";
+    "src/handlers/components.rules.ts": `import { number, text, type DataItem } from "@apet97/clockify-addon-sdk/define";
 import {
   date,
   form,
@@ -155,7 +155,14 @@ const period = [
 const handler: ComponentHandler<"components.rules"> = async (ctx) => {
   const { from, to } = parseQuery(period, ctx.request.query);
   if (to < from) throw new FormError({ to: "Choose a day after From." });
-  const rules = await ctx.storage.list<{ hours: number }>("rules");
+  // list gives 100 values at a time, so read until no more follow.
+  const rules: DataItem<{ hours: number }>[] = [];
+  let after: string | undefined;
+  do {
+    const part = await ctx.storage.list<{ hours: number }>("rules", { after });
+    rules.push(...part.items);
+    after = part.next;
+  } while (after);
   return defineComponent({
     ...page("components.rules"),
     body: [
@@ -164,7 +171,7 @@ const handler: ComponentHandler<"components.rules"> = async (ctx) => {
       html\`<p>Rules from \${from} to \${to}</p>\`,
       table({
         caption: "Rules",
-        rows: rules.items,
+        rows: rules,
         key: ({ key }) => key,
         empty: "No rules yet.",
         columns: [
@@ -662,12 +669,13 @@ function references(types, scripts, projects) {
         "| show a list that is too long to read at once | `const part = rowPart(ctx.request.query)`, read `part.limit` rows from `part.offset`, count them all, and give `{ rows, total, part }` to `table` or `list`. |",
         "| show only the newest rows | Give `total`, so that the page says how many there are. |",
         "| offer names for IDs | `{ ...dropdown({ id, name, value, allowedValues: ids }), labels }`, with `labels` from ID to name. More than 7 options show as a select list. |",
+        "| read a file | `file({ id, name, accept })`. The action gets the text of the file, which must be UTF-8. The whole form can have 1 MiB, unless the runtime sets `maxBodyBytes`. |",
         '| show the progress of a job | A `form` without `action` and with `fields: []` and `submit: "Refresh"`. |',
       ].join("\n"),
       json("rules"),
       stub("rules", "components.rules"),
       stub("rules", "components.rules.actions.save"),
-      "`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. It also refuses a `table` or `list` whose rows come from `.slice(0, …)` or an SQL `LIMIT` and that has no `total` (`E_ROWS_CUT`).",
+      "`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. It also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`).",
       `The handler type is \`ComponentHandler<"components.<id>">\`. An action handler has the type \`ActionHandler<"components.<id>.actions.<action>">\` and gets the same context. It returns \`{ ok: true }\` or \`{ message }\`.\n\n${members(context("ComponentContext"))}`,
       [
         "Let the SDK check the request instead of parsing it in the handler:",

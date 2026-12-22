@@ -303,7 +303,8 @@ response and throw on a failed HTTP status.
   `table()` or `list()`. The block shows the rows in your order, the number of all rows and the
   buttons for the previous and the next page.
 - `form()` shows fields from `text`, `number`, `checkbox`, `link`, `dropdown`,
-  `dropdownMultiple`, `date`, `hidden` and `secret`. `date` holds a day as YYYY-MM-DD. `hidden` sends
+  `dropdownMultiple`, `date`, `file`, `hidden` and `secret`. `date` holds a day as YYYY-MM-DD. `file`
+  sends the text of a UTF-8 file, such as a CSV file, and `accept` says which files to offer. `hidden` sends
   a value that the form does not show, such as the ID of the record that a button in a table row
   changes. A dropdown takes `labels`, from value to shown text, and shows as a select list when it
   has more than 7 options. `values` holds the present values of the record or setting; a form with
@@ -322,19 +323,22 @@ response and throw on a failed HTTP status.
   error. No error message contains the secret.
 - `parseForm(fields, input)` returns typed values or throws `FormError` with one message for each
   field. It changes each `\r\n` to `\n` and keeps all other characters. A text value has at most
-  `MAX_TEXT_LENGTH` (100,000) characters. A `FormError` from `parseBody` or from the handler of
+  `MAX_TEXT_LENGTH` (1,048,576) characters, the bytes that a request body can have. The whole form must
+  fit that body, unless the runtime sets `maxBodyBytes`; a larger one answers 413. A `FormError` from `parseBody` or from the handler of
   an action, a view or a link page submit becomes `400 { errors }`.
 - A form without `action` chooses what its own page shows. The script puts the fields in the query of
   the page and draws the page again. `parseQuery(fields, ctx.request.query)` returns the typed
-  values, with the declared value of each field that the query lacks. When the page handler throws a
+  values, with the declared value of each field that the query lacks. The other forms of this kind keep
+  their fields in the query, and each long list starts at its first page. When the page handler throws a
   `FormError`, the page keeps its content and marks the field.
 - Serve `pageScript(actions)` as a module and `pageStyle` as a style. The script sends forms as
-  JSON with the page credential, asks the page handler for the page again after an action that
+  JSON with the page credential (a clear checkbox as `false`), asks the page handler for the page again after an action that
   succeeds, and shows the new content. It keeps the focus, the scroll position, the page of each table
   and what a person typed in the other forms. The request carries the token in a header, so no URL
   holds it. The script shows field errors and results, moves focus to the first invalid
   field, empties secret fields after a save, pages tables and lists, and copies read-only values. On a link page it reads the
-  credential from the fragment and loads the content.
+  credential from the fragment and loads the content. When the link stops working with the action
+  (401 or 410), the page shows the result and removes its forms.
 
 ```typescript
 const fields = [

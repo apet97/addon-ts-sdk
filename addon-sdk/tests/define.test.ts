@@ -1305,6 +1305,13 @@ describe("verified browser and application routes", () => {
       }),
     );
     expect(sessionView.status).toBe(200);
+    // A session opens views and actions. A page needs the token that Clockify gives it.
+    const sessionPage = await app.fetchHandler(
+      new Request(base.baseUrl + "/settings", {
+        headers: { origin: base.baseUrl, "x-app-session": "session" },
+      }),
+    );
+    expect(sessionPage.status).toBe(401);
     expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
     expect((await emulator.sendComponent()).status).toBe(403);
     expect((await emulator.sendComponent("/settings")).status).toBe(403);

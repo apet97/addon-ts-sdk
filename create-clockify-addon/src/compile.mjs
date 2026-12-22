@@ -282,7 +282,7 @@ function declarations(spec, directory) {
         "TypeScript reads a file named *.d.ts as a declaration. Choose another ID.",
       );
     filenames.add(filename);
-    const { start, ...options } = input;
+    const { start, calledBy, ...options } = input;
     if (start !== undefined && !Object.hasOwn(spec.jobs ?? {}, start))
       refuse("E_JOB_STATES", id, `Unknown job ${start}.`);
     if (start !== undefined && options.uses)
@@ -305,6 +305,7 @@ function declarations(spec, directory) {
       id,
       uses: input.uses ?? [],
       start,
+      calledBy,
       handler,
       descriptor,
     });
@@ -531,12 +532,20 @@ function callSheet(names, directory) {
   return calls;
 }
 
-/** Whether a call of a route needs a path parameter, a query parameter or a body field. */
-function needsFields({ path }, { query, body }) {
-  return (
-    path.includes("/:") ||
-    Object.values({ ...query, ...body }).some((type) => !type.endsWith("?"))
-  );
+const required = (fields) =>
+  Object.values(fields ?? {}).some((type) => !type.endsWith("?"));
+
+/** Whether a call of a route needs more than a form sends: a path parameter or a query parameter. */
+function needsAddress({ path }, { query }) {
+  return path.includes("/:") || required(query);
+}
+
+/** An ID for a form on the page. A dash comes before a field ID, so without one no two element IDs are the same. */
+function formId(label, forms) {
+  let id = label.replaceAll("-", "_");
+  for (let copy = 2; forms.some((form) => form.id === id); copy++)
+    id = `${label.replaceAll("-", "_")}_${copy}`;
+  return id;
 }
 
 /** source is the folder of the spec file. A first generation copies the icon from there. */
@@ -667,31 +676,35 @@ export function compileSpec(
   const actions = {};
   const homes = [...owners].filter(([id]) => id.startsWith("components."));
   for (const slot of slots) {
-    if (slot.type !== "Action") continue;
+    if (slot.type !== "Action" || slot.calledBy) continue;
     const { id, route, descriptor } = slot;
     const [, owner, label] = /^(?:(.+)\.)?actions\.([^.]+)$/.exec(id);
     // A button sends no fields, so only an action of a page that needs none gets one.
-    if (owner && !needsFields(route, descriptor)) {
+    const addressed = needsAddress(route, descriptor);
+    if (owner && !addressed && !required(descriptor.body)) {
       (actions[owners.get(owner)] ??= []).push([
         label[0].toUpperCase() + label.slice(1).replace(/[-_]+/g, " "),
         route.path,
       ]);
       continue;
     }
-    // Handler code calls every other action. The stub of a page shows how, when the path has no parameter.
+    // Handler code calls every other action. The stub of a page shows how, when a form can send what it needs.
     slot.unoffered = true;
-    if (route.path.includes("/:")) continue;
+    if (addressed) continue;
     const home =
       owner ??
       (homes.find(([page]) => !route.admin || admins.has(page)) ??
         [...owners].at(0))?.[0];
     const page = slots.find((item) => item.id === home);
-    if (page)
-      (page.forms ??= []).push({
-        id: label,
+    if (page) {
+      page.forms ??= [];
+      page.forms.push({
+        id: formId(label, page.forms),
+        label,
         path: route.path,
         body: descriptor.body ?? {},
       });
+    }
   }
   const deliveries = subscriptions.map(({ event, path, spec: hook }) => ({
     event,

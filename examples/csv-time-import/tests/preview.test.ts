@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { MAX_TEXT_LENGTH } from "@apet97/clockify-addon-sdk/ui/blocks";
 import {
   createClockifyEmulator,
   emulatorSettings,
@@ -273,7 +272,7 @@ test("refuses a file that it cannot read, and stores nothing", async () => {
   assert.ok(row);
   const tooMany = Array.from({ length: MAX_ROWS + 1 }, () => row);
   const refusals = {
-    "": "Enter a value.",
+    "": "Choose a file that has text.",
     [HEADER + "\n"]: "The file has no rows.",
     "user,start,end,note\nmock@example.com,2026-12-06 09:00,2026-12-06 10:00,x\n":
       'The column "note" is not known. Use these columns: user, project, task, tags, description, start, end, duration, billable.',
@@ -285,7 +284,6 @@ test("refuses a file that it cannot read, and stores nothing", async () => {
       "Row 2 has a quote that does not close.",
     [csv(tooMany)]:
       `The file has more than ${MAX_ROWS} rows. Split it into smaller files.`,
-    [csv(["x".repeat(MAX_TEXT_LENGTH)])]: "Enter at most 100,000 characters.",
   };
   for (const [text, message] of Object.entries(refusals))
     assert.deepEqual(await run.preview(text), {
