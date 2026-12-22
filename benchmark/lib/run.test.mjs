@@ -87,6 +87,8 @@ writeFileSync("../started-" + repeat, "");
 while (repeat < 3 && !existsSync("../started-" + (repeat + 1)))
   await new Promise((done) => setTimeout(done, 50));
 if (repeat === 1) rmSync("../../toolkits", { recursive: true });
+// The grading waits a minute for the manifest of a server that runs, and not at all for one that has ended.
+writeFileSync("package.json", JSON.stringify({ scripts: { start: "exit 1" } }));
 ${REPORT}
 `;
 

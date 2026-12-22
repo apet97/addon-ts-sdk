@@ -123,9 +123,11 @@ describe("the verification of the request-to-add-on workflow", { timeout: 600_00
     const runs = directory + "-runs.log";
     onTestFinished(() => rm(runs, { force: true }));
     // Each run of the suite has a process of its own. The workflow also loads the suite for its names, and checks no rule.
+    // The suite runs four times here, and the wrong length shows in its first run.
     await writeFile(
       file,
       `import { appendFileSync } from "node:fs";\n${await readFile(file, "utf8")}
+Object.assign(invariants, { runs: 2 });
 const [rule] = invariants.invariants;
 const { check } = rule!;
 Object.assign(rule!, {
