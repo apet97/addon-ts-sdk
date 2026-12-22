@@ -1,5 +1,6 @@
 import { listAll } from "@apet97/clockify-addon-sdk/define";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
 import { reportAmounts } from "@apet97/clockify115-sdk/report-query";
 import {
@@ -13,12 +14,14 @@ import {
   budgetsOf,
   configOf,
   database,
+  dropLate,
+  duePeriods,
   evaluate,
-  localDay,
   openAlerts,
-  periodOf,
   saveBudgets,
+  takeLate,
   type Budget,
+  type Check,
   type Config,
   type Period,
   type Spent,
@@ -31,6 +34,25 @@ type Handler =
 type Context = Parameters<Handler>[0];
 type Detailed = Parameters<Context["clockify"]["reports"]["detailed"]>[0];
 
+/** The report's bounds of a period, as a clock in the zone shows them: up to the end of today, or of the period. */
+function bounds(
+  { firstDay, nextDay, hour }: Period,
+  timeZone: string,
+  now: number,
+) {
+  const at = (day: string) =>
+    `${day}T${String(hour).padStart(2, "0")}:00:00.000Z`;
+  const today = `${dayIn(now, timeZone)}T23:59:59.999Z`;
+  const last =
+    nextDay === null
+      ? today
+      : new Date(Date.parse(at(nextDay)) - 1).toISOString();
+  return {
+    dateRangeStart: at(firstDay),
+    dateRangeEnd: last < today ? last : today,
+  };
+}
+
 function request(
   budget: Budget,
   period: Period,
@@ -41,8 +63,7 @@ function request(
   return {
     ...(hidden && ({ amountShown: HIDE_AMOUNT } as const)),
     detailedFilter: detailedFilter({ page: 1, pageSize: 1 }),
-    dateRangeStart: `${period.firstDay}T${String(period.hour).padStart(2, "0")}:00:00.000Z`,
-    dateRangeEnd: `${localDay(now, config.timeZone)}T23:59:59.999Z`,
+    ...bounds(period, config.timeZone, now),
     timeZone: config.timeZone,
     rounding: false,
     projects: { ids: [budget.projectId], contains: "CONTAINS" as const },
@@ -94,7 +115,7 @@ async function spentIn(
     : { kind: "known", minor: 0, currency: null };
 }
 
-/** The entries are right now: take the budgets from the projects, and evaluate each one. */
+/** The entries are right now: take the budgets from the projects, and evaluate each one in each period that is due. */
 const handler: Handler = async (ctx) => {
   const db = database(ctx.db);
   const now = ctx.now();
@@ -106,22 +127,32 @@ const handler: Handler = async (ctx) => {
   const projects = await listAll(clockify.projects.list, { archived: false });
   const found = budgetsOf(projects, workspaceSettings?.weekStart);
   await saveBudgets(owned(ctx), workspaceId, found);
+  const late = await takeLate(owned(ctx), workspaceId);
   // Read every report first: when one fails, each budget keeps the estimate, the reset and the zone of the last run.
   const read = [];
   for (const budget of found) {
-    const period = periodOf(budget, config.timeZone, now);
-    const spent =
-      budget.unit === "money"
-        ? await spentIn(ctx, budget, period, config, now)
-        : undefined;
-    read.push({ budget, period, spent });
+    const checks: Check[] = [];
+    for (const period of await duePeriods(
+      db,
+      workspaceId,
+      budget,
+      config.timeZone,
+      now,
+      late.get(budget.projectId) ?? [],
+    ))
+      checks.push(
+        budget.unit === "money"
+          ? { period, spent: await spentIn(ctx, budget, period, config, now) }
+          : { period },
+      );
+    read.push({ budget, checks });
   }
-  for (const { budget, period, spent } of read)
-    await evaluate(owned(ctx), workspaceId, budget, config, period, now, {
+  for (const { budget, checks } of read)
+    await evaluate(owned(ctx), workspaceId, budget, config, checks, now, {
       reconciled: true,
-      spent,
     });
   await ctx.fencedAtomic([
+    dropLate(workspaceId),
     sql(
       `DELETE FROM thresholds WHERE workspace_id = ? AND (percent NOT IN (${config.thresholds.map(() => "?").join(", ")}) OR NOT EXISTS (SELECT 1 FROM budgets b WHERE b.workspace_id = thresholds.workspace_id AND b.project_id = thresholds.project_id AND b.unit = thresholds.unit))`,
       [workspaceId, ...config.thresholds],
