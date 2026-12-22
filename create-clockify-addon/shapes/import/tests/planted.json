@@ -22,5 +22,11 @@
     "file": "src/lib/rows.ts",
     "from": "const timeZone = user?.timeZone ?? \"UTC\";",
     "to": "const timeZone = \"UTC\";"
+  },
+  {
+    "bug": "an add-on that takes archived projects for active ones",
+    "file": "src/lib/clockify.ts",
+    "from": "(request) => clockify.projects.list({ ...request, archived: false }),",
+    "to": "async (request) => (await clockify.projects.list(request)).map(({ id, name }) => ({ id, name })),"
   }
 ]
