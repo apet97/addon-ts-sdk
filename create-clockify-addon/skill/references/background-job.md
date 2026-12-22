@@ -169,6 +169,7 @@ When a change must reach the open run, count the changes in `ctx.storage`. The r
 
 - sends a write again after the rate-limit refusal of Clockify (a 429 whose `message` is "Too many requests!" or "Too many requests"), which comes before the write is applied: after the wait that it names, or 1 s doubling up to 10 s, at most 10 times, with a fence check before each send; then it returns `rate-limited`, safe to send in a later pass
 - sends a request again that never left the add-on
+- when Clockify says no (a 4xx with its message), returns `refused` with that `message` at once: store it for the person
 - reads back after a 429 with another body, a 5xx or a lost answer, and returns `applied` or `unresolved`
 
 While writes stay `unresolved`, work in bounded passes: list the records, send each missing change with `writeOnce`, list again and send only what is still missing. A fresh read decides each new write, so an update that is missing is safe to send again. Before a create, search for its marker.
