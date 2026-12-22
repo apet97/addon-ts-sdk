@@ -280,7 +280,11 @@ export function createExercise(options) {
       .catch(() => undefined);
     return reply?.status === "started";
   }
-  const use = pageUse({
+  const actionAt = (path) =>
+    slots.find(
+      ({ type, route }) => type === "Action" && fits(route.path, path),
+    );
+  const owner = {
     pages,
     world: personIn(clock, typed, recordNames),
     async visit(path) {
@@ -302,9 +306,7 @@ export function createExercise(options) {
       return refusalOf(response);
     },
     async send(form, { path, body }, guessed) {
-      const slot = slots.find(
-        ({ type, route }) => type === "Action" && fits(route.path, path),
-      );
+      const slot = actionAt(path);
       if (!slot) {
         strays.add(`"${form.button || form.id}" (${path})`);
         return {};
@@ -325,7 +327,8 @@ export function createExercise(options) {
         .push({ ok, path, body, response, calls, asked: asks(form) });
       return { ok, ...(await refusalOf(response)) };
     },
-  });
+  };
+  const use = pageUse(owner);
   /** What a form of a page sent to an action: the last request that the action took, or else the last one. */
   function formOf(slot) {
     const tries = sent.get(nameOf(slot));
@@ -788,6 +791,20 @@ export function createExercise(options) {
         const started = traffic.jobs.slice(from).flatMap((run) => run.calls);
         return { ...value, calls: [...value.calls, ...started] };
       },
+      asOwner: (first) =>
+        expecting(async () => {
+          await pageUse({
+            ...owner,
+            async send(form, request, guessed) {
+              const slot = actionAt(request.path);
+              if (slot) await first(slot, form, request);
+              return owner.send(form, request, guessed);
+            },
+          }).walk({ all: true });
+          // A button can have removed what the forms saved, and the removal of the add-on needs it.
+          use.again();
+          await use.walk();
+        }),
     });
     checks.push(verdict("actions.access", found));
   }

@@ -139,3 +139,114 @@ it(
   },
   readinessTimeoutMs,
 );
+
+/** A page lists everybody's notes. Its forms name the fields of the actions, and the spec does not. */
+const board = {
+  specVersion: 2,
+  key: "notes-board",
+  name: "Notes board",
+  runtime: "node",
+  store: "sqlite",
+  components: {
+    board: { type: "sidebar", actions: { write: {}, rename: {}, remove: {} } },
+  },
+  migrations: [
+    {
+      version: 1,
+      statements: [
+        "CREATE TABLE notes (workspace_id TEXT NOT NULL, id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (workspace_id, id))",
+      ],
+    },
+  ],
+} as const;
+
+/** The action of a form on the page. `condition` is the last part of its statement, about the person who asks. */
+const change = (id: "rename" | "remove", statement: string, values: string) =>
+  handlerFile(
+    "Action",
+    `components.board.actions.${id}`,
+    `const { note, text = [] } = ctx.body as Record<string, string[]>;
+  void text;
+  const rows = await ctx.db!.run(sql("${statement} RETURNING id", [${values}]));
+  if (!rows.length) throw new HttpError(403, "This is not your note.");
+  return { message: "Done." };`,
+    define("HttpError") + sql,
+  );
+const boardHandlers = (own: boolean) => {
+  const [condition, person] = own ? [" AND user_id = ?", ", ctx.userId"] : ["", ""];
+  return {
+    "src/handlers/components.board.ts": handlerFile(
+      "Component",
+      "components.board",
+      `const notes = await ctx.db!.run(sql("SELECT id, text FROM notes WHERE workspace_id = ? ORDER BY id", [ctx.workspaceId]));
+  const field = (value: string) => text({ id: "text", name: "Text", value, required: true });
+  const button = (id: string, submit: string, value: string) => ({
+    id: submit + id,
+    action: "/actions/" + submit.toLowerCase(),
+    submit,
+    values: {},
+    fields: [hidden({ id: "note", value: id }), ...(value ? [field(value)] : [])],
+  });
+  return defineComponent({
+    ...page("components.board"),
+    body: [
+      form({ id: "write", action: "/actions/write", submit: "Write", values: {}, fields: [field("")] }),
+      table({
+        caption: "Notes",
+        rows: notes,
+        key: (row) => String(row.id),
+        empty: "No note yet.",
+        columns: [
+          { label: "Text", value: (row) => String(row.text), rowHeader: true },
+          { label: "Change", value: (row) => form(button(String(row.id), "Rename", String(row.text))) },
+          { label: "Delete", value: (row) => form(button(String(row.id), "Remove", "")) },
+        ],
+      }),
+    ],
+  })(ctx);`,
+      `import { text } from "@apet97/clockify-addon-sdk/define";
+import { form, hidden, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import { page } from "../generated/pages.js";
+${sql}`,
+    ),
+    "src/handlers/components.board.actions.write.ts": handlerFile(
+      "Action",
+      "components.board.actions.write",
+      `const { text } = ctx.body as { text: string[] };
+  await ctx.db!.run(
+    sql("INSERT INTO notes (workspace_id, id, user_id, text) VALUES (?, ?, ?, ?)", [
+      ctx.workspaceId, crypto.randomUUID(), ctx.userId, text[0]!,
+    ]),
+  );
+  return { message: "Saved." };`,
+      sql,
+    ),
+    "src/handlers/components.board.actions.rename.ts": change(
+      "rename",
+      `UPDATE notes SET text = ? WHERE workspace_id = ? AND id = ?${condition}`,
+      `text[0]!, ctx.workspaceId, note![0]!${person}`,
+    ),
+    "src/handlers/components.board.actions.remove.ts": change(
+      "remove",
+      `DELETE FROM notes WHERE workspace_id = ? AND id = ?${condition}`,
+      `ctx.workspaceId, note![0]!${person}`,
+    ),
+  };
+};
+
+it(
+  "sends the forms of the owner's page as a plain member when the spec does not declare the fields",
+  async () => {
+    const open = await ready(board, write(boardHandlers(false)));
+    expect(open.found("actions.access")).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(
+        /Actions: POST \/actions\/rename \(a row of notes\), POST \/actions\/remove \(a row of notes\)\.$/,
+      ),
+    });
+    const own = await ready(board, write(boardHandlers(true)));
+    expect(own.found("actions.access")).toMatchObject({ status: "pass" });
+  },
+  readinessTimeoutMs,
+);

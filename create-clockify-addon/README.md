@@ -471,7 +471,9 @@ that a tool can read. The checks are:
   when a job that it starts then changes such a record in Clockify, or when a row
   about it changes in a table of the add-on and no call for the member named the
   record. `forOthers` of the action in the spec gives the reason when this is
-  meant. An action whose body the spec does not declare is a warning.
+  meant. The check takes the fields from `body` of the action. When the spec does
+  not declare them, it sends the forms that the owner sees on the pages. An action
+  without such a form about somebody else's record is a warning.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
