@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ciSteps } from "./ci-steps.js";
 
 describe("published distribution docs", () => {
   const packageRoot = process.cwd();
@@ -266,8 +267,8 @@ describe("published distribution docs", () => {
     expect(rootPackageJson.scripts["verify:registry"]).toBe(
       "node scripts/verify-registry-consumer.mjs",
     );
-    expect(rootPackageJson.scripts["ci:verify"]).not.toContain("release:preflight");
-    expect(rootPackageJson.scripts["ci:verify"]).not.toContain("verify:registry");
+    expect(ciSteps("ci:verify")).not.toContain("npm run release:preflight");
+    expect(ciSteps("ci:verify")).not.toContain("npm run verify:registry");
     expect(rootPackageJson.scripts["release:verify"]).toBe(
       "npm run ci:verify && npm run verify:schema-live && npm run release:dry-run",
     );
@@ -282,14 +283,11 @@ describe("published distribution docs", () => {
 
   it("numbers the ci:verify steps in the quality gates runbook in script order", () => {
     const runbook = readFileSync(resolve(repoRoot, "docs/maintainers/quality-gates.md"), "utf8");
-    const { scripts } = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
     const documented = [...runbook.matchAll(/^(\d+)\. \*\*`([^`]+)`\*\*/gm)].map(
       ([, step, command]) => `${step}. ${command}`,
     );
     expect(documented).toEqual(
-      scripts["ci:verify"]
-        .split(" && ")
-        .map((command: string, index: number) => `${index + 1}. ${command}`),
+      ciSteps("ci:verify").map((command, index) => `${index + 1}. ${command}`),
     );
   });
 

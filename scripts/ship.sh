@@ -27,9 +27,12 @@ if [ "$(git rev-parse origin/main)" != "$sha" ]; then
   exit 2
 fi
 
-# One line per run of this commit. Empty output means the request failed, so the caller asks again.
+# One line per run of this commit on main. The commit can also have a run of another branch, for example a test of the
+# same tree before the push: that run says nothing about main. Empty output means the request failed, so the caller
+# asks again.
 runs() {
-  gh run list --commit "$sha" --limit 40 --json databaseId,status,conclusion,workflowName --jq "$1" 2>/dev/null
+  gh run list --commit "$sha" --limit 40 --json databaseId,status,conclusion,workflowName,headBranch \
+    --jq "[.[] | select(.headBranch == \"main\")] | $1" 2>/dev/null
 }
 pause=${SHIP_POLL_SECONDS:-30}
 tries=0
@@ -54,7 +57,11 @@ fi
 for id in $bad; do
   gh run view "$id" --json workflowName,conclusion,jobs --jq \
     '"ship: \(.workflowName) run '"$id"' is \(.conclusion).", (.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "  job \(.name): \(.conclusion); failed steps: \([.steps[] | select(.conclusion == "failure") | .name] | join(", "))")'
-  # Three failures that do not come from the commit. Read the log before you trust the hint.
+  # Four failures that do not come from the commit. Read the log before you trust the hint.
+  git fetch --quiet origin
+  if [ "$(gh run view "$id" --json conclusion --jq .conclusion)" = cancelled ] && [ "$(git rev-parse origin/main)" != "$sha" ]; then
+    echo "  hint: a newer push to main replaced this run. Follow that commit: $(git rev-parse origin/main)"
+  fi
   if [ "$(gh run view "$id" --json jobs --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and (.steps | length) == 0)] | length')" != 0 ]; then
     echo "  hint: a job ran no step, so it got no runner. Rerun: gh run rerun $id --failed"
   fi
