@@ -241,6 +241,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The kit keeps its own values in `clockify_addon_data` under names with a slash, such as `kit/secrets` and `kit/setup`.
+  `ctx.storage` refuses such a name, so an add-on cannot overwrite them.
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
   `SKILL.md` has at most 8,000 bytes and says first when an add-on is done. A recipe has at most 10,000. The long recipes
   are split: `context.md`, `emulator.md`, `import-job.md`, `installation-job.md`, `invariants.md`, `invariants-world.md`,

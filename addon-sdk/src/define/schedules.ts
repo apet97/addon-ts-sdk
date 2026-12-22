@@ -5,7 +5,8 @@ import { sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stor
 import { AddonDefinitionError } from "./common";
 import type { Machine } from "./job-machines";
 import { scopedSubjectId, type ScheduledJobs, type StartedJob } from "./jobs";
-import { SETUP_COLLECTION, type UnfinishedSetup } from "./setup";
+import { KIT_COLLECTIONS } from "./kit-collections";
+import type { UnfinishedSetup } from "./setup";
 
 /**
  * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
@@ -101,7 +102,7 @@ async function* activeInstallations(
          WHERE i.status = 'ACTIVE'${last ? " AND (i.workspace_id > ? OR (i.workspace_id = ? AND i.addon_id > ?))" : ""}
          ORDER BY i.workspace_id, i.addon_id LIMIT ?`,
         [
-          SETUP_COLLECTION,
+          KIT_COLLECTIONS.setup,
           setup ?? "",
           ...(last ? [last.workspaceId, last.workspaceId, last.addonId] : []),
           INSTALLATION_PAGE_SIZE,
