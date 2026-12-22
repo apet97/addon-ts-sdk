@@ -9649,7 +9649,6 @@ export interface ScheduledWeek {
  * nothing at most times, so one run at the time of the test says little: it ends well on a day when the job has no work.
  */
 export declare function scheduledWeek({ clock, db, start, outside, }: ScheduledWeekOptions): Promise<ScheduledWeek>;
-export {};
 ```
 
 ### testing/workspace.d.ts

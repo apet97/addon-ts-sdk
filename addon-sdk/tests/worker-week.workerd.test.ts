@@ -32,9 +32,9 @@ it(
   async () => {
     const broken = await signedTest(`${early} throw new Error("Tomorrow never works.");`);
     expect(broken.status, broken.output).not.toBe(0);
-    expect(broken.output).toMatch(
-      /remind on \w+day [\d-]+ [\d:]+ UTC: failed, .*Tomorrow never works/,
-    );
+    expect(broken.output).toMatch(/remind on \w+day [\d-]+ [\d:]+ UTC: failed, The job failed\./);
+    // The table of the runs never has the text of an error, but the log line of the Worker does.
+    expect(broken.output).toContain("Tomorrow never works.");
 
     const idle = await signedTest("return { sent: 0 };");
     expect(idle.status, idle.output).toBe(0);
