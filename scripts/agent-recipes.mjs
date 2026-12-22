@@ -249,23 +249,23 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     } else unresolved++;
   }
   for (const piece of plan.update) {
-    const now = await unchanged(piece.entryId);
-    if (!now) continue;
-    const result = await writeOnce(() =>
-      ctx.clockify.timeEntries.update({
-        timeEntryId: piece.entryId,
-        body: timeEntryUpdate.body(now, piece.entry),
-      }),
+    const result = await writeOnce(
+      (now) =>
+        ctx.clockify.timeEntries.update({
+          timeEntryId: piece.entryId,
+          body: timeEntryUpdate.body(now, piece.entry),
+        }),
+      { read: () => unchanged(piece.entryId) },
     );
     if (result.status === "applied") await save(piece, piece.entryId);
-    else unresolved++;
+    else if (result.status !== "not-needed") unresolved++;
   }
   for (const { key, entryId } of plan.remove) {
-    if (!(await unchanged(entryId))) continue;
     const result = await writeOnce(
       () => ctx.clockify.timeEntries.delete({ timeEntryId: entryId }),
-      { extractId: false },
+      { read: () => unchanged(entryId), extractId: false },
     );
+    if (result.status === "not-needed") continue;
     if (result.status === "applied")
       await ctx.fencedAtomic([
         sql(
