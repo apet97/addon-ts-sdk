@@ -19,6 +19,7 @@ import { startAddonRequest } from "create-clockify-addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import schema from "../../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
+import { nodeNotice } from "../../create-clockify-addon/src/node-version.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
 import { withoutRule } from "../../create-clockify-addon/src/ready.mjs";
 import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
@@ -99,7 +100,9 @@ describe("create-clockify-addon", () => {
   it("starts from a request alone as --workflow start does", async () => {
     const request = ["--request", "Tag entries.", "--key", "team-time", "--name", "Team Time"];
     const alone = await started(request);
-    expect(alone).toMatchObject({ exitCode: 0, stderr: "" });
+    // CI runs this test on a Node that is too old to build an add-on too, and the creator says so there.
+    const notice = nodeNotice(process.versions.node);
+    expect(alone).toMatchObject({ exitCode: 0, stderr: notice ? `${notice.message}\n` : "" });
     const step = await started(["--workflow", "start", ...request]);
     expect(alone.files.sort()).toEqual(step.files.sort());
     expect(alone.files).toContain("my-addon/workflow/request.md");

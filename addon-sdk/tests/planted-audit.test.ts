@@ -33,7 +33,8 @@ const strongCheck = `
           });
         const right = {
           from: new Date(monday).toISOString().slice(0, 10),
-          longest: Math.max(...users.flatMap(({ userId }) => seconds(userId))),
+          // A week can be empty: checkInvariants stops the add-on for ten weeks.
+          longest: Math.max(0, ...users.flatMap(({ userId }) => seconds(userId))),
           users: users.map(({ userId }) => ({
             userId,
             hours: seconds(userId).reduce((sum, length) => sum + length, 0) / 3600,
@@ -108,6 +109,8 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
     vi.stubEnv("CLOCKIFY_WORKFLOW_RUNS_INVARIANTS", "1");
     onTestFinished(() => void vi.unstubAllEnvs());
     const strong = await checkPlantedBugs({ directory });
+    // A test that fails without a bug takes no part, and then each bug looks missed.
+    expect(strong.skipped).toEqual([]);
     expect(missed(strong, /always 0|one (?:day|week) early|Date\.parse|end of the list/)).toEqual(
       [],
     );
