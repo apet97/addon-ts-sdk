@@ -980,6 +980,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       const projections = options.addon.definition.projections ?? [];
       if (projections.length) {
         doing = { phase: "settled", what: "the check of the projections" };
+        // The check drops the faults that the twin still holds. The ones of deliveries wait here.
+        const queued = inbound.lose + inbound.repeat;
+        if (queued) trace.push(`quiet: ${queued} queued webhook fault(s) dropped`);
+        inbound.lose = 0;
+        inbound.repeat = 0;
         await builtIn(INVARIANT_PROJECTION, "settled", () =>
           reconcileProjections(world, projections),
         );

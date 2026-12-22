@@ -134,6 +134,33 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
+  it("drops a lost delivery that is still queued, so a settled rule can change an entry", async () => {
+    const entries = addon.definition.projections![0]!;
+    const log = timeEntrySteps.find(({ name }) => name === "a user logs an entry")!;
+    const report = await checkInvariants({
+      addon,
+      invariants: [],
+      // No step sends an event, so the fault is still queued after the last one.
+      steps: [{ name: "nothing happens", run: () => undefined }],
+      faults: [{ kind: "webhook-lost" }],
+      faultRate: 1,
+      settled: [
+        {
+          name: "a new entry is in the table at once",
+          async check(world) {
+            const before = (await entries.rows(world)).length;
+            await log.run(world);
+            const after = (await entries.rows(world)).length;
+            if (after !== before + 1) return `The table had ${before} rows and has ${after}.`;
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
   it("waits for a reconcile that the add-on starts itself, before an hour passes", async () => {
     const report = await checkInvariants({
       ...options,
