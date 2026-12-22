@@ -37,6 +37,8 @@ export interface PreviewSummary {
   readonly writtenEarlier: number;
   readonly changedSinceImport: number;
   readonly skipped: number;
+  /** The skipped rows that no import wrote as the source has them, at most MAX_LEFT_OUT_KEPT. */
+  readonly leftOut?: readonly SourceSkip[];
   readonly blockers: readonly Blocker[];
   readonly createProjects: readonly string[];
   readonly rateStreams: number;
@@ -61,6 +63,8 @@ export interface Reconciliation {
   readonly refused: number;
   readonly missing: number;
   readonly ratesNotShown: number;
+  /** Rows not written because an earlier import wrote another row under their ID. */
+  readonly changedSinceImport?: number;
   readonly expected: Totals;
   readonly actual: Totals;
   readonly issueCount: number;
@@ -95,6 +99,8 @@ export interface Migration {
   readonly preview?: PreviewSummary;
   /** Project member rates before the first import started, by "projectId|userId". */
   readonly preRates?: Readonly<Record<string, MemberRates>>;
+  /** How often an admin started the import. Each start sends the rows again that Clockify refused before. */
+  readonly starts?: number;
   readonly importedAt?: number;
   readonly stop?: { readonly code: string; readonly message: string };
   readonly report?: Reconciliation;

@@ -5,9 +5,11 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   entriesNamed,
   lab,
+  LEASE_MS,
   MEMBER,
   OWNER,
   PUBLIC_PROJECT,
@@ -411,21 +413,296 @@ test("A row whose answer was lost is in Clockify once, also after the add-on res
   for (const name of ["Night", "Morning", "Later"]) written(app, name);
 });
 
-test("The preview does not promise more entries than the import writes when two rows share an ID", async () => {
+test("A file with two different rows under one ID is refused by name, and the same row twice is read", async () => {
   await using app = await lab();
-  const before = app.clock.state.entries.length;
+  const before = structuredClone(app.clock.state.entries);
+  const first = `7,${MINE},,First,2026-12-01 09:00,2026-12-01 10:00,,no,,`;
+  const refused = await app.post(
+    "/actions/read",
+    file([first, `7,${MINE},,Second,2026-12-01 11:00,2026-12-01 13:00,,no,,`]),
+  );
+  assert.equal(refused.status, "refused");
+  assert.equal(refused.code, "FILE_REFUSED");
+  // The header is row 1.
+  assert.match(String(refused.message), /Rows 2 and 3 have the same ID 7\./);
+  assert.equal(await app.migration(), undefined);
+  assert.deepEqual(app.clock.state.entries, before);
+
+  assert.equal(
+    (await app.importAll(file([first, first, first]))).status,
+    "imported",
+  );
+  written(app, "First");
+  assert.match(await page(app), /1 rows to write.* 2 skipped/);
+});
+
+/** Let Clockify refuse the creates whose body holds one of `texts` with a reply that is not about the rate limit. */
+const refusing =
+  (texts: Set<string>, creates = isCreate): Transport =>
+  (clock) =>
+  async (input, init) => {
+    const request = new Request(input, init);
+    const body = creates(request) ? await request.clone().text() : "";
+    return [...texts].some((text) => body.includes(text))
+      ? Response.json({ message: "Refused.", code: 501 }, { status: 400 })
+      : clock.fetch(request);
+  };
+
+/** Preview and start the open migration again, and wait for the import. */
+async function again(app: Lab) {
+  const preview = await app.post("/actions/preview");
+  assert.deepEqual(preview.blockers, []);
+  const started = await app.post("/actions/start", { digest: preview.digest });
+  assert.equal(started.status, "started", JSON.stringify(started));
+  return app.settled(String(started.subjectId));
+}
+
+test("A new start takes the earlier final check off the page, also when the import stops", async () => {
+  let checked = false;
+  let reads = 0;
+  const failing: Transport = (clock) => (input, init) => {
+    if (checked && /\/users\?/.test(new Request(input, init).url)) reads++;
+    // Preview reads the members once, Start once, and then the import: Clockify refuses the third read.
+    return reads > 2
+      ? Promise.resolve(
+          Response.json({ message: "Access Denied" }, { status: 403 }),
+        )
+      : clock.fetch(input, init);
+  };
+  await using app = await lab({ transport: failing });
+  await app.importAll(file(THREE));
+  await app.check();
+  assert.match(await page(app), /Final check passed/);
+  checked = true;
+  assert.equal((await again(app)).status, "stopped");
+  const shown = await page(app);
+  assert.match(shown, /The import stopped\./);
+  assert.doesNotMatch(shown, /Final check (passed|failed)/);
+});
+
+test("A row that Clockify refused is sent again when the admin starts the same migration again", async () => {
+  const refused = new Set(["Later"]);
+  await using app = await lab({ transport: refusing(refused) });
+  await app.importAll(file(THREE));
+  await app.check();
+  assert.match(await page(app), /Final check failed: 2 compared, 0 missing, 1/);
+  refused.clear();
+  await again(app);
+  for (const name of ["Night", "Morning", "Later"]) written(app, name);
+  await app.check();
+  assert.match(
+    await page(app),
+    /Final check passed: 3 compared, 0 missing, 0 refused\. Expected 20400 s and 0 cents; found 20400 s/,
+  );
+  assert.equal((await app.post("/actions/close")).reason, "COMPLETE");
+});
+
+test("A project that Clockify refused is created when the admin starts the migration again", async () => {
+  const refused = new Set(["New Alpha"]);
+  await using app = await lab({
+    transport: refusing(
+      refused,
+      (request) =>
+        request.method === "POST" && request.url.endsWith("/projects"),
+    ),
+  });
+  const stopped = await app.importAll(
+    file([`1,${THEIRS},New Alpha,Alpha,2026-12-01 09:00,,1:30,no,,`]),
+  );
+  assert.equal(stopped.stop?.code, "PROJECT_REFUSED");
+  refused.clear();
+  assert.equal((await again(app)).status, "imported");
+  assert.equal(written(app, "Alpha")[1], "New Alpha");
+});
+
+test("The preview names each row it leaves out and why, and the final check covers only the rows to write", async () => {
+  await using app = await lab();
+  await app.post(
+    "/actions/read",
+    file([
+      `1,${MINE},,Same,2026-12-01 09:00,2026-12-01 10:00,,no,,`,
+      `2,${MINE},,Same,2026-12-01 09:00,2026-12-01 10:00,,yes,50,`,
+    ]),
+  );
+  const preview = await app.post("/actions/preview");
+  assert.equal(preview.write, 1);
+  assert.equal(preview.skipped, 1);
+  assert.deepEqual(preview.leftOut, [
+    { id: "2", reason: "DUPLICATE_IN_SOURCE" },
+  ]);
+  assert.match(
+    await page(app),
+    /1 rows to write.* 1 skipped\. .* 2 The same person, project, note and times as another row/,
+  );
+  const started = await app.post("/actions/start", { digest: preview.digest });
+  await app.settled(String(started.subjectId));
+  await app.check();
+  assert.match(await page(app), /Final check passed: 1 compared.* 3600 s/);
+});
+
+test("A second file that uses the IDs of the first again does not pass its check, and imports under its own name", async () => {
+  const next = [
+    `1,${MINE},,January,2026-12-10 09:00,2026-12-10 10:00,,no,,`,
+    `2,${MINE},,Next,2026-12-11 09:00,2026-12-11 11:00,,no,,`,
+  ];
+  await using app = await lab();
+  await app.importAll(file(THREE));
+  await app.post("/actions/close");
+
+  await app.importAll(file(next));
+  await app.check();
+  assert.match(
+    await page(app),
+    /Final check failed: 0 compared, .* 2 rows were not written, because an earlier import wrote another row under the same ID\./,
+  );
+  assert.equal((await app.post("/actions/close")).reason, "PARTIAL");
+  assert.equal(entriesNamed(app.clock, "Next").length, 0);
+
+  await app.importAll({ ...file(next), account: ["December"] });
+  await app.check();
+  // 1 h and 2 h are 10,800 s.
+  assert.match(
+    await page(app),
+    /Final check passed: 2 compared, 0 missing, 0 refused\. Expected 10800 s/,
+  );
+  assert.match(await page(app), /Name of the list/);
+  assert.equal((await app.post("/actions/close")).reason, "COMPLETE");
+});
+
+test("A row that repeats a row of an earlier import is not written, wherever it stands in the file", async () => {
+  const same = (id: number) =>
+    `${id},${THEIRS},${PUBLIC_PROJECT.name},Same,2026-12-01 09:00,2026-12-01 10:00,,no,,`;
+  await using app = await lab();
+  await app.importAll(file([same(1), same(2)]));
+  await app.post("/actions/close");
+
+  await app.post("/actions/read", file([same(0), same(1), same(2)]));
+  const preview = await app.post("/actions/preview");
+  assert.equal(preview.write, 0);
+  assert.equal(preview.writtenEarlier, 1);
+  assert.deepEqual(preview.leftOut, [
+    { id: "0", reason: "DUPLICATE_IN_SOURCE" },
+    { id: "2", reason: "DUPLICATE_IN_SOURCE" },
+  ]);
+  const started = await app.post("/actions/start", { digest: preview.digest });
+  await app.settled(String(started.subjectId));
+  written(app, "Same");
+});
+
+test("The final check does not pass while rows were held back, also when another row was written", async () => {
+  await using app = await lab();
+  await app.importAll(file(THREE));
+  await app.post("/actions/close");
+  await app.importAll(
+    file([
+      `1,${MINE},,January,2026-12-10 09:00,2026-12-10 10:00,,no,,`,
+      `4,${MINE},,Fourth,2026-12-11 09:00,2026-12-11 11:00,,no,,`,
+    ]),
+  );
+  await app.check();
+  // Fourth has 7,200 s. January has no entry.
+  assert.match(
+    await page(app),
+    /Final check failed: 1 compared, 0 missing, 0 refused\. Expected 7200 s and 0 cents; found 7200 s and 0 cents\. 1 rows were not written/,
+  );
+  assert.equal((await app.post("/actions/close")).reason, "PARTIAL");
+});
+
+test("An import that a restart continues does not send a refused row again", async () => {
+  let refused = 0;
+  const first = { stopped: false, closed: false };
+  const stopping: Transport = (clock) => async (input, init) => {
+    const request = new Request(input, init);
+    const body = isCreate(request) ? await request.clone().text() : "";
+    if (body.includes("Morning")) {
+      refused++;
+      return Response.json({ message: "Refused.", code: 501 }, { status: 400 });
+    }
+    if (body.includes("Later") && !first.stopped) {
+      // The process ends while this request is open.
+      first.stopped = true;
+      while (!first.closed) await delay(5);
+      throw new TypeError("fetch failed");
+    }
+    return clock.fetch(request);
+  };
+  await using app = await lab({ transport: stopping });
+  await app.post("/actions/read", file(THREE));
+  const preview = await app.post("/actions/preview");
+  const started = await app.post("/actions/start", { digest: preview.digest });
+  for (let tries = 0; !first.stopped && tries < 1_000; tries++) {
+    await app.clock.advance(500);
+    await delay(5);
+  }
+  assert.ok(first.stopped);
+  assert.equal(refused, 1);
+  await app.server.close();
+  first.closed = true;
+  await app.boot(stopping);
+  await app.clock.advance(2 * LEASE_MS);
+  assert.equal((await app.migration())?.status, "importing");
+  await app.server.addon.runSchedules();
+  // Until the hourly job has started the import again, the ended run of the first process is the latest one.
+  let status = "importing";
+  for (let tries = 0; status === "importing" && tries < 100; tries++) {
+    status = (await app.settled(String(started.subjectId))).status;
+    await delay(20);
+  }
+  assert.equal(status, "imported");
+  written(app, "Later");
+  assert.equal(refused, 1);
+});
+
+test("The preview names a skipped person's row and a changed row, not an unchanged one, and at most 200 rows", async () => {
+  await using app = await lab();
+  await app.importAll(file(THREE));
+  await app.post("/actions/close");
+
   const read = await app.post(
     "/actions/read",
     file([
-      `7,${MINE},,First,2026-12-01 09:00,2026-12-01 10:00,,no,,`,
-      `7,${MINE},,Second,2026-12-01 11:00,2026-12-01 13:00,,no,,`,
+      THREE[0],
+      `2,${THEIRS},${PUBLIC_PROJECT.name},Morning,2026-12-01 09:00,2026-12-01 12:00,,no,,`,
+      `8,Someone Else,else@example.com,,Not ours,2026-12-03 09:00,2026-12-03 10:00,,no,,`,
     ]),
   );
-  // Refusing the file is as honest as writing what the preview says.
-  if (read.status === "refused") return;
+  const mapping = read.mapping as { people: Record<string, string> };
+  const people = read.people as { id: string; name: string }[];
+  const other = people.find(({ name }) => name === "Someone Else");
+  assert.ok(other);
+  await app.post("/actions/mapping", {
+    mapping: JSON.stringify({
+      ...mapping,
+      people: { ...mapping.people, [other.id]: "skip" },
+    }),
+  });
   const preview = await app.post("/actions/preview");
-  const started = await app.post("/actions/start", { digest: preview.digest });
-  if (started.status === "started")
-    await app.settled(String(started.subjectId));
-  assert.equal(app.clock.state.entries.length - before, preview.write);
+  assert.equal(preview.skipped, 3);
+  assert.deepEqual(preview.leftOut, [
+    { id: "2", reason: "CHANGED_SINCE_IMPORT" },
+    { id: "8", reason: "PERSON_SKIPPED" },
+  ]);
+  assert.match(
+    await page(app),
+    / 2 An earlier import wrote another row under this ID\. That entry stays as it is\. 8 The mapping skips this person\./,
+  );
+  await app.post("/actions/close");
+
+  // One row and 201 repeats of it.
+  await app.post(
+    "/actions/read",
+    file(
+      Array.from(
+        { length: 202 },
+        (_, index) =>
+          `${index + 1000},${MINE},,Many,2026-12-01 09:00,2026-12-01 10:00,,no,,`,
+      ),
+    ),
+  );
+  const many = await app.post("/actions/preview");
+  assert.equal(many.skipped, 201);
+  assert.deepEqual(
+    (many.leftOut as { id: string }[]).map(({ id }) => id),
+    Array.from({ length: 200 }, (_, index) => String(index + 1001)),
+  );
 });

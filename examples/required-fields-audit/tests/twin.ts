@@ -34,7 +34,13 @@ async function reply(response: Response): Promise<Reply> {
  */
 export async function startTwin(
   t: TestContext,
-  options: Partial<Parameters<typeof emulateAddon>[0]> = {},
+  {
+    transport,
+    ...options
+  }: Partial<Parameters<typeof emulateAddon>[0]> & {
+    /** Wrap the add-on's Clockify transport, such as to let something happen while a read is in flight. */
+    transport?: (clock: Emulator) => typeof fetch;
+  } = {},
 ) {
   const validated = validateClockifyManifest(expected);
   if (!validated.ok)
@@ -59,7 +65,7 @@ export async function startTwin(
     publicOrigin: manifest.baseUrl,
     parentOrigin,
     publicKey: clock.publicKeyPem,
-    fetch: clock.fetch,
+    fetch: transport ? transport(clock) : clock.fetch,
     databasePath: ":memory:",
     allowEphemeralStorage: true,
     codec: tokenCodec(secret),

@@ -1,5 +1,6 @@
 import {
   sql,
+  sqlText,
   type SqlDatabase,
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
@@ -25,7 +26,7 @@ export interface AuditedEntry {
   readonly timeInterval: { readonly start?: string; readonly end?: unknown };
 }
 
-/** How the add-on learned the state of an entry. */
+/** How the add-on learned the state of an entry. `at` is the time before the read, so that a later observation wins. */
 export type Observation =
   | { readonly kind: "reported"; readonly at: number }
   /** Only the delivery describes the entry, because Clockify does not return it. What is already known wins. */
@@ -58,6 +59,20 @@ export async function readEntry(
   }
 }
 
+/** The entry as a delivery describes it. A delivery holds the tags and the task as objects, not `tagIds` and `taskId`. */
+export function described(
+  payload: AuditedEntry & {
+    readonly tags?: readonly { readonly id?: string }[] | null;
+    readonly task?: { readonly id?: string } | null;
+  },
+): AuditedEntry {
+  return {
+    ...payload,
+    taskId: payload.task?.id,
+    tagIds: payload.tags?.map(({ id }) => id),
+  };
+}
+
 const insert =
   "INSERT INTO audited_entries (workspace_id, entry_id, user_id, description, started, lacks, source, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id)";
 const upsert = `${insert} DO UPDATE SET user_id = excluded.user_id, description = excluded.description, started = excluded.started, lacks = excluded.lacks, source = excluded.source, observed_at = excluded.observed_at`;
@@ -85,7 +100,12 @@ export function recordEntry(
   ];
   if (seen.kind === "unread")
     return sql(`${insert} DO NOTHING`, row("webhook", seen.at));
-  if (seen.kind !== "listed") return sql(upsert, row("webhook", seen.at));
+  if (seen.kind !== "listed")
+    return sql(
+      `${upsert} WHERE audited_entries.source = 'backfill' OR audited_entries.observed_at <= excluded.observed_at`,
+      row("webhook", seen.at),
+    );
+  // An entry that lacks nothing leaves the list and keeps its row: a repeat of its last delivery can still follow.
   const reportedBefore = seen.startedAt - WEBHOOK_PRECEDENCE_MS;
   return lacks
     ? sql(
@@ -93,30 +113,56 @@ export function recordEntry(
         [...row("backfill", seen.startedAt), reportedBefore],
       )
     : sql(
-        "DELETE FROM audited_entries WHERE workspace_id = ? AND entry_id = ? AND (source = 'backfill' OR observed_at < ?)",
+        "UPDATE audited_entries SET lacks = '' WHERE workspace_id = ? AND entry_id = ? AND (source = 'backfill' OR observed_at < ?)",
         [workspaceId, entry.id, reportedBefore],
       );
 }
 
-/** Remove rows of entries that a complete list of a user's entries in the window no longer has. */
-export function forgetUnlisted(
+const outdated =
+  "((source = 'backfill' AND observed_at < ?) OR observed_at < ?)";
+
+/** The rows in the window that a list of a user's entries did not have. The list can miss an entry that still exists. */
+export async function unlisted(
+  db: SqlDatabase,
   workspaceId: string,
   userId: string,
   window: { readonly start: string; readonly end: string },
   startedAt: number,
-): SqlStatement {
+): Promise<AuditedEntry[]> {
   // Clockify's starts have whole seconds, so compare with whole seconds inside the window.
   const second = (instant: string) => `${instant.slice(0, 19)}Z`;
+  const rows = await db.run(
+    sql(
+      `SELECT entry_id, started FROM audited_entries WHERE workspace_id = ? AND user_id = ? AND lacks <> '' AND started > ? AND started < ? AND ${outdated}`,
+      [
+        workspaceId,
+        userId,
+        second(window.start),
+        second(window.end),
+        startedAt,
+        startedAt - WEBHOOK_PRECEDENCE_MS,
+      ],
+    ),
+  );
+  return rows.map((row) => ({
+    id: sqlText(row.entry_id, "entry_id"),
+    userId,
+    timeInterval: { start: sqlText(row.started, "started") },
+  }));
+}
+
+/**
+ * Take an entry that Clockify does not have off the list, unless a webhook reported the entry since. Its row stays, so
+ * that a repeat of its last delivery does not count or list it again.
+ */
+export function forget(
+  workspaceId: string,
+  entryId: string,
+  startedAt: number,
+): SqlStatement {
   return sql(
-    "DELETE FROM audited_entries WHERE workspace_id = ? AND user_id = ? AND lacks <> '' AND started > ? AND started < ? AND ((source = 'backfill' AND observed_at < ?) OR observed_at < ?)",
-    [
-      workspaceId,
-      userId,
-      second(window.start),
-      second(window.end),
-      startedAt,
-      startedAt - WEBHOOK_PRECEDENCE_MS,
-    ],
+    `UPDATE audited_entries SET lacks = '' WHERE workspace_id = ? AND entry_id = ? AND ${outdated}`,
+    [workspaceId, entryId, startedAt, startedAt - WEBHOOK_PRECEDENCE_MS],
   );
 }
 

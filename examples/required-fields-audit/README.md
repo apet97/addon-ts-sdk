@@ -8,8 +8,9 @@ these fields when an entry is saved, so entries from before the requirement can 
 - **Settings page**: the number of these entries for each user, and the Backfill button. Only workspace admins can open it.
 - **Backfill**: checks the entries of every user that started in the last 30 days, and removes entries from the list that
   Clockify no longer has.
-- **Webhooks**: created, edited, deleted and restored entries update the list. The add-on reads the entry again, so a
-  repeated or late delivery of a new or edited entry does not bring back an older state.
+- **Webhooks**: created, edited, deleted and restored entries update the list. For each delivery, the add-on reads the
+  entry as Clockify has it now, so a repeated or late delivery does not bring back an older state. When Clockify still
+  returns an entry that a delivery calls deleted, the entry stays listed, and the add-on asks for the delivery again.
 
 ## What it does not do
 
@@ -17,6 +18,14 @@ these fields when an entry is saved, so entries from before the requirement can 
 - It does not check required custom fields.
 - When the workspace requires another field, entries that were checked before show it only after the next backfill. When
   the workspace no longer requires a field, it leaves the list at once.
+- For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the
+  backfill a minute after the last edit.
+- When a person splits an entry, the new part is not listed until it changes or a backfill runs.
+- When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it
+  does not know, and keeps what it has for an entry that it knows. So a restored entry can stay off the list. The next
+  change of the entry or a backfill corrects this.
+- When entries are deleted while a backfill reads the lists, the backfill can miss an entry that it did not know before.
+  Run it again.
 - An entry older than 30 days is checked only when it changes.
 - The number of changes is approximate: Clockify's deliveries have no event ID. A delivery equal to the last one of the
   same entry counts as a repeat, and a change that arrives while the same kind of change to that entry is handled may

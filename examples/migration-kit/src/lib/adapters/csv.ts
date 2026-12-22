@@ -120,7 +120,7 @@ export const csvAdapter: SourceAdapter<CsvInput> = {
       const earlier = rowOfId.get(id);
       if (earlier && earlier.content !== content)
         return refuse(
-          `Rows ${earlier.row} and ${row} have the same ID ${id}. Give each row its own ID.`,
+          `Rows ${earlier.row} and ${row} have the same ID ${id}. Give each row its own ID, also across all files of the same list.`,
         );
       rowOfId.set(id, { row, content });
       const skip = (reason: string) => skipped.push({ id, reason });

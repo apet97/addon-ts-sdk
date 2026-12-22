@@ -16,6 +16,15 @@ const STATUSES: Readonly<Record<MigrationStatus, string>> = {
   checked: "The final check passed. Close the migration.",
 };
 
+/** Why the preview leaves a row out, as the plan names it. */
+const LEFT_OUT: Readonly<Record<string, string>> = {
+  PERSON_SKIPPED: "The mapping skips this person.",
+  DUPLICATE_IN_SOURCE:
+    "The same person, project, note and times as another row. A different rate or billable state does not count.",
+  CHANGED_SINCE_IMPORT:
+    "An earlier import wrote another row under this ID. That entry stays as it is.",
+};
+
 const zone = text({
   id: "timeZone",
   name: "Time zone",
@@ -65,6 +74,13 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
           }),
           multiline: true,
         },
+        text({
+          id: "account",
+          name: "Name of the list",
+          value: "",
+          description:
+            "An ID counts once in all files with the same name. Give a file that uses the IDs of another file again its own name. Keep the name when you read a file again: under another name its rows are written again.",
+        }),
         zone,
       ],
       submit: "Read CSV",
@@ -112,6 +128,19 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
           import, ${migration.preview.skipped} skipped.
         </p>`,
         table({
+          caption: "Rows this import does not write (the first 200)",
+          rows: migration.preview.leftOut ?? [],
+          key: (row) => row.id,
+          empty: "No row is left out.",
+          columns: [
+            { label: "Row ID", value: (row) => row.id, rowHeader: true },
+            {
+              label: "Why",
+              value: (row) => LEFT_OUT[row.reason] ?? row.reason,
+            },
+          ],
+        }),
+        table({
           caption: "Blockers",
           rows: migration.preview.blockers,
           key: (blocker) => blocker.code + blocker.message,
@@ -145,6 +174,7 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
           ${migration.report.expected.billableCents} cents; found
           ${migration.report.actual.seconds} s and
           ${migration.report.actual.billableCents} cents.
+          ${migration.report.changedSinceImport ? `${migration.report.changedSinceImport} rows were not written, because an earlier import wrote another row under the same ID.` : ""}
         </p>`,
       );
   }

@@ -250,6 +250,11 @@ export interface LabOptions {
   readonly emulator?: Omit<EmulateAddonOptions, "manifest" | "handler">;
   /** Added to each Clockify response the add-on receives. */
   readonly latencyMs?: number;
+  /**
+   * Entries that a list may still show and a read by ID no longer finds. The emulator delays both alike. Clockify answers
+   * 400 to the read of a deleted entry (the Clockify SDK's api-behavior.md, "Deleted entry").
+   */
+  readonly deleted?: ReadonlySet<string>;
   readonly jobOptions?: {
     readonly leaseMs: number;
     readonly renewIntervalMs: number;
@@ -283,6 +288,12 @@ export async function lab(options: LabOptions): Promise<Lab> {
     publicKey: clock.publicKeyPem,
     fetch: async (input, init) => {
       await delay(latencyMs);
+      const { url } = new Request(input, init);
+      if (options.deleted?.has(url.split("/time-entries/")[1] ?? ""))
+        return Response.json(
+          { code: 501, message: "Time entry doesn't belong to Workspace" },
+          { status: 400 },
+        );
       return clock.fetch(input, init);
     },
     db,

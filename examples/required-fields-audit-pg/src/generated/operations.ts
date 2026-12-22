@@ -16,5 +16,10 @@ export const operations = {
   "webhooks.count": ["workspaces.get", "timeEntries.get"],
   "webhooks.changes": ["workspaces.get", "timeEntries.get"],
   settings: ["workspaces.get"],
-  "jobs.backfill": ["workspaces.get", "users.list", "timeEntries.listForUser"],
+  "jobs.backfill": [
+    "workspaces.get",
+    "users.list",
+    "timeEntries.listForUser",
+    "timeEntries.get",
+  ],
 } as const;
