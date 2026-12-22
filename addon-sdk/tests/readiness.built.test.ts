@@ -62,6 +62,7 @@ it(
       "workspaces.apart": "pass",
       // The page shows only the workspace's own name.
       "names.escaped": "skip",
+      "pages.people": "pass",
       "lifecycle.deleted": "pass",
       // The scheduled job stores rows of the workspace, and removal deletes them.
       "lifecycle.cleanup": "pass",

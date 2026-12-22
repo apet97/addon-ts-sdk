@@ -2,6 +2,7 @@ import { actionsScript } from "./compile.mjs";
 import { openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
 import { asks } from "./page-forms.mjs";
+import { pagesCheck } from "./page-load.mjs";
 import { pageUse, personIn, recordNames } from "./page-use.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { untouchedRoutes } from "./stubs.mjs";
@@ -860,21 +861,40 @@ export function createExercise(options) {
         exampleDeliveries: options.exampleDeliveries,
       }),
     );
-    await expecting(async () => {
-      for (const { path } of pages)
-        await runs.during(`GET ${path}`, () => visit(path));
-      for (const slot of slots.filter(({ route }) => route.method === "GET"))
-        await runs.during(nameOf(slot), () =>
-          call(slot, sampleOf(slot, clock, true)),
-        );
-    });
+    await expecting(() => openAll(runs.during));
   }
 
-  /** Let the jobs of a Worker run once more, in a workspace with many people. */
+  /** Open each page and call each view once: `open` gets its name and what sends the request. */
+  async function openAll(open) {
+    for (const { path } of pages) await open(`GET ${path}`, () => visit(path));
+    for (const slot of slots.filter(({ route }) => route.method === "GET"))
+      await open(nameOf(slot), () => call(slot, sampleOf(slot, clock, true)));
+  }
+
+  /** Open each page and view once in a workspace with many people, and let the jobs of a Worker run once more there. */
   async function manyPeople() {
     const before = jobs.map(({ job }) => [...runs.of(job)]);
     options.addPeople();
-    const start = async () => {
+    // What waits or breaks there is a finding of these two checks only.
+    const there = (act) => traffic.withoutTime(() => expecting(act));
+    const visits = [];
+    await there(() =>
+      openAll(async (name, act) => {
+        const { value: response, calls } = await runs.during(name, act);
+        const worked = usual.get(name)?.response.ok && !unmet(calls);
+        visits.push({
+          name,
+          calls,
+          ...(worked &&
+            broke(response) && {
+              broke: `${response.status} ${await reason(response)}`,
+            }),
+        });
+      }),
+    );
+    checks.push(pagesCheck(visits));
+    if (!options.worker || !jobs.length) return;
+    await there(async () => {
       use.again();
       await use.walk();
       for (const slot of slots.filter(({ route }) =>
@@ -886,10 +906,7 @@ export function createExercise(options) {
       await clock.advance(nextScheduleMs);
       await runSchedules();
       await runs.settle();
-    };
-    await traffic.withoutTime(() =>
-      traffic.withoutRefusals(() => expecting(start)),
-    );
+    });
     checks.push(
       peopleCheck(
         jobs.map(({ job, kept }, at) => ({
@@ -936,7 +953,7 @@ export function createExercise(options) {
       await messages();
       await runs.settle();
       await access();
-      if (options.addPeople && jobs.length) await manyPeople();
+      if (options.addPeople) await manyPeople();
       return checks;
     },
   };

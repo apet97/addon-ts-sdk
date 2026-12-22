@@ -461,9 +461,8 @@ export async function main(load, output, again) {
           origin: new URL(manifest.baseUrl).origin,
         },
         second,
-        ...(target.store === "d1" && {
-          addPeople: () => addPeople(emulator),
-        }),
+        addPeople: () => addPeople(emulator),
+        worker: target.store === "d1",
         sendStranger: (path, init) =>
           timed(`${init.method} ${path.split("?")[0]}`, () =>
             shown((request) => app.fetchHandler(request))(

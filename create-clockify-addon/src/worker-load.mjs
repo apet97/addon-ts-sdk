@@ -4,7 +4,7 @@ import { unmet } from "./traffic.mjs";
 
 /** How many queries a Worker may send to D1 in one invocation, on the paid plan. A batch counts as one. */
 const maxQueries = 1_000;
-const people = 300;
+export const people = 300;
 /** How many records of each kind a new person gets. */
 const recordsEach = 2;
 /** The start of the IDs that no other record of the emulator has. */
