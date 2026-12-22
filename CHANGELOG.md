@@ -246,8 +246,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
   `SKILL.md` has at most 8,000 bytes and says first when an add-on is done. A recipe has at most 10,000. The long recipes
   are split: `context.md`, `emulator.md`, `import-job.md`, `installation-job.md`, `invariants.md`, `invariants-world.md`,
-  `open-questions.md`, `send-message.md`, `spec-parts.md`, `time-checks.md`, `typed-address.md`, `view-action.md`,
-  `work-shifts.md` and `workflow-verify.md` are new. `npm run docs:agents:check` fails when a page is too long.
+  `open-questions.md`, `send-message.md`, `slack-message.md`, `spec-parts.md`, `time-checks.md`, `typed-address.md`,
+  `view-action.md`, `work-shifts.md` and `workflow-verify.md` are new. `npm run docs:agents:check` fails when a page is
+  too long.
 - `--ready` and `--workflow propose` refuse a webhook, a job, a lifecycle hook or a link page that adds
   or changes time entries when `minimalSubscriptionPlan` is FREE. These act for the whole workspace, and
   Clockify has adding and changing other people's time from BASIC. A page or an action with such an
@@ -1306,10 +1307,12 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   again before the settled rules. When a job has several messages for a service, `checkInvariants` also refuses the first
   one and fails if the job does not send the others. `defaults` weighs each of these faults or leaves it out.
   `create-clockify-addon --ready` shows the result as `jobs.messages`.
-- The recipe `outside-service.md` has a complete add-on that declares two services, sends them messages from a job and
-  lets a person type an address. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with
-  `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
-  settings, its secret and its messages: a new migration changes the tables, and the first run moves the secret out of them.
+- The recipes `outside-service.md`, `send-message.md` and `typed-address.md` have one complete add-on. It declares two
+  services, sends them messages from a job and lets a person type an address. Its job reads each message and its address
+  again directly before the send, because a person can change them while the job sends, and an error at one message does
+  not stop the others. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with `ctx.deliver`, and
+  the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its settings, its secret and
+  its messages: a new migration changes the tables, and the first run moves the secret out of them.
 - `writeOnce` takes `read`, which runs directly before each send and gives the record to the write. When it returns
   `undefined`, nothing is sent and the status is `not-needed`. `beforeResend` accepts a job's `ctx.fence`. A handler passes
   no deadline: the kit knows how long somebody waits.

@@ -26,8 +26,14 @@
   {
     "bug": "an add-on that sends no message again after the address is saved",
     "file": "src/handlers/jobs.check.ts",
-    "from": "attempt: settings.length",
+    "from": "attempt: saved.length",
     "to": "attempt: 1"
+  },
+  {
+    "bug": "an add-on that sends every message with the settings that its check read first",
+    "file": "src/handlers/jobs.check.ts",
+    "from": "const saved = await stored<Settings>(ctx.storage, SETTINGS)",
+    "to": "const saved = settings"
   },
   {
     "bug": "an add-on that reads the month in UTC",

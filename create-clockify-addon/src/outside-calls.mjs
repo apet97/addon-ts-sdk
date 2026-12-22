@@ -636,7 +636,7 @@ export function outsideFinding(
                 code: "E_ANSWER_UNREAD",
                 item,
                 at,
-                message: `${item} sends a message to outside.${slack} at ${at} without readAnswer. The Slack Web API answers 200 for a failure too and names it in the body, so the message counts as delivered when nobody gets it. Give the message readAnswer, which says what the body means. The recipe send-message.md shows it for Slack.`,
+                message: `${item} sends a message to outside.${slack} at ${at} without readAnswer. The Slack Web API answers 200 for a failure too and names it in the body, so the message counts as delivered when nobody gets it. Give the message readAnswer, which says what the body means. The recipe slack-message.md shows it for Slack.`,
               }
             : undefined)
         );

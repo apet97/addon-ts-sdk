@@ -633,6 +633,54 @@ for (const store of stores) {
     assert.equal(posts[2]?.[1], posts[3]?.[1]);
   });
 
+  test(`${store}: an alert goes to the URL that is saved when it is sent, and one that cannot go stops no other`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const start = Date.now() - 2 * DAY;
+    // Four alerts wait, so one run sends them.
+    it.inbox.answerNext({ status: 429, retryAfter: 600 });
+    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 10));
+    await it.settled("alerts");
+    await it.deliver("NEW_TIME_ENTRY", entry(id(2), DOCS, start + DAY, 2));
+    await it.settled("alerts");
+    assert.equal(it.inbox.calls.length, 1);
+    await it.db.run(
+      sql("UPDATE alerts SET alert_id = 'not an ID' WHERE number = 1"),
+    );
+    it.later(10 * MINUTE);
+    const change = {
+      thresholds: "50, 80, 100",
+      destination: it.inbox.origin + "/right",
+      secret: "",
+      timeZone: "UTC",
+    };
+    it.inbox.answer = async ({ path }) => {
+      if (path === "/alerts")
+        assert.equal(
+          (await it.action("/actions/configure", change)).status,
+          200,
+        );
+      return 204;
+    };
+    await it.recompute();
+    await it.settled("alerts", "failed");
+    assert.deepEqual(
+      (await alerts(it.db, it.clock.workspaceId))
+        .reverse()
+        .map(({ id, delivery }) => [id === "not an ID", delivery]),
+      [
+        [true, "pending"],
+        [false, "delivered"],
+        [false, "delivered"],
+        [false, "delivered"],
+      ],
+    );
+    assert.deepEqual(
+      it.inbox.calls.map(({ path }) => path),
+      ["/alerts", "/alerts", "/right", "/right"],
+    );
+  });
+
   for (const [when, next] of Object.entries({
     "at once when an admin saves the same settings again": (it: Lab) =>
       it.configure({ secret: "" }),

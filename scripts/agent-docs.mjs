@@ -247,7 +247,7 @@ const specs = {
   },
 };
 
-// The part of outside-service.md about Slack. The project `slack` compiles and runs it.
+// The code of slack-message.md. The project `slack` compiles and runs it.
 const slackCode = {
   answer: `const slackAnswer = (answer: unknown): DeliveryAnswer => {
   const { ok, error = "no code" } = answer as { ok?: boolean; error?: string };
@@ -266,63 +266,81 @@ const slackCode = {
 const slack = await ctx.storage.get<{ channel: string }>("settings", "slack");
 const token = await ctx.secrets.get("slackToken");
 if (slack && token)
-  results.push(
-    await ctx.deliver("slack", {
-      id,
-      to: "chat.postMessage",
-      headers: { authorization: \`Bearer \${token}\` },
-      // The ID of a channel. The ID of a person sends a direct message.
-      body: { channel: slack.value.channel, text },
-      // After a save, a message that waits goes out in the next run.
-      attempt: slack.revision,
-      readAnswer: slackAnswer,
-    }),
-  );`,
+  sent = await ctx.deliver("slack", {
+    id,
+    to: "chat.postMessage",
+    headers: { authorization: \`Bearer \${token}\` },
+    // The ID of a channel. The ID of a person sends a direct message.
+    body: { channel: slack.value.channel, text },
+    // After a save, a message that waits goes out in the next run.
+    attempt: slack.revision,
+    readAnswer: slackAnswer,
+  });`,
 };
 
 // Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
 const written = {
   ...recordHandlers,
   outside: {
-    "src/handlers/jobs.summary.ts": `import { listAll } from "@apet97/clockify-addon-sdk/define";
+    "src/handlers/jobs.summary.ts": `import {
+  forEachRecord,
+  listAll,
+  type DeliveryResult,
+} from "@apet97/clockify-addon-sdk/define";
 import type { JobHandler } from "../generated/handlers.js";
 
-type Summary = { day: string; people: number; done?: boolean };
+/** One record for each message. \`result\` is what ctx.deliver said last: show its reason on a page. */
+type Message = {
+  service: "mail" | "hook";
+  text: string;
+  result?: DeliveryResult;
+};
 const DAY_MS = 86_400_000;
 
 const handler: JobHandler<"jobs.summary"> = async (ctx) => {
   const day = new Date(ctx.now()).toISOString().slice(0, 10);
-  // The first run of a day stores its message. The key makes a second one impossible.
-  if (!(await ctx.storage.get("summaries", day))) {
+  // The first run of a day stores its messages, and the mail last: when it is there, all are.
+  if (!(await ctx.storage.get("messages", day + "-mail"))) {
     const people = (await listAll(ctx.clockify.users.list)).length;
-    const summary: Summary = { day, people };
-    await ctx.storage.put("summaries", day, summary, { expectedRevision: 0 });
+    const text = \`\${people} people on \${day}\`;
+    if (await ctx.secrets.get("hook"))
+      await ctx.storage.put("messages", day + "-hook", { service: "hook", text });
+    await ctx.storage.put("messages", day + "-mail", { service: "mail", text });
   }
-  const { MAIL_API_KEY, MAIL_TO } = ctx.outside.mail.variables;
-  const address = await ctx.secrets.get("hook");
   // Every run goes through the messages that are not final, so one that had to wait still arrives.
-  const { items } = await ctx.storage.list<Summary>("summaries", {
+  const { items } = await ctx.storage.list<Message>("messages", {
     after: new Date(ctx.now() - 30 * DAY_MS).toISOString().slice(0, 10),
   });
-  for (const { value } of items) {
-    if (value.done) continue;
-    const id = "summary-" + value.day;
-    const text = \`\${value.people} people on \${value.day}\`;
-    // A path continues the declared address: MAIL_API_URL + "/messages".
-    const results = [
-      await ctx.deliver("mail", {
+  // An error at one message does not stop the others.
+  await forEachRecord(items, async ({ key }) => {
+    // A person can change the message or the address while the job sends, so each send reads both again.
+    const message = await ctx.storage.get<Message>("messages", key);
+    if (!message) return;
+    const { service, text, result } = message.value;
+    if (result && result.status !== "waiting") return;
+    const id = "summary-" + key;
+    const { MAIL_API_KEY, MAIL_TO } = ctx.outside.mail.variables;
+    const address = await ctx.secrets.get("hook");
+    let sent: DeliveryResult | undefined;
+    if (service === "mail")
+      // A path continues the declared address: MAIL_API_URL + "/messages".
+      sent = await ctx.deliver("mail", {
         id,
         to: "/messages",
         headers: { authorization: \`Bearer \${MAIL_API_KEY}\` },
         body: { to: MAIL_TO, text },
-      }),
-    ];
-    // A typed address is given whole, as it is saved now.
-    if (address)
-      results.push(await ctx.deliver("hook", { id, to: address, body: { text } }));
-    if (results.every(({ status }) => status !== "waiting"))
-      await ctx.storage.put("summaries", value.day, { ...value, done: true });
-  }
+      });
+    else if (address)
+      // A typed address is given whole, as it is saved now.
+      sent = await ctx.deliver("hook", { id, to: address, body: { text } });
+    if (sent)
+      await ctx.storage.put(
+        "messages",
+        key,
+        { ...message.value, result: sent },
+        { expectedRevision: message.revision },
+      );
+  });
 };
 export default handler;
 `,
@@ -398,9 +416,9 @@ ${slackCode.answer}
 const handler: JobHandler<"jobs.greet"> = async (ctx) => {
   const id = "greeting-" + new Date(ctx.now()).toISOString().slice(0, 10);
   const text = "Good morning";
-  const results: DeliveryResult[] = [];
+  let sent: DeliveryResult | undefined;
   ${slackCode.message}
-  return results;
+  return sent;
 };
 export default handler;
 `,
@@ -1397,7 +1415,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
       "`checkInvariants` makes the declared services fail, so you do not script that. In a run of a job, a service can refuse a message, answer 5xx or 429, or take the message and lose the answer. Before the settled rules, every service works again. So a message can wait until then, and a refused one never arrives: write a rule that compares what the service has with what the page says of each message. When a job has several messages for a service, `checkInvariants` also refuses the first one and fails if the job does not send the others. `npm run ready` shows the result as `jobs.messages`.",
     ]),
     "send-message.md": recipe("Send a message from a job", [
-      "`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final. Note each result and go on with the next message: one receiver that refuses must not keep the others from theirs. Go through all messages in each run: one that was delivered costs nothing. With D1, one run sends about 280 messages, and the next check of the schedules goes on with the others.",
+      "`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final. Read the message and its address again directly before each call: a person can change them while the job sends. Note each result and go on with the next message: a refusal or an error at one must not keep the others from their receivers. Go through all messages in each run: one that was delivered is not sent again. With D1, `ctx.deliver` spends three queries on a message that it sends. After 850 queries the run stops, and the next check of the schedules goes on with the others.",
       "One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `npm run ready` also while it is `open`. The check reports `E_DELIVERY_UNSCHEDULED` when neither a job with `every` nor `reconciled` of a projection sends or starts the job that does.",
       stub("outside", "jobs.summary"),
       [
@@ -1410,14 +1428,19 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message. | Show it. With `readBack`, a later call asks the service again. When the service cannot be asked, it is final with `leave`, and with `send-again` a higher `attempt` sends it again. |",
       ].join("\n"),
       `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
-      "## A service that answers 200 for a failure",
-      'The kit judges an answer by its status. Some services answer 200 for a failure too and name it in the body: the Slack Web API with `"ok": false`, and a GraphQL API with `errors`. Without `readAnswer` such an answer counts as `delivered`: nobody gets the message, and nothing says so. `npm run verify` rejects a message to the Slack Web API without it (`E_ANSWER_UNREAD`). For another service, read in its documentation how it answers a failure.',
-      'A direct message in Slack goes only through this API. Declare `"slack": { "address": { "url": "https://slack.com/api" }, "sends": ["…"] }`, and keep the token of the Slack app in `ctx.secrets`. This function says what an answer means:',
-      block("ts", slackCode.answer),
-      "In the loop of the job above, the message to Slack is:",
-      block("ts", slackCode.message),
-      "Slack documents no way to drop a repeated message, so with `send-again` a lost answer can bring it twice. An action that calls such a service with `ctx.outside.<id>.fetch()` reads the body itself, because `ok` of a `Response` is true for each 2xx answer.",
+      "The kit judges an answer by its status. When the service answers 200 for a failure too, as the Slack Web API and a GraphQL API do, read `slack-message.md`.",
     ]),
+    "slack-message.md": recipe(
+      "Send to a service that answers 200 for a failure",
+      [
+        'Some services answer 200 for a failure too and name it in the body: the Slack Web API with `"ok": false`, and a GraphQL API with `errors`. Without `readAnswer` such an answer counts as `delivered`: nobody gets the message, and nothing says so. `npm run verify` rejects a message to the Slack Web API without it (`E_ANSWER_UNREAD`). For another service, read in its documentation how it answers a failure.',
+        'A direct message in Slack goes only through this API. Declare `"slack": { "address": { "url": "https://slack.com/api" }, "sends": ["…"] }`, and keep the token of the Slack app in `ctx.secrets`. This function says what an answer means:',
+        block("ts", slackCode.answer),
+        "In the loop of the job in `send-message.md`, the message to Slack is:",
+        block("ts", slackCode.message),
+        "Slack documents no way to drop a repeated message, so with `send-again` a lost answer can bring it twice. An action that calls such a service with `ctx.outside.<id>.fetch()` reads the body itself, because `ok` of a `Response` is true for each 2xx answer.",
+      ],
+    ),
     "typed-address.md": recipe("Let a person type the address of a service", [
       "The page has a `secret` field, because an address such as a chat webhook holds a token:",
       stub("outside", "components.panel"),

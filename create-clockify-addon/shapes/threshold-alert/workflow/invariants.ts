@@ -48,6 +48,12 @@ interface Done {
   lost: boolean;
   /** What the receiver answers while it takes no message. */
   refuses: OutsideAnswer | undefined;
+  /** The path of the address that the admin saved last. */
+  path: string;
+  /** What an admin does while the next message is on its way. */
+  meanwhile: (() => Promise<void>) | undefined;
+  /** Messages that went to an address which was not the saved one. */
+  readonly astray: string[];
   /** The time zone that the form offers before the first save. */
   readonly firstZone: string | undefined;
 }
@@ -75,18 +81,20 @@ async function act(world: InvariantWorld, path: string, body: object) {
     );
 }
 
-/** Save the settings, with other thresholds or with the present ones. */
+/** Save the settings, with other thresholds or another address or with the present ones. */
 async function configure(
   world: InvariantWorld,
   value = done(world).percents.at(-1)!.value,
+  path = done(world).path,
 ) {
   await act(world, "/actions/configure", {
     percents: value.join(", "),
-    destination: "https://hooks.example.com/clockify",
+    destination: `https://hooks.example.com${path}`,
     secret: SECRET,
     timeZone: done(world).timeZone,
   });
   done(world).percents.push({ at: world.now(), value });
+  done(world).path = path;
 }
 
 /** Set the limit of a project. 0 hours removes it. */
@@ -226,10 +234,18 @@ export const invariants = defineInvariants({
       taken: [],
       lost: false,
       refuses: undefined,
+      path: "/clockify",
+      meanwhile: undefined,
+      astray: [],
       firstZone: / name="timeZone"[^>]* value="([^"]*)"/.exec(page)?.[1],
     };
     runs.set(world.clock, state);
-    world.outside.answer = (call) => {
+    world.outside.answer = async (call) => {
+      if (call.path !== state.path)
+        state.astray.push(`${call.path}, not to ${state.path}`);
+      const { meanwhile } = state;
+      state.meanwhile = undefined;
+      await meanwhile?.();
       if (state.refuses) return state.refuses;
       state.taken.push(call);
       return state.lost ? 503 : 200;
@@ -299,6 +315,16 @@ export const invariants = defineInvariants({
           if (signature !== `t=${time},v1=${mac}`)
             return `A message has the signature "${signature}".`;
         }
+      },
+    },
+    {
+      name: "each message goes to the address that is saved when it is sent",
+      description:
+        "An admin can save another address while the add-on sends. The messages after that go to the new one.",
+      check(world) {
+        const { taken, astray } = done(world);
+        world.compared(taken.length, "a message that the receiver has");
+        if (astray.length) return `A message went to ${astray[0]}.`;
       },
     },
     {
@@ -449,6 +475,15 @@ export const invariants = defineInvariants({
         if (world.random.chance(0.5)) await toMonthEnd(world);
         if (world.random.chance(0.5)) await check(world);
         await configure(world, world.random.pick([[25, 100], [90], [10, 50]])!);
+        await check(world);
+      },
+    },
+    {
+      name: "an admin saves another address while the messages go out",
+      async run(world) {
+        await reachEach(world);
+        done(world).meanwhile = () =>
+          configure(world, undefined, `/moved/${world.now()}`);
         await check(world);
       },
     },
