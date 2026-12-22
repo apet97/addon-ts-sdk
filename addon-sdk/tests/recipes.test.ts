@@ -621,7 +621,7 @@ it.concurrent(
       "outside",
       `${imports}
 test("a corrected address gets the summary, and the mail goes out once", async (t) => {
-  const { call, now, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T09:00:00Z" });
+  const { call, db, now, outside, runSchedules } = await startTwin(t, { now: "2026-11-02T09:00:00Z" });
   const connect = async (hook: string) =>
     (await call("/actions/connect", { method: "POST", role: "admin", body: { hook } })).status;
   const nextRun = async (hours = 1) => {
@@ -652,6 +652,14 @@ test("a corrected address gets the summary, and the mail goes out once", async (
   };
   await nextRun(24);
   assert.deepEqual(summaries().slice(6), ["/new", "/last", "/messages"]);
+  // While the first of two messages goes out, a person removes the second one.
+  outside.answer = async ({ path }) => {
+    if (path === "/last")
+      await db!.run({ sql: "DELETE FROM clockify_addon_data WHERE collection = 'messages' AND item_key LIKE '%-mail'", params: [] });
+    return 200;
+  };
+  await nextRun(24);
+  assert.deepEqual(summaries().slice(9), ["/last"]);
 });`,
     );
     await passes(directory);
