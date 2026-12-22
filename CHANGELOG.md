@@ -1332,6 +1332,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `invalid headers`, for `onError` and the stderr line. Before, it replaced the whole message with
   `[redacted]`. Tokens, JWTs, long IDs, query strings, claims and the other credential patterns are
   still redacted.
+- The line of a failure keeps the code that a service answers at the end of a text, such as `token_revoked`, and names
+  the route of a failed Clockify request also when the request had a query. Before, both were `[redacted]`.
+- `startTwin`, `checkInvariants` and `--ready` show an error of the add-on with its own text, without tokens. The author
+  of a test needs it, and a log hides a text such as "Give each row a unique key."
 - A parent origin that is not exact, such as one with a trailing slash, fails with a message that
   names `parentOrigin` and `CLOCKIFY_PARENT_ORIGIN` and asks "Did you mean" with the parsed origin.
 - A signed request for services outside the parent origin is reported to `onError` with source

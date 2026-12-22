@@ -1,8 +1,10 @@
 import type { CompiledAddon, RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
-import { logAddonError } from "../clockify/clockify-observability";
+import { redactClockifyError } from "../clockify/clockify-observability";
+import { withOwnErrors } from "../shared/own-errors";
 import type { SqlDatabase } from "../stores/sql";
 import { aimFaults, emulatorRefusals, letPeopleWait, type TwinEmulator } from "./emulator";
+import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { EMULATOR_OPTIONS, ENV_OPTIONS, knownOptions } from "./known-options";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
@@ -92,10 +94,6 @@ export interface Twin<E extends TwinEmulator> {
   finished(subjectId: string): Promise<string | undefined>;
   close(): Promise<void>;
 }
-
-const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
-const text = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(jwt, "[token]");
 
 async function reply(response: Response): Promise<TwinReply> {
   const body = await response.text();
@@ -197,18 +195,21 @@ export async function openTwin<E extends TwinEmulator>(
           return response;
         },
         db,
-        onError: (error, context) => {
-          const message = refusals.explain(text(error));
-          errors.push(`${context.source}: ${message}`);
-          (env?.onError ?? logAddonError)(
-            message === text(error) ? error : new Error(message, { cause: error }),
-            context,
-          );
-        },
+        onError: withOwnErrors((error, context) => {
+          const { source, request } = context;
+          const message = refusals.explain(reportedText(error));
+          errors.push(`${source}: ${message}`);
+          if (env?.onError) env.onError(redactClockifyError(error), context);
+          else
+            console.error(
+              `[clockify-addon] ${source}${request ? ` ${request.method} ${request.path}` : ""}: ${message}`,
+            );
+        }),
       }),
     );
     const installed = await clock.sendLifecycle("INSTALLED");
-    if (!installed.ok) throw new Error(`INSTALLED answered ${installed.status}.`);
+    if (!installed.ok)
+      throw new Error([`INSTALLED answered ${installed.status}.`, ...errors].join(" "));
   } catch (error) {
     await close();
     throw error;

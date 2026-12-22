@@ -1373,7 +1373,7 @@ assert.equal(entry.description, "General work");`,
         "- On SQLite, the budget is per process. Run one process per database file, or set `requestBudget: { shared: true }` when several processes share it.",
       ].join("\n"),
       "## Failures and keys",
-      `Without \`onError\`, the runtime writes each failure to stderr as one redacted line (\`${types.name(observability, "logAddonError")}\`). To send failures elsewhere, pass \`onError\` to \`serve\` or \`worker\`. An \`${types.name(storageErrors, "AddonStorageError")}\` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.`,
+      `Without \`onError\`, the runtime writes each failure to stderr as one redacted line (\`${types.name(observability, "logAddonError")}\`). It hides a text that has a word such as \`token\` or \`key\`, but keeps a code at the end of a text, such as \`token_revoked\`. To send failures elsewhere, pass \`onError\` to \`serve\` or \`worker\`. An \`${types.name(storageErrors, "AddonStorageError")}\` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.`,
       `To change \`ADDON_KEY\`, pass \`${types.name(installations, "createRotatingClockifyTokenCodec")}(newCodec, oldCodec)\` as the codec. It writes with the new key and reads with either key.`,
     ]),
     "request-workflow.md": recipe("Take a request to a verified add-on", [

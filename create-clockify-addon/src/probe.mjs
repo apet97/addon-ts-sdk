@@ -12,9 +12,9 @@ const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
 const keyBytes = 32;
 const refused = new Set([401, 403]);
-const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
-/** What openTwin says when the add-on refuses its installation. */
-const refusedInstallation = /^INSTALLED answered (\d+)\.$/;
+const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/;
+/** What openTwin says when the add-on refuses its installation: the status, and why. */
+const refusedInstallation = /^INSTALLED answered (\d+)\.(?: (.*))?$/s;
 /** Longer than the second in which the kit counts the requests to Clockify, so that no request waits for an earlier one. */
 const betweenRequestsMs = 2_000;
 /** Signals after which a local add-on process closes its store before it ends. */
@@ -486,6 +486,8 @@ export async function main(load, output, again) {
   }
 
   const logs = capture();
+  /** Why the add-on refused its installation. */
+  let why;
   try {
     let refused;
     const { value, calls } = await traffic.during("INSTALLED", () =>
@@ -502,14 +504,19 @@ export async function main(load, output, again) {
           ),
         env: {
           codec,
-          onError: (error, context) =>
+          onError: (error, context) => {
+            const place = errors.length;
             errors.push({
               text: inspect({ error, context }, { depth: 8 }),
-              summary: `${context.source}: ${error instanceof Error ? error.message : String(error)}`,
-            }),
+              // This copy hides a text with a word such as "key". The emulator notes the text of the same error.
+              get summary() {
+                return twin ? twin.errors[place] : why;
+              },
+            });
+          },
         },
       }).catch((error) => {
-        [, refused] = refusedInstallation.exec(error.message) ?? [];
+        [, refused, why] = refusedInstallation.exec(error.message) ?? [];
         if (!refused) throw error;
       }),
     );
@@ -560,7 +567,7 @@ export async function main(load, output, again) {
       ? {
           id: "errors",
           status: "warn",
-          message: `The add-on reported ${unexpected.length} errors. First: ${unexpected[0].summary.replace(jwt, "[token]")}`,
+          message: `The add-on reported ${unexpected.length} errors. First: ${unexpected[0].summary}`,
         }
       : {
           id: "errors",

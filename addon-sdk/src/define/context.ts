@@ -19,6 +19,7 @@ import {
   type TokenSource,
 } from "../clockify115";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
+import { takesOwnErrors } from "../shared/own-errors";
 import type { AddonRequest } from "../shared/request";
 import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
@@ -90,8 +91,9 @@ function checkEachDispatch(dispatch: typeof fetch, check: () => Promise<void>) {
 type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };
 
 export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
+  const own = takesOwnErrors(onError);
   return (error, { source, request }) => {
-    onError(redactClockifyError(error), {
+    onError(own ? error : redactClockifyError(error), {
       source,
       ...(request && { request: { method: request.method, path: request.path, headers: {} } }),
     });

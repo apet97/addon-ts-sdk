@@ -56,6 +56,14 @@ const MAX_TEXT = 256;
 const REDACTED = "[redacted]";
 const SENSITIVE =
   /token|signature|auth|bearer|basic\s|password|cookie|secret|api[-_ ]?key|private[-_ ]?key|claim|rawResponse|\b(?:key|jwt|sig)\b|[?#@]|eyJ[\w-]+\.[\w-]+\.|[\w-]{40,}/i;
+/**
+ * What a service names in its answer, such as `token_revoked`, at the end of a text. The operator needs it, and it is no
+ * secret. Before the end it can be the name of a field, with a secret after it.
+ */
+const ERROR_CODE =
+  /(?<![\w-])(?![\w-]{40})(?:[a-z]+(?:_[a-z]+)+|[A-Z]+(?:_[A-Z]+)+)(?=[.!"')\]}]*$)/;
+/** The errors that this module made. A second look would hide a route with the names of its query. */
+const copies = new WeakSet<object>();
 
 function data(value: object, key: PropertyKey): unknown {
   return Object.getOwnPropertyDescriptor(value, key)?.value;
@@ -65,7 +73,7 @@ function safeText(value: unknown): string {
   return typeof value === "string" &&
     value.length <= MAX_TEXT &&
     !hasAsciiControl(value) &&
-    !SENSITIVE.test(value)
+    !SENSITIVE.test(value.replace(ERROR_CODE, ""))
     ? value
     : REDACTED;
 }
@@ -131,6 +139,7 @@ function logError(
 ): RedactedClockifyError {
   const result = errors ? new AggregateError(errors, message) : new type(message);
   delete result.stack;
+  copies.add(result);
   return Object.assign(result, { cause, request });
 }
 
@@ -139,6 +148,7 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
   const seen = new WeakSet<object>();
   let remaining = MAX_ERRORS;
   function copy(value: unknown, depth: number, belowProvider: boolean): RedactedClockifyError {
+    if (copies.has(value as object)) return value as RedactedClockifyError;
     remaining--;
     if (!value || typeof value !== "object" || seen.has(value) || depth >= MAX_DEPTH) {
       return logError(REDACTED);

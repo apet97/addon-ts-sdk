@@ -2,7 +2,9 @@ import { redefineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { withOwnErrors } from "../shared/own-errors";
 import { aimFaults, emulatorRefusals, letPeopleWait } from "./emulator";
+import { reportedText, text } from "./error-text";
 import { finishedJob } from "./finished-job";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
 import { progressReads } from "./job-progress";
@@ -554,10 +556,6 @@ export function migrationTables(migrations: readonly SqlMigration[] = []): strin
   return [...tables];
 }
 
-const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
-const text = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(jwt, "[token]");
-
 /** What was going on when a run ended with an error: the phase, and words for the message. */
 interface Doing {
   readonly phase: InvariantPhase;
@@ -755,8 +753,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           events.push(event);
           observe?.(event);
         },
-        onError: (error, context) =>
-          errors.push(reasons.explain(`${context.source}: ${text(error)}`)),
+        onError: withOwnErrors((error, context) => {
+          errors.push(reasons.explain(`${context.source}: ${reportedText(error)}`));
+        }),
       });
     const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
     const world: InvariantWorld = {
