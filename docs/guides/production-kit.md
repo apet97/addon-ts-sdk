@@ -226,7 +226,8 @@ const sent = await ctx.deliver("receiver", {
   the ID in the `idempotency-key` header. The same ID for another service is another message.
 - **No waiting in the job.** A call sends at most once. After a 429 the message waits as long as
   `Retry-After` says, else 5 minutes, doubled after each send. A later call for the same ID sends it.
-  So call `ctx.deliver` in a scheduled job for each message that is not final.
+  So call `ctx.deliver` in a scheduled job for each message that is not final. On D1 a job with hundreds of messages to
+  send goes on at the next check of the schedules: see [Cloudflare limits](#cloudflare-limits).
 - **A slow receiver holds up a run once.** A request ends after 10 seconds. The other messages to
   that address then wait too, also when only `readBack` got no answer. Messages to other addresses go
   out. In the next run, a message that waited goes before one that failed.
@@ -296,6 +297,11 @@ What the kit's work costs in a workspace of 300 people, when Clockify answers af
 | The first copy of a projection, one entry for each person   | 8.5 s | 302                  | 431        |
 | The first copy of a projection, 100 entries for each person | 8.5 s | 302                  | 468        |
 | The hourly correction of a projection, when nothing changed | 8.5 s | 302                  | 436        |
+
+`ctx.deliver` spends three queries on each message that it sends, one on a message that is not due yet, and none on one
+that ended or waits for a person. So one run of a Worker sends about 280 messages, and the next one goes on with the
+others: 300 people get one message each in two runs, and 1,000 people in four. The same test counts this, and also that
+nobody gets a message twice.
 
 One run of the cron trigger serves all installations of the add-on, one job after the other. After 850 queries the kit
 stops the open job and starts no more, so that 150 remain to store how far the job came. The jobs that waited longest

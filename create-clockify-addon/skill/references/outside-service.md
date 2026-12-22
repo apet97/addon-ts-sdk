@@ -80,7 +80,7 @@ The add-on refuses to start while a variable is missing or malformed, and the me
 
 ## Send a message from a job
 
-`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final. Note each result and go on with the next message: one receiver that refuses must not keep the others from theirs.
+`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final. Note each result and go on with the next message: one receiver that refuses must not keep the others from theirs. Go through all messages in each run: one that was delivered costs nothing. With D1, one run sends about 280 messages, and the next check of the schedules goes on with the others.
 
 One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `npm run ready` also while it is `open`. The check reports `E_DELIVERY_UNSCHEDULED` when neither a job with `every` nor `reconciled` of a projection sends or starts the job that does.
 

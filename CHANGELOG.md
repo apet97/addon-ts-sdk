@@ -636,6 +636,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   middle of the work, the run stayed open until its lease ended, and the installations behind it got nothing.
   `JobFenceReason` and `JobRefusal` have the new reason.
   [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) says how many installations one run serves.
+- `ctx.deliver` needs three D1 queries for a message that it sends, not four, and none for one that was delivered, was
+  refused or waits for a person. So an hourly job whose 300 messages are all delivered costs 13 queries, not 311. A job
+  with more messages than one run of a Worker can send goes on at the next check: 1,000 people get one message each in
+  four runs, nobody is left out and nobody gets it twice.
 - A stopped job leaves no row unknown that it never sent. `processRow` marks a row sent before the write, and the write
   can still wait in line when the process stops or the run loses its job. Now that mark is taken back, and the next run
   sends the row. Before, an import showed such rows as unknown for ever. `JobFenceError.notSent` says that the write did
