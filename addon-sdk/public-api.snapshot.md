@@ -11409,7 +11409,7 @@ export {};
 ### define/deliver.d.ts
 
 ```ts
-import type { FencedAtomic } from "../jobs/fence.js";
+import { type FencedAtomic } from "../jobs/fence.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type OpenedOutside } from "./outside.js";
