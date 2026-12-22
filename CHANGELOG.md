@@ -955,10 +955,11 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   no `taskId` and `tagIds`.
 - `isWorkspaceAdmin(user)` from `/define` tells whether a person of `users.list` is the owner or an admin. The list calls
   the owner `WORKSPACE_OWN`, not `OWNER`. It throws for a person that was read without `"include-roles": true`.
-- `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify, userId)` from `/define` find who
-  manages a project or a person. The owner and the admins stand in when nobody does, and `standIn`
-  says so. `projectManagers` throws when Clockify's list does not say which projects a project manager
-  has. The recipe `people.md` shows both.
+- `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify)` from `/define` find who
+  manages a project or a person. Each reads the list of people once, for any number of projects or
+  people. The owner and the admins stand in when nobody does, and `standIn` says so. `projectManagers`
+  throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
+  shows both.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
   follows a source outside it, such as a calendar. An event that moves away from an entry that a person
   changed or deleted, or from a past day, is `held` and not booked twice. The recipe

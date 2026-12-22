@@ -10966,10 +10966,15 @@ export declare const isWorkspaceAdmin: (user: {
  */
 export declare function projectManagers(clockify: UserLister): Promise<(projectId: string) => Managers>;
 /**
- * Who manages a person (`users.findUserTeamManagers` and `users.list` in `uses`). Clockify answers who the team managers
- * are, and needs the STANDARD plan for it. A person can have several. For a person without an active team manager the owner and the admins stand in and `standIn` is true.
+ * Who manages a person (`users.list` and `users.findUserTeamManagers` in `uses`):
+ * `const managersOf = await teamManagers(ctx.clockify)`, then `await managersOf(userId)`. It reads the people once, so ask
+ * for as many people as you like. The managers are the active people whose role "team manager" names the person; a person
+ * can have several. For a person without one the owner and the admins stand in and `standIn` is true.
+ *
+ * The list names the people of each team manager (measured). No recording shows it after somebody got the role for a user
+ * group: when a team comes in another form, each call asks Clockify who manages this person.
  */
-export declare function teamManagers(clockify: ManagerReader, userId: string): Promise<Managers>;
+export declare function teamManagers(clockify: ManagerReader): Promise<(userId: string) => Promise<Managers>>;
 /**
  * A name for each person that no other person of the list has. Two people called Ana Lee become
  * "Ana Lee (ana@a.example)" and "Ana Lee (ana@b.example)", so a table grouped by name never adds up two people.

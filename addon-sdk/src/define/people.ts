@@ -46,16 +46,26 @@ function rolesOf({ roles }: { readonly roles?: unknown }): readonly Role[] {
 export const isWorkspaceAdmin = (user: { readonly roles?: unknown }): boolean =>
   rolesOf(user).some(({ role }) => ADMIN_ROLES.has(role));
 
-/** The IDs of the projects that a "project manager" role names. */
-function projectsOf({ entities }: Role): string[] {
-  const ids = Array.isArray(entities)
-    ? entities.map((item: { readonly id?: unknown } | null) => item?.id)
-    : [undefined];
-  if (!ids.every((id) => typeof id === "string"))
-    throw new Error(
-      "Clockify's user list has a project manager without the projects of the role, so it does not say who manages a project.",
-    );
-  return ids;
+/**
+ * Who holds a role for a project or a person, by its ID. Undefined when the list has this role in another form than
+ * `entities: [{ id, source: null }]`: then it does not say for whom somebody holds it.
+ */
+function holders(
+  everyone: readonly UserRow[],
+  code: "PROJECT_MANAGER" | "TEAM_MANAGER",
+): ReadonlyMap<string, readonly UserRow[]> | undefined {
+  const found = new Map<string, UserRow[]>();
+  for (const user of everyone)
+    for (const { role, entities } of rolesOf(user)) {
+      if (role !== code) continue;
+      if (!Array.isArray(entities)) return undefined;
+      for (const entity of entities as ({ id?: unknown; source?: unknown } | null)[]) {
+        if (typeof entity?.id !== "string" || entity.source) return undefined;
+        const holding = found.get(entity.id) ?? [];
+        if (!holding.includes(user)) found.set(entity.id, [...holding, user]);
+      }
+    }
+  return found;
 }
 const active = (user: UserRow) => user.status !== "INACTIVE";
 
@@ -95,40 +105,42 @@ export async function projectManagers(
   clockify: UserLister,
 ): Promise<(projectId: string) => Managers> {
   const everyone = await activeUsers(clockify);
-  const managed = new Map(
-    everyone.map((user) => [
-      user,
-      new Set(
-        rolesOf(user)
-          .filter(({ role }) => role === "PROJECT_MANAGER")
-          .flatMap(projectsOf),
-      ),
-    ]),
-  );
-  return (projectId) =>
-    managers(
-      everyone.filter((user) => managed.get(user)?.has(projectId)),
-      everyone,
+  const projects = holders(everyone, "PROJECT_MANAGER");
+  if (!projects)
+    throw new Error(
+      "Clockify's user list has a project manager without the projects of the role, so it does not say who manages a project.",
     );
+  return (projectId) => managers(projects.get(projectId) ?? [], everyone);
 }
 
 /**
- * Who manages a person (`users.findUserTeamManagers` and `users.list` in `uses`). Clockify answers who the team managers
- * are, and needs the STANDARD plan for it. A person can have several. For a person without an active team manager the owner and the admins stand in and `standIn` is true.
+ * Who manages a person (`users.list` and `users.findUserTeamManagers` in `uses`):
+ * `const managersOf = await teamManagers(ctx.clockify)`, then `await managersOf(userId)`. It reads the people once, so ask
+ * for as many people as you like. The managers are the active people whose role "team manager" names the person; a person
+ * can have several. For a person without one the owner and the admins stand in and `standIn` is true.
+ *
+ * The list names the people of each team manager (measured). No recording shows it after somebody got the role for a user
+ * group: when a team comes in another form, each call asks Clockify who manages this person.
  */
-export async function teamManagers(clockify: ManagerReader, userId: string): Promise<Managers> {
-  const found = await listAll(
-    clockify.users.findUserTeamManagers as (request: {
-      userId: string;
-    }) => PromiseLike<readonly UserRow[]>,
-    { userId },
-  );
+export async function teamManagers(
+  clockify: ManagerReader,
+): Promise<(userId: string) => Promise<Managers>> {
   const everyone = await activeUsers(clockify);
+  const teams = holders(everyone, "TEAM_MANAGER");
   const present = new Set(everyone.map((user) => user.id));
-  return managers(
-    found.filter((user) => present.has(user.id)),
-    everyone,
-  );
+  return async (userId) => {
+    if (teams) return managers(teams.get(userId) ?? [], everyone);
+    const found = await listAll(
+      clockify.users.findUserTeamManagers as (request: {
+        userId: string;
+      }) => PromiseLike<readonly UserRow[]>,
+      { userId },
+    );
+    return managers(
+      found.filter((user) => present.has(user.id)),
+      everyone,
+    );
+  };
 }
 
 /**
