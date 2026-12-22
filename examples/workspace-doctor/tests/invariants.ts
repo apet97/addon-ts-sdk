@@ -662,18 +662,21 @@ export function doctorInvariants(
             const subjectEntries = (
               twin.state.entries as unknown as TwinEntry[]
             ).filter((entry) => entry.userId === SUBJECT).length;
+            const counts = new Map([
+              ["workspace settings", 1],
+              ["the member list, for your own time zone", listed.length],
+              ["members with this email", 1],
+              ["deactivated members with this email", deactivated ? 1 : 0],
+              [
+                `Sam Subject's entries from ${window.from} to ${window.to}`,
+                d.gaps.length ? undefined : subjectEntries,
+              ],
+              ["project Website", 1],
+            ]);
             for (const read of d.reads) {
-              const want = {
-                "workspace settings": 1,
-                "the member list, for your own time zone": listed.length,
-                "members with this email": 1,
-                "deactivated members with this email": deactivated ? 1 : 0,
-                [`Sam Subject's entries from ${window.from} to ${window.to}`]: d
-                  .gaps.length
-                  ? undefined
-                  : subjectEntries,
-                [`project ${PROJECT}`]: 1,
-              }[read.about];
+              if (!counts.has(read.about))
+                return `read ${read.id} is called ${JSON.stringify(read.about)}`;
+              const want = counts.get(read.about);
               if (want !== undefined && read.records !== want)
                 return `read ${read.id} (${read.about}) counts ${read.records} records, the twin has ${want}`;
             }
