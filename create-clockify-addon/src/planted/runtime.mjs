@@ -152,8 +152,6 @@ const header = (request, name) => [request.headers[name]].flat()[0] ?? "";
 
 /** The add-on's webhooks without what they do on a delete event. The kit still answers and deduplicates it. */
 function withoutDeletes(webhooks) {
-  if (typeof webhooks === "function")
-    return (make) => withoutDeletes(webhooks(make));
   const deaf = (spec) => ({
     ...spec,
     handler: (ctx) => {
@@ -172,14 +170,20 @@ function withoutDeletes(webhooks) {
 const storageTable = "clockify_addon_data";
 
 /** `defineAddon` of the kit, with what the add-on does noted and, for "deletes", each delete event lost. */
-export function watchedAddon(defineAddon) {
+export function watchedAddon(defineAddon, redefineAddon) {
   return (input) => {
-    const addon = defineAddon(
-      planted.bug === "deletes"
-        ? { ...input, webhooks: withoutDeletes(input.webhooks) }
-        : input,
-    );
-    const tables = [storageTable, ...tablesOf(addon.definition.migrations)];
+    let addon = defineAddon(input);
+    // Only the compiled definition holds the webhooks of a projection.
+    if (planted.bug === "deletes")
+      addon = redefineAddon(addon, {
+        webhooks: withoutDeletes(addon.definition.webhooks),
+      });
+    const { migrations, projections = [] } = addon.definition;
+    const tables = [
+      storageTable,
+      ...tablesOf(migrations),
+      ...projections.map(({ name }) => name),
+    ];
     const environments = new WeakMap();
     const environment = (env = {}) => {
       const now = env.now ?? Date.now;
@@ -374,6 +378,10 @@ const zoned = (real, zoneAt) => ({
   utc: (args) => args.with(zoneAt, "UTC"),
 });
 
+/** The text of a result. JSON leaves out what a Map holds. */
+const written = (result) =>
+  JSON.stringify(result instanceof Map ? [...result] : result);
+
 /** A helper that turns days or instants into a period: `day`, `week` and `utc` change what it is asked. */
 function period({ real, utc }, back) {
   return (...args) => {
@@ -383,7 +391,7 @@ function period({ real, utc }, back) {
       planted.bug === "utc"
         ? real(...utc(args))
         : back(real, args, shift[planted.bug]);
-    if (JSON.stringify(right) !== JSON.stringify(wrong)) applied = true;
+    if (written(right) !== written(wrong)) applied = true;
     return wrong;
   };
 }
@@ -407,7 +415,38 @@ const backs = {
   dayIn: (real, args, days) => movedDay(real(...args), days),
   dayWindow: (real, [from, to = from, zone], days) =>
     real(movedDay(from, days), movedDay(to, days), zone),
+  clockHourIn: (real, [day, ...rest], days) =>
+    real(movedDay(day, days), ...rest),
 };
+
+/** A list without its last item. */
+function cut(list) {
+  if (list.length) applied = true;
+  return list.slice(0, -1);
+}
+const cutMap = (map) => new Map(cut([...map]));
+const cutPeople = (managers) => ({ ...managers, people: cut(managers.people) });
+
+/** For the bug "page": what a helper gives, without the end of its list. */
+const lost = {
+  listAll: cut,
+  projectNames: cutMap,
+  userNames: cutMap,
+  workedDays: cutMap,
+  workShifts: cut,
+  parseCsv: (read) =>
+    read.ok ? { ...read, records: cut(read.records) } : read,
+  planImport: (plan) => ({ ...plan, create: cut(plan.create) }),
+  projectManagers: (managersOf) => (id) => cutPeople(managersOf(id)),
+  teamManagers: (managersOf) => async (id) => cutPeople(await managersOf(id)),
+};
+const withoutEnd =
+  (real, lose) =>
+  (...args) => {
+    called = true;
+    const result = real(...args);
+    return result instanceof Promise ? result.then(lose) : lose(result);
+  };
 
 const makers = {
   startOfDayIn: (real) => period(zoned(real, 1), backs.startOfDayIn),
@@ -419,6 +458,19 @@ const makers = {
     ),
   dayWindow: (real) =>
     period({ real, utc: ([from, to]) => [from, to, "UTC"] }, backs.dayWindow),
+  clockHourIn: (real) => period(zoned(real, 2), backs.clockHourIn),
+  parseTime: (real) => period(zoned(real, 1)),
+  // The entries can be an iterable that is read only once.
+  workedDays: (real) => (entries, zone) =>
+    period(zoned(real, 1))([...entries], zone),
+  viewerCalendar:
+    (real) =>
+    async (...args) => {
+      called = true;
+      const calendar = await real(...args);
+      if (calendar.timeZone !== "UTC") applied = true;
+      return { ...calendar, timeZone: "UTC" };
+    },
   timeEntriesIn:
     (real) =>
     (clockify, window, options = {}) => {
@@ -490,14 +542,6 @@ const makers = {
         wantsRunning: true,
       });
     },
-  listAll:
-    (real) =>
-    async (...args) => {
-      called = true;
-      const items = await real(...args);
-      if (items.length) applied = true;
-      return items.slice(0, -1);
-    },
   iterAll:
     (real) =>
     (...args) => {
@@ -516,16 +560,6 @@ const makers = {
       if (held.items.length) applied = true;
       yield { ...held, items: held.items.slice(0, -1) };
     },
-  names:
-    (real) =>
-    async (...args) => {
-      called = true;
-      const names = await real(...args);
-      const last = [...names.keys()].at(-1);
-      if (last !== undefined) applied = true;
-      names.delete(last);
-      return names;
-    },
   zero:
     (real) =>
     (...args) => {
@@ -536,13 +570,14 @@ const makers = {
 };
 
 const makerOf = {
-  projectNames: "names",
-  userNames: "names",
   entryHours: "zero",
   entryMilliseconds: "zero",
   billableAmount: "zero",
 };
 
 /** The kit's helper, or the helper with this copy's bug. */
-export const helper = (name, real) =>
-  planted.helper === name ? makers[makerOf[name] ?? name](real) : real;
+export function helper(name, real) {
+  if (planted.helper !== name) return real;
+  if (planted.bug === "page" && lost[name]) return withoutEnd(real, lost[name]);
+  return makers[makerOf[name] ?? name](real);
+}

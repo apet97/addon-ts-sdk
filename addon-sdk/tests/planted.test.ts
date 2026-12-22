@@ -3,6 +3,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { format } from "prettier";
+import * as kit from "@apet97/clockify-addon-sdk/define";
+import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   approveAddon,
@@ -39,6 +42,7 @@ const ts = createRequire(join(repository, "package.json"))(
   "typescript",
 ) as typeof import("typescript");
 const runTimeoutMs = 300_000;
+const define = "@apet97/clockify-addon-sdk/define";
 
 const planted = (text: string) =>
   codeSites(ts, "src/a.ts", text).map((site) => ({
@@ -210,7 +214,223 @@ describe("the list of helpers that get a bug", () => {
       expect(listed.toSorted()).toEqual(exported.toSorted());
     },
   );
+
+  const NEW_YORK = "America/New_York";
+  const night = (day: number) => ({
+    timeInterval: { start: `2026-12-0${day}T22:00:00Z`, end: `2026-12-0${day + 1}T06:00:00Z` },
+  });
+  const HOURS = 3_600_000;
+  const piece = (occurrence: string) => ({ occurrence, day: "2026-12-05", entry: "1 h" });
+  const manager = (id: string, role: string) => ({
+    id,
+    name: id,
+    email: "",
+    roles: [{ role, entities: [{ id: "managed", source: null }] }],
+  });
+  const clockify = {
+    users: {
+      list: async () =>
+        ["ana", "bo"].flatMap((id) => [
+          manager(`${id} project`, "PROJECT_MANAGER"),
+          manager(`${id} team`, "TEAM_MANAGER"),
+        ]),
+      getCurrentUser: async () => ({ settings: { timeZone: NEW_YORK, weekStart: "SUNDAY" } }),
+    },
+  };
+  const answered: readonly [
+    helper: keyof (typeof helperBugs)[typeof define],
+    bug: string,
+    ask: (helper: never) => unknown,
+    right: unknown,
+    wrong: unknown,
+  ][] = [
+    [
+      "clockHourIn",
+      "day",
+      (ask: typeof kit.clockHourIn) => ask("2026-12-05", 9, NEW_YORK),
+      "2026-12-05T14:00:00.000Z",
+      "2026-12-04T14:00:00.000Z",
+    ],
+    [
+      "clockHourIn",
+      "utc",
+      (ask: typeof kit.clockHourIn) => ask("2026-12-05", 9, NEW_YORK),
+      "2026-12-05T14:00:00.000Z",
+      "2026-12-05T09:00:00.000Z",
+    ],
+    [
+      "parseTime",
+      "utc",
+      (ask: typeof kit.parseTime) => ask("2026-12-05 09:00", NEW_YORK),
+      { time: Date.parse("2026-12-05T14:00:00Z"), skipped: false },
+      { time: Date.parse("2026-12-05T09:00:00Z"), skipped: false },
+    ],
+    [
+      "parseCsv",
+      "page",
+      (ask: typeof kit.parseCsv) => ask("name\r\nAna\r\nBo\r\n"),
+      { ok: true, records: [["name"], ["Ana"], ["Bo"]] },
+      { ok: true, records: [["name"], ["Ana"]] },
+    ],
+    [
+      "viewerCalendar",
+      "utc",
+      (ask: typeof kit.viewerCalendar) => ask(clockify, {}),
+      { timeZone: NEW_YORK, weekStart: "SUNDAY" },
+      { timeZone: "UTC", weekStart: "SUNDAY" },
+    ],
+    [
+      "workedDays",
+      "utc",
+      // An iterable can be read only once.
+      (ask: typeof kit.workedDays) => ask([night(4)].values(), NEW_YORK),
+      new Map([["2026-12-04", 7 * HOURS]]).set("2026-12-05", HOURS),
+      new Map([["2026-12-04", 2 * HOURS]]).set("2026-12-05", 6 * HOURS),
+    ],
+    [
+      "workedDays",
+      "page",
+      (ask: typeof kit.workedDays) => ask([night(4)], "UTC"),
+      new Map([["2026-12-04", 2 * HOURS]]).set("2026-12-05", 6 * HOURS),
+      new Map([["2026-12-04", 2 * HOURS]]),
+    ],
+    [
+      "workShifts",
+      "page",
+      (ask: typeof kit.workShifts) =>
+        ask([night(4), night(6)], { longestPause: 1 }).map(({ start }) => start),
+      ["2026-12-04T22:00:00.000Z", "2026-12-06T22:00:00.000Z"],
+      ["2026-12-04T22:00:00.000Z"],
+    ],
+    [
+      "planImport",
+      "page",
+      (ask: typeof kit.planImport) =>
+        ask({
+          window: { from: "2026-12-01", to: "2026-12-31" },
+          source: [piece("standup"), piece("review")],
+          stored: [],
+          current: new Map(),
+          fingerprint: (entry) => entry,
+        }).create.map(({ occurrence }) => occurrence),
+      ["standup", "review"],
+      ["standup"],
+    ],
+    [
+      "projectManagers",
+      "page",
+      async (ask: typeof kit.projectManagers) =>
+        (await ask(clockify))("managed").people.map(({ id }) => id),
+      ["ana project", "bo project"],
+      ["ana project"],
+    ],
+    [
+      "teamManagers",
+      "page",
+      async (ask: typeof kit.teamManagers) =>
+        (await (await ask(clockify as never))("managed")).people.map(({ id }) => id),
+      ["ana team", "bo team"],
+      ["ana team"],
+    ],
+    [
+      "projectNames",
+      "page",
+      (ask: typeof kit.projectNames) =>
+        ask({
+          projects: { list: async () => ["a", "b"].map((id) => ({ id, name: id })) },
+        } as never),
+      new Map([["a", "a"]]).set("b", "b"),
+      new Map([["a", "a"]]),
+    ],
+  ];
+  it.each(answered)("plants a bug in %s: %s", async (name, bug, ask, right, wrong) => {
+    const real = kit[name];
+    expect(await ask(real as never)).toEqual(right);
+    const planted = await runtimeWith({ helper: name, bug });
+    expect(await ask(planted.helper(name, real) as never)).toEqual(wrong);
+    expect(await ask(planted.helper("dayWindow", real) as never)).toEqual(right);
+  });
+
+  it("plants each bug that it lists for these helpers", () => {
+    const tried = answered.map(([name, bug]) => `${name} ${bug}`);
+    const before = ["dayWindow", "timeEntriesIn", "listAll", "userNames"];
+    const lengths = ["entryHours", "entryMilliseconds", "billableAmount"];
+    const listed = Object.entries(helperBugs[define])
+      .filter(([name]) => ![...before, ...lengths].includes(name))
+      .flatMap(([name, bugs]) => bugs.map((bug) => `${name} ${bug}`));
+    expect(tried.toSorted()).toEqual(listed.toSorted());
+  });
+
+  it("loses the deletes that a projection receives", async () => {
+    const { watchedAddon } = await runtimeWith({ helper: "defineAddon", bug: "deletes" });
+    const entries = kit.defineProjection({ name: "entries", source: "timeEntries", running: true });
+    /** The entries that the add-on still has when Clockify has none. */
+    const left = async (define: typeof kit.defineAddon) => {
+      const addon = define({
+        key: "projected",
+        name: "Projected",
+        baseUrl: "https://projected.example",
+        store: "sqlite",
+        projections: [entries],
+      });
+      const db = createSqliteDatabase(":memory:");
+      onTestFinished(() => db.close());
+      const { manifest } = await addon.compile();
+      const twin = emulateAddon({
+        manifest,
+        role: "owner",
+        handler: (request) => app.fetchHandler(request),
+      });
+      onTestFinished(() => twin.close());
+      const app = await addon.instantiate({
+        parentOrigin: "https://app.clockify.me",
+        publicKey: twin.publicKeyPem,
+        fetch: twin.fetch,
+        db,
+      });
+      onTestFinished(() => app.shutdown());
+      expect((await twin.sendLifecycle("INSTALLED")).ok).toBe(true);
+      const user = twin.asUser(twin.userId, { settings: twin.settings, scope: twin.scope });
+      const ask = async (method: string, path = "", body?: string) => {
+        const response = await user.fetch(
+          new Request(`${twin.url}/workspaces/${twin.workspaceId}/time-entries${path}`, {
+            method,
+            headers: { "x-api-key": "local", "content-type": "application/json" },
+            ...(body && { body }),
+          }),
+        );
+        expect(response.ok).toBe(true);
+        await twin.advance(1_000);
+        return response;
+      };
+      const saved = await ask("POST", "", JSON.stringify({ start: "2026-03-02T09:00:00Z" }));
+      const { id } = (await saved.json()) as { id: string };
+      const read = async () => (await entries.rows({ db, workspaceId: twin.workspaceId })).length;
+      expect(await read()).toBe(1);
+      await ask("DELETE", `/${id}`);
+      return read();
+    };
+    expect(await left(kit.defineAddon)).toBe(0);
+    expect(await left(watchedAddon(kit.defineAddon, kit.redefineAddon))).toBe(1);
+  });
 });
+
+type Planted = {
+  helper(name: string, real: unknown): unknown;
+  watchedAddon(
+    define: typeof kit.defineAddon,
+    redefine: typeof kit.redefineAddon,
+  ): typeof kit.defineAddon;
+};
+/** The runtime that a copy of an add-on gets, with this bug. */
+async function runtimeWith(bug: { readonly helper: string; readonly bug: string }) {
+  const folder = await mkdtemp(join(tmpdir(), "planted-runtime-"));
+  onTestFinished(() => rm(folder, { recursive: true, force: true }));
+  for (const name of ["runtime.mjs", "steady.mjs"])
+    await cp(join(repository, "create-clockify-addon/src/planted", name), join(folder, name));
+  await writeFile(join(folder, "bug.json"), JSON.stringify(bug));
+  return (await import(/* @vite-ignore */ join(folder, "runtime.mjs"))) as Planted;
+}
 
 // The add-on of the audit of 2026-12-21: one view that returns the hours of last week, and one invariant that is
 // satisfied with "answers 200 and returns a list".
@@ -603,17 +823,7 @@ test("two entries", async () => assert.equal((await ids({ timeEntries: { listFor
     );
 
     // The runtime of the copies, with a reader that has an option it does not know.
-    const folder = await mkdtemp(join(tmpdir(), "planted-runtime-"));
-    onTestFinished(() => rm(folder, { recursive: true, force: true }));
-    for (const name of ["runtime.mjs", "steady.mjs"])
-      await cp(join(repository, "create-clockify-addon/src/planted", name), join(folder, name));
-    await writeFile(
-      join(folder, "bug.json"),
-      JSON.stringify({ helper: "timeEntriesIn", bug: "week" }),
-    );
-    const { helper } = (await import(/* @vite-ignore */ join(folder, "runtime.mjs"))) as {
-      helper(name: string, real: unknown): (...args: unknown[]) => AsyncIterable<unknown>;
-    };
+    const { helper } = await runtimeWith({ helper: "timeEntriesIn", bug: "week" });
     const asked: unknown[] = [];
 
     const real = async function* (...args: unknown[]) {
@@ -621,7 +831,8 @@ test("two entries", async () => assert.equal((await ids({ timeEntries: { listFor
       yield {};
     };
     const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
-    const read = helper("timeEntriesIn", real)({ timeEntries: {} }, window, {
+    const reader = helper("timeEntriesIn", real) as (...args: unknown[]) => AsyncIterable<unknown>;
+    const read = reader({ timeEntries: {} }, window, {
       userId: "u1",
       types: ["REGULAR"],
     });
@@ -727,7 +938,9 @@ describe("a lazy add-on that shows nothing", { timeout: runTimeoutMs }, () => {
       join(directory, "addon.spec.json"),
       JSON.stringify({
         ...spec,
-        webhooks: { entries: { events: ["TIME_ENTRY_DELETED"], mode: "once" } },
+        webhooks: {
+          entries: { events: ["TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"], mode: "once" },
+        },
       }),
     );
     await writeFile(join(directory, "workflow/invariants.ts"), lazyInvariants);

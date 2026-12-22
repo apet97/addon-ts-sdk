@@ -371,8 +371,9 @@ tests. It changes one thing in a copy of the project, runs the project's tests o
 expects one of them to fail. Three kinds of bugs are tried, in this order:
 
 - Bugs in the kit's helpers that the add-on calls: the period is one day or one week early, the
-  time zone is ignored, the end of a list is lost, deletes are lost, a running timer counts, an entry
-  exactly on a bound is wrong, or the entries belong to another user. Only the bugs that the add-on's
+  time zone is ignored, the end of a list is lost, deletes are lost (also those that a projection
+  receives), a running timer counts, an entry exactly on a bound is wrong, or the entries belong to
+  another user. Only the bugs that the add-on's
   code can meet are tried. For example, a period that the add-on reads in UTC on purpose gets no
   time-zone bug. Each file of `src` that imports the helper gets the bug by itself, so a test of one
   file does not hide another one.
@@ -398,7 +399,8 @@ try every bug, which can take some minutes in a project with slow tests.
 A bug in the first two kinds is missed only with a reason. Either no test runs the code or
 has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
 write to its store, `ctx.storage` included, in two runs, while the runs without the bug agree. When
-the runs without the bug differ, the bug gets `warning E_PLANTED_UNSTABLE`. A bug that changes nothing of
+the runs without the bug differ, the bug gets `warning E_PLANTED_UNSTABLE`. An ID that the emulator
+draws at random does not count as a difference. A bug that changes nothing of
 this is printed as a `note`, because the changed code can mean the same. A run in which no test notices any
 bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` fail `npm run ready`.
 

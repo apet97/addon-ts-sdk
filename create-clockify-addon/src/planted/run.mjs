@@ -13,6 +13,7 @@ import {
 import { createRequire } from "node:module";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { compilerHost } from "../compiler-host.mjs";
 import { refuse } from "../schema.mjs";
 import { nothingNoticed } from "./report.mjs";
 import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
@@ -120,7 +121,7 @@ function typesOf(ts, directory) {
   const names = fileNames.filter((name) =>
     slashes(relative(directory, name)).startsWith("src/"),
   );
-  const host = ts.createCompilerHost(options, true);
+  const host = compilerHost(ts, directory, options);
   const parsed = new Map();
   const read = host.getSourceFile.bind(host);
   host.getSourceFile = (name, ...rest) => {
@@ -128,6 +129,8 @@ function typesOf(ts, directory) {
     return parsed.get(name);
   };
   const program = ts.createProgram(names, options, host);
+  // The search for helpers goes from a name to its parents, and the type checker sets them.
+  program.getTypeChecker();
   const typeErrors = (file, text) => {
     const path = slashes(join(directory, file));
     const changed = ts.createProgram(
@@ -307,6 +310,13 @@ function platformBugs(uses, spec) {
       [event, ...events].some((name) => name?.endsWith("_DELETED")),
     )
     .map(([id]) => `src/handlers/webhooks.${id}.ts`);
+  // A projection receives every event of its source.
+  for (const [name, { changed }] of Object.entries(spec.projections ?? {}))
+    deletes.push(
+      changed
+        ? `src/handlers/projections.${name}.changed.ts`
+        : "addon.spec.json",
+    );
   if (deletes.length)
     bugs.push({ helper: "defineAddon", bug: "deletes", places: deletes });
   return bugs.map(({ helper, bug, file, places }) => {
@@ -405,7 +415,9 @@ function helperModule(module, right) {
         `export const ${name} = helper(${JSON.stringify(name)}, real.${name});`,
     ),
     ...(module === define
-      ? ["export const defineAddon = watchedAddon(real.defineAddon);"]
+      ? [
+          "export const defineAddon = watchedAddon(real.defineAddon, real.redefineAddon);",
+        ]
       : []),
   ].join("\n");
 }

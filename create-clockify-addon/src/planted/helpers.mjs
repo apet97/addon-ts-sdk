@@ -27,6 +27,15 @@ export const helperBugs = {
     entryHours: ["zero"],
     entryMilliseconds: ["zero"],
     billableAmount: ["zero"],
+    clockHourIn: ["day", "utc"],
+    parseTime: ["utc"],
+    viewerCalendar: ["utc"],
+    workedDays: ["utc", "page"],
+    workShifts: ["page"],
+    parseCsv: ["page"],
+    planImport: ["page"],
+    projectManagers: ["page"],
+    teamManagers: ["page"],
   },
   [dates]: {
     startOfDayIn: periodBugs,
@@ -42,27 +51,40 @@ const declares = "It declares a part of the add-on and gives no data.";
 const carries = "It carries a value that the add-on made, unchanged.";
 const instant =
   "It turns text into an instant or a day. It reads no records and no zone.";
+const single =
+  "It gives one record, which has no end to lose, no period and no 0.";
+const outside = "Tests and tools call it. The code of an add-on does not.";
 
 /** The functions of the same modules that get no bug, and why. A function is in exactly one of the two lists. */
 export const helpersWithoutBug = {
   [define]: {
     AddonDefinitionError: carries,
     HttpError: carries,
+    OutsideAddressError: carries,
     action: declares,
     checkbox: declares,
     csv: carries,
+    currentRecord: single,
     defineAddon:
       'It gets the bug "deletes" when the add-on receives delete events.',
-    defineProjection: declares,
+    defineProjection:
+      'The bug "deletes" of defineAddon also takes the delete events from a projection.',
+    deliveredEntry: single,
     dropdown: declares,
     dropdownMultiple: declares,
     group: declares,
     handlersFor: declares,
     header: declares,
     hostedSettings: declares,
+    hoursToMilliseconds:
+      "A wrong limit is tried where the add-on compares a length with it.",
     httpResponse: carries,
+    inputRefusalOf:
+      "It gives Clockify's own message about a value that was not sent.",
     isAdmin: "The signed offline tests try each access level.",
     isDay: instant,
+    isWorkspaceAdmin:
+      "It reads one role of one person, which has no end to lose and no 0.",
     job: declares,
     json: carries,
     jsonLogger: carries,
@@ -70,14 +92,19 @@ export const helpersWithoutBug = {
     linkPage: declares,
     managedSettings: declares,
     number: declares,
+    operatorVariables: outside,
     readBody: carries,
     readQuery: carries,
+    recordOrGone: single,
+    redefineAddon: outside,
     round:
       "A length that is always 0 is tried where the add-on works it out, before it is rounded.",
+    stopTimer: "The faults of checkInvariants try a lost answer of a write.",
     tab: declares,
     text: declares,
     userDropdown: declares,
     userDropdownMultiple: declares,
+    variableProblems: outside,
     view: declares,
     webhook: declares,
     workspaceCurrency:
@@ -111,6 +138,9 @@ export const zoneArgument = {
   startOfDayIn: [1],
   dayIn: [1],
   localPeriod: [1, "timeZone"],
+  clockHourIn: [2],
+  parseTime: [1],
+  workedDays: [1],
 };
 
 /** For each bug: what it does, what to check, and what a test needs before the bug can show. */
@@ -128,8 +158,8 @@ export const helperBugTexts = {
   utc: {
     bug: "reads the period in UTC instead of the right time zone",
     check:
-      "Run the check with a time zone far from UTC and an entry close to local midnight.",
-    needs: "an entry close to local midnight in a time zone other than UTC",
+      "Run the check with a time zone far from UTC and a time close to local midnight.",
+    needs: "a time close to local midnight in a time zone other than UTC",
   },
   page: {
     bug: "loses the end of the list",
