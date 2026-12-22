@@ -1,6 +1,7 @@
 import { text } from "@apet97/clockify-addon-sdk/define";
 import { MAX_TEXT_LENGTH } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { policy } from "@apet97/clockify115-sdk/behavior";
+import { inputLimitRefusal } from "@apet97/clockify115-sdk/input-limits";
 import { matchByName } from "@apet97/clockify115-sdk/resolve";
 import {
   entryLacks,
@@ -373,6 +374,9 @@ export async function readRow(
     ...(tags.length > 0 && { tagIds: tags.map(({ id }) => id) }),
     ...(billable !== undefined && { billable }),
   };
+  // Clockify always refuses such an entry, but after the send the job cannot tell its answer from a lost one.
+  const refusal = inputLimitRefusal("timeEntries.createForUser", entry);
+  if (refusal) return { row, outcome: "invalid", problem: refusal.message };
   const key = entryKey(entry);
   const first = seen.get(key);
   if (first !== undefined)
