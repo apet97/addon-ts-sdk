@@ -701,11 +701,21 @@ export async function reconcileProjection(
   return { users: users.length, entries: listedEntries, corrected };
 }
 
+/**
+ * Whether a column has one of the values of a JSON list, which is one parameter. D1 takes 100 parameters in a statement,
+ * and a filter can name hundreds of people.
+ */
+const inList = (column: string, { dialect }: SqlDatabase) =>
+  dialect === "postgres"
+    ? `${column}::text IN (SELECT jsonb_array_elements_text(?::jsonb))`
+    : `${column} IN (SELECT value FROM json_each(?))`;
+
 async function readRows(
   projection: DeclaredProjection,
   ctx: ProjectionReader,
   filter: ProjectionFilter<ProjectionField> = {},
 ): Promise<EntryRow[]> {
+  const db = database(ctx.db);
   const conditions = ["workspace_id = ?", "gone = 0"];
   const params: SqlValue[] = [ctx.workspaceId];
   if (filter.startedFrom !== undefined) {
@@ -724,16 +734,19 @@ async function readRows(
           COLUMNS[field as ProjectionField].name;
     if (!column) throw new TypeError(`Projection ${projection.name} does not keep ${field}.`);
     const values = (Array.isArray(wanted) ? wanted : [wanted]) as (string | boolean | null)[];
-    const given = values.filter((value) => value !== null);
-    const either = [
-      ...(given.length ? [`${column} IN (${given.map(() => "?").join(", ")})`] : []),
-      ...(given.length < values.length ? [`${column} IS NULL`] : []),
-    ];
-    if (!either.length) return [];
+    if (!values.length) return [];
+    const given = values.filter((value) => value !== null).map(sqlValue);
+    const either = given.length < values.length ? [`${column} IS NULL`] : [];
+    if (given.length === 1) {
+      either.push(`${column} = ?`);
+      params.push(...given);
+    } else if (given.length) {
+      either.push(inList(column, db));
+      params.push(JSON.stringify(given));
+    }
     conditions.push(`(${either.join(" OR ")})`);
-    params.push(...given.map(sqlValue));
   }
-  const rows = await database(ctx.db).run(
+  const rows = await db.run(
     sql(
       `${selectStored(projection)} WHERE ${conditions.join(" AND ")} ORDER BY started_at, id`,
       params,

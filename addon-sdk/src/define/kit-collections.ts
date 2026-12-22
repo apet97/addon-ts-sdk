@@ -13,4 +13,6 @@ export const KIT_COLLECTIONS = {
   secrets: "kit/secrets",
   /** The `UnfinishedSetup` of an installation, by the name of the job. */
   setup: "kit/setup",
+  /** The settings whose unfit saved value the owner of the add-on has heard of. */
+  unfitSettings: "kit/unfit-settings",
 } as const;

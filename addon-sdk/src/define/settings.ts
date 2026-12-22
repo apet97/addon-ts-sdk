@@ -214,9 +214,6 @@ function checkFractions(spec: ManagedSettings) {
 
 export type Values = Readonly<Record<string, SettingValue>>;
 
-/** The settings whose unfit saved value the owner of the add-on has heard of. */
-export const UNFIT_SETTINGS_COLLECTION = "clockify:unfit-settings";
-
 /** A setting that does not take a value, and why. It never holds the value, which can be a secret or an address. */
 export interface UnfitSetting {
   readonly id: string;
