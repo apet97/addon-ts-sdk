@@ -83,7 +83,7 @@ Each agent of `platform` gets a README with the code for `src/index.ts`. Three l
 
 13 projects stop because a page of the add-on is still the one that the generator wrote, with a title and nothing else.
 
-- **Most of these pages are not needed.** 20 of the 33 tasks name a route and its JSON answer, but no page. 49 of their 60 projects have a page all the same, and 27 of these pages show only their title. Three agents wrote why: they thought that the generator needs a page for a route. It does not, and 11 projects have only the route. But the kit's page about the spec described a view as a route that sends "data to pages". Without the kit, all 40 agents add a page for the same tasks, but they write a small one.
+- **Most of these pages are not needed.** 20 of the 33 tasks name a route and its JSON answer, but no page. 49 of their 60 projects have a page all the same, and 27 of these pages show only their title. Three agents wrote why: they thought that the generator needs a page for a route. It does not, and 11 projects have only the route. But the kit taught it that way: each of its three recipes with a view put the view into a page that the recipe did not write, and its page about the spec described a view as a route that sends "data to pages". Without the kit, all 40 agents add a page for the same tasks, but they write a small one.
 - **In two projects the page is needed.** `t26` 3 and `t28` 1 should have a page that people use, and it is empty. The check found a real gap, which the hidden tests do not see.
 - **The check has a gap too.** It lets a page with only a title pass when a view belongs to it. 29 of the 99 projects have such a page, and 11 of them pass the check.
 
@@ -115,7 +115,7 @@ Each agent of `platform` gets a README with the code for `src/index.ts`. Three l
 ## What changed after this run
 
 - **The benchmark:** the start code in its README has the format that the project checks. A test keeps it that way.
-- **The kit's pages for agents:** the main page and the recipes are shorter than what an agent's shell shows at once. They say that a view and an action work without a page, and that an action returns exactly what the request asks for.
+- **The kit's pages for agents:** the main page and the recipes are shorter than what an agent's shell shows at once. They say that a view and an action work without a page, the recipes show it, and they say that an action returns exactly what the request asks for.
 - **The generator:** a test, a type check and the generator itself end with the sentence that the add-on is done only when `npm run verify` passes.
 - **The check:** it refuses a page that shows only its title, and it says that a route needs no page. `E_FIRST_PAGE` knows both ways to write the request of a report. An entry in the list of bugs can stand for every place of its text, and a message says what to do with an entry that no longer fits.
 - **The two faults from the small run:** the generated test reads the table of jobs only when the add-on has a job. The last step no longer crashes on a Mac.
