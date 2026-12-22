@@ -98,7 +98,9 @@ describe("the ci:verify gate and the CI jobs", () => {
   });
 
   it("verifies each example in exactly one shard", () => {
+    // Other tests make projects in examples/ while this one runs, in folders that start with a dot.
     const examples = readdirSync(resolve(repoRoot, "examples"))
+      .filter((folder) => !folder.startsWith("."))
       .map((folder) => resolve(repoRoot, "examples", folder, "package.json"))
       .filter((file) => existsSync(file))
       .map((file) => (JSON.parse(readFileSync(file, "utf8")) as { name: string }).name);
