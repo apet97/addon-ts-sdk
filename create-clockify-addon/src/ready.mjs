@@ -114,6 +114,7 @@ export const readinessGuidance = {
     "local check: the forms and buttons of the pages work, and the pages still open after them",
   "actions.access": publishing + "#authentication-authorization",
   "links.open": "local check: a link opens for a person without a login",
+  "names.escaped": "local check: a name with a tag in it stays text",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",

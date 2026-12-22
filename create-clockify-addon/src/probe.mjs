@@ -7,6 +7,7 @@ import { compileSpec } from "./compile.mjs";
 import { createExercise } from "./exercise.mjs";
 import { acceptedForeign, refused } from "./foreign-requests.mjs";
 import { memoryCodec, watchLinks } from "./link-pages.mjs";
+import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 
@@ -223,26 +224,41 @@ export async function main(load, output, again) {
   let emulator;
   let unlogged;
   let twin;
+  const { pathname: basePath } = new URL(manifest.baseUrl);
+  const names = watchNames();
+  /** Let the checks look at each answer of the add-on. */
+  const shown = (handler) => async (request) => {
+    const response = await handler(request);
+    const { pathname } = new URL(request.url);
+    const path = basePath === "/" ? pathname : pathname.slice(basePath.length);
+    names.answer({
+      at: `${request.method} ${path}`,
+      html: response.headers.get("content-type")?.startsWith("text/html"),
+      text: await response.clone().text(),
+    });
+    return response;
+  };
   // A body that the emulator cannot send, such as broken JSON, replaces the one of the request to its path.
   let raw;
   const emulate = ({ handler, ...options }) => {
     emulator = emulateAddon({
       ...options,
       manifest,
-      handler: (request) => {
+      handler: shown((request) => {
         const { url, method, headers } = request;
         if (!raw || !new URL(url).pathname.endsWith(raw.path))
           return handler(request);
         const { body } = raw;
         raw = undefined;
         return handler(new Request(url, { method, headers, body }));
-      },
+      }),
     });
     ({ fetch: unlogged } = emulator);
     fillWorkspace(
       emulator,
       [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
     );
+    giveOddNames(emulator.state);
     return timedEmulator(emulator, timed);
   };
   const traffic = watchTraffic(
@@ -415,7 +431,9 @@ export async function main(load, output, again) {
         },
         sendStranger: (path, init) =>
           timed(`${init.method} ${path.split("?")[0]}`, () =>
-            app.fetchHandler(new Request(manifest.baseUrl + path, init)),
+            shown((request) => app.fetchHandler(request))(
+              new Request(manifest.baseUrl + path, init),
+            ),
           ),
         sendRoute: (path, { raw: body, ...options }) => {
           const [route] = path.split("?");
@@ -447,6 +465,7 @@ export async function main(load, output, again) {
         (error) => ({ error }),
       );
     const tables = storage.db ? await addonTables(storage.db) : [];
+    checks.push(names.check(twin.outside.calls));
     const before = await scan();
     const deleted = await clock.sendLifecycle("DELETED");
     const removed = [];

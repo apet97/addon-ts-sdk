@@ -55,6 +55,8 @@ it(
       "input.wrong": "pass",
       // The page lets Clockify's error through, and the kit answers with a page that says what happened.
       "pages.outage": "pass",
+      // The page shows only the workspace's own name.
+      "names.escaped": "skip",
       "lifecycle.deleted": "pass",
       // The scheduled job stores rows of the workspace, and removal deletes them.
       "lifecycle.cleanup": "pass",

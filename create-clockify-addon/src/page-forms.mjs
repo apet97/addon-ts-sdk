@@ -31,9 +31,9 @@ function attributesOf(text) {
 }
 
 /** The tags and texts of a page in their order: `{ start, attributes }`, `{ end }` or `{ text }`. */
-function* partsOf(html) {
+export function* partsOf(html) {
   const tags =
-    /<!--[\s\S]*?-->|<(\/?)([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+    /<!--[\s\S]*?-->|<(\/?)([a-z][\w:-]*)((?:[^>=]|=(?!\s*["'])|=\s*"[^"]*"|=\s*'[^']*')*)>/gi;
   let at = 0;
   for (let found = tags.exec(html); found; found = tags.exec(html)) {
     const [, end, tag, inside] = found;
@@ -359,7 +359,11 @@ function sheet(text, world) {
     const cell = cells.find(([pattern]) => pattern.test(name));
     return cell ? cell[1](world) : (world.recordName(name) ?? plainText);
   });
-  return [names, row].map((line) => line.join(",")).join("\n") + "\n";
+  const quoted = (cell) =>
+    /[",\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+  return (
+    [names, row.map(quoted)].map((line) => line.join(",")).join("\n") + "\n"
+  );
 }
 
 /** A number that the field takes: within min and max, and on a step that starts at min. */

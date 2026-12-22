@@ -12,7 +12,11 @@ it(
       "tests.routes",
       // Only admins can call its one action.
       "actions.access",
+      // The page shows only the workspace's own name.
+      "names.escaped",
       "invariants",
+      // No job sends a message.
+      "jobs.messages",
     ]);
     expect(worker.found("deployment")?.message).toBe(
       "Before deployment, replace the D1 database ID in wrangler.toml.",

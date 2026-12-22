@@ -312,6 +312,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--ready` has the check `links.open` for an add-on with `links`: it opens the links that the add-on made as a person
   who has only the link, sends the form of the page, and fails one that breaks. It warns about a link page to which
   the run made no link.
+- `--ready` has the check `names.escaped`. In the emulator, the names of clients, projects, tasks and people and the
+  descriptions of time entries end with a tag and quotes, and a page or an HTML message that holds the tag as markup
+  fails.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
   other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the

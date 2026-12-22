@@ -477,6 +477,11 @@ that a tool can read. The checks are:
   the page. A link page or a form that answers HTTP 500 fails. A link page to which
   the run made no link is a warning, because nothing shows that it opens. An add-on
   without `links` has no such line.
+- `names.escaped`: in the emulator, the name of each client, project, task and
+  person and the description of each time entry end with a tag and quotes. A page,
+  a link page or an HTML message to an outside service that holds this tag as
+  markup fails: whoever may rename a project could put a script there. `html` and
+  the blocks of the kit write each value as text, and `unsafeHtml` does not.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
