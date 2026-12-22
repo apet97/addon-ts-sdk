@@ -5,6 +5,7 @@ import { database, sync } from "../lib/reviews.js";
 
 const MAX_RECHECKS = policy.addon.entryRechecks;
 
+// Every event only starts a new check of the person's reviews against Clockify, so a late deletion changes nothing.
 // An open review counts too: the changed entry can bring time for a client that has no link yet.
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const rows = await database(ctx.db).run(

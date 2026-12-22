@@ -9,19 +9,19 @@ corrects the totals from the detailed report every hour. `create-clockify-addon`
 **Time entry webhooks.** A delivery is a notification that an entry changed. It can arrive late, twice or out of
 order, so the add-on does not store its payload:
 
-- For `TIME_ENTRY_DELETED`, it marks the entry deleted at once, without a read.
-- For every other event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
+- For every event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
   time the read started. A read that started before the stored one changes nothing. So a late delivery of an older
   version, a late creation after a deletion and a late start after a stop change nothing.
-- When Clockify refuses the read, for example with 400, 403 or 404, the entry stays as it is, and the next delivery
-  for it or the next reconciliation settles it. A deleted entry has nothing to read, so it stays deleted until
-  Clockify returns it again after a restore.
+- It reads the client of the entry's project with `projects.get`, not from the payload, so an old delivery does not
+  move the project to an earlier client.
+- When Clockify refuses the read after `TIME_ENTRY_DELETED`, it marks the entry deleted. An old deletion that arrives
+  after the entry was restored finds the entry and changes nothing.
+- When Clockify refuses the read after another event, for example with 400, 403 or 404, the entry stays as it is, and
+  the next delivery for it or the next reconciliation settles it.
 - When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the
   event again.
 - A repeated delivery reads the entry again and counts it once (`"mode": "reconcile"`). `"mode": "once"` would be wrong
   here: an entry that returns to an earlier version sends an identical payload, and the add-on would ignore the change.
-- A deletion that arrives after the entry was restored removes its hours until a reconciliation more than 15 minutes
-  later brings them back.
 
 **Reconciliation.** Every hour, and after each settings change, a job reads the detailed report of the current
 period, and of the previous period when unused hours carry over. It adds missed entries, corrects changed ones and

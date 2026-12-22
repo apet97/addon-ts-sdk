@@ -191,7 +191,8 @@ Keep it in a secret store. Offline tests use a fresh key.
 | Node           | `postgres` | Set `DATABASE_URL` for the service. Export `CLOCKIFY_TEST_POSTGRES_URL` for tests to create and drop an isolated schema in a test database. |
 | Worker         | `d1`       | `npm run deploy` creates the database and writes its ID over the placeholder in `wrangler.toml`. Miniflare supplies a local `DB` in tests.  |
 
-The default `reconcile` webhook mode handles changes to an entity. Use `once`
+Deliveries about one record, such as a time entry, run one after another. The
+default `reconcile` webhook mode handles changes to an entity. Use `once`
 when identical decoded payloads represent the same event. The generator hashes
 the payload with sorted object keys. The SDK scopes the key to the installation,
 path and event. For jobs, pick `parallel`, `one-per-job` or `one-per-workspace`,

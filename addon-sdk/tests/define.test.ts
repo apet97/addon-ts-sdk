@@ -1915,6 +1915,24 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(report).toHaveBeenCalledTimes(2);
   });
 
+  it("takes the lease when its owner finishes before the overlapping delivery is stored", async () => {
+    const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
+      db: store === "sqlite" ? sqlite() : undefined,
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const leases = app.stores.reconcileLeases;
+    const lease = { ...ids, key: "race", owner: "B", leaseMs: 10000 };
+    const owner = { ...lease, owner: "A" };
+    expect(await leases.startReconcile(owner)).toBe("acquired");
+    const work = vi.fn(async () => ({ status: 204 }));
+    const hold = async () => {
+      expect(await leases.finishReconcile(owner)).toBe("again");
+      expect(await leases.finishReconcile(owner)).toBe("idle");
+    };
+    expect(await reconcile(leases, lease, work, vi.fn(), hold)).toEqual({ status: 204 });
+    expect(work).toHaveBeenCalledOnce();
+  });
+
   it("reports a third failed dirty pass once and returns 503", async () => {
     const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
       db: store === "sqlite" ? sqlite() : undefined,

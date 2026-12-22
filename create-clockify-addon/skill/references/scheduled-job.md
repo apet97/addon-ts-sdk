@@ -32,7 +32,7 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 - `addonId`: The add-on ID from the verified Clockify token.
 - `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
-- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
+- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as old as its request: to compare which state is newer, take the time before the read.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
 - `progress`: Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run.

@@ -221,6 +221,16 @@ test("A deleted entry leaves the list and a restored one returns, each time", as
     await twin.clock.act("timeEntries.restore", { timeEntryId: entry.id });
     assert.deepEqual(await twin.listed(), ["Call: project"], `back ${round}`);
   }
+  // Clockify sends an old deletion again.
+  const deletion = twin.clock.events.find(
+    ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
+  );
+  const again = await twin.clock.sendWebhook(
+    "TIME_ENTRY_DELETED",
+    JSON.parse(deletion!.requestBody),
+  );
+  assert.ok(again.ok);
+  assert.deepEqual(await twin.listed(), ["Call: project"]);
 });
 
 test("A webhook that Clockify sends twice counts as one change", async (t) => {

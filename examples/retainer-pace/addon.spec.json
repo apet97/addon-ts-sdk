@@ -26,7 +26,7 @@
         "TIME_ENTRY_RESTORED"
       ],
       "mode": "reconcile",
-      "uses": ["timeEntries.get"]
+      "uses": ["timeEntries.get", "projects.get"]
     }
   },
   "settings": {

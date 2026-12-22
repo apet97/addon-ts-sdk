@@ -484,10 +484,6 @@ function references(types, scripts, projects) {
   const minutes = tick.value / 60_000;
   const expiry = types.constant(links, "DEFAULT_LINK_EXPIRY_SECONDS");
   const longest = types.constant(links, "MAX_LINK_EXPIRY_SECONDS");
-  const passes = types.constant(
-    "addon-sdk/src/define/webhooks.ts",
-    "MAX_RECONCILE_PASSES",
-  );
   const days = (seconds) => seconds / 86_400;
   const schedule = types
     .members(nodeRuntime, "ServeOptions")
@@ -519,7 +515,7 @@ function references(types, scripts, projects) {
     "webhook-handler.md": recipe("Add a webhook handler", [
       "Declare the subscription in `webhooks`. The generator adds `src/handlers/webhooks.<id>.ts`. The SDK checks the signature and the stored webhook token, decodes the payload of each declared event and calls the handler. See the [webhook fields](spec.md#webhook).",
       json("webhook"),
-      `Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. With \`reconcile\`, the default, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most ${passes.value} runs in all. So when the result depends on the order of the changes, read the entity again with an operation in \`uses\`, such as \`timeEntries.get\`, and keep what the read returns, not the payload. With \`once\`, identical payloads are one business event and the handler runs once for them.`,
+      `Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. Deliveries about one record, such as a time entry, never run side by side: a delivery that finds its record busy waits in the add-on's storage, and its own handler runs after the current one. With \`reconcile\`, the default, only the newest waiting delivery of an event runs, with its payload. A payload can still be old, because Clockify sends a refused delivery again later. So read the entity again with an operation in \`uses\`, such as \`timeEntries.get\`, and keep what the read returns, not the payload. Read it on a deletion too: a person can restore an entry or an expense before an old deletion arrives. When Clockify refuses that read, the record is gone. With \`once\`, identical payloads are one business event and the handler runs once for them.`,
       `The handler type is \`WebhookHandler<"webhooks.<id>">\`. Each operation in \`uses\` is on \`ctx.clockify\`, bound to the workspace.\n\n${members(context("WebhookContext"))}`,
       "Call an operation with its parameters by name and without `workspaceId`, such as `ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id })`. The new handler stub lists the parameters of each operation in `uses`. A PUT replaces the whole entity, so build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`, keeps every field you do not change. Do not cast a request with `as never`: a cast hides a wrong parameter name until the call fails.",
       exampleFile("src/handlers/webhooks.changes.ts"),

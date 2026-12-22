@@ -51,12 +51,31 @@ of 500 or greater. Other results complete the key. If both `work` and cleanup fa
 preserves the `work` error. A failed release after a retryable response propagates once.
 
 With `defineAddon`, use `once` for a stable business event and `reconcile` for changes to the
-same entity. The modes have separate keys even if the application supplies the same string.
-A reconciliation pass uses the original event to identify the entity. Read its current state on
-each pass. Overlapping deliveries return 202 and request another pass. An earlier exception goes
-to `onError`. A successful later pass can complete the request. If a third pass also overlaps,
-the SDK releases the key and returns 503 so the sender can retry. SQL acquisitions that expire
-while waiting for the database fail before the handler runs.
+same entity.
+
+Deliveries about one record of one installation run one after another, in both modes, across every
+event, webhook and process of the add-on. The record is the one that the event names: every event of
+a time entry names the entry, and so do those of an approval, an expense, an assignment and a
+time-off request. A `key` on a `reconcile` webhook replaces the record. Deliveries with the same key
+then share one turn.
+
+A delivery that finds its record busy is stored, and Clockify gets 202 at once. The delivery that has
+the turn then runs the handler of each stored one:
+
+- Each event gets its own handler. Of several deliveries of one event, `reconcile` runs only the
+  newest, with its payload. `once` runs each distinct one.
+- A stored delivery stays until its handler accepts it. When it fails, the running delivery answers
+  503. Clockify sends that one again, and the stored one runs with it. After 24 hours of failures it
+  moves to `failedWebhooks`.
+- After three passes that all found new deliveries, the running delivery answers 503 too.
+
+An error of an earlier pass goes to `onError`. SQL acquisitions that expire while waiting for the
+database fail before the handler runs.
+
+A payload can still be old, because Clockify sends a refused delivery again later. Read the current
+state in the handler, also for `TIME_ENTRY_DELETED` and `EXPENSE_DELETED`. A person can restore the
+record before an old deletion arrives. When Clockify refuses that read, the record is gone. A reading is
+as old as its request, so to compare which state is newer, take `ctx.now()` before the read.
 
 ## What your application must do
 

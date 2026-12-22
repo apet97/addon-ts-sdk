@@ -1,4 +1,5 @@
 import {
+  classifyClockifyError,
   clockifyErrorDetail,
   isClockifyApiError,
 } from "@apet97/clockify115-sdk/errors";
@@ -12,6 +13,10 @@ const missing = (error: unknown) =>
     (error.statusCode === 400 &&
       clockifyErrorDetail(error).includes("doesn't belong to Workspace")));
 
+/** A refusal that a later read would get too. After a deletion it confirms that the entry is gone. */
+const refused = (error: unknown) =>
+  classifyClockifyError(error)?.retryable === false;
+
 /**
  * Keep the entry as Clockify has it now. The payload only names it: a repeated, late or reordered delivery reads the
  * current entry, and a change back to an earlier length is never mistaken for a repeat. The hourly reconcile repairs a
@@ -20,13 +25,13 @@ const missing = (error: unknown) =>
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const db = database(ctx.db);
   const { id, userId } = ctx.payload;
-  if (ctx.event === "TIME_ENTRY_DELETED")
-    return remove(db, ctx.workspaceId, id);
+  // A person can restore the entry before an old deletion arrives, so a deletion reads the entry too.
+  const gone = ctx.event === "TIME_ENTRY_DELETED" ? refused : missing;
   let current;
   try {
     current = await ctx.clockify.timeEntries.get({ timeEntryId: id });
   } catch (error) {
-    if (missing(error)) return remove(db, ctx.workspaceId, id);
+    if (gone(error)) return remove(db, ctx.workspaceId, id);
     throw error;
   }
   const entry = finished({ ...current, id, userId });

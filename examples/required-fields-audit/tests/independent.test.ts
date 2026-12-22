@@ -267,6 +267,16 @@ test("an entry that is deleted, restored and deleted again is not listed", async
     timeEntryId: SEEDED_ENTRY.slice(1),
   });
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
+  // Clockify sends the old deletion again.
+  const deletion = app.clock.events.find(
+    ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
+  );
+  const again = await app.clock.sendWebhook(
+    "TIME_ENTRY_DELETED",
+    JSON.parse(deletion!.requestBody),
+  );
+  assert.ok(again.ok);
+  assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
   await app.save("DELETE", SEEDED_ENTRY);
   assert.deepEqual(await app.missing(), []);
 });

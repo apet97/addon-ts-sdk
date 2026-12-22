@@ -13,7 +13,7 @@ Declare the subscription in `webhooks`. The generator adds `src/handlers/webhook
 }
 ```
 
-Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. With `reconcile`, the default, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most 3 runs in all. So when the result depends on the order of the changes, read the entity again with an operation in `uses`, such as `timeEntries.get`, and keep what the read returns, not the payload. With `once`, identical payloads are one business event and the handler runs once for them.
+Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. Deliveries about one record, such as a time entry, never run side by side: a delivery that finds its record busy waits in the add-on's storage, and its own handler runs after the current one. With `reconcile`, the default, only the newest waiting delivery of an event runs, with its payload. A payload can still be old, because Clockify sends a refused delivery again later. So read the entity again with an operation in `uses`, such as `timeEntries.get`, and keep what the read returns, not the payload. Read it on a deletion too: a person can restore an entry or an expense before an old deletion arrives. When Clockify refuses that read, the record is gone. With `once`, identical payloads are one business event and the handler runs once for them.
 
 The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` is on `ctx.clockify`, bound to the workspace.
 
@@ -29,7 +29,7 @@ The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` 
 - `links`: Signed links to this installation's public link pages.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
-- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
+- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as old as its request: to compare which state is newer, take the time before the read.
 - `payload`: The delivery body, decoded for this event. A body that does not decode gets HTTP 400 before the handler runs.
 - `event`: The event from the verified `clockify-webhook-event-type` header.
 
@@ -52,24 +52,21 @@ const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
   const { payload, workspaceId } = ctx;
   const db = database(ctx.db);
   const at = ctx.now();
-  if (ctx.event === "TIME_ENTRY_DELETED") {
-    await db.atomic([
-      recordEntry(workspaceId, [], payload, { kind: "deleted", at }),
-      pruneReports(workspaceId, at),
-    ]);
-    return;
-  }
+  const deletion = ctx.event === "TIME_ENTRY_DELETED";
   const { workspaceSettings } = await ctx.clockify.workspaces.get();
+  // A person can restore the entry before an old deletion arrives, so a deletion reads the entry too.
   const entry = await readEntry(
     () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
     payload,
+    deletion,
   );
+  const unread = deletion ? "deleted" : "unread";
   await db.atomic([
     recordEntry(
       workspaceId,
       requiredEntryFields(workspaceSettings),
       entry ?? payload,
-      { kind: entry ? "reported" : "unread", at },
+      { kind: entry ? "reported" : unread, at },
     ),
     pruneReports(workspaceId, at),
   ]);

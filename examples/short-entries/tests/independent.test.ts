@@ -196,6 +196,16 @@ test("A deleted entry leaves the page, and comes back when a person restores it"
   assert.deepEqual(await listed(twin), ["4 min 0 s"]);
   await twin.clock.act("timeEntries.restore", { timeEntryId: id });
   assert.deepEqual(await listed(twin), ["3 min 0 s", "4 min 0 s"]);
+  // Clockify sends the old deletion again.
+  const deletion = twin.clock.events.find(
+    ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
+  );
+  const again = await twin.clock.sendWebhook(
+    "TIME_ENTRY_DELETED",
+    JSON.parse(deletion!.requestBody),
+  );
+  assert.ok(again.ok);
+  assert.deepEqual(await listed(twin), ["3 min 0 s", "4 min 0 s"]);
 });
 
 test("A changed minimum applies at once to the entries that are already there", async (t) => {

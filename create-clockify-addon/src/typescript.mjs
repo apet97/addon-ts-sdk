@@ -1,5 +1,6 @@
 import { actionsScript, pageStyle } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
+import { lateDeletionComment } from "./late-deletions.mjs";
 import { webhookExample } from "./webhook-example.mjs";
 
 const define = "@apet97/clockify-addon-sdk/define";
@@ -155,7 +156,7 @@ function stub({ id, type, descriptor, uses }, calls) {
   } else if (jsonReplies.includes(type)) body = "() => ({ok:true})";
   return `import type {${signature}} from "../generated/handlers.js";
     ${extra}
-    ${callComment(uses, calls)}const handler: ${signature}<${quote(id)}> = ${body};
+    ${callComment(uses, calls)}${type === "Webhook" ? lateDeletionComment(descriptor.events) : ""}const handler: ${signature}<${quote(id)}> = ${body};
     export default handler;`;
 }
 

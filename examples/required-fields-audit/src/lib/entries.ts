@@ -39,10 +39,14 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-/** The entry that `get` reads for a delivery, or undefined when Clockify does not have it or does not show it yet. */
+/**
+ * The entry that `get` reads for a delivery, or undefined when Clockify does not have it or does not show it yet. After
+ * a deletion, every refusal that a later read would get too confirms that the entry is gone.
+ */
 export async function readEntry(
   get: () => Promise<Partial<AuditedEntry>>,
   reported: AuditedEntry,
+  deletion = false,
 ): Promise<AuditedEntry | undefined> {
   try {
     const entry = await get();
@@ -53,7 +57,9 @@ export async function readEntry(
       timeInterval: entry.timeInterval ?? reported.timeInterval,
     };
   } catch (error) {
-    if (classifyClockifyError(error)?.code === "not_found") return undefined;
+    const failure = classifyClockifyError(error);
+    if (failure?.code === "not_found") return undefined;
+    if (deletion && failure?.retryable === false) return undefined;
     throw error;
   }
 }

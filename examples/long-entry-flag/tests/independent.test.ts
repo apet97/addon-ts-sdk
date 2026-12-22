@@ -310,10 +310,19 @@ test("a deleted entry leaves the page, and comes back when it is restored", asyn
 
   await at.clock.act("timeEntries.restore", { timeEntryId: gone });
   await at.clock.advance(0);
-  assert.deepEqual((await at.page()).rows.sort(), [
-    kept,
-    `${ben} · 2026-11-03 06:00 UTC · 11 h 0 min`,
-  ]);
+  const both = [kept, `${ben} · 2026-11-03 06:00 UTC · 11 h 0 min`];
+  assert.deepEqual((await at.page()).rows.sort(), both);
+
+  // Clockify sends the old deletion again.
+  const deletion = at.clock.events.find(
+    ({ eventType }) => eventType === "TIME_ENTRY_DELETED",
+  );
+  const again = await at.clock.sendWebhook(
+    "TIME_ENTRY_DELETED",
+    JSON.parse(deletion!.requestBody),
+  );
+  assert.ok(again.ok);
+  assert.deepEqual((await at.page()).rows.sort(), both);
 });
 
 test("an entry that a split makes short is no longer flagged", async (t) => {

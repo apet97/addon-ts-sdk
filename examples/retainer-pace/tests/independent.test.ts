@@ -364,8 +364,10 @@ test("each edit, move, deletion and restore changes the totals at once, also bac
 });
 
 test("a repeated or late webhook counts nothing twice and brings nothing back", async (t) => {
-  const { clock, save, track, change, pass, reconcile, row, sent } =
-    await workspace(t, WEDNESDAY);
+  const { clock, save, track, change, pass, row, sent } = await workspace(
+    t,
+    WEDNESDAY,
+  );
   await save({});
   const start = "2026-11-16T09:00:00Z";
   const id = await track(ANA, SITE, start, "2026-11-16T11:00:00Z");
@@ -386,13 +388,10 @@ test("a repeated or late webhook counts nothing twice and brings nothing back", 
   assert.equal(await again("TIME_ENTRY_UPDATED", created), "5.0 h of 10.0 h");
   await change(ANA, "DELETE", "/" + id);
   assert.equal(await again("NEW_TIME_ENTRY", created), "0.0 h of 10.0 h");
-  // A deletion that comes after the restore is wrong only until the report settles it.
   await clock.act("timeEntries.restore", { timeEntryId: id });
   await pass(SECOND);
-  assert.equal(await again("TIME_ENTRY_DELETED", created), "0.0 h of 10.0 h");
-  await pass(16 * MINUTE);
-  await reconcile();
-  assert.equal((await row("Site (project)")).Used, "5.0 h of 10.0 h");
+  // The old deletion arrives again after the restore.
+  assert.equal(await again("TIME_ENTRY_DELETED", created), "5.0 h of 10.0 h");
 });
 
 test("when Clockify fails or limits the rate, the webhook answers 500 and the next delivery counts the entry", async (t) => {
@@ -451,6 +450,22 @@ test("every hour the detailed report adds missed entries, corrects changed ones 
   const { Used, Reconciled } = await row("Site (project)");
   assert.equal(Used, "6.5 h of 10.0 h"); // 2.5 + 4
   assert.match(Reconciled, /^2026-11-18T13:00:01.000Z: 3 corrected$/);
+});
+
+test("an old delivery that names an earlier client of the project does not move its hours", async (t) => {
+  const { clock, save, track, row, sent } = await workspace(t, WEDNESDAY);
+  await save({ target: "client", id: ACME });
+  const day = "2026-11-16T";
+  await track(ANA, SITE, day + "09:00:00Z", day + "11:00:00Z");
+  assert.equal((await row("Acme (client)")).Used, "2.0 h of 10.0 h");
+  // Clockify sent this before the project got its client, and sends it again now.
+  const old = JSON.parse(sent("NEW_TIME_ENTRY").requestBody) as object;
+  const again = await clock.sendWebhook("TIME_ENTRY_UPDATED", {
+    ...old,
+    project: { id: SITE, clientId: "" },
+  });
+  assert.equal(again.status, 204);
+  assert.equal((await row("Acme (client)")).Used, "2.0 h of 10.0 h");
 });
 
 test("a project that leaves the client leaves the client's total at the next reconciliation", async (t) => {

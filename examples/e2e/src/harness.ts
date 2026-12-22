@@ -250,6 +250,10 @@ export interface LabOptions {
   readonly emulator?: Omit<EmulateAddonOptions, "manifest" | "handler">;
   /** Added to each Clockify response the add-on receives. */
   readonly latencyMs?: number;
+  /** Runs when Clockify has answered a request of the add-on. A returned response replaces the answer. */
+  readonly onAnswer?: (url: string) => Response | undefined;
+  /** The add-on's clock, by default the real time. */
+  readonly now?: () => number;
   readonly jobOptions?: {
     readonly leaseMs: number;
     readonly renewIntervalMs: number;
@@ -283,10 +287,12 @@ export async function lab(options: LabOptions): Promise<Lab> {
     publicKey: clock.publicKeyPem,
     fetch: async (input, init) => {
       await delay(latencyMs);
-      return clock.fetch(input, init);
+      const response = await clock.fetch(input, init);
+      return options.onAnswer?.(new Request(input, init).url) ?? response;
     },
     db,
     codec: codec(secret()),
+    now: options.now,
     ...(options.jobOptions && { jobOptions: options.jobOptions }),
   });
   listening.resolve(running);

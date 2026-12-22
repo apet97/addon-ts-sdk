@@ -206,6 +206,22 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- Webhook deliveries about one record of one installation run one after another, across events, webhooks
+  and processes. Before, only deliveries of one event and path joined: a `TIME_ENTRY_DELETED` that came
+  while the handler of `TIME_ENTRY_UPDATED` ran was handled at once, and the update then stored the
+  deleted entry again. A delivery that finds its record busy is stored and answered 202, and the running
+  delivery runs its handler next. When a stored delivery fails, the running one answers 503, so that
+  Clockify sends it again. A `once` webhook takes its turn too.
+- `ctx.now()` says how old a reading of Clockify is: as old as its request, so take the time before the
+  read. The `required-fields-audit` examples took it after the read of a new or changed entry, so an
+  answer that arrived late counted as newer than a change that came in between.
+- The stub of a webhook handler and the webhook recipe say to read the record on a deletion too, when a
+  person can restore it (`TIME_ENTRY_DELETED`, `EXPENSE_DELETED`). Clockify can send an old deletion
+  again after the restore. The proposal lists a webhook that gets such a deletion and can read nothing
+  as a risk. The examples that believed a late deletion read the entry.
+- A pass that follows an overlap runs with the newest payload of each event. Before, it ran the handler
+  again with the first payload. The `retainer-pace` example reads a project's client from Clockify and not
+  from the payload.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper

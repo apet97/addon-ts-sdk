@@ -345,6 +345,7 @@ export function services(
     publicOrigin,
     onError,
     kit,
+    now,
     observe,
   };
 }

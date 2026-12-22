@@ -10695,6 +10695,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     publicOrigin: string;
     onError: AddonErrorReporter;
     kit: Kit;
+    now: () => number;
     observe: (event: AddonEvent) => void;
 };
 export type Services = ReturnType<typeof services>;
@@ -10875,7 +10876,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     /**
      * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
      * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
-     * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
+     * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as
+     * old as its request: to compare which state is newer, take the time before the read.
      */
     now(): number;
 }
@@ -12046,7 +12048,9 @@ import type { Services } from "./context.js";
 import type { Router } from "./lifecycle.js";
 import type { AddonStores } from "./storage.js";
 export declare const MAX_RECONCILE_PASSES: 3;
-export declare function reconcile(leases: AddonStores["reconcileLeases"], lease: ReconcileLeaseInput, work: () => Promise<AddonResponse>, report: (error: unknown) => void): Promise<AddonResponse>;
+export declare function reconcile(leases: AddonStores["reconcileLeases"], lease: ReconcileLeaseInput, work: () => Promise<AddonResponse>, report: (error: unknown) => void, 
+/** Store the delivery that finds the lease busy, so that the owner's next pass finds it. */
+hold?: () => Promise<void>): Promise<AddonResponse>;
 export interface ReplayOutcome {
     readonly id: string;
     readonly event: string;

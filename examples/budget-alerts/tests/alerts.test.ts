@@ -137,6 +137,10 @@ for (const store of stores) {
       "time 50/3",
       "time 80/1",
     ]);
+    // An old deletion arrives again. Without the read, the use falls to 0 and the next change crosses 50 % anew.
+    await it.late("TIME_ENTRY_DELETED", entry(id(1), SITE, start, 9));
+    await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 8.5));
+    assert.equal((await it.alerts()).length, 4);
     await it.recompute();
     assert.equal((await it.alerts()).length, 4);
   });

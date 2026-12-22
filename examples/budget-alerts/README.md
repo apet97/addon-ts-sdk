@@ -9,12 +9,12 @@ acknowledge it. `create-clockify-addon` generated it from [`addon.spec.json`](ad
 **Time entry webhooks.** A delivery is a notification that an entry changed. It can arrive late, twice or out of
 order, so the add-on does not store its payload:
 
-- For `TIME_ENTRY_DELETED`, it marks the entry deleted at once, without a read.
-- For every other event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
+- For every event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
   time the read started. A stored entry changes only for a read that started later.
-- When Clockify refuses the read, for example with 400, 403 or 404, the entry stays as it is, and the next delivery
-  for it or the next recompute settles it. A deleted entry has nothing to read, so it stays deleted until Clockify
-  returns it again after a restore.
+- When Clockify refuses the read after `TIME_ENTRY_DELETED`, it marks the entry deleted. An old deletion that arrives
+  after the entry was restored finds the entry and changes nothing.
+- When Clockify refuses the read after another event, for example with 400, 403 or 404, the entry stays as it is, and
+  the next delivery for it or the next recompute settles it.
 - When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the
   event again.
 - A second delivery of an identical payload runs nothing (`"mode": "once"`).

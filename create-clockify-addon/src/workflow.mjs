@@ -23,6 +23,7 @@ import {
   renderDecisions,
   summarizeDecisions,
 } from "./decisions.mjs";
+import { lateDeletionRisks } from "./late-deletions.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
@@ -420,6 +421,7 @@ function risks(spec, effects, outline, decisions) {
       found.push(
         `${code("webhooks." + id)} uses reconcile mode but calls no operation to read the current state. Use mode once if the payload is enough.`,
       );
+  found.push(...lateDeletionRisks(spec.webhooks));
   if (spec.key === placeholderKey || !spec.description)
     found.push(
       "The spec has no description or keeps the placeholder key, so the audit will fail until both are set.",

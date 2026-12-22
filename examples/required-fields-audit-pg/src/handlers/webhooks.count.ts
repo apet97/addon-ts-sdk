@@ -21,13 +21,14 @@ async function fingerprint(event: string, payload: unknown): Promise<string> {
  */
 const handler: WebhookHandler<"webhooks.count"> = async (ctx) => {
   const { payload, workspaceId } = ctx;
+  // A reading is as old as its request, so take the time before the read.
+  const at = ctx.now();
   const { workspaceSettings } = await ctx.clockify.workspaces.get();
   const entry = await readEntry(
     () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
     payload,
   );
   const change = await fingerprint(ctx.event, payload);
-  const at = ctx.now();
   await database(ctx.db).atomic([
     sql(
       "INSERT INTO entry_counts (workspace_id, user_id, received) SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM audited_entries WHERE workspace_id = ? AND entry_id = ? AND last_change = ?) ON CONFLICT (workspace_id, user_id) DO UPDATE SET received = entry_counts.received + 1",

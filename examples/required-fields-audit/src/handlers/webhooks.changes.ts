@@ -12,24 +12,21 @@ const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
   const { payload, workspaceId } = ctx;
   const db = database(ctx.db);
   const at = ctx.now();
-  if (ctx.event === "TIME_ENTRY_DELETED") {
-    await db.atomic([
-      recordEntry(workspaceId, [], payload, { kind: "deleted", at }),
-      pruneReports(workspaceId, at),
-    ]);
-    return;
-  }
+  const deletion = ctx.event === "TIME_ENTRY_DELETED";
   const { workspaceSettings } = await ctx.clockify.workspaces.get();
+  // A person can restore the entry before an old deletion arrives, so a deletion reads the entry too.
   const entry = await readEntry(
     () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
     payload,
+    deletion,
   );
+  const unread = deletion ? "deleted" : "unread";
   await db.atomic([
     recordEntry(
       workspaceId,
       requiredEntryFields(workspaceSettings),
       entry ?? payload,
-      { kind: entry ? "reported" : "unread", at },
+      { kind: entry ? "reported" : unread, at },
     ),
     pruneReports(workspaceId, at),
   ]);

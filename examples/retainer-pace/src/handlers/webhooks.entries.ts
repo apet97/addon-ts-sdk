@@ -12,13 +12,6 @@ type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 
 async function observe(ctx: Context): Promise<Observed | undefined> {
   const { event, payload } = ctx;
-  if (event === "TIME_ENTRY_DELETED")
-    return {
-      state: "deleted",
-      projectId: payload.projectId,
-      startedAt: Date.parse(payload.timeInterval.start),
-      seconds: 0,
-    };
   try {
     const { projectId, timeInterval } = await ctx.clockify.timeEntries.get({
       timeEntryId: payload.id,
@@ -33,7 +26,29 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
       seconds: end ? Math.round((Date.parse(end) - startedAt) / 1000) : 0,
     };
   } catch (error) {
-    if (classifyClockifyError(error)?.retryable === false) return;
+    if (classifyClockifyError(error)?.retryable !== false) throw error;
+    // Clockify does not show the entry. A person can restore one before an old deletion arrives, so a deletion counts
+    // only here.
+    if (event === "TIME_ENTRY_DELETED")
+      return {
+        state: "deleted",
+        projectId: payload.projectId,
+        startedAt: Date.parse(payload.timeInterval.start),
+        seconds: 0,
+      };
+  }
+}
+
+/** The project's client as Clockify has it now, "" for none, or undefined when Clockify refuses the read. */
+async function clientOf(
+  ctx: Context,
+  projectId: string,
+): Promise<string | undefined> {
+  try {
+    const { clientId } = await ctx.clockify.projects.get({ projectId });
+    return clientId ?? "";
+  } catch (error) {
+    if (classifyClockifyError(error)?.retryable === false) return undefined;
     throw error;
   }
 }
@@ -56,19 +71,23 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
         ]),
       ]
     : [];
-  const { project } = payload;
-  if (payload.projectId && project)
-    statements.push(
-      project.clientId
-        ? sql(
-            "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
-            [workspaceId, payload.projectId, project.clientId],
-          )
-        : sql(
-            "DELETE FROM project_clients WHERE workspace_id = ? AND project_id = ?",
-            [workspaceId, payload.projectId],
-          ),
-    );
+  if (entry?.projectId && entry.state !== "deleted") {
+    const clientId = await clientOf(ctx, entry.projectId);
+    if (clientId)
+      statements.push(
+        sql(
+          "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
+          [workspaceId, entry.projectId, clientId],
+        ),
+      );
+    else if (clientId === "")
+      statements.push(
+        sql(
+          "DELETE FROM project_clients WHERE workspace_id = ? AND project_id = ?",
+          [workspaceId, entry.projectId],
+        ),
+      );
+  }
   await database(ctx.db).atomic(statements);
 };
 export default handler;

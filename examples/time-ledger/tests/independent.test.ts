@@ -177,6 +177,27 @@ test("A deleted entry leaves the ledger, and the other entries stay", async (t) 
   assert.equal(await sidebar(), "3 entries, 2.50 hours");
 });
 
+test("A deletion that arrives after the entry was restored does not remove it", async (t) => {
+  const { clock, save, sidebar, runDueJobs, delivered } = await start(t);
+  await runDueJobs();
+  const { id } = await save(
+    "POST",
+    "/time-entries",
+    entry("2026-11-02T08:00:00Z", "2026-11-02T10:00:00Z"),
+  );
+  const before = await sidebar();
+  await save("DELETE", "/time-entries/" + id);
+  assert.notEqual(await sidebar(), before);
+  const deletion = delivered("TIME_ENTRY_DELETED");
+  await clock.act("timeEntries.restore", { timeEntryId: id });
+  // The ledger has no event for a restore, so the entry comes back with its next change.
+  const { status } = await clock.sendWebhook("TIME_ENTRY_UPDATED", deletion);
+  assert.equal(status, 204);
+  assert.equal(await sidebar(), before);
+  assert.ok((await clock.sendWebhook("TIME_ENTRY_DELETED", deletion)).ok);
+  assert.equal(await sidebar(), before);
+});
+
 test("A running timer does not count until it is stopped and the hourly job has run", async (t) => {
   const { clock, save, sidebar, runDueJobs, nextHour } = await start(t);
   await save("POST", "/time-entries", entry("2026-11-02T11:30:00Z"));
