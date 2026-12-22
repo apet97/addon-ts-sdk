@@ -45,7 +45,7 @@ const records = {
   "period.runningTimers": {
     needs: "an entry that still runs",
     named:
-      /[Tt]imer(?!s?\s*\()|TIMER|[Rr]unning|\bend\s*(?::|[!=]==?)\s*null\b|\bend\s*\?\?|!\s*(?:\w+\s*\??\.\s*)*end\b|listInProgress|timeEntrySteps/,
+      /[Tt]imer(?!s?\s*\()|TIMER|[Rr]unning|\bend\s*(?::|[!=]==?)\s*null\b|\bend\s*:[^,;{}|]*\?[^,;{}|]*\bnull\b|\bend\s*(?:&&|\?)\s*\{|\bend\s*\?\?|!\s*(?:\w+\s*\??\.\s*)*end\b|listInProgress|timeEntrySteps/,
   },
   "period.entryTypes": {
     needs: "a break, a holiday or time off",

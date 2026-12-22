@@ -99,6 +99,19 @@ describe("the answers that nothing tries", { timeout: 120_000 }, () => {
     ["period.timeZone", "user", `{ timeZone: "Asia/Tokyo" }`, `{ timeZone: "UTC" }`],
     ["period.weekStart", "profile", `{ weekStart: "SUNDAY" }`, `{ weekStart: "MONDAY" }`],
     ["period.runningTimers", "counted", `!entry.timeInterval.end`, `setTimer(entry.end)`],
+    // One entry of a list has no end, and a helper that saves an entry leaves it out.
+    [
+      "period.runningTimers",
+      "skipped",
+      `{ start, end: index === 5 ? null : new Date(stop).toISOString() }`,
+      `interface Entry { readonly start: string; readonly end?: string | null; }`,
+    ],
+    [
+      "period.runningTimers",
+      "skipped",
+      `{ start, ...(end && { end: new Date(end).toISOString() }) }`,
+      `{ start, end: index ? stop : later, note: null }`,
+    ],
     ["period.entryTypes", "chosen", `{ type: "TIME_OFF" }`, `{ type: "REGULAR" }`],
     ["period.rounding", "clockify", `{ round: "UP" }`, `Math.round(hours)`],
     ["people.viewers", "own", `call("/list", { role: "member" })`, `call("/list")`],
