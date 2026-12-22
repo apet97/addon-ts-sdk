@@ -417,7 +417,9 @@ export default handler;
         directory: await addon([entryList], direct(window, "  // raw-time-window:  \n")),
       });
       expect(empty.findings.map(({ code }) => code)).toEqual(["E_RAW_TIME_WINDOW"]);
-      expect(empty.findings[0]?.message).toContain("gives no reason");
+      expect(empty.findings[0]?.message).toMatch(
+        / instead\..* The raw-time-window comment above the call gives no reason\. Write one after the colon\.$/,
+      );
       expect(empty.escapes).toEqual([]);
       const apart = await checkAddonScopes({
         directory: await addon(

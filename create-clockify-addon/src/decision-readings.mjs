@@ -310,8 +310,19 @@ export function decisionReadings({
     );
   };
 
+  /** Whether the declarations that a handler reaches use the end or the length of an entry. */
+  function readsEnd(nodes) {
+    const seen = new Set();
+    const look = (node) => {
+      if (seen.has(node) || ts.isImportDeclaration(node)) return false;
+      seen.add(node);
+      return isEnd(node) || Boolean(ts.forEachChild(node, look));
+    };
+    return nodes.some(look);
+  }
+
   /** The readings of the declarations that a handler reaches. */
-  return function readings(nodes) {
+  function readings(nodes) {
     const found = [];
     /** The reads that give running timers, the clocks in place of an end, and the rows of reports. */
     const timers = [];
@@ -404,5 +415,7 @@ export function decisionReadings({
           item && !(all && item.decision === "records.archivedProjects"),
       )
       .map(({ node, ...reading }) => ({ ...reading, at: where(node) }));
-  };
+  }
+
+  return { readings, readsEnd };
 }
