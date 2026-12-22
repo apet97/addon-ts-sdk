@@ -19,6 +19,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import schema from "../../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
+import { withoutRule } from "../../create-clockify-addon/src/ready.mjs";
 import { shapes } from "../../create-clockify-addon/src/shapes.mjs";
 import { digest } from "../../create-clockify-addon/src/text.mjs";
 import {
@@ -26,6 +27,7 @@ import {
   doctorAddonSpec,
   checkGeneratedAddon,
   checkAddonReadiness,
+  startAddonRequest,
   startAddonStudio,
 } from "../../create-clockify-addon/src/index.mjs";
 
@@ -1256,6 +1258,64 @@ describe("spec project ownership", () => {
     expect(pkg.devDependencies["create-clockify-addon"]).toBe(
       `^${await version("create-clockify-addon")}`,
     );
+  });
+
+  it("writes the test that runs the rules of workflow/invariants.ts, and keeps a changed one", async () => {
+    const { directory, at } = await fixture();
+    const test = at("tests/invariants.test.ts");
+    const generate = async () => {
+      const run = await runCreator([directory, "--regenerate"]);
+      expect(run.exitCode, run.stderr).toBe(0);
+    };
+    await writeFile(at("addon.spec.json"), JSON.stringify(project));
+    await generate();
+    expect(await readdir(at("tests"))).not.toContain("invariants.test.ts");
+    await mkdir(at("workflow"));
+    await writeFile(
+      at("workflow/invariants.ts"),
+      `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+export const invariants = defineInvariants({
+  runs: 1,
+  invariants: [{ name: "a rule that never holds", check: () => "It is broken." }],
+  steps: [{ name: "nothing", run: () => Promise.resolve() }],
+});
+`,
+    );
+    await generate();
+    await symlink(
+      resolve(import.meta.dirname, "../../node_modules"),
+      at("node_modules"),
+      "junction",
+    );
+    const { NODE_OPTIONS: _options, NODE_TEST_CONTEXT: _context, ...env } = process.env;
+    const run = spawnSync(process.execPath, ["--import", "tsx", "--test", test], {
+      cwd: directory,
+      encoding: "utf8",
+      env,
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("a rule that never holds");
+    await writeFile(test, "// Mine\n");
+    await generate();
+    expect(await readFile(test, "utf8")).toBe("// Mine\n");
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("knows the rules file that nobody has written yet", async () => {
+    const { directory, at } = await fixture();
+    await startAddonRequest({ directory, request: "Tag entries." });
+    const starter = await readFile(at("workflow/invariants.ts"), "utf8");
+    expect(withoutRule(starter)).toBe(true);
+    for (const rules of [
+      "invariants: [tagged],",
+      'invariants: [{ name: "x", check: () => true }],',
+      'invariants: [],\n  settled: [{ name: "x", check() { return true; } }],',
+    ])
+      expect(withoutRule(starter.replace(/invariants: \[[\s\S]*?\n {2}\],/, rules)), rules).toBe(
+        false,
+      );
+    // A project may keep its rules in the test itself.
+    expect(withoutRule(undefined)).toBe(false);
   });
 
   it("makes a name for npm and for the Worker from any key", async () => {

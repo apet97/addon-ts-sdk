@@ -84,6 +84,9 @@ an edit:
 | was edited by you, and is no longer generated     | passes                                                     | keeps it, and prints a `kept` line once                        |
 | differs and has no record                         | fails with `E_GENERATED_DRIFT` until the next regeneration | keeps it, and prints a `kept` line each time                   |
 
+When the project has `workflow/invariants.ts`, each generation also writes `tests/invariants.test.ts`, which runs its
+rules, unless that test exists.
+
 `npm run regenerate` deletes an unedited file or entry that the generator no longer
 writes, except a handler. Until then `npm run spec:check` fails.
 

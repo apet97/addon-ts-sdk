@@ -32,7 +32,11 @@ import {
   unaskedDecisions,
 } from "./decisions.mjs";
 import { untestedDecisions, untestedRisks } from "./decision-proofs.mjs";
-import { invariantHarness, projectionTest } from "./e2e.mjs";
+import {
+  invariantsTest,
+  invariantsTestSource,
+  projectionTest,
+} from "./e2e.mjs";
 import { returningEvents } from "./events.mjs";
 import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
@@ -99,7 +103,6 @@ export const workflowSteps = Object.freeze([
   "preview",
 ]);
 
-export const invariantsTest = "tests/invariants.test.ts";
 const previewFolder = "dist/preview";
 const outputTail = 40;
 
@@ -1015,33 +1018,6 @@ export async function approveAddon({
   return { directory: target, ...approval };
 }
 
-export function invariantsTestSource(store) {
-  const harness = invariantHarness(store);
-  return `import assert from "node:assert/strict";
-import { test } from "node:test";
-import { checkInvariants, formatInvariantReport${harness.testing} } from "@apet97/clockify-addon-sdk/testing";
-${harness.imports}
-import { addon } from "../src/generated/addon.js";
-import { invariants } from "../workflow/invariants.js";
-
-${harness.open}
-
-// --workflow verify runs these invariants itself, from the approved file, so they do not run twice.
-const skip = process.env.${workflowRunsInvariants} !== undefined;
-
-test("the approved invariants hold across seeded runs with faults and removal", { skip }, async (t) => {
-  const report = await checkInvariants({
-    addon,
-    ${harness.options}
-    ...invariants,
-  });
-  const text = formatInvariantReport(report);
-  t.diagnostic(text);
-  assert.ok(report.ok, text);
-});
-`;
-}
-
 async function requireApproval(directory) {
   const state = await approvalState(directory);
   if (!state.approved)
@@ -1055,17 +1031,11 @@ async function requireApproval(directory) {
   return state;
 }
 
-/** Generate the project from the approved spec and add the invariants test. Refuses without a current approval. */
+/** Generate the project from the approved spec. Refuses without a current approval. */
 export async function generateApprovedAddon({ directory = "." } = {}) {
   const target = resolve(directory);
-  const state = await requireApproval(target);
+  await requireApproval(target);
   const result = await generateFromSpec({ directory: target });
-  if (!(await read(target, invariantsTest)))
-    await put(
-      target,
-      invariantsTest,
-      invariantsTestSource(state.current.spec.store),
-    );
   return { ...result, stubs: await stubHandlers(target) };
 }
 

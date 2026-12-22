@@ -639,6 +639,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--spec` and `--regenerate` write `tests/invariants.test.ts` when the project has `workflow/invariants.ts`. Only
+  `--workflow generate` and `--shape` did, so the rules of another project never ran, and `--ready` said that it had none.
+  An existing test stays as it is. `--ready` warns when the rules file has no rule yet.
 - `--workflow start` refuses a key or a name that a spec cannot have, before it writes a file. It wrote the project, and the
   next step refused it.
 - `twin.finished("typo")` says that no job has this subject ID, and names the IDs that there are. Before, it said that the

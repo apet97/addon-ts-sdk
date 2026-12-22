@@ -11,6 +11,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { compileSpec, targets } from "./compile.mjs";
 import { decisionsOf, summarizeDecisions } from "./decisions.mjs";
+import { workflowFiles } from "./approval.mjs";
+import { invariantsTest, invariantsTestSource } from "./e2e.mjs";
 import { envExample, isEnvExample } from "./outside.mjs";
 import {
   dependencyOptions,
@@ -655,6 +657,19 @@ export async function generateFromSpec(options = {}) {
       continue;
     pending.push({ name, content, present });
   }
+  // Without this test, nothing runs the rules of the project. A person may change it, so an existing one stays.
+  if (
+    (await exists(at(workflowFiles.invariants))) &&
+    !(await exists(at(invariantsTest)))
+  )
+    pending.push({
+      name: invariantsTest,
+      content: await formatted(
+        invariantsTest,
+        invariantsTestSource(plan.spec.store),
+      ),
+      present: false,
+    });
   for (const { name, base, by } of await leftovers(directory, output, record)) {
     // Only a person knows whether an unused handler can go: --check names it.
     const handler = name.startsWith(handlers);

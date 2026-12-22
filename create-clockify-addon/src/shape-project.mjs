@@ -10,11 +10,7 @@ import {
 } from "./shapes.mjs";
 import { generateFromSpec } from "./spec.mjs";
 import { formatted } from "./text.mjs";
-import {
-  invariantsTest,
-  invariantsTestSource,
-  workflowFiles,
-} from "./workflow.mjs";
+import { workflowFiles } from "./approval.mjs";
 
 /** Create a working add-on from a shape: its files, and what the generator writes for its spec. */
 export async function createFromShape({
@@ -55,12 +51,8 @@ export async function createFromShape({
     recursive: true,
     filter: (source) => relative(folder, source) !== workflowFiles.spec,
   });
-  // The project has its invariants now, so its lint and its type check read them.
+  // The project has its invariants now, so it gets their test, and its lint and its type check read them.
   await generateFromSpec({ ...dependencies, directory: target });
-  await writeFile(
-    join(target, invariantsTest),
-    await formatted(invariantsTest, invariantsTestSource(spec.store)),
-  );
   if (text !== undefined)
     await writeFile(
       join(target, workflowFiles.request),
