@@ -61,7 +61,13 @@ const handler: ComponentHandler<"components.preview"> = async (ctx) => {
     projects.filter((project) => project.clientId === clientId),
     ctx.days(from, to, timeZone),
   );
-  const money = new Intl.NumberFormat("en-US", { style: "currency", currency });
+  // A workspace can name no currency, and Intl.NumberFormat refuses an empty code.
+  const money = new Intl.NumberFormat(
+    "en-US",
+    currency
+      ? { style: "currency", currency }
+      : { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+  );
   return defineComponent({
     ...page("components.preview"),
     body: [

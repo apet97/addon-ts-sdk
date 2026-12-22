@@ -11543,6 +11543,7 @@ export declare function projectNames(clockify: {
  * The workspace's default currency code, such as "USD" (`workspaces.get` in `uses`), or "" when the workspace names none.
  * An amount can have another currency, because a client can have its own: an `hourlyRate` names its `currency` beside
  * the `amount`, which is in minor units (5000 is 50.00). Use this code only for an amount that names none.
+ * With "", show the plain number: `Intl.NumberFormat` with `style: "currency"` throws for an empty code.
  */
 export declare function workspaceCurrency(clockify: {
     readonly workspaces: {

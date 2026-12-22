@@ -127,6 +127,35 @@ test("the page says that there is nothing to bill when no project has a client",
   assert.match(await page.text(), /No project has a client/);
 });
 
+test("the page shows plain numbers when the workspace names no currency", async (t) => {
+  const twin = await startTwin(t, {
+    seed: {
+      entries: [
+        entry("2026-11-10T09:00:00Z", 12.5, {
+          projectId: JOINED,
+          billable: true,
+          rate: 10000,
+        }),
+      ],
+    },
+    transport: async (request, send) => {
+      const answer = await send(request);
+      if (!/\/workspaces\/\w+$/.test(request.url)) return answer;
+      const { currencies, hourlyRate, ...workspace } =
+        (await answer.json()) as Record<string, unknown>;
+      assert.ok(currencies && hourlyRate);
+      return Response.json(workspace);
+    },
+  });
+  const page = await twin.clock.sendComponent(
+    "/preview?from=2026-11-10&to=2026-11-10",
+  );
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.deepEqual(rows(html), [["Joined Project", "12.50", "1,250.00"]]);
+  assert.match(html, /Total: 1,250\.00</);
+});
+
 test("the dates are days in the time zone of the account manager, and a running timer is not billed", async (t) => {
   // Tokyo is UTC+9 all year.
   const work = { projectId: JOINED, billable: true, rate: 10000 };

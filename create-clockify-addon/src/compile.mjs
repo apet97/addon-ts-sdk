@@ -544,7 +544,7 @@ export const helperExamples = {
   ],
   workspaceCurrency: [
     "const currency = await workspaceCurrency(ctx.clockify);",
-    `workspaceCurrency comes from "${sdk}/define". It gives the default currency code, such as "USD", or "" when there is none. Rates, invoice amounts, report amounts and the \`total\` of an expense are in minor units: 5000 is 50.00. The \`amount\` of an expense that you write is in major units: 50 is 50.00. An \`hourlyRate\` names its own currency, which can be another one.`,
+    `workspaceCurrency comes from "${sdk}/define". It gives the default currency code, such as "USD", or "" when there is none: then show the plain number, because Intl.NumberFormat refuses an empty currency. Rates, invoice amounts, report amounts and the \`total\` of an expense are in minor units: 5000 is 50.00. The \`amount\` of an expense that you write is in major units: 50 is 50.00. An \`hourlyRate\` names its own currency, which can be another one.`,
   ],
 };
 
