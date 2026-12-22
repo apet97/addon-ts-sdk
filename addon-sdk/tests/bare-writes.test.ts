@@ -140,6 +140,59 @@ import { projectUpdate } from "@apet97/clockify115-sdk/updates";`,
     });
   });
 
+  it("rejects one in a webhook, which Clockify sends again after a failure", async () => {
+    const id = "webhooks.projects";
+    const file = `src/handlers/${id}.ts`;
+    const directory = await jobAddon(uses, {
+      webhooks: {
+        projects: {
+          events: ["NEW_PROJECT"],
+          uses: ["expenses.create", "tags.create", "tasks.create"],
+        },
+      },
+    });
+    const found = async (body: string) => {
+      await writeFile(
+        join(directory, file),
+        `import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+import type { WebhookHandler } from "../generated/handlers.js";
+void writeOnce;
+const handler: WebhookHandler<"${id}"> = async (ctx) => {
+  const { id: projectId } = ctx.payload;
+  const book = () =>
+    ctx.clockify.expenses.create({ userId: "${person}", date: "2026-12-16T00:00:00Z", categoryId: "${policyId}", projectId, amount: 5 });
+  ${body}
+};
+export default handler;
+`,
+      );
+      const { findings } = await checkAddonScopes({ directory });
+      return findings.filter(({ code }) => code === "E_BARE_WRITE");
+    };
+    const at = `${file}:7`;
+    expect(await found("await book();")).toEqual([
+      {
+        code: "E_BARE_WRITE",
+        item: id,
+        operation: "expenses.create",
+        at,
+        message:
+          `${id} sends expenses.create at ${at} without writeOnce, and Clockify applies this write again each time that ` +
+          "it comes. Clockify sends a failed delivery again, so a lost answer or a later error makes the change twice. " +
+          "Insert a row with a unique key (ON CONFLICT DO NOTHING) and start a job: then a delivery that comes again, or a " +
+          "second one at the same time, adds no second write. Let the job send it with writeOnce(() => " +
+          'ctx.clockify.expenses.create(…), { readBack }) from "@apet97/clockify-addon-sdk/define", and store in the row ' +
+          "that it was sent. This check also accepts writeOnce in the handler, but that helps only when an answer is lost. " +
+          "If a repeat does no harm here, write a // bare-write: <reason> comment above the line.",
+      },
+    ]);
+    // Clockify refuses a second tag or task of the same name, so a repeat of these changes nothing.
+    const named = `await ctx.clockify.tags.create({ body: { name: "Checked" } });
+  await ctx.clockify.tasks.create({ projectId, body: { name: "Checked" } });`;
+    for (const right of ["await writeOnce(book);", named])
+      expect(await found(right), right).toEqual([]);
+  });
+
   it("judges a shared function by what the job does with it, and leaves an action alone", async () => {
     const directory = await jobAddon(uses, {
       actions: { give: { calledBy: "A script of the team.", accessLevel: "ADMINS", uses } },

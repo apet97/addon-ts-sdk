@@ -129,11 +129,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   first 50. The page of a report counts in both forms of its request, with its fields inside `body` or beside it.
   Migration: read the list with `listAll`, ask for the next pages, or give the reason in a `// first-page: <reason>`
   comment above the call.
-- `create-clockify-addon --check` reports `E_BARE_WRITE` for a write of a job that Clockify applies again each time that it
-  comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or `resendRefusedWrite` sends it.
-  A job runs again after an error, so a lost answer gave a person the same days twice. The check follows the write through
-  the functions of the project, and says when it cannot. Migration: send the write with `writeOnce` and store that it was
-  sent, or give the reason in a `// bare-write: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_BARE_WRITE` for a write of a job or a webhook that Clockify applies again each
+  time that it comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or
+  `resendRefusedWrite` sends it. A job runs again after an error, so a lost answer gave a person the same days twice.
+  Clockify sends a failed delivery again, so a webhook that lost one answer booked an expense twice in the emulator. The
+  check follows the write through the functions of the project, and says when it cannot. Migration: send the write with
+  `writeOnce` and store that it was sent, in a webhook from a job that the handler starts, or give the reason in a
+  `// bare-write: <reason>` comment above the call.
 - `create-clockify-addon --check` reports `E_EXPENSE_UNITS` for an expense whose `amount` is a value times 100. Clockify
   takes this amount in major units, but rates and invoice amounts in minor units, so the expense became 100 times too high
   and no check saw it. Migration: send the amount without the factor. In a category with a unit price it is the number of

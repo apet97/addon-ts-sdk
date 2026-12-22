@@ -79,6 +79,7 @@ Deliveries about one record never run side by side: a delivery that finds its re
 | A person splits a running timer | The same three events and no `TIMER_STOPPED`. `NEW_TIME_ENTRY` names the part that still runs. | Follow `TIME_ENTRY_UPDATED` too. Expect an entry without an end. |
 | A person undoes a deletion | `TIME_ENTRY_RESTORED` and `NEW_TIME_ENTRY`, both with the old ID. The delivery of the deletion can arrive after them. | Store by ID. Do not count events. Do not remove a record because of the event name. |
 | A person edits or deletes many entries at once | One event for each entry, or none. | Add a job with `every` that reads the entries again. The proposal names an add-on without one. |
+| A delivery fails after a write | The same delivery again, so a write such as `expenses.create` happens twice. | Insert a row with a unique key (`ON CONFLICT DO NOTHING`), which also covers two deliveries at the same time. Start a job, and send the write there with `writeOnce`. `npm run verify` rejects such a write without it (`E_BARE_WRITE`). |
 | A person adds, changes or deletes a holiday | Nothing. Clockify has no event for holidays. | Read the holidays when you need them, or again in a job with `every`. |
 
 The rows about splits and undo are measured in a developer workspace. The row about bulk edits is not: check it there when the add-on depends on it.

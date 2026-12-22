@@ -696,8 +696,8 @@ export interface ScopeReport {
    * amount of an expense times 100 under `// expense-units: <reason>`, each sum or difference with the start of a day
    * under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
    * `// raw-send: <reason>`, each update under `// partial-update: <reason>`, each list call under
-   * `// first-page: <reason>`, each write of a job under `// bare-write: <reason>`, and each write behind a method
-   * under `// stale-resend: <reason>`.
+   * `// first-page: <reason>`, each write of a job or a webhook under `// bare-write: <reason>`, and each write behind a
+   * method under `// stale-resend: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
@@ -751,8 +751,9 @@ export interface ScopeReport {
  * read of the record, is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
  * An update whose body leaves out a field that Clockify then resets is the finding E_PARTIAL_UPDATE, and a direct call
- * that reads the first page of a list, when no code asks for the next one, E_FIRST_PAGE. A write of a job that
- * Clockify applies again each time that it comes, sent without a helper such as `writeOnce`, is the finding E_BARE_WRITE.
+ * that reads the first page of a list, when no code asks for the next one, E_FIRST_PAGE. A write of a job or a
+ * webhook that Clockify applies again each time that it comes, sent without a helper such as `writeOnce`, is the finding
+ * E_BARE_WRITE.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * A query on a table with a `workspace_id` column that does not choose its rows by it is the finding E_ROWS_UNSCOPED.
