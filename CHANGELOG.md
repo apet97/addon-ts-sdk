@@ -278,6 +278,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `projectNames` adds the client to a name that two projects share, such as `Site (Acme)` and `Site (no client)`. Before,
+  both had the same label in tables, forms, messages and files, such as the alerts of the shape `threshold-alert` and the
+  CSV file of `scheduled-export`. Migration: where a rule, a test or a reader of such a file compares the label
+  with the name of the project, expect the client beside a shared name, or compare the ID.
 - The kit keeps its own values in `clockify_addon_data` under names with a slash, such as `kit/secrets` and `kit/setup`.
   `ctx.storage` refuses such a name, so an add-on cannot overwrite them.
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
@@ -953,9 +957,6 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists, and an older read or list does not replace a newer one. Overlapping or late deliveries no longer take
   hours out of a client's total or add them to a client that the project left. Migration 2 adds the time of the read to
   `project_clients`.
-- `projectNames` adds the client to a name that two projects share, such as `Site (Acme)` and `Site (no client)`. Before,
-  both had the same label in tables, forms, messages and files, such as the alerts of the shape `threshold-alert` and the
-  CSV file of `scheduled-export`.
 - The form of the `data-feeds` example lists projects, clients and people by name. Before, an admin had to type their
   IDs. The example needs the scopes `PROJECT_READ` and `CLIENT_READ` for these lists.
 - The forms of the `retainer-pace` example take the name of a project or client. Its pages show an ID only where two
