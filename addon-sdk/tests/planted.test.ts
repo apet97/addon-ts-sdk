@@ -620,7 +620,7 @@ test("reads src", () => assert.match(readFileSync("src/a.ts", "utf8"), /"@apet97
       /^warning E_PLANTED_TEST tests\/port\.test\.ts does not give the same result/m,
     );
     expect(lines).toMatch(
-      /^warning E_PLANTED_TEST tests\/source\.test\.ts fails in an unchanged copy .* It failed in "reads src"/m,
+      /^warning E_PLANTED_TEST Run npm test: tests\/source\.test\.ts fails in an unchanged copy .* If npm test passes, the test reads or changes the text of src, or it needs a file.* It failed in "reads src"/m,
     );
     expect(lines).toMatch(/^note No test has a value exactly on these limits.*src\/a\.ts:2 `/m);
     expect(lines).toMatch(/^note No test runs these comparisons.*src\/a\.ts:3 `/m);
@@ -1023,7 +1023,7 @@ test("two", () => {
     });
     const report = await checkPlantedBugs({ directory });
     const named =
-      /^E_PLANTED_TEST tests\/two\.test\.ts fails in an unchanged copy .* a bug that only this test notices counts as missed\. .* It failed in "two": 'Set A_DATABASE'\nE_PLANTED_BUG src\/a\.ts:2: /;
+      /^E_PLANTED_TEST Run npm test: tests\/two\.test\.ts fails in an unchanged copy .* a bug that only this test notices counts as missed\. .* It failed in "two": 'Set A_DATABASE'\nE_PLANTED_BUG src\/a\.ts:2: /;
     expect(plantedCheck(report)).toEqual({ ok: false, message: expect.stringMatching(named) });
     expect(plantedVerdict(plantedLines(report).join("\n"))).toEqual(plantedCheck(report));
     // It is no failure of its own.

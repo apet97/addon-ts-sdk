@@ -63,7 +63,7 @@ function leftOut({ test, output, unstable }) {
   const missed = "a bug that only this test notices counts as missed.";
   const why = unstable
     ? `${test} does not give the same result each time when another test runs beside it, so a failure of it proves nothing. It was not used against the planted bugs, so ${missed} Use free ports and own files, and do not wait for real time.`
-    : `${test} fails in an unchanged copy of the project, so it was not run against the planted bugs, and ${missed} A test must not read or change the text of src: list a bug of your own in tests/planted.json.`;
+    : `Run npm test: ${test} fails in an unchanged copy of the project, so it was not run against the planted bugs, and ${missed} If npm test passes, the test reads or changes the text of src, or it needs a file that the copy does not have, such as one in dist. List a bug of your own in tests/planted.json, and do not change src in a test.`;
   return [leftOutCode, `${why} ${failure(output)}`];
 }
 
