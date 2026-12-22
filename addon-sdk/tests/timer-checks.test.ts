@@ -95,7 +95,7 @@ describe("an add-on that counts running timers", { timeout: timeoutMs }, () => {
     finished: total(finished),
     off: total('{ userId, types: ["REGULAR"], running: false }'),
     named: total("options", `const options = ${finished} as const;`),
-    // These read the timers too, or the code decides it later.
+    // These read the timers too, or the code decides it later. The next one has the timers from before the week.
     running: total('{ userId, types: ["REGULAR"], running: true }'),
     beside: total(finished, listed),
     direct:
@@ -140,5 +140,112 @@ describe("an add-on that counts running timers", { timeout: timeoutMs }, () => {
   return { count };`;
     const { items } = await found({ ...jobs, skips }, {}, "skipped");
     expect(items).toEqual(contradicted("jobs.running"));
+  });
+});
+
+describe("a timer that began before the period", { timeout: timeoutMs }, () => {
+  const uses = [
+    "timeEntries.listForUser",
+    "timeEntries.listInProgress",
+    "timeEntries.get",
+    "timeEntries.update",
+  ];
+  const head = `import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";`;
+  const read = (body: string, { above = "", running = "running: true" } = {}) => `
+  const week = dayWindow("2026-11-02", "2026-11-08", "UTC");
+  let result = 0;
+  ${above}
+  for await (const entry of timeEntriesIn(ctx.clockify, week, { userId, types: ["REGULAR"], ${running} })) {
+    ${body}
+  }
+  return { result };`;
+  const milliseconds = `result += Date.parse(entry.timeInterval.end ?? new Date(ctx.now()).toISOString()) - Date.parse(entry.timeInterval.start);`;
+  const older = `for (const timer of await listAll(ctx.clockify.timeEntries.listInProgress))
+    if (timer.timeInterval.start < week.start) result += ctx.now() - Date.parse(timer.timeInterval.start);`;
+  const edits = `await ctx.clockify.timeEntries.update({ timeEntryId: entry.id, body: timeEntryUpdate.body(entry, { billable: true }) });`;
+  const about = async (jobs: Record<string, string>, choice?: string) => {
+    const { findings, escapes } = await checked(jobs, {
+      uses,
+      head,
+      ...(choice && {
+        decisions: { "period.runningTimers": { choice, by: "answered" } },
+      }),
+    });
+    const mine = ({ code }: { code: string }) => code === "E_OLDER_TIMERS";
+    return { findings: findings.filter(mine), escapes: escapes.filter(mine) };
+  };
+  const items = (findings: readonly { item: string }[]) => findings.map(({ item }) => item);
+
+  it("is missed by a read of the period alone", async () => {
+    const jobs = {
+      hours: read(milliseconds),
+      // An overlap needs no clock: a timer has no end yet.
+      overlaps: read(
+        `if (!entry.timeInterval.end || entry.timeInterval.end > week.start) result += 1;`,
+      ),
+      number: read("result += entry ? 1 : 0;"),
+      later: read(milliseconds, { running: "running: ctx.now() > 0" }),
+    };
+    for (const choice of ["counted", undefined]) {
+      const { findings } = await about(jobs, choice);
+      expect(items(findings), choice).toEqual(Object.keys(jobs).map((id) => `jobs.${id}`));
+      expect(findings[0]!.message).toContain("jobs.hours reads the running timers of a period at");
+      expect(findings[0]!.message).toContain("listAll(ctx.clockify.timeEntries.listInProgress)");
+      expect(findings[0]!.message).toContain("// older-timers: <reason>");
+    }
+  });
+
+  it("is found where a handler of the add-on lists the timers that run now", async () => {
+    expect(
+      (
+        await about(
+          { hours: `${read(milliseconds).replace("return {", `${older}\n  return {`)}` },
+          "counted",
+        )
+      ).findings,
+    ).toEqual([]);
+    expect(
+      (
+        await about({
+          hours: read(milliseconds),
+          other: `const week = dayWindow("2026-11-02", "2026-11-08", "UTC");\n  let result = 0;\n  ${older}\n  return { result };`,
+        })
+      ).findings,
+    ).toEqual([]);
+  });
+
+  it("may be left out under a comment with a reason, which is listed", async () => {
+    const { findings, escapes } = await about(
+      {
+        reasoned: read(milliseconds, {
+          above: "// older-timers: an entry belongs to the week in which it starts",
+        }),
+        empty: read(milliseconds, { above: "// older-timers:" }),
+      },
+      "counted",
+    );
+    expect(escapes).toEqual([
+      expect.objectContaining({
+        item: "jobs.reasoned",
+        reason: "an entry belongs to the week in which it starts",
+      }),
+    ]);
+    expect(items(findings)).toEqual(["jobs.empty"]);
+    expect(findings[0]!.message).toContain("older-timers comment above gives no reason");
+  });
+
+  it("does not matter to an add-on that counts none, or that edits the entries of the period", async () => {
+    const finished = read(milliseconds, { running: "running: false" });
+    expect((await about({ finished })).findings).toEqual([]);
+    expect(
+      (await about({ hours: read(`if (entry.timeInterval.end) result += 1;`) }, "skipped"))
+        .findings,
+    ).toEqual([]);
+    const { findings } = await about({
+      edits: read(edits),
+      // This one edits by the length, so the timer from before the period matters.
+      long: read(`if (!entry.timeInterval.end) ${edits}`),
+    });
+    expect(items(findings)).toEqual(["jobs.long"]);
   });
 });

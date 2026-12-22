@@ -23,7 +23,7 @@ export const decisionAdvice = {
   },
   "period.runningTimers": {
     counted:
-      "Count a timer from its start to ctx.now(). timeEntriesIn gives it with running: true, as an entry without an end. timeEntries.listInProgress lists each timer that runs now, for an add-on that reads reports. A projection keeps it with running: true. Where the code must leave out timers in one place, pass running: true there too and skip the entries without an end.",
+      "Count a timer from its start to ctx.now(). timeEntriesIn gives one that started in the window with running: true, as an entry without an end. timeEntries.listInProgress lists each timer that runs now, also an older one. A projection keeps it with running: true. Where the code must leave out timers in one place, pass running: true there too and skip the entries without an end.",
     skipped:
       "Leave running: true out of timeEntriesIn. Where the code needs the timers for something else, skip each entry without an end before it counts.",
   },

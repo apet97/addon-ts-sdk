@@ -888,8 +888,9 @@ export default handler;
       ...zone("fixed"),
       "period.runningTimers": { choice, by: "answered" },
     });
-    for (const choice of ["counted", "skipped"])
-      expect(await findings(running, timers(choice)), choice).toEqual([]);
+    expect(await findings(running, timers("skipped"))).toEqual([]);
+    // It contradicts no decision, but it misses the timers from before the days (timer-checks.test.ts).
+    expect(codes(await findings(running, timers("counted")))).toEqual(["E_OLDER_TIMERS"]);
     expect(await findings(handler(utcDays), timers("skipped"))).toEqual([]);
     expect(codes(await findings(handler(utcDays), timers("counted")))).toEqual([
       "E_DECISION_CONTRADICTED",

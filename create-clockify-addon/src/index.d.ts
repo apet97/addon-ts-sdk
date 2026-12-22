@@ -650,6 +650,7 @@ export interface ScopeFinding {
     | "E_HOURS_FRACTION"
     | "E_RECORD_UNNAMED"
     | "E_OTHER_STOPPED"
+    | "E_OLDER_TIMERS"
     | "E_START_UNREAD"
     | "E_RAW_CLOCK"
     | "E_OUTSIDE_UNDECLARED"
@@ -728,8 +729,8 @@ export interface ScopeReport {
    * amount of an expense times 100 under `// expense-units: <reason>`, each sum or difference with the start of a day
    * under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
    * `// raw-send: <reason>`, each update under `// partial-update: <reason>`, each list call under
-   * `// first-page: <reason>`, each write of a job or a webhook under `// bare-write: <reason>`, and each write behind a
-   * method under `// stale-resend: <reason>`.
+   * `// first-page: <reason>`, each write of a job or a webhook under `// bare-write: <reason>`, each read of the
+   * running timers of a period alone under `// older-timers: <reason>`, and each write behind a method under `// stale-resend: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
@@ -743,6 +744,7 @@ export interface ScopeReport {
       | "E_ROUNDED_AMOUNT"
       | "E_EXPENSE_UNITS"
       | "E_RAW_DAY_HOUR"
+      | "E_OLDER_TIMERS"
       | "E_RAW_SEND";
     readonly item: string;
     /** The operation of a Clockify call. */
@@ -790,6 +792,9 @@ export interface ScopeReport {
  * webhook that Clockify applies again each time that it comes, sent without a helper such as `writeOnce`, is the finding
  * E_BARE_WRITE.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
+ * A `timeEntriesIn` with `running: true` in an add-on that never calls `timeEntries.listInProgress` is the finding
+ * E_OLDER_TIMERS: it misses each timer from before the period. It is none where `period.runningTimers` is `skipped`, and
+ * where the handler edits entries and never uses the end of one.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * A query on a table with a `workspace_id` column that does not choose its rows by it is the finding E_ROWS_UNSCOPED.
  * A form field that the `body` of its action does not declare is the finding E_BODY_UNDECLARED: the kit drops it.

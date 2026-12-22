@@ -20,6 +20,7 @@ import { deliveryFindings } from "./delivery-check.mjs";
 import { expenseChecks } from "./expense-units.mjs";
 import { pageChecks } from "./first-pages.mjs";
 import { droppedStart, onSchedule } from "./job-starts.mjs";
+import { olderTimers } from "./older-timers.mjs";
 import {
   outsideFinding,
   outsideReader,
@@ -817,10 +818,10 @@ function analyse(ts, directory, catalog, library = false) {
     );
   }
 
-  /** The reading of a `timeEntriesIn` that leaves out running timers, as it does unless `running` is true. */
-  function finishedOnly(call, declaration) {
+  /** The type of `running` in the options of a `timeEntriesIn`: "boolean" when the code decides it, "none" without one. */
+  function timersOf(call, declaration) {
     if (
-      declaration.name?.getText?.() !== kitEntryReader ||
+      declaration?.name?.getText?.() !== kitEntryReader ||
       packageOf(declaration.getSourceFile().fileName) !== sdk ||
       !call.arguments[2]
     )
@@ -828,12 +829,16 @@ function analyse(ts, directory, catalog, library = false) {
     const options = checker.getTypeAtLocation(call.arguments[2]);
     if (options.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
     const running = member(options, "running", call.arguments[2]);
-    // `running` that the code decides later has the type boolean.
-    if (running && checker.typeToString(running) !== "false") return;
+    return running ? checker.typeToString(running) : "none";
+  }
+  /** The reading of a `timeEntriesIn` that leaves out running timers, as it does unless `running` is true. */
+  function finishedOnly(call, declaration) {
+    const timers = timersOf(call, declaration);
+    if (timers !== "false" && timers !== "none") return;
     return {
       decision: "period.runningTimers",
       reading: "skipped",
-      how: `${kitEntryReader} ${running ? "with running: false" : "without running: true"}`,
+      how: `${kitEntryReader} ${timers === "false" ? "with running: false" : "without running: true"}`,
     };
   }
 
@@ -937,7 +942,7 @@ function analyse(ts, directory, catalog, library = false) {
     if (!memo.has(name)) {
       const file = program.getSourceFile(join(directory, name));
       const found = file && walk(file);
-      found?.shown.push(...readingsIn(found.nodes));
+      found?.shown.push(...decided.readings(found.nodes));
       memo.set(name, found);
     }
     return memo.get(name);
@@ -1174,6 +1179,14 @@ function analyse(ts, directory, catalog, library = false) {
         if (time) {
           note(time.staleResend(node, declaration), node);
           note(time.otherStopped(declaration), node);
+          if (/true|boolean/.test(timersOf(node, declaration)))
+            note(
+              olderTimers({
+                calls,
+                readsEnd: () => decided.readsEnd([...visited.keys()]),
+              }),
+              node,
+            );
         }
         if (!library) note(droppedStart({ ts, checker }, node), node);
       }
@@ -1206,7 +1219,7 @@ function analyse(ts, directory, catalog, library = false) {
       ),
     };
   }
-  const readingsIn = decisionReadings({
+  const decided = decisionReadings({
     ts,
     checker,
     program,
@@ -1619,7 +1632,8 @@ function scopeFindings(
  * (`// rounded-amount: <reason>`), the amount of an expense times 100 (`// expense-units: <reason>`), a sum or
  * difference with the start of a local day (`// raw-day-hour: <reason>`), a send with `ctx.outside` where nobody waits
  * for the answer (`// raw-send: <reason>`), a `stopTimer` in a project that never looks for the answer that another
- * timer ended (`// other-stopped: <reason>`), a start of a job whose answer
+ * timer ended (`// other-stopped: <reason>`), a read of the running timers of a period in an add-on that never lists
+ * those that run now (`// older-timers: <reason>`), a start of a job whose answer
  * nobody reads although an open run can refuse it (`// start-unread: <reason>`), an update that resets what its body
  * leaves out (`// partial-update: <reason>`), a list of which the code reads only the first page
  * (`// first-page: <reason>`), a write of a job or a webhook that Clockify applies again each time that it comes
@@ -1676,6 +1690,13 @@ export async function checkAddonScopes(options = {}) {
   const addon = {
     spec,
     slots: plan.slots,
+    /** Whether any handler reaches a call of an operation. */
+    calls: (operation) =>
+      written.some((slot) =>
+        analysis
+          .reach(handlerFile(slot))
+          ?.calls.some((call) => call.operation === operation),
+      ),
     /** The handlers that run on a schedule. Few findings need the list, so it is made when one asks for it. */
     scheduled: () =>
       (due ??= onSchedule({

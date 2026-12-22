@@ -359,6 +359,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                                                                                       |
 | `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                                                                                                                      |
 | `E_OTHER_STOPPED`                                  | Look for the answer `other-stopped` of `stopTimer`, and tell the person that the timer that they had just started has ended. A `// other-stopped: <reason>` comment accepts a stop where that cannot matter.                                                                            |
+| `E_OLDER_TIMERS`                                   | Read `timeEntries.listInProgress` too, and take from it the timers that started before the period. `timeEntriesIn` with `running: true` does not give them. A `// older-timers: <reason>` comment accepts a read where only entries that start in the period matter.                    |
 | `E_START_UNREAD`                                   | Read the answer of `ctx.jobs.start`. An open run refuses the start and can be past the data that changed. A `// start-unread: <reason>` comment accepts a start whose work a later run does anyway.                                                                                     |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                                                                            |
 | `E_PLANTED_BUG`                                    | Write the check that the message names. See [Planted bugs](#planted-bugs).                                                                                                                                                                                                              |
@@ -535,7 +536,9 @@ that a tool can read. The checks are:
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
   the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), and a `stopTimer`
   in a project that never looks for the answer that another timer ended fails with
-  `E_OTHER_STOPPED` (`// other-stopped: <reason>`). A `ctx.jobs.start` that an
+  `E_OTHER_STOPPED` (`// other-stopped: <reason>`). A `timeEntriesIn` with
+  `running: true` in an add-on that never reads `timeEntries.listInProgress`
+  fails with `E_OLDER_TIMERS` (`// older-timers: <reason>`). A `ctx.jobs.start` that an
   open run can refuse and whose answer nobody reads fails with `E_START_UNREAD`
   (`// start-unread: <reason>`). In a Worker
   project, code in `src` that uses a global of Node that Workers do not have,
