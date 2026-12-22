@@ -236,11 +236,17 @@ async function finish(
   assert.equal(closed.status, "closed");
 }
 
+interface TwinMember {
+  readonly userId: string;
+  readonly hourlyRate?: { readonly amount?: number } | null;
+  readonly costRate?: { readonly amount?: number } | null;
+}
+
 /** The rates that the other member has in the joined project now. */
 function ratesOfMember(world: InvariantWorld) {
   const project = twinOf(world).state.projects.find(
     ({ id }) => id === JOINED_PROJECT.id,
-  );
+  ) as { memberships?: TwinMember[] } | undefined;
   const member = project?.memberships?.find((m) => m.userId === MEMBER.id);
   return [member?.hourlyRate?.amount, member?.costRate?.amount];
 }
