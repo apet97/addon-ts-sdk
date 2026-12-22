@@ -386,10 +386,16 @@ test("work during a clock change is explained with the hours that passed, only t
   // 01:30 to 03:30 on the clock: 3 h passed when it went back, 1 h when it went forward.
   const back = (await about(mira, "2026-11-01")).finding("dst-shift");
   assert.deepEqual(entriesOf(back), [cites(1)]);
-  assert.match(back.explanation, /01:30 to 03:30.*3 h 00 min.*2 h 00 min/);
+  assert.match(
+    back.explanation,
+    /^On 1 Nov 2026 .*01:30 to 03:30.*3 h 00 min.*2 h 00 min/,
+  );
   const forward = (await about(mira, "2026-03-08")).finding("dst-shift");
   assert.deepEqual(entriesOf(forward), [cites(3)]);
-  assert.match(forward.explanation, /01:30 to 03:30.*1 h 00 min.*2 h 00 min/);
+  assert.match(
+    forward.explanation,
+    /^On 8 Mar 2026 .*01:30 to 03:30.*1 h 00 min.*2 h 00 min/,
+  );
   assert.ok(
     !(await about(bo, "2026-11-01")).causes.includes("dst-shift"),
     "Tokyo has no clock change",
