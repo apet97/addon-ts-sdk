@@ -294,7 +294,7 @@ export function registerLinks(router: Router, services: Services) {
     if (spec.feed) {
       router.registerHandler(path, "GET", async (request) => {
         const credential = feedCredential(request);
-        const writes = { count: 0 };
+        const writes = { count: 0, saved: 0 };
         const ctx = credential && (await linkContext(request, route, credential, writes));
         if (!ctx) return { status: 401, headers: FEED };
         const answer = await answered(request, writes, () => spec.handler(ctx));
@@ -313,7 +313,7 @@ export function registerLinks(router: Router, services: Services) {
           scriptPath: spec.scriptPath,
           stylePath: spec.stylePath,
         });
-      const writes = { count: 0 };
+      const writes = { count: 0, saved: 0 };
       const ctx = await authorized(request, writes);
       return ctx
         ? confidential(await answered(request, writes, () => spec.handler(ctx)))
@@ -323,7 +323,7 @@ export function registerLinks(router: Router, services: Services) {
     if (!submit) continue;
     router.registerHandler(path, "POST", async (request) => {
       if (!sameOrigin(request, publicOrigin)) return { status: 403, headers: PRIVATE };
-      const writes = { count: 0 };
+      const writes = { count: 0, saved: 0 };
       const ctx = await authorized(request, writes);
       if (!ctx) return { status: 401, headers: PRIVATE };
       let body: unknown = request.body;

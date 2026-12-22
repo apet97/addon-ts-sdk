@@ -347,9 +347,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   fit the failure, where every one but a missing record answered HTTP 500. A rate limit, a 5xx or a
   lost answer gives 503 with `Retry-After` (Clockify's own wait, else 30 seconds). A refusal gives 403,
   401 or 500 without it. After a write that Clockify can have applied, or a job that the handler
-  started, no answer asks for the same request again, and each one says what to check first. A component page shows the text as a document in the add-on's style; the other
+  started, no answer asks for the same request again. Each one says how many changes are saved, how many got no clear
+  answer and were not sent again, what to check first, and when Clockify takes requests again. A component page shows the text as a document in the add-on's style; the other
   routes answer `{ "error": … }`. A link handler can now throw `HttpError`, and a missing record gives
   404 there too. A caller that looked for 500 must look for 503. Webhooks still answer 500.
+- The kit gives each request its time once: 25 s where a person waits (a page, view, action, link or feed), 7 s where
+  Clockify waits (a webhook or a lifecycle hook). It starts no wait that ends later. During a longer pause after a 429, a
+  call gets that 429 at once, and `writeOnce` returns `rate-limited`, `not-sent` or `unresolved`. Before, an action whose
+  write was refused with `Retry-After: 30` gave no answer for 30 s. A job waits as long as Clockify asks, as before.
+- A read (GET or HEAD) that gets a 429 in a lifecycle hook, a link page or a feed goes out again after the pause, at most
+  twice, as in a page. Before, one 429 failed the settings event, and nobody saw Clockify send such an event again.
+- When the handler of a lifecycle or settings event fails after a rate limit, or a handler takes longer than Clockify
+  waits, the error that the kit reports says where the work belongs: in a job that the handler starts.
 - The page script of the UI blocks shows the `error` text of a failed action or link page, and
   `callAction` and `callView` add it to the message of the error that they throw.
 - `create-clockify-addon --check --strict` (and so `npm run verify`) fails with `E_HANDLER_STUB` on every
@@ -1281,8 +1290,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
   settings, its secret and its messages: a new migration changes the tables, and the first run moves the secret out of them.
 - `writeOnce` takes `read`, which runs directly before each send and gives the record to the write. When it returns
-  `undefined`, nothing is sent and the status is `not-needed`. `deadline` ends the resends at a time, and `beforeResend`
-  accepts a job's `ctx.fence`.
+  `undefined`, nothing is sent and the status is `not-needed`. `beforeResend` accepts a job's `ctx.fence`. A handler passes
+  no deadline: the kit knows how long somebody waits.
+- A start or a stop of a timer and the delete of an invoice line are sent once. They do not name the record that they
+  change, and in the pause after a rate limit the person can start another timer. Before, `ClockifyAddonClient.request`
+  and `writeOnce` sent them again, so the new timer ended. Their error now says that nothing was applied and which record
+  to read first. `writeOnce` sends them again only with `read`; without it, it returns `rate-limited` or `not-sent` after
+  one send. An entry with an `end` is sent again as before.
 - `stopTimer` in `/define` stops the timer that the handler decided on. Clockify's stop names a person and no entry, so
   the helper reads the running timer before each send and says when Clockify stopped another one.
 - `workedDays` and `workShifts` in `/define`: the time worked on each local day, split at midnight, and the shifts of a

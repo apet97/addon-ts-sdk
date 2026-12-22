@@ -12,8 +12,9 @@ import {
 import { IncompletePagesError } from "@apet97/clockify115-sdk/iter";
 import { parseReceiptFileId, parsePaymentId } from "@apet97/clockify115-sdk/domain";
 import { findOperation } from "@apet97/clockify115-sdk/operations";
-import { runWrite } from "@apet97/clockify115-sdk/write-outcome";
+import { resendRefusedWrite, runWrite } from "@apet97/clockify115-sdk/write-outcome";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { redactClockifyError } from "../src/clockify/clockify-observability";
 import { ClockifySignatureParser } from "../src/clockify/clockify-signature-parser";
 import {
   BridgeGuardError,
@@ -22,6 +23,7 @@ import {
   createBridgeGuard,
   createClockifyBridgeClient,
   serviceOrigins,
+  type ClockifyBridgeClient,
   type ClockifyBridgeOptions,
   type TokenSource,
 } from "../src/clockify115";
@@ -587,6 +589,14 @@ function options(tokenSource: TokenSource = viewer()) {
   return { parser, tokenSource, parentOrigin, scopes };
 }
 
+const UNNAMED = [
+  "timeEntries.create",
+  "timeEntries.createForUser",
+  "timeEntries.updateForUser",
+  "invoiceItems.delete",
+] as const;
+type UnnamedWrites = ClockifyBridgeClient<(typeof UNNAMED)[number]>;
+
 describe("signed bridge client", () => {
   it("rejects a second policy that could be silently ignored by a precompiled guard", async () => {
     const scopeGuard = compileManifestScopeGuard({ scopes, operations });
@@ -862,6 +872,75 @@ describe("signed bridge client", () => {
     await bridge.workspace.tags.create({ name: "x".repeat(100) });
     expect(fetch).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    [
+      "the start of a timer",
+      ({ workspace }: UnnamedWrites) =>
+        workspace.timeEntries.create({ start: "2026-11-02T08:00:00Z" }),
+    ],
+    [
+      "the start of a person's timer",
+      ({ workspace }: UnnamedWrites) =>
+        workspace.timeEntries.createForUser({ userId: entityId, start: "2026-11-02T08:00:00Z" }),
+    ],
+    [
+      "the stop of a timer",
+      ({ workspace }: UnnamedWrites) =>
+        workspace.timeEntries.updateForUser({ userId: entityId, end: "2026-11-02T09:00:00Z" }),
+    ],
+    [
+      "the delete of an invoice line",
+      ({ workspace }: UnnamedWrites) =>
+        workspace.invoiceItems.delete({ invoiceId: entityId, order: 2 }),
+    ],
+  ])(
+    "sends a write that does not name its record once after a rate limit, through every helper: %s",
+    async (label, write) => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json(
+          { code: 429, message: "Too many requests" },
+          { status: 429, headers: { "retry-after": "0" } },
+        ),
+      );
+      const bridge = await createClockifyBridgeClient({
+        ...options(),
+        fetch,
+        allowedOperations: UNNAMED,
+      });
+      const send = () => write(bridge) as Promise<unknown>;
+      const record = label.endsWith("invoice line") ? "invoice line" : "running timer";
+      const refusal = {
+        name: "RateLimitError",
+        statusCode: 429,
+        message: expect.stringContaining(
+          `Nothing was applied. The ${record} can be another one now`,
+        ),
+      };
+      await expect(send()).rejects.toMatchObject(refusal);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await expect(resendRefusedWrite(send)).rejects.toMatchObject(refusal);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      // It is provably not applied, but only the caller can say whether it still fits.
+      expect(await runWrite(send)).toMatchObject({
+        status: "refused",
+        reason: { kind: "not-sent" },
+        error: refusal,
+      });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(await writeOnce(send)).toMatchObject({
+        status: "rate-limited",
+        sends: 1,
+        retryAfterMs: 0,
+        error: refusal,
+      });
+      expect(fetch).toHaveBeenCalledTimes(4);
+      // A log shows the advice, but not Clockify's answer.
+      expect(redactClockifyError(await send().catch((error: unknown) => error)).message).toContain(
+        `The ${record} can be another one now: read it before you send the write again`,
+      );
+    },
+  );
 
   it.each(["fetch", "writeFence"] as const)(
     "reports a write that the job's fence stopped as not sent: %s",
