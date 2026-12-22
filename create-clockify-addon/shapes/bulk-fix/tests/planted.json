@@ -42,6 +42,12 @@
     "to": "value: ({ id }) => id, rowHeader"
   },
   {
+    "bug": "an add-on that sorts the last fix by the IDs of the entries",
+    "file": "src/handlers/components.fix.ts",
+    "from": "last.entries.indexOf(a) - last.entries.indexOf(b)",
+    "to": "a.id < b.id ? -1 : 1"
+  },
+  {
     "bug": "an add-on that opens with every entry chosen",
     "file": "src/handlers/components.fix.ts",
     "from": "value: [],",

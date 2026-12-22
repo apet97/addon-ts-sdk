@@ -80,11 +80,11 @@ function personName(users: readonly Person[], id: string) {
   return namesakes.length > 1 ? `${user.name} (${user.email})` : user.name;
 }
 
-/** The entries that the admin can choose on the page that they opened, without the records of the harness. */
+/** The entries that the admin can choose, in the order of the page that they opened. The harness changes its own. */
 const choices = (world: InvariantWorld) =>
-  work(world).filter(
-    ({ id }) => done(world).offered.has(id) && !world.everyday(id),
-  );
+  [...done(world).offered.keys()]
+    .filter((id) => !world.everyday(id))
+    .flatMap((id) => work(world).filter((entry) => entry.id === id));
 
 /** The calendar day of an instant in a time zone, worked out here and not by the add-on. */
 const dayOf = (instant: number, timeZone: string) =>
@@ -357,16 +357,15 @@ export const invariants = defineInvariants({
     {
       name: "the page gives the outcome of each entry of the last fix",
       description:
-        "An entry is fixed, already right, deleted or not sent, as Clockify has it. One entry that Clockify does not give does not stop the others. A fix that stopped says so, and goes on within an hour.",
+        "An entry is fixed, already right, deleted or not sent, as Clockify has it. The entries stand in the order in which the admin chose them. One entry that Clockify does not give does not stop the others. A fix that stopped says so, and goes on within an hour.",
       async check(world) {
         const { outcomes, before } = done(world);
         world.compared(Object.keys(outcomes).length, "an entry of a fix");
-        const shown = (await lastFix(world)).rows.sort().join("; ");
+        const shown = (await lastFix(world)).rows.join("; ");
         const wanted = Object.entries(outcomes)
           .map(
             ([id, outcome]) => `${named(world, before.get(id)!)}: ${outcome}`,
           )
-          .sort()
           .join("; ");
         if (shown !== wanted)
           return `The page shows [${shown}], not [${wanted}].`;

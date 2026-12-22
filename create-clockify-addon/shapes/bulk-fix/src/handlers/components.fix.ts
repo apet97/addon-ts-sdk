@@ -137,6 +137,8 @@ const handler: ComponentHandler<"components.fix"> = async (ctx) => {
             caption: `The last fix${state}`,
             rows: last.entries,
             key: ({ id }) => id,
+            // As in the list that the admin chose from.
+            order: (a, b) => last.entries.indexOf(a) - last.entries.indexOf(b),
             empty: "",
             columns: [
               { label: "Entry", value: label, rowHeader: true },
