@@ -297,6 +297,16 @@ export async function lab(options: LabOptions): Promise<Lab> {
     },
   });
   stack.defer(() => clock.close());
+  /** When the test ended. From then on nobody moves the emulator's clock. */
+  let endedAt: number | undefined;
+  /**
+   * The add-on's clock: the emulator's, and after the test it goes on by itself, as fast as `settled` moves it. A test
+   * that fails can leave an import that waits in a loop for the second between two pages. On a clock that stands, the
+   * loop never ends, and its timers keep the test process alive.
+   */
+  const now = () =>
+    clock.now() +
+    (endedAt === undefined ? 0 : (Date.now() - endedAt) * (PUMP_MS / POLL_MS));
   // Every request of the add-on passes here, also one of a transport: a request that the twin refuses gets a warning.
   Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   const key = secret();
@@ -311,7 +321,7 @@ export async function lab(options: LabOptions): Promise<Lab> {
       db: options.pause ? options.pause.wrap(watched(open())) : watched(open()),
       codec: tokenCodec(key),
       schedule: "manual",
-      now: () => clock.now(),
+      now,
       jobOptions: JOB_OPTIONS,
     });
     const server = running;
@@ -391,7 +401,10 @@ export async function lab(options: LabOptions): Promise<Lab> {
       assert.fail(`Import ${importId} did not settle in ${POLLS} polls.`);
     },
     page,
-    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+    [Symbol.asyncDispose]: () => {
+      endedAt = Date.now();
+      return stack.disposeAsync();
+    },
   };
 }
 
