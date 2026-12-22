@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -141,6 +142,25 @@ describe("published distribution docs", () => {
 
     expect(packageReadme).toContain(publicGuide);
     expect(creatorReadme).toContain(publicGuide);
+  });
+
+  it("names no option or function of the removed generator, except where it says how to leave it", () => {
+    const pages = execFileSync("git", ["ls-files", "*.md", "*.txt"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n")
+      .filter((page) => !["CHANGELOG.md", "docs/migration-2.0.md"].includes(page));
+    expect(pages).toContain("create-clockify-addon/README.md");
+    const removed = /--(?:runtime|features|schema-version)\b|scaffoldClockifyAddon/;
+    expect(removed.test("npm create clockify-addon x -- --runtime=node")).toBe(true);
+    expect(
+      pages.filter((page) => {
+        const file = resolve(repoRoot, page);
+        return existsSync(file) && removed.test(readFileSync(file, "utf8"));
+      }),
+    ).toEqual([]);
   });
 
   it("documents registry installation for both public packages", () => {

@@ -52,8 +52,8 @@ ones the author may decide and which ones only the requester knows. `npm run rea
 
 `--workflow start` lists the same rows. Choose the row that fits the request, or start without a shape.
 
-A shape is a spec project, and there is no `--template` option. `--shape` takes no `--runtime` and no `--plan`:
-change those in the spec.
+A shape is a spec project, and there is no `--template` option. The runtime and the minimum plan are fields of
+`addon.spec.json`: change them there.
 
 ## Generate from a spec
 
