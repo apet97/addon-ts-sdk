@@ -13,18 +13,25 @@ const handler: ViewHandler<"components.export.views.csv"> = async (ctx) => {
     userNames(ctx.clockify),
     projectNames(ctx.clockify),
   ]);
-  const rows: string[][] = [];
-  for await (const entry of timeEntriesIn(ctx.clockify, window))
-    rows.push([
-      new Date(entry.timeInterval.start).toISOString(),
-      users.get(entry.userId) ?? "",
-      projects.get(entry.projectId ?? "") ?? "",
-      entry.description ?? "",
-      entryHours(entry).toFixed(2),
-    ]);
-  // UTC ISO instants sort as text; the first column then keeps only the date.
-  rows.sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  for (const row of rows) row[0] = row[0].slice(0, 10);
-  return csv(["date", "user", "project", "description", "hours"], rows);
+  const rows: { start: string; cells: string[] }[] = [];
+  for await (const entry of timeEntriesIn(ctx.clockify, window)) {
+    const start = new Date(entry.timeInterval.start).toISOString();
+    rows.push({
+      start,
+      cells: [
+        start.slice(0, 10),
+        users.get(entry.userId) ?? "",
+        projects.get(entry.projectId ?? "") ?? "",
+        entry.description ?? "",
+        entryHours(entry).toFixed(2),
+      ],
+    });
+  }
+  // UTC ISO instants sort as text.
+  rows.sort((a, b) => (a.start < b.start ? -1 : 1));
+  return csv(
+    ["date", "user", "project", "description", "hours"],
+    rows.map(({ cells }) => cells),
+  );
 };
 export default handler;

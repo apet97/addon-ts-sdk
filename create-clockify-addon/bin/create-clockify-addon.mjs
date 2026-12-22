@@ -3,7 +3,16 @@ import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import {
+import { nodeNotice } from "../src/node-version.mjs";
+
+const notice = nodeNotice(process.versions.node);
+if (notice?.stop) {
+  console.error(notice.message);
+  process.exit(1);
+}
+
+// Loaded after the version check, because an older Node cannot load the creator and names another reason.
+const {
   AddonSpecError,
   approveAddon,
   auditAddon,
@@ -23,7 +32,7 @@ import {
   runLocalHost,
   startAddonTunnel,
   verifyAddon,
-} from "../src/index.mjs";
+} = await import("../src/index.mjs");
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check [--strict] | --doctor]
@@ -96,6 +105,20 @@ Options:
   --name <name>                Add-on display name.
   --plan <plan>                FREE, BASIC, STANDARD, PRO or ENTERPRISE. Default: BASIC.
   -h, --help                   Show this help.`;
+
+/** The options that generate, check or run a spec project, whose tests need the newer Node version. */
+const projectOptions = [
+  "spec",
+  "regenerate",
+  "check",
+  "doctor",
+  "ready",
+  "deploy",
+  "studio",
+  "tunnel",
+  "host",
+  "workflow",
+];
 
 function studioLine(event) {
   switch (event.type) {
@@ -287,6 +310,8 @@ try {
     },
     strict: true,
   });
+  if (notice && projectOptions.some((name) => values[name] !== undefined))
+    console.error(notice.message);
   if (values["no-offline"]) {
     if (values.offline)
       throw new Error("Use either --offline or --no-offline, not both.");

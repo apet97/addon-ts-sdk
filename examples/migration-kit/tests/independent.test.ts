@@ -182,8 +182,7 @@ test("Importing the same file again writes nothing, and a row changed since is r
   await app.post(
     "/actions/read",
     file([
-      THREE[0],
-      THREE[1],
+      ...THREE.slice(0, 2),
       `3,${THEIRS},${PUBLIC_PROJECT.name},Later,2026-12-02 09:00,2026-12-02 11:00,,no,,`,
     ]),
   );
@@ -200,6 +199,7 @@ test("The final check fails when someone edited an imported entry in Clockify", 
   await using app = await lab();
   await app.importAll(file(THREE));
   const [night] = entriesNamed(app.clock, "Night");
+  assert.ok(night);
   // Half an hour longer: 20,400 + 1,800 = 22,200 s.
   await owner(app, "PUT", `/time-entries/${night.id}`, {
     start: "2026-12-01T03:30:00Z",
@@ -358,6 +358,7 @@ test("A start needs the current preview, and the mapping is locked once the impo
   };
   assert.deepEqual(old.createProjects, ["New Alpha"]);
   const [project] = Object.keys(mapping.projects);
+  assert.ok(project);
   const change = {
     mapping: JSON.stringify({
       ...mapping,

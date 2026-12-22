@@ -131,6 +131,10 @@ export type JobService = Awaited<ReturnType<typeof startRunners>>;
 
 const SLOT_PAGE_SIZE = 64;
 
+/** The stored ID of a subject: subject IDs are unique within one installation. */
+export const scopedSubjectId = (workspaceId: string, addonId: string, id: string) =>
+  JSON.stringify([workspaceId, addonId, id]);
+
 /** The longest real wait between two fence checks of `ctx.sleep`. */
 export const JOB_SLEEP_TICK_MS = 250;
 
@@ -264,7 +268,7 @@ export async function startRunners(
     bind: Bind,
     waitUntil?: (task: Promise<unknown>) => void,
   ): AddonJobs {
-    const scoped = (id: string) => JSON.stringify([workspaceId, addonId, id]);
+    const scoped = (id: string) => scopedSubjectId(workspaceId, addonId, id);
     async function lookup(subjectId: string) {
       if (!db || !runners.size) return;
       const id = scoped(subjectId);

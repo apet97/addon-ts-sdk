@@ -21,7 +21,9 @@ components, webhooks and Marketplace API calls.
 ## Build your first add-on
 
 Version 1.4 of the creator and the Clockify packages it uses are not on npm yet (npm still has
-1.3.1), so build them from source. You need Node 24.15 or newer, Git and Make.
+1.3.1), so build them from source with Git and Make.
+
+You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
 
 ```sh
 git clone https://github.com/apet97/addon-ts-sdk
@@ -81,8 +83,8 @@ Entity-specific Clockify REST APIs are not in this package. [Product surface](do
 
 | Package | Purpose | Distribution |
 | --- | --- | --- |
-| [`@apet97/clockify-addon-sdk`](https://www.npmjs.com/package/@apet97/clockify-addon-sdk) | Manifests, routing, verification, adapters, storage contracts, client helpers, UI primitives | ESM + CommonJS, Node 22.13.0+ |
-| [`create-clockify-addon`](https://www.npmjs.com/package/create-clockify-addon) | CLI and typed programmatic scaffolding for Node or Worker projects | ESM, Node 22.13.0+ |
+| [`@apet97/clockify-addon-sdk`](https://www.npmjs.com/package/@apet97/clockify-addon-sdk) | Manifests, routing, verification, adapters, storage contracts, client helpers, UI primitives | ESM + CommonJS |
+| [`create-clockify-addon`](https://www.npmjs.com/package/create-clockify-addon) | CLI and typed programmatic scaffolding for Node or Worker projects | ESM |
 
 The SDK root is runtime-neutral. Import the host integration explicitly:
 
@@ -147,7 +149,7 @@ For a new version, maintainers run `npm run release:verify` before publication a
 
 ## Development
 
-The packages support Node 22.13.0 or newer. The examples and `npm run ci:verify` need Node 24.15 or newer. The Clockify client and the testkit come from the `clockify-ts-sdk` commit that `.clockify-ts-sdk-ref` names; [Build your first add-on](#build-your-first-add-on) shows the setup.
+You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later. The Clockify client and the testkit come from the `clockify-ts-sdk` commit that `.clockify-ts-sdk-ref` names; [Build your first add-on](#build-your-first-add-on) shows the setup.
 
 ```bash
 npm run local:setup     # link the Clockify SDK: a checkout next to this one, else the pinned commit, fetched and built

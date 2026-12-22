@@ -21,7 +21,7 @@ This is an independent, unofficial project. It is not affiliated with Clockify o
 
 ## Commands
 
-Run commands from the repository root. The packages support Node 22.13. The examples and `npm run ci:verify` need Node 24.15 or later.
+Run commands from the repository root. You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
 
 | Command | Purpose |
 | --- | --- |
@@ -30,7 +30,7 @@ Run commands from the repository root. The packages support Node 22.13. The exam
 | `npm run pair:check` and `npm run pair:build` | Print the mode. Check the SDK checkout, its commit, the links and the build record. `pair:build` rebuilds a paired checkout and writes the record; in the fetched mode it does what `local:setup` does. See [Quality gates](docs/maintainers/quality-gates.md). |
 | `npm run verify:quick` | The edit loop. It runs only the tests, type checks and gates that the changed files can affect. `-- --dry-run` prints the plan. `-- --base <ref>` compares with a branch. `-- --deep` also follows imports through `src/index.ts` and `src/clockify/index.ts`. On a busy machine, add `VERIFY_MAX_WORKERS=2` and `-- --serial`. |
 | `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run one Vitest file. |
-| `npm run test:node` | Run the tests that need no workerd and no build. Use it on Node 22.13 to 22.18 ([DECISIONS.md](DECISIONS.md)). |
+| `npm run test:node` | Run the tests that need no workerd and no build. Use it on a Node older than 22.19 ([DECISIONS.md](DECISIONS.md)). |
 | `npm run lint` and `npm run format:check` | Lint and check the format of `addon-sdk/`, `scripts/`, `create-clockify-addon/` and `workers-compat/`. |
 | `npm run verify:fast` | Type-check, check generated drift, replay local Clockify fixtures, build and verify built imports. |
 | `npm run verify:docs` | Check active docs: links, anchors, navigation, the `CLAUDE.md` pointer, stale claims. |

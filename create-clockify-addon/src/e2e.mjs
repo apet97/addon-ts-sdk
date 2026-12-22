@@ -31,7 +31,7 @@ function node(postgres, memory) {
     });
     const db = createPostgresDatabase(pool,{schema});
     const [selected] = await db.run(sql("SELECT current_schema() AS name"));
-    assert.equal(selected.name,schema);`
+    assert.equal(selected?.name,schema);`
     : "";
   return {
     imports: `import {serve} from "@apet97/clockify-addon-sdk/runtime/node";
@@ -74,7 +74,7 @@ function worker(d1) {
       ].join("\\n") }
     });
     const runtime = new Miniflare(convertV4MiniflareOptions({
-      modules:true,script:bundle.outputFiles[0].text,compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
+      modules:true,script:bundle.outputFiles[0]!.text,compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
       bindings:{PUBLIC_BASE_URL:manifest.baseUrl,CLOCKIFY_PARENT_ORIGIN:parentOrigin,PUBLIC_KEY:clock.publicKeyPem,${d1 ? "ADDON_KEY:secret" : ""}},
       ${d1 ? 'd1Databases:["DB"],unsafeTriggerHandlers:true,' : ""}
       async outboundService(request) {
@@ -224,7 +224,7 @@ function twinTarget({ runtime, store }) {
           ${d1 ? `'import {tokenCodec} from "./src/generated/codec.ts";',` : ""}
           'export default worker(addon,{publicKey:env.PUBLIC_KEY${d1 ? ",codec:tokenCodec(env.ADDON_KEY)" : ""}});',
         ].join("\\n") },
-      }).then(result=>result.outputFiles[0].text);
+      }).then(result=>result.outputFiles[0]!.text);
       return bundled;
     }`,
       start: `const runtime = new Miniflare(convertV4MiniflareOptions({

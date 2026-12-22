@@ -33,8 +33,7 @@ The public SDK does not expose `jose`'s removed `KeyLike` type. Use the SDK-owne
 inputs accepted by `jose@6`.
 
 `npm run verify:package-consumer` installs the packed SDK into runtime and TypeScript ESM/CJS
-consumers and exercises the signing and verification path. Source development and the published
-package runtime contract both start at Node 22.13.0.
+consumers and exercises the signing and verification path. You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
 
 Do not reintroduce static `jose` runtime imports in CJS-built SDK files unless the package drops its
 CommonJS build or raises its runtime floor with explicit owner approval.
@@ -49,9 +48,8 @@ contract:
   resolution.
 - Vitest 4 runs the test suite. `npm run test:coverage` uses the V8 coverage provider with text and
   JSON summary reporters.
-- Vite 8 powers Vitest and requires Node 22.12+ within the supported Node 22 line. ESLint 10 sets the
-  effective floor at Node 22.13.0. Both package manifests, root metadata, and CI use that same
-  minimum. Do not raise it without an explicit support-policy review.
+- Vite 8 powers Vitest and requires Node 22.12+ within the supported Node 22 line. ESLint 10 needs
+  Node 22.13, which is the `engines` of both package manifests and of the root, and the oldest version in CI. Do not raise it without an explicit support-policy review.
 - TypeScript stays on major 6 and `@types/node` stays on major 22 until their compatibility lanes are
   reviewed deliberately. Dependabot groups routine tooling updates as minor/patch changes and
   ignores those two unsupported majors.

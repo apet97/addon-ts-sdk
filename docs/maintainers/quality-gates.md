@@ -17,7 +17,7 @@ and drop schemas. Tests that need it fail without it. SQLite and Miniflare D1 us
 databases.
 
 Both packages come from `clockify-ts-sdk`, at the commit that `.clockify-ts-sdk-ref` names.
-You need Node 22.13 or newer, Git and Make. Start from one command after the install:
+You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later. You also need Git and Make. Start from one command after the install:
 
 ```sh
 npm ci
@@ -156,7 +156,7 @@ The full `npm run ci:verify` sequence runs in this order.
 16. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
     `publint --strict` and Are The Types Wrong against each tarball. The dual-format SDK uses the
     Node16 profile; the ESM-only creator uses the `esm-only` profile. Node10 findings are not release
-    blockers because both packages require Node 22.13.0 or newer.
+    blockers because Node 22 is the oldest version that the packages run on.
 17. **`npm run verify:package-consumer`** — packs the already-built package with `--ignore-scripts`,
     installs that tarball into temporary runtime ESM/CJS and TypeScript ESM/CJS consumers, imports
     every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through
@@ -299,8 +299,7 @@ Makefile shortcuts:
   `npm test -w @apet97/clockify-addon-sdk -- tests/parity`.
 
 GitHub Actions runs `npm run ci:verify` on Node 24.x, and `npm run type-check` with `npm run test:minimum` on
-Node 22.13.0, for pushes to `main` and `codex/**`, pull requests, and manual dispatches. Source development and both published packages require Node 22.13.0 or
-newer. The source-build toolchain remains TypeScript 6, Vitest 4, and Vite 8.
+Node 22.13.0, for pushes to `main` and `codex/**`, pull requests, and manual dispatches. You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later. The source-build toolchain remains TypeScript 6, Vitest 4, and Vite 8.
 
 The package `prepack` chain includes type-check, generated drift, tests, lint, format check, build,
 `verify:public-api`, and `verify:dist`; `npm pack --dry-run` is therefore both a contents check and

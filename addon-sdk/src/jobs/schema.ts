@@ -138,6 +138,14 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       "Record the lease end by which a row's send must leave, so a takeover reads it back only after that send settled.",
     statements: ["ALTER TABLE clockify_job_rows ADD COLUMN send_by BIGINT"],
   },
+  {
+    version: 6,
+    description: "Find the latest start of a scheduled job without reading all its receipts.",
+    statements: [
+      `CREATE INDEX IF NOT EXISTS clockify_job_receipts_start_idx
+      ON clockify_job_receipts(subject_id, started_at)`,
+    ],
+  },
 ];
 
 export function migrateJobs(db: SqlDatabase, options: { now?: () => number } = {}) {

@@ -174,8 +174,15 @@ type Table = {
 
 type SpecJob = Hook & {
   readonly concurrency?: "parallel" | "one-per-job" | "one-per-workspace";
-  /** Start the job once per period for each active installation. */
-  readonly every?: "hour" | "day";
+  /** Start the job once per period for each active installation, counted from the start of its last run. */
+  readonly every?:
+    | "5 minutes"
+    | "10 minutes"
+    | "15 minutes"
+    | "20 minutes"
+    | "30 minutes"
+    | "hour"
+    | "day";
   readonly kind?: string;
 } & (Table | Without<keyof Table>);
 
@@ -433,6 +440,7 @@ export interface ScopeFinding {
     | "E_CALL_UNDECLARED"
     | "E_OPERATION_UNUSED"
     | "E_CALL_DYNAMIC"
+    | "E_CALL_UNFOLLOWED"
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
     | "E_RAW_CLOCK"
@@ -488,7 +496,9 @@ export interface ScopeReport {
 /**
  * Compare the Clockify calls that the code in src reaches from each handler, through helpers, aliases and casts,
  * with the operations its spec declares, and the scopes those calls need with the manifest scopes. An operation
- * that a called kit or SDK helper uses counts, as that package's helper-operations.json lists it. A direct call
+ * that a called kit or SDK helper uses counts, as that package's helper-operations.json lists it. A resource passed
+ * to a function of the project counts as the resource that the call passes. A call on a resource that the check
+ * cannot name is the finding E_CALL_UNFOLLOWED. A direct call
  * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.

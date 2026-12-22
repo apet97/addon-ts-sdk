@@ -68,7 +68,9 @@ async function rowsOf({ clock }: Twin): Promise<string[]> {
   });
   const html = await response.text();
   assert.equal(response.status, 200, html);
-  const rows = [...html.matchAll(/<li>(.*?)<\/li>/gs)].map((m) => m[1]);
+  const rows = [...html.matchAll(/<li>(.*?)<\/li>/gs)].map(
+    ([, row = ""]) => row,
+  );
   assert.equal(html.includes("No short entries."), rows.length === 0);
   return rows;
 }

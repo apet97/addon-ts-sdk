@@ -1,0 +1,334 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+  checkAddonReadiness,
+  checkAddonScopes,
+  generateFromSpec,
+} from "../../create-clockify-addon/src/index.mjs";
+import {
+  nodeNotice,
+  packageNode,
+  projectNode,
+} from "../../create-clockify-addon/src/node-version.mjs";
+
+const repository = resolve(import.meta.dirname, "../..");
+const timeoutMs = 120_000;
+
+async function generated(spec: object) {
+  const directory = await mkdtemp(join(tmpdir(), "tooling-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await generateFromSpec({
+    directory,
+    spec: {
+      specVersion: 2,
+      key: "tooling",
+      name: "Tooling",
+      runtime: "node",
+      store: "sqlite",
+      ...spec,
+    },
+  });
+  await symlink(join(repository, "node_modules"), join(directory, "node_modules"), "dir");
+  return { directory, at: (name: string) => join(directory, name) };
+}
+
+const tool = (directory: string, ...args: string[]) => {
+  const [bin = "", ...rest] = args;
+  return spawnSync(process.execPath, [join(repository, "node_modules", bin), ...rest], {
+    cwd: directory,
+    encoding: "utf8",
+  });
+};
+
+describe("indexed access in a generated project", () => {
+  it.each([
+    ["node", "sqlite"],
+    ["node", "postgres"],
+    ["node", "memory"],
+    ["worker", "d1"],
+    ["worker", "memory"],
+  ])(
+    "demands the guard for a missing match in a %s project with %s, and its lint rule accepts the guard",
+    async (runtime, store) => {
+      const { directory, at } = await generated({
+        runtime,
+        store,
+        // One slot of each kind, so that every generated file is there to check.
+        components: { panel: { type: "sidebar", actions: { save: {} }, views: { list: {} } } },
+        webhooks: { entries: { events: ["NEW_TIME_ENTRY"], uses: ["timeEntries.get"] } },
+        lifecycle: { installed: {} },
+        links: { decide: { title: "Decide", submit: true } },
+        settings: { kind: "hosted" },
+        ...(store !== "memory" && { jobs: { sweep: { every: "15 minutes" } } }),
+      });
+      await mkdir(at("src/lib"), { recursive: true });
+      const clock = (hour: string) => `export function minutes(text: string): number {
+  const [, hour] = /^(\\d+)?:/.exec(text) ?? [];
+  return Number(${hour}) * 60;
+}
+export function first(names: readonly string[]): string {
+  return names[0]${hour === "hour" ? "" : ' ?? "none"'};
+}
+`;
+      await writeFile(at("src/lib/clock.ts"), clock("hour ?? 0"));
+      const tsc = () => tool(directory, "typescript/bin/tsc", "--noEmit");
+      expect(tsc().stdout).toBe("");
+      const lint = tool(directory, "eslint/bin/eslint.js", "src/lib", "--max-warnings=0");
+      expect(lint.stdout).toBe("");
+      expect(lint.status).toBe(0);
+      await writeFile(at("src/lib/clock.ts"), clock("hour"));
+      expect(tsc().stdout).toContain("src/lib/clock.ts(6,3): error TS2322");
+    },
+    timeoutMs,
+  );
+});
+
+describe("the Node version", () => {
+  it("is one statement in the tools, the engines and the message", async () => {
+    const engines = (file: string) => JSON.parse(readFileSync(file, "utf8")).engines.node;
+    expect(engines(join(repository, "create-clockify-addon/package.json"))).toBe(
+      `>=${packageNode}`,
+    );
+    for (const target of [
+      { runtime: "node", store: "sqlite" },
+      { runtime: "worker", store: "d1" },
+    ]) {
+      const { at } = await generated({ ...target, components: { panel: { type: "sidebar" } } });
+      expect(engines(at("package.json"))).toBe(`>=${projectNode}`);
+    }
+    expect(nodeNotice("24.15.0")).toBeUndefined();
+    expect(nodeNotice("26.0.0")).toBeUndefined();
+    expect(nodeNotice("24.9.1")).toEqual({
+      stop: false,
+      message:
+        "You need Node 24.15.0 or later to build an add-on. This is Node 24.9.1. The command runs, but the tests of the project can fail for this reason alone.",
+    });
+    expect(nodeNotice("22.12.9")).toEqual({
+      stop: true,
+      message: "You need Node 24.15.0 or later to build an add-on. This is Node 22.12.9.",
+    });
+  });
+
+  /** Run the creator as if this were another Node version. */
+  async function creatorOn(version: string, ...args: string[]) {
+    const directory = await mkdtemp(join(tmpdir(), "old-node-"));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const preload = join(directory, "old.cjs");
+    await writeFile(
+      preload,
+      `Object.defineProperty(process, "versions", { value: { ...process.versions, node: "${version}" } });`,
+    );
+    return spawnSync(
+      process.execPath,
+      [
+        "--require",
+        preload,
+        join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs"),
+        ...args,
+      ],
+      { encoding: "utf8" },
+    );
+  }
+
+  it("stops the creator with that message before it loads", async () => {
+    const run = await creatorOn("20.19.0", "--help");
+    expect(run.status).toBe(1);
+    expect(run.stderr).toBe(
+      "You need Node 24.15.0 or later to build an add-on. This is Node 20.19.0.\n",
+    );
+  });
+
+  it("goes on with a warning for a command on a spec project", async () => {
+    const example = join(repository, "examples/data-feeds");
+    const run = await creatorOn("22.24.0", example, "--check");
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe(
+      "You need Node 24.15.0 or later to build an add-on. This is Node 22.24.0. The command runs, but the tests of the project can fail for this reason alone.\n",
+    );
+    expect((await creatorOn("22.24.0", "--help")).stderr).toBe("");
+  });
+});
+
+/** An npm in front of the PATH that answers `npm audit` with this text. */
+async function auditSays(directory: string, answer: object) {
+  const bin = join(directory, "node_modules_bin");
+  await mkdir(bin);
+  await writeFile(
+    join(bin, "npm"),
+    `#!/bin/sh\ncat <<'ANSWER'\n${JSON.stringify(answer)}\nANSWER\nexit 1\n`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH;
+  process.env.PATH = bin + delimiter + path;
+  try {
+    const report = await checkAddonReadiness({ directory });
+    return report.checks.find(({ id }) => id === "dependencies");
+  } finally {
+    process.env.PATH = path;
+  }
+}
+
+describe("the dependency audit", () => {
+  it.each([
+    [
+      "skips a machine that does not reach the registry, because that says nothing about the add-on",
+      { message: "request to https://registry.npmjs.org failed", error: { summary: "" } },
+      {
+        status: "skip",
+        message:
+          "Not checked, which says nothing about the add-on: npm audit got no answer from the npm registry on this machine. Before you publish, run npm audit --omit=dev on a machine with network access.",
+      },
+    ],
+    [
+      "warns about a project without a lockfile",
+      { error: { code: "ENOLOCK", summary: "This command requires an existing lockfile." } },
+      {
+        status: "warn",
+        message:
+          "The project has no package-lock.json, so npm audit cannot check its production dependencies. Run npm install and commit the lockfile.",
+      },
+    ],
+  ])(
+    "%s",
+    async (_, answer, expected) => {
+      const { directory, at } = await generated({ components: { panel: { type: "sidebar" } } });
+      // A drifted project skips the runtime checks, which this test does not need.
+      await writeFile(at("src/generated/fixtures.ts"), "export {};\n");
+      expect(await auditSays(directory, answer)).toMatchObject({ id: "dependencies", ...expected });
+    },
+    timeoutMs,
+  );
+});
+
+describe("the cron trigger of a Worker", () => {
+  it.each([
+    ['["*/5 * * * *"]', undefined],
+    ['["* * * * *"]', undefined],
+    ['["0,15,30,45 * * * *"]', "jobs.often (every 5 minutes)"],
+    ['["*/15 * * * *"]', "jobs.often (every 5 minutes)"],
+    ['["0 * * * *"]', "jobs.often (every 5 minutes)"],
+    ['["0 3 * * *"]', "jobs.often (every 5 minutes) and jobs.hourly (every hour)"],
+    [
+      '["0 3 * * 1"]',
+      "jobs.often (every 5 minutes) and jobs.hourly (every hour) and jobs.daily (every day)",
+    ],
+  ])(
+    "%s keeps each period or fails with the trigger that does",
+    async (crons, unkept) => {
+      const { directory, at } = await generated({
+        runtime: "worker",
+        store: "d1",
+        jobs: {
+          often: { every: "5 minutes" },
+          hourly: { every: "hour" },
+          daily: { every: "day" },
+          manual: {},
+        },
+      });
+      const wrangler = readFileSync(at("wrangler.toml"), "utf8");
+      expect(wrangler).toContain('crons = ["*/5 * * * *"]');
+      await writeFile(
+        at("wrangler.toml"),
+        wrangler
+          .replace('["*/5 * * * *"]', crons)
+          .replace(/0{8}-0{4}-0{4}-0{4}-0{12}/, crypto.randomUUID()),
+      );
+      await writeFile(at("src/generated/fixtures.ts"), "export {};\n");
+      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      expect(checks.find(({ id }) => id === "deployment")?.message).toBe(
+        unkept
+          ? `Before deployment, set crons = ["*/5 * * * *"] in wrangler.toml, because the trigger there does not keep the period of ${unkept}.`
+          : "The deployment files keep secrets out of the repository.",
+      );
+    },
+    timeoutMs,
+  );
+});
+
+describe("a resource that the code passes to a helper", () => {
+  const helpers = `import type { Context } from "../generated/context.js";
+type Clockify = Context["jobs.count"]["clockify"];
+type Tasks = Clockify["tasks"];
+export const budgetsOf = async (projectId: string, tasks: Tasks) => tasks.list({ projectId });
+export async function shaped(tasks: { list(request: { projectId: string }): Promise<unknown> }) {
+  return tasks.list({ projectId: "p" });
+}
+export const destructured = ({ list }: Tasks) => list({ projectId: "p" });
+export const outer = (projectId: string, resource: Tasks) => budgetsOf(projectId, resource);
+export class Budgets {
+  constructor(tasks: Tasks) {
+    void tasks.list({ projectId: "p" });
+  }
+}
+export const renamed = (deps: { source: Tasks }) => deps.source.list({ projectId: "p" });
+export const spread = (...all: Tasks[]) => all.map((one) => one.list({ projectId: "p" }));
+`;
+  async function findings(body: string, uses = ["tasks.list"]) {
+    const { directory, at } = await generated({ jobs: { count: { uses } } });
+    await mkdir(at("src/lib"), { recursive: true });
+    await writeFile(at("src/lib/tasks.ts"), helpers);
+    await writeFile(
+      at("src/handlers/jobs.count.ts"),
+      `import type { JobHandler } from "../generated/handlers.js";
+import * as lib from "../lib/tasks.js";
+const handler: JobHandler<"jobs.count"> = async ({ clockify }) => {
+  ${body}
+};
+export default handler;
+`,
+    );
+    const report = await checkAddonScopes({ directory });
+    if (!report) throw new Error("The check did not run.");
+    return report.findings.map(({ code, message }) => `${code} ${message}`);
+  }
+
+  it.each([
+    ["as an argument", 'await lib.budgetsOf("p", clockify.tasks);'],
+    ["through a variable", 'const tasks = clockify.tasks; await lib.budgetsOf("p", tasks);'],
+    ["for a parameter typed by shape", "await lib.shaped(clockify.tasks);"],
+    ["for a destructured parameter", "await lib.destructured(clockify.tasks);"],
+    ["through two helpers", 'await lib.outer("p", clockify.tasks);'],
+    ["to a constructor", "void new lib.Budgets(clockify.tasks);"],
+    [
+      "to a function that the handler defines before the call",
+      'const read = (tasks: typeof clockify.tasks) => tasks.list({ projectId: "p" }); await read(clockify.tasks);',
+    ],
+  ])(
+    "counts as a call of its operation %s",
+    async (_, body) => {
+      expect(await findings(body)).toEqual([]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "reports the operation of each resource that the spec does not list",
+    async () => {
+      const both = await findings(
+        "const read = (one: { list(request: never): unknown }) => one.list({} as never); read(clockify.tasks); read((clockify as any).tags);",
+      );
+      expect(both.map((line) => line.split(" ").slice(0, 4).join(" "))).toEqual([
+        "E_CALL_UNDECLARED jobs.count calls tags.list",
+        "E_SCOPE_MISSING The manifest does",
+      ]);
+    },
+    timeoutMs,
+  );
+
+  it.each([
+    ["under another name", "await lib.renamed({ source: clockify.tasks });", "15"],
+    ["in a rest parameter", "lib.spread(clockify.tasks);", "16"],
+  ])(
+    "says that it cannot follow a resource %s, and does not advise to remove the operation",
+    async (_, body, line) => {
+      expect(await findings(body)).toEqual([
+        `E_CALL_UNFOLLOWED jobs.count uses list of a Clockify resource at src/lib/tasks.ts:${line}, and the check cannot see which resource it is. Pass the resource as its own argument, as in budgetsOf(project, ctx.clockify.tasks), or pass ctx.clockify and call ctx.clockify.<resource>.<operation>.`,
+      ]);
+    },
+    timeoutMs,
+  );
+});

@@ -101,6 +101,7 @@ test("Each row becomes one entry of its own person and project, at the wall-cloc
     },
   ]);
   const [entry] = entriesNamed(run.clock, "Month end");
+  assert.ok(entry);
   assert.equal(entry.taskId, JOINED_TASK);
   assert.deepEqual(entry.tagIds, [MOCK_TAG]);
   assert.equal(entry.billable, true);

@@ -12,7 +12,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
   const { clients } = await activeClients(ctx.clockify);
   const values = parseForm(approverFields(clients), ctx.body);
   const named = new Map(
-    clients.map(({ id }) => [id, values[`client-${id}`].trim()]),
+    clients.map(({ id }) => [id, (values[`client-${id}`] ?? "").trim()]),
   );
   const errors = Object.fromEntries(
     [...named]

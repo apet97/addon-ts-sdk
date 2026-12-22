@@ -88,6 +88,26 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The period of a scheduled job counts from the start of its last run. Before, it counted from the
+  end of the run, and an hourly job ran every 65 minutes. A job is due from one minute before its
+  period ends, because a timer and a cron trigger are not exact. An index on the job receipts (jobs
+  migration 6) finds the last start.
+- New projects set `noUncheckedIndexedAccess` in `tsconfig.json`, with and without a spec. A match
+  or a list item that can be missing has `undefined` in its type, so the lint rule
+  `no-unnecessary-condition` accepts the guard. An existing project keeps its `tsconfig.json`; add
+  the option there.
+- Every generated spec project has `engines.node` `>=24.15.0`, a Worker project too. On an older Node
+  a creator command for a spec project prints which version it needs. The creator stops below 22.13,
+  where it cannot run.
+- `--ready` reports `dependencies` as skipped when `npm audit` gets no answer from the registry,
+  because that says nothing about the add-on. A project without `package-lock.json` gets a warning
+  that names the missing file.
+- `--ready` fails when the cron triggers in `wrangler.toml` do not keep the period of each scheduled
+  job, and names the trigger that does.
+- `--check` follows a Clockify resource that the code passes to a function of the project, as in
+  `budgetsOf(project, ctx.clockify.tasks)`. Before, it reported the operation as unused and advised
+  to remove it. Where it cannot see which resource the code uses, it reports the new finding
+  `E_CALL_UNFOLLOWED` with the way that works.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
@@ -458,6 +478,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- A scheduled job can have a period in minutes: `every` takes `5 minutes`, `10 minutes`,
+  `15 minutes`, `20 minutes` and `30 minutes` as well as `hour` and `day`. The recipe
+  `scheduled-job.md` says what a period promises.
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,
   amount, currency, archived projects and deleted entries. Each question has an example and what each

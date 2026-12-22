@@ -2,7 +2,9 @@
 
 ## Prerequisites
 
-You need Node 22.13.0 or newer, npm, a Clockify developer workspace and a public HTTPS URL.
+You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.
+
+You also need npm, a Clockify developer workspace and a public HTTPS URL.
 
 > Clockify reads your manifest over public HTTPS. It cannot reach `localhost`. During
 > development, expose your local server with a tunnel: `npx ngrok http 8080` or

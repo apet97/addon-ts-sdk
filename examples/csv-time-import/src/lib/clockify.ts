@@ -199,9 +199,9 @@ export function sameEntry(
 ):
   | { readonly kind: "one"; readonly entry: ListedEntry }
   | { readonly kind: "none" | "many" | "different" } {
-  if (!found.length) return { kind: "none" };
-  if (found.length > 1) return { kind: "many" };
-  const [only] = found;
+  const [only, another] = found;
+  if (!only) return { kind: "none" };
+  if (another) return { kind: "many" };
   const tags = (ids: readonly string[] | null | undefined) =>
     JSON.stringify([...(ids ?? [])].sort());
   if (

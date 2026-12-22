@@ -634,8 +634,8 @@ test("When Clockify's answer lacks an entry, no report is sent, and the full rep
   });
   await save(app);
   await app.run();
-  const [failed] = table(await app.page(), "Weekly reports");
-  assert.match(failed[1], /The add-on tries again in one hour\./);
+  const [failed = []] = table(await app.page(), "Weekly reports");
+  assert.match(failed[1] ?? "", /The add-on tries again in one hour\./);
   assert.deepEqual(failed.slice(2), ["", "", "", ""]);
   assert.equal(app.receiver.received.length, 0);
   await app.clock.advance(HOUR_MS);
@@ -685,7 +685,7 @@ test("Without a webhook URL the report stays on the page, and the settings refus
     );
   }
   await app.run();
-  const [row] = table(await app.page(), "Weekly reports");
+  const [row = []] = table(await app.page(), "Weekly reports");
   assert.deepEqual(row.slice(1, 5), ["Ready", "7.00 h", "5.50 h", "$360.00"]);
   assert.notEqual(row[5], "Delivered");
   assert.equal(app.receiver.received.length, 0);

@@ -121,7 +121,7 @@ test("harvest start times read in the chosen zone", () => {
     "Europe/Berlin",
     NOW,
   ).entries;
-  assert.equal(entry.start, "2026-07-01T07:00:00Z");
+  assert.equal(entry?.start, "2026-07-01T07:00:00Z");
 });
 
 test("harvest refuses a token it does not accept, without calling anything else", async () => {

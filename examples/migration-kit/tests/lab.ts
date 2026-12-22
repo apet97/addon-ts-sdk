@@ -391,21 +391,25 @@ const instant = (ms: number) =>
 
 /** The zone's offset from UTC at an instant, in ms, computed here rather than by the add-on. */
 function offsetIn(ms: number, timeZone: string) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    })
-      .formatToParts(ms)
-      .map(({ type, value }) => [type, Number(value)]),
-  );
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).formatToParts(ms);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((item) => item.type === type)?.value);
   return (
-    Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) -
+    Date.UTC(
+      part("year"),
+      part("month") - 1,
+      part("day"),
+      part("hour"),
+      part("minute"),
+    ) -
     Math.floor(ms / MINUTE) * MINUTE
   );
 }

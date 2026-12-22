@@ -4,7 +4,7 @@ The shortest path from "I need an add-on that does X" to that add-on installed i
 developer workspace. Each step names the command that proves it before you move on. For the
 template-only path without a spec, see [Getting started](getting-started.md).
 
-You need Node 24.15.0 or newer (generated projects require it), a Clockify developer workspace
+You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later. You need a Clockify developer workspace
 and a public HTTPS URL (a tunnel is fine) for the last step only. Everything before it runs offline.
 
 > **From source, until version 1.4 is on npm.** The `npx -p ...` commands below fetch 1.3.1, which

@@ -209,14 +209,14 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
         return [];
       return [{ entry, now, projectId: entry.projectId }];
     });
-    if (!changed.length) return undefined;
+    const [first] = changed;
+    if (!first) return undefined;
     const seconds = (entry: Entry & { end: string }) =>
       elapsedSeconds(entry.start, entry.end);
     const recorded = changed.map(({ entry }) =>
       amount(entry.hourlyRate as Money, seconds(entry)),
     );
     const atNow = changed.map(({ entry, now }) => amount(now, seconds(entry)));
-    const [first] = changed;
     const sameCurrency = changed.every(
       ({ entry, now }) => entry.hourlyRate?.currency === now.currency,
     );
@@ -304,8 +304,9 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
         offsetMinutes(entry.end, zone) - offsetMinutes(entry.start, zone);
       return change ? [{ entry, change }] : [];
     });
-    if (!shifted.length) return undefined;
-    const [{ entry, change }] = shifted;
+    const [first] = shifted;
+    if (!first) return undefined;
+    const { entry, change } = first;
     const worked = elapsedSeconds(entry.start, entry.end);
     const forward = change > 0;
     return {
@@ -333,8 +334,8 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
     const moved = snapshot.entries.filter(
       (entry) => localDay(entry.start, own) !== localDay(entry.start, theirs),
     );
-    if (!moved.length) return undefined;
     const [first] = moved;
+    if (!first) return undefined;
     return {
       title: "The entries fall on another day in your time zone",
       explanation:
@@ -369,12 +370,13 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
   },
   "running-entry"(snapshot, cite) {
     const running = snapshot.entries.filter((entry) => entry.end === undefined);
-    if (!running.length) return undefined;
+    const [first] = running;
+    if (!first) return undefined;
     const zone = snapshot.subject.timeZone ?? "UTC";
     return {
       title: "A timer is still running",
       explanation:
-        `${plural(running.length, "entry", "entries")} started at ${when(running[0].start, zone)} ${running.length > 1 ? "are" : "is"} still running. ` +
+        `${plural(running.length, "entry", "entries")} started at ${when(first.start, zone)} ${running.length > 1 ? "are" : "is"} still running. ` +
         "Reports and totals count an entry only once its timer stops.",
       next: "Ask the member to stop the timer, or stop it for them if they forgot.",
       evidence: running.slice(0, CITED).map(cite.entry),
