@@ -15,12 +15,14 @@ const databases = {
   sqlite() {
     const db = createSqliteDatabase(":memory:");
     onTestFinished(() => db.close());
-    return db;
+    return { db, queries: () => 0 };
   },
-  d1: () => localD1().db,
+  d1: localD1,
 };
 
-describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", (store) => {
+// A loaded machine needs seconds to load the Clockify SDK for the first test.
+const patient = { timeout: 30_000 };
+describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", patient, (store) => {
   it("lasts as long as the job runs", async () => {
     const addon = defineAddon({
       ...base,
@@ -37,15 +39,19 @@ describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", (store) => 
         }),
       },
     });
+    const { db, queries } = databases[store]();
     const twin = await openTwin({
       addon,
       emulate: emulateAddon,
       emulator: { now: NOW },
-      database: async () => ({ db: databases[store]() }),
+      database: async () => ({ db }),
     });
     onTestFinished(() => twin.close());
+    const before = queries();
     expect(await twin.runSchedules()).toMatchObject([{ job: "slow", status: "succeeded" }]);
     expect(twin.clock.state.tags.filter(({ name }) => name === "Done")).toHaveLength(1);
+    // Cloudflare ends a run after 1,000 queries. Eight minutes of waiting leave most of them for the work.
+    expect(queries() - before).toBeLessThan(150);
   });
 
   it("ends the writes of a run whose process stood still while another run took the job", async () => {
@@ -87,7 +93,7 @@ describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", (store) => 
       decisions: "model",
       handler: (request) => first.fetchHandler(request),
     });
-    const db = databases[store]();
+    const { db } = databases[store]();
     const start = (): Promise<AddonInstance> =>
       addon.instantiate({
         parentOrigin: "https://app.clockify.me",
@@ -107,7 +113,7 @@ describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", (store) => 
     const started = async (app: AddonInstance) => {
       for (const run of await app.runSchedules())
         if (run.status === "started") await run.completion;
-      await vi.waitFor(() => expect(resume).toHaveLength(completions.length));
+      await vi.waitFor(() => expect(resume).toHaveLength(completions.length), patient);
     };
     await started(first);
     // No timer of the first process fires in this time, as in a process that the system suspends.
