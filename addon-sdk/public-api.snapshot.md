@@ -8376,7 +8376,8 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_OWN_CHANGE, INVARIANT_REFUSED_MESSAGE, INVARIANT_NAMES, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_EVENTS_TAKEN, INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_OWN_CHANGE, INVARIANT_REFUSED_MESSAGE, INVARIANT_NAMES, INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export type { InvariantEntry, InvariantExpense, InvariantRecords, InvariantUser } from "./records.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
@@ -8424,6 +8425,7 @@ import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
 import type { AddonInstance } from "../define/instance.js";
 import type { AddonEvent } from "../define/observe.js";
 import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
+import type { InvariantRecords } from "./records.js";
 import { type OutsideReceiver } from "./outside.js";
 import { type TwinRefusal } from "./refusals.js";
 /**
@@ -8446,7 +8448,7 @@ export interface InvariantEmulator {
     readonly settings: unknown;
     readonly scope: unknown;
     /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
-    readonly state: Readonly<Record<string, unknown>>;
+    readonly state: InvariantRecords;
     readonly fetch: typeof globalThis.fetch;
     /** What the twin holds now: the caller's role and zone, the plan and the currencies. */
     environment(): {
@@ -8705,8 +8707,9 @@ export interface CheckInvariantsOptions {
      */
     transport?(request: Request, next: (request: Request) => Promise<Response>, world: InvariantWorld): Promise<Response>;
     /**
-     * Finish pending work, for example by running the scheduled jobs, before the settled rules. A projection needs none:
-     * its hourly job runs after this.
+     * Finish pending work before the settled rules, for example with several runs of the scheduled jobs. Without it, the
+     * scheduled jobs run once more when a settled rule does not hold yet. A projection needs none: its hourly job runs
+     * after this.
      */
     settle?(world: InvariantWorld): unknown;
     /**
@@ -8861,6 +8864,7 @@ export declare const INVARIANT_REFUSED_MESSAGE = "a job goes on to its other mes
 export declare const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults.js";
 export { INVARIANT_NAMES } from "./shown-ids.js";
+export { INVARIANT_EVENTS_TAKEN } from "./refused-events.js";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -8968,6 +8972,94 @@ export declare const INVARIANT_NAMES = "a page shows names, not IDs";
 export declare function pageWithIds(opened: ReadonlyMap<string, string>, state: Readonly<Record<string, unknown>>): string | undefined;
 /** A reason for a path that is no page excuses nothing, and one without words tells the reader of the report nothing. */
 export declare function checkShowsIds(reasons: Readonly<Record<string, string>>, pages: readonly string[]): void;
+```
+
+### testing/refused-events.d.ts
+
+```ts
+import type { InvariantEmulator } from "./invariants.js";
+export declare const INVARIANT_EVENTS_TAKEN = "the add-on takes each event that Clockify sends";
+export interface RefusedEvents {
+    /** The add-on reported an error. */
+    reported(error: unknown): void;
+    /** Send this delivery to the add-on, and note whether the add-on refuses it. */
+    watch(event: string, body: string, send: () => Promise<Response>): Promise<Response>;
+    /** The events that the add-on refused each time, with the reasons, or undefined when it took each one. */
+    message(): string | undefined;
+}
+/**
+ * Watch the answers to the deliveries of this twin. An event that a test makes with `sendWebhook` does not count, because
+ * it can be broken or forged on purpose. The twin sends no event to an add-on that is removed or switched off.
+ */
+export declare function refusedEvents(clock: InvariantEmulator): RefusedEvents;
+```
+
+### testing/records.d.ts
+
+```ts
+/** The records of the emulator that a rule reads most, as `world.clock.state` holds them. */
+interface Rate {
+    /** In minor units, such as cents. */
+    readonly amount: number;
+    readonly currency: string;
+}
+/** A time entry in `world.clock.state.entries`. A record that the suite gives can leave out what is optional here. */
+export type InvariantEntry = {
+    readonly id: string;
+    readonly userId: string;
+    readonly workspaceId: string;
+    readonly description?: string | null;
+    readonly projectId?: string | null;
+    readonly taskId?: string | null;
+    readonly tagIds?: readonly string[] | null;
+    readonly billable?: boolean;
+    /** Such as `REGULAR` or `BREAK`. */
+    readonly type?: string | null;
+    readonly isLocked?: boolean;
+    readonly customFieldValues?: readonly object[] | null;
+    readonly hourlyRate?: Rate | null;
+    readonly costRate?: Rate | null;
+    /** `end` is null while the timer runs. */
+    readonly timeInterval: {
+        readonly start: string;
+        readonly end?: string | null;
+        readonly duration?: string | null;
+    };
+};
+/** A member of the workspace in `world.clock.state.users`. The list also holds a person who left. */
+export type InvariantUser = {
+    readonly id: string;
+    readonly name: string;
+    readonly email: string;
+    readonly status?: string;
+    readonly settings?: {
+        readonly timeZone?: string;
+        readonly weekStart?: string;
+    };
+};
+/** An expense in `world.clock.state.expenses`. */
+export type InvariantExpense = {
+    readonly id: string;
+    readonly userId: string;
+    readonly workspaceId: string;
+    readonly date: string;
+    readonly categoryId: string;
+    readonly projectId?: string | null;
+    readonly taskId?: string | null;
+    readonly notes?: string | null;
+    readonly quantity: number;
+    /** In cents. */
+    readonly total: number;
+    readonly billable?: boolean;
+    readonly locked?: boolean;
+};
+/** The lists of `world.clock.state`. Check the type of each other list where you read it. */
+export type InvariantRecords = Readonly<Record<string, unknown>> & {
+    readonly entries: InvariantEntry[];
+    readonly users: InvariantUser[];
+    readonly expenses: InvariantExpense[];
+};
+export {};
 ```
 
 ### testing/projections.d.ts
