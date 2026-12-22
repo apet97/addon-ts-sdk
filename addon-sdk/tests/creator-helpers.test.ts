@@ -146,7 +146,7 @@ describe("the kit's helper-operations.json", () => {
     };
     expect(helperOperations({ directory: kit, entry: "src/define/index.ts" })).toEqual(expected);
     expect(JSON.parse(readFileSync(join(kit, "helper-operations.json"), "utf8"))).toEqual(expected);
-  }, 60_000);
+  }, timeoutMs);
 });
 
 describe("a direct call of an operation whose time window Clockify reads on the caller's clock", () => {
