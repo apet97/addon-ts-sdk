@@ -45,6 +45,11 @@ defineAddon({
         ctx.clockify.workspaces.get({ workspaceId: "another" });
         // @ts-expect-error Another handler cannot grant this handler access.
         ctx.clockify.users.getCurrentUser();
+        ctx.clockify.workspaces.get({}, { timeoutInSeconds: 5 });
+        // @ts-expect-error The add-on's client decides how often it sends a request again.
+        ctx.clockify.workspaces.get({}, { maxRetries: 0 });
+        // @ts-expect-error It never sends a write again by itself.
+        ctx.clockify.workspaces.get({}, { retryMutationMethods: true });
       },
     }),
   }),

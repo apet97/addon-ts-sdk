@@ -9264,9 +9264,18 @@ export type TokenSource = {
     readonly componentToken: string;
 };
 type Workspace = ReturnType<ClockifyClient["workspace"]>;
+/**
+ * The options of a call, without those that say how often it is sent again: the add-on's client decides that itself, and
+ * they would change nothing.
+ */
+type BridgeOptions<Options> = Options extends object ? Omit<Options, "maxRetries" | "retryMutationMethods"> : Options;
+/** A call of the SDK's client. Its second parameter holds the options. */
+type BridgeCall<Call> = Call extends (...args: infer Args) => infer Result ? (...args: {
+    [Index in keyof Args]: Index extends "1" ? BridgeOptions<Args[Index]> : Args[Index];
+}) => Result : Call;
 export type BridgeWorkspace<Name extends AddonScopeOperationName = AddonScopeOperationName> = Pick<Workspace, "workspaceId"> & {
     readonly [Resource in keyof Workspace & string as Extract<Name, `${Resource}.${string}`> extends never ? never : Resource]: {
-        readonly [Method in keyof Workspace[Resource] & string as `${Resource}.${Method}` extends Name ? Method : never]: Workspace[Resource][Method];
+        readonly [Method in keyof Workspace[Resource] & string as `${Resource}.${Method}` extends Name ? Method : never]: BridgeCall<Workspace[Resource][Method]>;
     };
 };
 export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName> = ServiceOriginOptions & Pick<BridgeGuardOptions, "fetch" | "writeFence" | "writes" | "repeatFence"> & {

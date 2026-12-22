@@ -40,11 +40,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `@apet97/clockify-addon-sdk/define` no longer exports `JOB_RATE_LIMIT_WAITS`. The job bridge's
   limits now come from the paired Clockify SDK's behaviour model, and a job's read repeats within
   one budget per call, shared by the bridge guard and the Clockify SDK's retry loop:
-  `policy.addon.waits` (5). `ctx.clockify` and `bridge.workspace` ignore a call's own `maxRetries`;
-  on the full client, `bridge.client`, it sets the budget. Before, the guard's 5 waits came on
-  top of any SDK retries, and a per-call `maxRetries` could multiply them. A job read answered with
-  a 5xx is now repeated too, after the fence check; a failed fence check ends the call. Bound
-  workspace calls no longer pass an explicit `maxRetries: 0`; the client's 0 still applies outside
+  `policy.addon.waits` (5). The calls of `ctx.clockify` and `bridge.workspace` take no `maxRetries` and no
+  `retryMutationMethods`, which change nothing there; on the full client, `bridge.client`, `maxRetries` sets
+  the budget. Before, the guard's 5 waits came on top of any SDK retries, and a per-call `maxRetries` could
+  multiply them. A job read answered with a 5xx is now repeated too, after the fence check; a failed fence
+  check ends the call. Bound workspace calls no longer pass an explicit `maxRetries: 0`; the client's 0 still applies outside
   jobs. Before: `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
   `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`.
 - `AddonJobContext` gained the required members `deliver`, `outside`, `variables` and `secrets`, every other handler
