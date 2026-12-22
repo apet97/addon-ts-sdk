@@ -1061,6 +1061,200 @@ describe("spec project ownership", () => {
     await checkGeneratedAddon({ directory });
   });
 
+  /** The creator of another version: this one, with a change to the files that it writes. */
+  async function otherGenerator(change: (files: Record<string, string>) => void) {
+    const source = "../../create-clockify-addon/src/project.mjs";
+    vi.resetModules();
+    vi.doMock(source, async (importOriginal) => {
+      const original = await importOriginal<{ project(...args: unknown[]): object }>();
+      const written = (...args: unknown[]) => {
+        const files = { ...original.project(...args) } as Record<string, string>;
+        change(files);
+        return files;
+      };
+      return { ...original, project: written };
+    });
+    onTestFinished(() => {
+      vi.doUnmock(source);
+      vi.resetModules();
+    });
+    return (await import("../../create-clockify-addon/src/spec.mjs")) as {
+      generateFromSpec: typeof generateFromSpec;
+    };
+  }
+  /** Files that the generator writes once, a handler stub among them. */
+  const writtenOnce = [
+    "AGENTS.md",
+    "eslint.config.mjs",
+    "llms.txt",
+    "src/handlers/components.audit.ts",
+    "src/index.ts",
+    "tests/addon.e2e.test.ts",
+    "tests/twin.ts",
+    "tsconfig.json",
+  ];
+  /** An older generator, whose text of each such file, a script and two dependencies differ. */
+  function olderFiles(files: Record<string, string>) {
+    for (const name of writtenOnce)
+      files[name] = name.endsWith(".json")
+        ? files[name]!.replace("ES2022", "ES2021")
+        : name.endsWith("s") // .ts and .mjs
+          ? `${files[name]}\nexport const older = {written: "by an older generator", list: [1, 2]};\n`
+          : `${files[name]}\nolder line\n`;
+    const pkg = JSON.parse(files["package.json"]!);
+    pkg.scripts.dev = "tsx --watch --test tests/addon.e2e.test.ts";
+    pkg.devDependencies.tsx = "^4.0.0";
+    pkg.dependencies.dropped = "^1.0.0";
+    files["package.json"] = JSON.stringify(pkg);
+  }
+  const olderEntries = [
+    "package.json script dev",
+    "package.json devDependency tsx",
+    "package.json dependency dropped",
+  ];
+  async function contents(at: (name: string) => string, names: readonly string[]) {
+    return Object.fromEntries(
+      await Promise.all(names.map(async (name) => [name, await readFile(at(name), "utf8")])),
+    ) as Record<string, string>;
+  }
+
+  it(
+    "fails the check on files that an older generator wrote, and regenerates them",
+    async () => {
+      const older = await fixture();
+      const current = await fixture();
+      const generator = await otherGenerator(olderFiles);
+      await generator.generateFromSpec({ directory: older.directory, spec: project });
+      await generateFromSpec({ directory: current.directory, spec: project });
+      const names = [...writtenOnce, "package.json"];
+      const failed = await runCreator([older.directory, "--check"]);
+      expect(failed.exitCode).toBe(1);
+      expect(failed.stderr).toContain("E_GENERATED_DRIFT");
+      expect(failed.stderr).toContain("npm run regenerate");
+      for (const name of [...writtenOnce, ...olderEntries]) expect(failed.stderr).toContain(name);
+
+      const repaired = await runCreator([older.directory, "--regenerate"]);
+      expect(repaired.exitCode, repaired.stderr).toBe(0);
+      expect(repaired.stdout).not.toContain("kept");
+      expect(await contents(older.at, names)).toEqual(await contents(current.at, names));
+      const checked = await runCreator([older.directory, "--check"]);
+      expect(checked.exitCode, checked.stderr).toBe(0);
+    },
+    childProcessTimeoutMs,
+  );
+
+  it(
+    "keeps what a person edited, and says once that the generator now writes it differently",
+    async () => {
+      const { directory, at } = await fixture();
+      const generator = await otherGenerator(olderFiles);
+      await generator.generateFromSpec({ directory, spec: project });
+      // One changed comment is an edit too.
+      const edited = ["src/handlers/components.audit.ts", "tests/addon.e2e.test.ts"];
+      for (const name of edited)
+        await writeFile(at(name), `// my note\n${await readFile(at(name), "utf8")}`);
+      const mine = await contents(at, edited);
+      const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+      pkg.scripts.dev = "node my-dev.js";
+      delete pkg.devDependencies.tsx;
+      await writeFile(at("package.json"), JSON.stringify(pkg));
+
+      const failed = await runCreator([directory, "--check"]);
+      expect(failed.stderr).toContain("tests/twin.ts");
+      for (const name of [...edited, "script dev", "devDependency tsx"])
+        expect(failed.stderr).not.toContain(name);
+
+      const first = await runCreator([directory, "--regenerate"]);
+      expect(first.exitCode, first.stderr).toBe(0);
+      expect(first.stdout).toMatch(/^kept tests\/addon\.e2e\.test\.ts: .*newer/m);
+      expect(first.stdout).toMatch(
+        /^kept package\.json script dev: .*node --import tsx --watch --test/m,
+      );
+      // A written handler is the project's own code: its stub is of no use any more.
+      expect(first.stdout.match(/^kept /gm)).toHaveLength(2);
+      const second = await runCreator([directory, "--regenerate"]);
+      expect(second.stdout).not.toContain("kept");
+      expect(await contents(at, edited)).toEqual(mine);
+      const result = JSON.parse(await readFile(at("package.json"), "utf8"));
+      expect(result.scripts.dev).toBe("node my-dev.js");
+      expect(result.devDependencies).not.toHaveProperty("tsx");
+      const checked = await runCreator([directory, "--check"]);
+      expect(checked.exitCode, checked.stderr).toBe(0);
+    },
+    childProcessTimeoutMs,
+  );
+
+  it.each([
+    { singleQuote: true, semi: false, printWidth: 40, trailingComma: "none" },
+    { useTabs: true, printWidth: 160, bracketSpacing: false, quoteProps: "consistent" },
+    { objectWrap: "collapse", arrowParens: "avoid", proseWrap: "always", endOfLine: "crlf" },
+  ] as const)(
+    "does not take the Prettier format %j for an edit",
+    async (style) => {
+      const { format } = await import("prettier");
+      const older = await fixture();
+      const current = await fixture();
+      const generator = await otherGenerator(olderFiles);
+      await generator.generateFromSpec({ directory: older.directory, spec: project });
+      await generateFromSpec({ directory: current.directory, spec: project });
+      const reformat = async (at: (name: string) => string) => {
+        const generated = (await readdir(at("src/generated"))).map(
+          (name) => `src/generated/${name}`,
+        );
+        const names = [...writtenOnce, ...generated, "manifest.json"];
+        for (const name of names) {
+          const text = await readFile(at(name), "utf8");
+          const styled = name.endsWith(".txt")
+            ? text.replaceAll("\n", "\r\n")
+            : await format(text, { filepath: name, ...style });
+          await writeFile(at(name), styled);
+        }
+        return names;
+      };
+      const names = await reformat(current.at);
+      const styled = await contents(current.at, names);
+      await checkGeneratedAddon({ directory: current.directory });
+      await generateFromSpec({ directory: current.directory });
+      expect(await contents(current.at, names)).toEqual(styled);
+
+      await reformat(older.at);
+      await expect(checkGeneratedAddon({ directory: older.directory })).rejects.toMatchObject({
+        code: "E_GENERATED_DRIFT",
+        item: expect.stringContaining("tests/twin.ts"),
+      });
+      expect((await generateFromSpec({ directory: older.directory })).kept).toEqual([]);
+      for (const name of writtenOnce)
+        expect(await readFile(older.at(name), "utf8"), name).not.toMatch(/older|ES2021/);
+    },
+    childProcessTimeoutMs,
+  );
+
+  it("asks for one regeneration when package.json does not record the generated files", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: project });
+    const pkg = JSON.parse(await readFile(at("package.json"), "utf8"));
+    const { runtime, store, name } = pkg.clockifyAddon;
+    // The marker before the generator recorded what it wrote: it listed the package.json keys only.
+    const generated = { scripts: Object.keys(pkg.scripts) };
+    pkg.clockifyAddon = { runtime, store, once: false, name, generated };
+    delete pkg.scripts.studio;
+    await writeFile(at("package.json"), JSON.stringify(pkg));
+    await writeFile(at("tests/twin.ts"), "export const unknown = 1;\n");
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_GENERATED_DRIFT",
+      item: expect.stringContaining("package.json clockifyAddon.generated"),
+    });
+    const { kept } = await generateFromSpec({ directory });
+    expect(kept.map(({ item }) => item)).toEqual(["package.json script studio", "tests/twin.ts"]);
+    for (const { message } of kept) expect(message).toContain("no record");
+    expect(await readFile(at("tests/twin.ts"), "utf8")).toBe("export const unknown = 1;\n");
+    expect(JSON.parse(await readFile(at("package.json"), "utf8")).scripts).not.toHaveProperty(
+      "studio",
+    );
+    await checkGeneratedAddon({ directory });
+    expect((await generateFromSpec({ directory })).kept).toEqual([]);
+  });
+
   it("keeps user dependencies and only installs a hash implementation for once mode", async () => {
     const { directory, at } = await fixture();
     const spec = { ...project, webhooks: { count: { events: "NEW_TAG", mode: "once" } } };
@@ -1107,67 +1301,71 @@ describe("spec project ownership", () => {
     expect((await regenerated(edited.clockifyAddon)).scripts).not.toHaveProperty("studio");
     const { generated, ...unrecorded } = edited.clockifyAddon;
     expect((await regenerated(unrecorded)).scripts).not.toHaveProperty("studio");
-    const scripts = generated.scripts.filter((name: string) => name !== "studio");
+    const { studio: _, ...scripts } = generated.scripts;
     const added = await regenerated({ ...unrecorded, generated: { ...generated, scripts } });
     expect(added.scripts.studio).toBe("create-clockify-addon --studio");
     expect(added.clockifyAddon.generated).toEqual(generated);
     await checkGeneratedAddon({ directory });
   });
 
-  it("fails the check on a changed verify script or a missing Stop hook, and regenerates them beside the project's own entries", async () => {
-    const { directory, at } = await fixture();
-    await generateFromSpec({ directory, spec: project });
-    const files = ["package.json", ".claude/settings.json", ".gitignore"].map(at);
-    const [pkg, settings, ignore] = files as [string, string, string];
-    const json = async (file: string) => JSON.parse(await readFile(file, "utf8"));
-    const generated = { pkg: await json(pkg), settings: await json(settings) };
-    const ignored = await readFile(ignore, "utf8");
-    // The project's own entries: a script of its own, a start command, test flags, a Claude permission and an ignored folder.
-    const own = {
-      report: "node report.js",
-      start: "node custom.js",
-      test: "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
-    };
-    const permissions = { allow: ["Bash(npm test)"] };
-    await writeFile(
-      pkg,
-      JSON.stringify({ ...generated.pkg, scripts: { ...generated.pkg.scripts, ...own } }),
-    );
-    await writeFile(settings, JSON.stringify({ ...generated.settings, permissions }));
-    await writeFile(ignore, "reports/\n" + ignored.replace("node_modules/\n", ""));
-    await checkGeneratedAddon({ directory });
+  it(
+    "fails the check on a changed verify script or a missing Stop hook, and regenerates them beside the project's own entries",
+    async () => {
+      const { directory, at } = await fixture();
+      await generateFromSpec({ directory, spec: project });
+      const files = ["package.json", ".claude/settings.json", ".gitignore"].map(at);
+      const [pkg, settings, ignore] = files as [string, string, string];
+      const json = async (file: string) => JSON.parse(await readFile(file, "utf8"));
+      const generated = { pkg: await json(pkg), settings: await json(settings) };
+      const ignored = await readFile(ignore, "utf8");
+      // The project's own entries: a script of its own, a start command, test flags, a Claude permission and an ignored folder.
+      const own = {
+        report: "node report.js",
+        start: "node custom.js",
+        test: "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
+      };
+      const permissions = { allow: ["Bash(npm test)"] };
+      await writeFile(
+        pkg,
+        JSON.stringify({ ...generated.pkg, scripts: { ...generated.pkg.scripts, ...own } }),
+      );
+      await writeFile(settings, JSON.stringify({ ...generated.settings, permissions }));
+      await writeFile(ignore, "reports/\n" + ignored.replace("node_modules/\n", ""));
+      await checkGeneratedAddon({ directory });
 
-    // A verify script that skips its checks, a lint script that cannot fail, and no Stop hook.
-    const weakened = { verify: "npm run verify:fast", lint: "true" };
-    await writeFile(
-      pkg,
-      JSON.stringify({
-        ...generated.pkg,
-        scripts: { ...generated.pkg.scripts, ...own, ...weakened },
-      }),
-    );
-    await writeFile(settings, JSON.stringify({ permissions }));
-    const failed = await runCreator([directory, "--check"]);
-    expect(failed.exitCode).toBe(1);
-    expect(failed.stderr).toContain("E_GENERATED_DRIFT");
-    for (const item of [
-      "package.json script verify",
-      "package.json script lint",
-      ".claude/settings.json Stop hook",
-      "create-clockify-addon --regenerate",
-    ])
-      expect(failed.stderr).toContain(item);
-    for (const name of Object.keys(own)) expect(failed.stderr).not.toContain(`script ${name}`);
+      // A verify script that skips its checks, a lint script that cannot fail, and no Stop hook.
+      const weakened = { verify: "npm run verify:fast", lint: "true" };
+      await writeFile(
+        pkg,
+        JSON.stringify({
+          ...generated.pkg,
+          scripts: { ...generated.pkg.scripts, ...own, ...weakened },
+        }),
+      );
+      await writeFile(settings, JSON.stringify({ permissions }));
+      const failed = await runCreator([directory, "--check"]);
+      expect(failed.exitCode).toBe(1);
+      expect(failed.stderr).toContain("E_GENERATED_DRIFT");
+      for (const item of [
+        "package.json script verify",
+        "package.json script lint",
+        ".claude/settings.json Stop hook",
+        "create-clockify-addon --regenerate",
+      ])
+        expect(failed.stderr).toContain(item);
+      for (const name of Object.keys(own)) expect(failed.stderr).not.toContain(`script ${name}`);
 
-    expect((await runCreator([directory, "--regenerate"])).exitCode).toBe(0);
-    const checked = await runCreator([directory, "--check"]);
-    expect(checked.exitCode, checked.stderr).toBe(0);
-    expect((await json(pkg)).scripts).toEqual({ ...generated.pkg.scripts, ...own });
-    expect(await json(settings)).toEqual({ ...generated.settings, permissions });
-    expect((await readFile(ignore, "utf8")).split("\n").sort()).toEqual(
-      ["reports/", ...ignored.split("\n")].sort(),
-    );
-  });
+      expect((await runCreator([directory, "--regenerate"])).exitCode).toBe(0);
+      const checked = await runCreator([directory, "--check"]);
+      expect(checked.exitCode, checked.stderr).toBe(0);
+      expect((await json(pkg)).scripts).toEqual({ ...generated.pkg.scripts, ...own });
+      expect(await json(settings)).toEqual({ ...generated.settings, permissions });
+      expect((await readFile(ignore, "utf8")).split("\n").sort()).toEqual(
+        ["reports/", ...ignored.split("\n")].sort(),
+      );
+    },
+    childProcessTimeoutMs,
+  );
 
   it("refuses invalid inputs and foreign targets before changing any files", async () => {
     const { directory, at } = await fixture();

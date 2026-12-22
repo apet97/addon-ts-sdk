@@ -92,7 +92,9 @@ export async function startTwin(
       reply(await dispatch(new Request(manifest.baseUrl + path, init))),
     /**
      * Act as the workspace owner on the emulated Clockify REST API, to seed or read back what the
-     * handler uses: user("POST", "/tags", {name:"Old"}), user("GET", "/projects").
+     * handler uses: user("POST", "/tags", {name:"Old"}), user("GET", "/projects"). The emulator sends
+     * the webhooks of a change to the add-on before it answers, so the next line can check what a
+     * webhook handler did.
      */
     user: async (method: string, path: string, body?: unknown) =>
       reply(

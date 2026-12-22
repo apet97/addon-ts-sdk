@@ -232,14 +232,14 @@ const commands = {
   start: "Start the add-on. It needs the variables in `deploy.md`.",
   typecheck: "Type-check the project.",
   "spec:check":
-    "Check that the spec, handlers and generated files agree. Read-only.",
+    "Check that the spec, handlers and generated files agree. A file that an older generator wrote fails; run `npm run regenerate`. Read-only.",
   doctor: "Check the spec and list missing or unused handler files. Read-only.",
   ready:
     "Check Marketplace readiness, with the add-on running in the emulator.",
   studio:
     "Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.",
   regenerate:
-    "Rebuild `src/generated/`, `manifest.json` and the skill, and add missing handler files.",
+    "Rebuild `src/generated/`, `manifest.json` and the skill, replace each file that an older generator wrote and you did not edit, and add missing handler files. A `kept` line names a file that you edited and that the generator now writes differently.",
   lint: "Run ESLint.",
   format:
     "Format every file with Prettier. The Claude Stop hook runs it first.",
@@ -729,7 +729,7 @@ function references(types, scripts, projects) {
       ),
       'A view is a GET: `twin.call("/api/budget?projectId=" + project.id)`. The emulator\'s workspace already holds users, projects, clients, tags and entries; `twin.user("GET", "/projects")` lists them. A handler that throws prints a `[clockify-addon]` line with the cause, and the reply is 500.',
       "## The generated end-to-end test",
-      "The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. It needs no Clockify account. Put more tests beside it. `npm test` runs `tests/*.test.ts`.",
+      "The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. It needs no Clockify account. `npm run regenerate` updates this file and `tests/twin.ts` until you edit them, so put more tests beside them. `npm test` runs `tests/*.test.ts`.",
       "The generated test checks that each request succeeds, not what the add-on does. To check a behaviour, act as a person in the emulator inside that test, after `INSTALLED`, then read the result. `clock.advance(0)` delivers the webhooks that the change triggered. A failing handler prints a `[clockify-addon]` line with the cause.",
       block(
         "ts",
@@ -1188,7 +1188,13 @@ if (
     .filter((name) => !name.startsWith("."))
     .map((name) => join(repository, "examples", name))
     .filter((directory) => existsSync(join(directory, "addon.spec.json")));
-  for (const directory of examples) await generateFromSpec({ directory });
+  for (const directory of examples) {
+    const { kept } = await generateFromSpec({ directory });
+    for (const { item, message } of kept)
+      console.log(
+        `${relative(repository, directory)}: kept ${item}: ${message}`,
+      );
+  }
   console.log(
     `Wrote ${Object.keys(files).length} agent docs. Regenerated ${examples.length} examples.`,
   );

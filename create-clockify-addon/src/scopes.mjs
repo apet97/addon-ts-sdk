@@ -2,7 +2,6 @@ import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { format } from "prettier";
 import {
   client,
   compileSpec,
@@ -17,6 +16,7 @@ import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { project } from "./project.mjs";
 import { resourceFlow } from "./resource-flow.mjs";
 import { refuse } from "./schema.mjs";
+import { formatted, sameText } from "./text.mjs";
 
 const handlers = "src/handlers/";
 
@@ -665,7 +665,7 @@ export async function checkAddonScopes(options = {}) {
     const text = await readFile(join(directory, file), "utf8").catch(() => "");
     return (
       Object.hasOwn(stubs, file) &&
-      text === (await format(stubs[file], { filepath: file }))
+      (await sameText(file, text, await formatted(file, stubs[file])))
     );
   };
   for (const [id, group] of groups) {

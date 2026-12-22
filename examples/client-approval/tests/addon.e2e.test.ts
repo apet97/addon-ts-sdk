@@ -7,13 +7,13 @@ import {
   schedules,
   webhookExamples,
 } from "../src/generated/fixtures.js";
+import { approvalsStandIn } from "./approvals-stand-in.js";
 import { assets } from "../src/generated/pages.js";
 import expected from "../manifest.json" with { type: "json" };
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { approvalsStandIn } from "./approvals-stand-in.js";
 
 const jobPolls = 500;
 const pollMs = 10;
@@ -97,20 +97,25 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     assert.equal(asset.status, 200, path);
     assert.equal(await asset.text(), body, path);
   }
-  for (const { path, method, admin, start } of routes) {
-    const response = await clock.sendFromComponent(path, { method });
+  for (const { path, method, admin, start, url = path, body } of routes) {
+    const response = await clock.sendFromComponent(url, { method, body });
     assert.equal(response.status, 200, path);
-    const reply = (await response.json()) as {
+    // A view may send a file such as a CSV; only a JSON reply carries a job status.
+    const json = (response.headers.get("content-type") ?? "").startsWith(
+      "application/json",
+    );
+    const reply = (json ? await response.json() : {}) as {
       status?: unknown;
       subjectId?: unknown;
     };
+    if (!json) await response.body?.cancel();
     if (start) {
       assert.equal(reply.status, "started", path);
       await finished(String(reply.subjectId), start.succeeded);
     }
     if (admin)
       assert.equal(
-        (await clock.sendFromComponent(path, { method, role: "member" }))
+        (await clock.sendFromComponent(url, { method, body, role: "member" }))
           .status,
         403,
         path,
@@ -133,11 +138,28 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     if (type === "SETTINGS_UPDATED")
       assert.ok((await clock.sendLifecycle(type, { settings: [] })).ok, type);
   }
+  // Each example names a record the emulator holds, so a handler that reads the entity again finds it.
+  const tables = [
+    [/TIMER|TIME_ENTRY/, "entries"],
+    [/PROJECT/, "projects"],
+    [/CLIENT/, "clients"],
+    [/TAG/, "tags"],
+  ] as const;
+  const seeded = (event: string) => {
+    const table = tables.find(([pattern]) => pattern.test(event))?.[1];
+    const record = table ? clock.state[table][0] : undefined;
+    return record
+      ? {
+          id: record.id,
+          ...(typeof record.userId === "string" && { userId: record.userId }),
+        }
+      : {};
+  };
   for (const { event, path, payload, once } of webhookExamples) {
     const send = () =>
       clock.sendWebhook(
         event,
-        { ...payload, workspaceId: clock.workspaceId },
+        { ...payload, ...seeded(event), workspaceId: clock.workspaceId },
         { path },
       );
     const delivery = await send();

@@ -31,10 +31,25 @@ The original templates do not need them.
 Until the versions that the generator writes to `package.json` are on npm, build
 them from source as the [repository README](https://github.com/apet97/addon-ts-sdk#build-your-first-add-on)
 shows (`npm run local:setup`, then `npm run build`) and start a project with `npm run local:new`.
-Regeneration keeps
-dependency specs that you changed. It does not add back a generated dependency
-or script that you removed. `clockifyAddon.generated` in `package.json` records
-the keys that the last generation wrote.
+
+The generator writes some files once and then leaves them to you: `src/index.ts`,
+the handler stubs, `tests/twin.ts`, `tests/addon.e2e.test.ts`,
+`tests/routes.test.ts`, `AGENTS.md`, `CLAUDE.md`, `llms.txt`, `tsconfig.json`,
+`eslint.config.mjs` and `wrangler.toml`. It treats the scripts, dependencies and engines that it
+writes to `package.json` in the same way. `clockifyAddon.generated` in
+`package.json` records a digest of each one as the last generation would write
+it. So a newer generator knows what you edited:
+
+| The file or entry                                 | `npm run spec:check`           | `npm run regenerate`                                           |
+| ------------------------------------------------- | ------------------------------ | -------------------------------------------------------------- |
+| still holds what an older generator wrote         | fails with `E_GENERATED_DRIFT` | replaces it                                                    |
+| was edited by you, or removed from `package.json` | passes                         | keeps it, and prints a `kept` line for each newer version once |
+| differs and has no record                         | fails with `E_GENERATED_DRIFT` | keeps it, prints a `kept` line and records it                  |
+
+A change that Prettier can make, or a change of line endings, is not an edit. A
+handler that you wrote gets no `kept` line. To take the newer version of an
+edited file, move your file away, run `npm run regenerate` and copy your changes
+back.
 
 The generator owns the scripts that `npm run verify` and the Claude Stop hook
 run, except `test`, and the Stop hook in `.claude/settings.json`.
@@ -124,9 +139,9 @@ files, review the files that `npm run doctor` reports as unused, run
 
 | Command               | Behavior                                                                                                                                 |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json` and creates missing handler files. It keeps existing handlers.                             |
+| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json`, replaces files of an older generator and creates missing ones. It keeps your edits.       |
 | `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                          |
-| `npm run spec:check`  | Also reports missing, extra or edited generated files, verify scripts and Stop hook. Both checks are read-only.                          |
+| `npm run spec:check`  | Also reports missing, extra, edited or outdated generated files, verify scripts and Stop hook. Both checks are read-only.                |
 | `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass. |
 | `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler that lists `uses` is still the generated stub.               |
 | `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                |
@@ -223,7 +238,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_VARIABLE_UNDECLARED`                            | Declare the variable in `outside.<id>.variables` and read `ctx.outside.<id>.variables`.                                               |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
-| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
+| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook. It keeps the files that you edited.    |
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                          |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                  |
 
@@ -491,7 +506,9 @@ const { ready, checks } = await checkAddonReadiness({
 Pass an `AddonSpec` object or file path as `spec`. Calling `doctorAddonSpec({ spec })`
 with an object and no directory validates the input before generation.
 `doctorAddonSpec` also accepts an `operations` catalog to validate against
-another client build. The three functions return an `AddonSpecReport`. Catch
+another client build. The three functions return an `AddonSpecReport`. The
+report of `generateFromSpec` also lists `kept`: each edited file or
+`package.json` entry that the generator now writes differently. Catch
 `AddonSpecError` to read `code`, `item` and `reason`. Pass `sdkSpec`,
 `clientSpec`, `testkitSpec` or `creatorSpec` to `generateFromSpec` to write
 that dependency spec, for example a `file:` tarball. An explicit value

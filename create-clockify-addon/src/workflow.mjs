@@ -14,7 +14,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { format } from "prettier";
 import { compileSpec, peer } from "./compile.mjs";
 import {
   decisionRisks,
@@ -49,6 +48,7 @@ import {
   planRule,
   storageRule,
 } from "./spec-rules.mjs";
+import { formatted, sameText } from "./text.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -102,10 +102,6 @@ async function read(directory, name) {
     if (error.code === "ENOENT") return undefined;
     throw error;
   }
-}
-
-async function formatted(name, text) {
-  return format(text, { filepath: name });
 }
 
 async function put(directory, name, text) {
@@ -972,7 +968,7 @@ async function stubHandlers(directory) {
     const text = await read(directory, file);
     if (
       text !== undefined &&
-      text === (await formatted(file, stubs[file])) &&
+      (await sameText(file, text, await formatted(file, stubs[file]))) &&
       (slot.uses.length || logicSlots.has(slot.type))
     )
       found.push(file);
@@ -1576,7 +1572,12 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
     const generated = await generateApprovedAddon({ directory: target });
     done(
       "generate",
-      `Generated ${generated.handlers.length} handlers and ${generated.scopes.length} scopes.`,
+      [
+        `Generated ${generated.handlers.length} handlers and ${generated.scopes.length} scopes.`,
+        ...generated.kept.map(
+          ({ item, message }) => `Kept ${item}: ${message}`,
+        ),
+      ].join(" "),
     );
     const install = await installState(target, state.current.spec.store);
     if (install) return stop("install", install, "npm install");

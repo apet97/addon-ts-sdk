@@ -228,6 +228,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
   STANDARD.
+- `create-clockify-addon --check` and `--regenerate` know a file that an older generator wrote. The
+  generator writes some files once (`src/index.ts`, `tests/twin.ts`, `tests/addon.e2e.test.ts`,
+  handler stubs and others), and some scripts and dependencies. Before, an old one stayed and
+  nothing said so. `clockifyAddon.generated` in `package.json` now records a digest of each. While a
+  file still holds the generator's old text, `--check` fails with `E_GENERATED_DRIFT` and
+  `--regenerate` replaces it. A file that you edited stays and the check passes; `--regenerate`
+  prints a `kept` line once when the generator writes a newer version, and `generateFromSpec`
+  returns these lines in `kept`. A change that Prettier can make is not an edit, in `src/generated/`
+  too. The first check of an existing project fails until you run `--regenerate`, which adds the
+  record.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
@@ -819,7 +829,6 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `possibly-committed` `unreadable`.
 
 - `--regenerate` does not add back a generated dependency or script that you removed.
-  `clockifyAddon.generated` in `package.json` records the keys that the last generation wrote.
 - The first generation from a spec with `icon` copies the icon from beside the spec.
 - The spec quick start in the creator README installs both peers with `npx -p`.
 - A signed link reads the clock at each check. Fake timers now expire a link without the `now` option.
