@@ -26,6 +26,7 @@ import {
 } from "../../create-clockify-addon/src/planted/run.mjs";
 import { steady } from "../../create-clockify-addon/src/planted/steady.mjs";
 import { bundleAddon } from "../../create-clockify-addon/src/workflow.mjs";
+import { noWorker } from "./node-needs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const modules = join(repository, "node_modules");
@@ -724,7 +725,10 @@ test("two entries", async () => assert.equal((await ids({ timeEntries: { listFor
 test("the longest", () => assert.equal(longest([5, 5, 3]), 5));`),
   };
 
-  it("notices a bug that only a test in a Worker checks, and says that it records nothing there", async () => {
+  it("notices a bug that only a test in a Worker checks, and says that it records nothing there", async ({
+    skip,
+  }) => {
+    if (noWorker) return skip(noWorker);
     const directory = await project({
       "addon.spec.json": JSON.stringify({ runtime: "worker" }),
       "src/a.ts": `import { dayIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
