@@ -489,6 +489,7 @@ const refusals = {
   "open-subject-exists": "A job of this type is already open in this workspace. Wait until it ends.",
   "installation-removed": "The add-on is not installed in this workspace.",
   "lost-lease": "Another worker took the job. Try again.",
+  "query-limit": "The request used too many database queries to start a job. Tell the add-on developer.",
 };
 const failures = {
   401: "Your session expired. Open the page again.",

@@ -203,13 +203,19 @@ export function createRequestBudget(
   ): typeof fetch {
     const over = new AbortController();
     const { owner } = options;
-    const run = owner && {
-      owned: owner.owned,
-      check: () =>
-        owner.check().catch((error: unknown) => {
-          if (jobFenceErrorOf(error)) over.abort(error);
-          throw error;
-        }),
+    function ends(error: unknown): never {
+      if (jobFenceErrorOf(error)) over.abort(error);
+      throw error;
+    }
+    const run: RequestOwner | undefined = owner && {
+      owned() {
+        try {
+          return owner.owned();
+        } catch (error) {
+          return ends(error);
+        }
+      },
+      check: () => owner.check().catch(ends),
     };
     return async (input, init) => {
       const request = input instanceof Request ? input : undefined;
@@ -237,8 +243,8 @@ export function createRequestBudget(
             waitedMs: Math.round(wait),
           });
         try {
-          const ends = signal ? [signal, over.signal] : [over.signal];
-          const sending = await acquire(workspaceId, run, ends, (waited) => {
+          const signals = signal ? [signal, over.signal] : [over.signal];
+          const sending = await acquire(workspaceId, run, signals, (waited) => {
             wait = waited;
             started = now();
             return dispatch(input, init);

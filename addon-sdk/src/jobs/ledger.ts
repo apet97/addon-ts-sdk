@@ -78,6 +78,8 @@ export function rowProcessor<T extends JobStateTableSpec>(
   fence: JobFence,
   limit: number,
   maxQueued: number,
+  /** Learns that a row was sent or ended, so that the next run does not send it again. */
+  advanced: () => void,
 ) {
   const id = subject.id;
   async function claim(rowKey: string, marker: string) {
@@ -192,7 +194,9 @@ export function rowProcessor<T extends JobStateTableSpec>(
       await fence();
       throw new JobFenceError("lost-lease");
     }
-    return rowFrom(saved);
+    const next = rowFrom(saved);
+    if (next.status !== row.status) advanced();
+    return next;
   }
 
   /**

@@ -350,8 +350,8 @@ export function services(
   const startSetup = (identity: Identity, waitUntil?: WaitUntil) =>
     jobs.startSetup(identity, binding(identity.workspaceId, identity.addonId), waitUntil);
   /** Start the set-up of an installation again when it did not finish. */
-  const resumeSetup = (identity: Identity, waitUntil?: WaitUntil) =>
-    jobs.resumeSetup(identity, binding(identity.workspaceId, identity.addonId), waitUntil);
+  const resumeSetup = (identity: Identity, waitUntil?: WaitUntil, shared?: boolean) =>
+    jobs.resumeSetup(identity, binding(identity.workspaceId, identity.addonId), waitUntil, shared);
 
   async function context(
     request: ContextRequest,

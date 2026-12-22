@@ -37,6 +37,20 @@ const addon = defineAddon({
   store: "sqlite",
   actions: (action) => ({
     now: action({ handler: (ctx) => json({ now: ctx.now() }) }),
+    pause: action({
+      handler: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60_000));
+        return json({ ok: true });
+      },
+    }),
+    tags: action({
+      uses: ["tags.list"],
+      handler: async (ctx) => json({ tags: (await ctx.clockify.tags.list()).length }),
+    }),
+    tag: action({
+      uses: ["tags.create"],
+      handler: async (ctx) => json(await ctx.clockify.tags.create({ name: `Tag ${ctx.now()}` })),
+    }),
     begin: action({
       handler: async (ctx) => {
         const { hours } = ctx.body as { hours: number | "never" };
@@ -177,6 +191,35 @@ describe("openTwin", { timeout: 60_000 }, () => {
     expect(run!.status).toBe("succeeded");
     expect(sent).toEqual(["GET 429", "GET 429", "GET 200"]);
     expect(twin.now()).toBeGreaterThanOrEqual(Date.parse(NOW) + HOUR + 80_000);
+  });
+
+  it("names the request that got no answer in time, and what it waited for", async () => {
+    const late = async (path: string, options: Parameters<typeof twinOf>[0] = {}) => {
+      const twin = await twinOf(options);
+      twin.clock.inject({
+        kind: "clockify-429",
+        operation: "tags.list",
+        retryAfter: 30,
+        remaining: 2,
+      });
+      const error = await twin.call(path, { method: "POST" }).then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+      // Node's test runner prints an empty message for the DOMException that the emulator throws.
+      expect(error).not.toBeInstanceOf(DOMException);
+      expect(error).toHaveProperty("name", "TimeoutError");
+      return (error as Error).message;
+    };
+    expect(await late("/actions/tags")).toBe(
+      "POST /actions/tags did not answer in 30 s. Clockify answered tags.list with HTTP 429 and Retry-After 30.",
+    );
+    expect(await late("/actions/tags", { transport: () => new Promise(() => undefined) })).toBe(
+      "POST /actions/tags did not answer in 30 s. Clockify did not answer tags.list.",
+    );
+    expect(await late("/actions/pause")).toBe(
+      "POST /actions/pause did not answer in 30 s. It waited for no answer of Clockify, so look for a pause of its own or an outside service.",
+    );
   });
 
   it("aims a fault at the add-on, not at the person of the test", async () => {
@@ -386,6 +429,44 @@ describe("openTwin", { timeout: 60_000 }, () => {
     expect((await twin.call("/actions/move", { method: "POST" })).status).toBe(200);
     expect(warn.mock.calls).toEqual([
       [expect.stringMatching(/^warning E_TWIN_REFUSAL timeEntries\.update \(PUT /)],
+    ]);
+  });
+
+  it("names a write that the test answers itself, and no request that the emulator got or that failed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const answers = [
+      () => Response.json({ code: 403, message: "Forbidden" }, { status: 403 }),
+      () => Response.json({ id: "moved" }),
+      () => Response.json({ id: "moved again" }),
+    ];
+    let direct!: typeof fetch;
+    const twin = await twinOf({
+      emulate: (options) => {
+        const clock = emulateAddon(options);
+        direct = clock.fetch;
+        return clock;
+      },
+      transport: async (request, next) => {
+        if (request.method === "PUT") return answers.shift()!();
+        // `--ready` sends a request past the log of the refusals like this.
+        if (request.method === "POST") return direct(request);
+        return request.url.endsWith("/tags") ? Response.json([]) : next(request);
+      },
+    });
+    await twin.runSchedules();
+    const send = async (path: string) => (await twin.call(path, { method: "POST" })).status;
+    const move = () => send("/actions/move");
+    expect(await send("/actions/tag")).toBe(200);
+    expect(await move()).not.toBe(200);
+    expect(warn).not.toHaveBeenCalled();
+    expect([await move(), await move()]).toEqual([200, 200]);
+    expect(warn.mock.calls).toEqual([
+      [
+        expect.stringMatching(
+          /^warning E_TWIN_STAND_IN timeEntries\.update \(PUT \S+\/workspaces\/\{id\}\/time-entries\/\{id\}\): the project's own transport answered this write with HTTP 200, and the Clockify twin never got it\. Nothing here shows what Clockify does with it\.$/,
+        ),
+      ],
     ]);
   });
 

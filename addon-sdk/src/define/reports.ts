@@ -1,5 +1,6 @@
 import type { IterOptions } from "@apet97/clockify115-sdk/iter";
 import { IncompleteResponseError } from "../clockify115/guard";
+import { paging } from "../generated/behavior-policy";
 import { startOfDayIn } from "./days";
 import { httpResponse, type HttpResult } from "./responses";
 import { windowOfDays, type TimeWindow } from "./inputs";
@@ -35,7 +36,13 @@ export function dayWindow(from: string, to: string = from, timeZone = "UTC"): Ti
   return windowOfDays(startOfDayIn, from, to, timeZone);
 }
 
-const PAGE_SIZE = 200;
+/** The largest page that every Clockify list accepts. */
+const PAGE_SIZE = paging.cap;
+/**
+ * The kit's own limit, not one of Clockify's: it ends a walk through a list that never ends, for example when a server
+ * answers each page number with a full page. A job that needs a longer list reads it in parts, such as one month after
+ * the other.
+ */
 const MAX_PAGES = 1000;
 
 /** Page options that make a list complete or fail: a partial page or a list past 200,000 rows throws. */
@@ -209,7 +216,7 @@ function entryType({ id, type }: Entry): EntryType {
 const READS_AT_ONCE = 8;
 
 /** What `read` gives for each item, in the order of the items. */
-async function* inOrder<T, R>(
+export async function* inOrder<T, R>(
   items: Iterable<T>,
   read: (item: T) => Promise<R>,
 ): AsyncGenerator<R, void, void> {

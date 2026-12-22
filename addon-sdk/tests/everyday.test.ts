@@ -4,6 +4,7 @@ import {
   defineAddon,
   forEachRecord,
   job,
+  json,
   listAll,
   redefineAddon,
   webhook,
@@ -19,6 +20,7 @@ import {
   INVARIANT_PERSON_EDIT,
   INVARIANT_REST,
   type CheckInvariantsOptions,
+  type InvariantFault,
   type InvariantWorld,
 } from "../src/testing";
 import { bareWorld } from "./bare-world";
@@ -426,6 +428,48 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     // A default fault loses a delivery too. The rules then wait for the job.
     expect(report.faults["a delivery never comes"]).toBeGreaterThan(0);
+  });
+
+  it("keeps a fault of the suite away from a rule that it asks before a default step", async () => {
+    const addon = defineAddon({
+      ...base,
+      key: "tags",
+      webhooks: { entries: webhook({ events: EVENTS, handler: () => undefined }) },
+      actions: (action) => ({
+        tags: action({
+          uses: ["tags.list"],
+          handler: async (ctx) => json({ tags: (await ctx.clockify.tags.list()).length }),
+        }),
+      }),
+    });
+    // The add-on breaks nothing, so nothing needs a repair, with a fault that no step meets or without one.
+    const repairs = async (faults: readonly InvariantFault[]) => {
+      let settles = 0;
+      const report = await checkInvariants({
+        addon,
+        steps: [nothing],
+        invariants: [],
+        settled: [
+          {
+            name: "the tags open",
+            delivered: true,
+            async check(world) {
+              world.compared(1, "a list of tags");
+              return (await world.action("/actions/tags")).status === 200;
+            },
+          },
+        ],
+        settle: () => void settles++,
+        faults,
+        faultRate: 1,
+        runs: 1,
+      });
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+      return settles;
+    };
+    expect(await repairs([{ kind: "server-error", operation: "tags.list" }])).toBe(
+      await repairs([]),
+    );
   });
 
   it("holds the time zone and the week start that the suite holds", async () => {
