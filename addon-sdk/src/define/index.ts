@@ -41,8 +41,21 @@ export {
 } from "./reports";
 export { clockHourIn } from "./days";
 export { inputRefusalOf } from "../clockify115/input-refusal";
-export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers";
-export { projectManagers, teamManagers, type Managers, type Person } from "./people";
+export {
+  billableAmount,
+  isAdmin,
+  userNames,
+  viewerCalendar,
+  type AssumedCalendar,
+  type ViewerCalendar,
+} from "./helpers";
+export {
+  isWorkspaceAdmin,
+  projectManagers,
+  teamManagers,
+  type Managers,
+  type Person,
+} from "./people";
 export {
   currentRecord,
   deliveredEntry,

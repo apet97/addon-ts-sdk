@@ -229,13 +229,23 @@ for (const store of stores) {
     for (const decision of ["Approve", "Reject"] as const) {
       const it = await lab(t, store, { beta: "Ben Roe" });
       await it.deliver();
+      const read: string[] = [];
       for (const label of decision === "Approve"
         ? ["Acme: Jane Doe", "Beta: Ben Roe"]
-        : ["Acme: Jane Doe"])
+        : ["Acme: Jane Doe"]) {
+        const answer = await it.answer(label, decision, "Checked.");
+        assert.equal(answer.status, 200);
+        read.push(((await answer.json()) as { message: string }).message);
+      }
+      // The first approval waits for the other client. The page does not say so, because it names no other client.
+      if (decision === "Approve")
         assert.equal(
-          (await it.answer(label, decision, "Checked.")).status,
-          200,
+          read.shift(),
+          "You approved the timesheet. You can close this page.",
         );
+      assert.deepEqual(read, [
+        `Your ${decision === "Approve" ? "approval" : "rejection"} is recorded, but it is not applied in Clockify. The managers of the workspace see this. You can close this page.`,
+      ]);
       assert.deepEqual(it.standIn.patches, [], decision);
       assert.deepEqual(await it.phases(), [
         `${ACME}:decided`,
@@ -633,6 +643,20 @@ for (const store of stores) {
       it.standIn.interrupt = interrupt;
       const decided = await it.decide(link, { decision: "Approve", note: "" });
       assert.equal(decided.status, 200, name);
+      const recorded = (but: string) =>
+        `Your approval is recorded, but ${but}. The managers of the workspace see this. You can close this page.`;
+      assert.deepEqual(
+        await decided.json(),
+        {
+          message:
+            phase === "closed"
+              ? "You approved the timesheet. You can close this page."
+              : name === "no answer"
+                ? recorded("Clockify has not confirmed it")
+                : recorded("it is not applied in Clockify"),
+        },
+        name,
+      );
       assert.deepEqual(await it.phases(), [`${ACME}:${phase}`], name);
       assert.match(await it.page("/components/reviews"), shown, name);
       if (phase === "decided") continue;
@@ -644,6 +668,26 @@ for (const store of stores) {
         name,
       );
     }
+  });
+
+  test(`${store}: an approver whose rejection comes after a manager's approval reads that it is not applied`, async (t) => {
+    const it = await lab(t, store, { without: ["beta", "internal"] });
+    await it.deliver();
+    it.standIn.interrupt = (approval) => {
+      approval.status.state = "APPROVED";
+      return undefined;
+    };
+    const rejected = await it.answer("Acme: Jane Doe", "Reject", "Too long.");
+    assert.equal(rejected.status, 200);
+    assert.deepEqual(await rejected.json(), {
+      message:
+        "Your rejection is recorded, but it is not applied in Clockify. The managers of the workspace see this. You can close this page.",
+    });
+    assert.equal(it.request.status.state, "APPROVED");
+    assert.match(
+      await it.page("/components/reviews"),
+      /Decision recorded, not applied: the request is no longer pending in Clockify/,
+    );
   });
 
   test(`${store}: without an answer, the event of the request confirms the decision when it names the decided state and the entries did not change`, async (t) => {

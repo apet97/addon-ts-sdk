@@ -104,7 +104,7 @@ const UNITS = [
   },
 ];
 const SPEC_INPUTS = (f) =>
-  /^(addon-sdk\/src\/|examples\/[^/]+\/src\/|create-clockify-addon\/(src\/|addon\.spec\.schema\.json)|scripts\/agent-docs)/.test(
+  /^(addon-sdk\/src\/|examples\/[^/]+\/(src|tests)\/|create-clockify-addon\/(src\/|shapes\/|addon\.spec\.schema\.json)|scripts\/agent-docs)/.test(
     f,
   );
 // Cheap checks selected by path. Each runs at most once.

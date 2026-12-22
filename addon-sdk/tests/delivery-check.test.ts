@@ -38,8 +38,8 @@ const spec = (every: string | undefined, decisions?: object) =>
     jobs: { send: { concurrency: "one-per-workspace", ...(every && { every }) } },
     ...(decisions && { decisions }),
   }) as AddonSpec;
-const lostAnswer = (choice: string) => ({
-  "delivery.lostAnswer": { choice, by: "answered", reason: "The receiver drops a repeat." },
+const lostAnswer = (choice: string, by = "answered") => ({
+  "delivery.lostAnswer": { choice, by, reason: "The receiver drops a repeat." },
 });
 const direct = `import type { JobHandler } from "../generated/handlers.js";
 
@@ -112,6 +112,10 @@ export const report = (bring: Deliver<"chat">) => bring("chat", { id: "1", to: "
         }),
       ]);
       expect(undecided[0]!.message).toContain("`send-again`");
+      // An open entry says what the code does now. Nobody has decided it.
+      expect(await findings(spec("hour", lostAnswer("leave", "open")))).toEqual([
+        { ...undecided[0], open: true },
+      ]);
       const unscheduled = await findings(spec(undefined, lostAnswer("leave")));
       expect(unscheduled.map(({ code }) => code)).toEqual(["E_DELIVERY_UNSCHEDULED"]);
       expect(unscheduled[0]!.message).toContain("Set every on the job");
@@ -263,7 +267,10 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
         },
         {
           "src/handlers/jobs.send.ts": job("send", send),
-          "src/handlers/jobs.middle.ts": job("middle", `await ctx.jobs.start("send");`),
+          "src/handlers/jobs.middle.ts": job(
+            "middle",
+            `return (await ctx.jobs.start("send")).status;`,
+          ),
           "src/handlers/jobs.cleanup.ts": job("cleanup", body),
         },
       );
@@ -293,7 +300,8 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
           [`src/handlers/${id}.ts`]: handler(
             `Projection${hook}`,
             id,
-            `await ctx.jobs.start("send");`,
+            `const { status } = await ctx.jobs.start("send");
+  if (status === "refused") return;`,
           ),
         },
       );

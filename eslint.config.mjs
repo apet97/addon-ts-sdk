@@ -7,6 +7,8 @@ export default [
       "**/dist/**",
       "**/coverage/**",
       "addon-sdk/src/clockify/generated/**",
+      // Each shape is linted with the rules of its own project: addon-sdk/tests/shapes.test.ts.
+      "create-clockify-addon/shapes/**",
     ],
   },
   ...sdkConfig,

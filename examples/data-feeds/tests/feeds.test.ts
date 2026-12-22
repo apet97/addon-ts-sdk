@@ -13,7 +13,7 @@ import {
 } from "../src/lib/feeds.js";
 import type { DataTable } from "../src/lib/measure.js";
 import { serialize } from "../src/lib/serialize.js";
-import { CREATE_DEFAULTS, entries, lab, lines, random } from "./lab.js";
+import { CREATE_DEFAULTS, entries, lab, lines, OTHER, random } from "./lab.js";
 
 const input = {
   name: "Hours",
@@ -203,8 +203,26 @@ async function checkPageAndActions(target: CompiledAddon) {
       "project, user",
       "2026-11-01 to 2026-11-03",
       "Europe/Belgrade",
-      l.clock.userId,
+      "Mock User",
     ]);
+    // Another admin reads who defined it, not their own name.
+    const theirs = async () =>
+      (
+        await l.clock.sendComponent("/components/feeds", {
+          user: OTHER,
+          role: "admin",
+        })
+      ).text();
+    assert.match(await theirs(), /<td>Mock User<\/td>/);
+    const { users } = l.clock.state as unknown as {
+      users: { id: string; settings: { timeZone: string } }[];
+    };
+    const maker = users.splice(
+      users.findIndex(({ id }) => id === l.clock.userId),
+      1,
+    );
+    assert.match(await theirs(), /<td>Someone who left the workspace<\/td>/);
+    users.push(...maker);
     assert.match(
       html,
       /entries and billableDuration have a number only in the total lines/,
@@ -218,9 +236,6 @@ async function checkPageAndActions(target: CompiledAddon) {
     ).text();
     assert.match(tokyo, /value="Asia\/Tokyo"/, "the suggested time zone");
     // The token of a workspace owner names no zone. The profile then does.
-    const { users } = l.clock.state as unknown as {
-      users: { settings: { timeZone: string } }[];
-    };
     for (const user of users) user.settings.timeZone = "Pacific/Auckland";
     const owner = await (
       await l.clock.sendComponent("/components/feeds")
@@ -281,8 +296,14 @@ for (const [why, file, original, replacement] of [
   [
     "names the viewer as the definer",
     "handlers/components.feeds.ts",
-    "value: (feed) => feed.owner",
-    "value: () => ctx.userId.slice(1)",
+    "names.get(owner)",
+    "names.get(ctx.userId)",
+  ],
+  [
+    "shows the user ID of a definer who left",
+    "handlers/components.feeds.ts",
+    '"Someone who left the workspace"',
+    "owner",
   ],
   [
     "drops the grouping's inner level",

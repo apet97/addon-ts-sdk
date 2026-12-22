@@ -1,0 +1,114 @@
+{
+  "specVersion": 2,
+  "key": "scheduled-export",
+  "name": "Scheduled export",
+  "description": "Gives another tool an address where it fetches the finished time entries as CSV, again and again.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "exports": {
+      "type": "sidebar",
+      "label": "Exports",
+      "accessLevel": "ADMINS",
+      "uses": ["users.getCurrentUser", "users.list"]
+    }
+  },
+  "actions": {
+    "create": {
+      "accessLevel": "ADMINS"
+    },
+    "rotate": {
+      "accessLevel": "ADMINS"
+    },
+    "revoke": {
+      "accessLevel": "ADMINS"
+    }
+  },
+  "links": {
+    "feed": {
+      "feed": true,
+      "uses": ["users.list", "projects.list", "timeEntries.listForUser"]
+    }
+  },
+  "decisions": {
+    "period.timeZone": {
+      "choice": "workspace",
+      "by": "open",
+      "reason": "Each export stores one zone that the admin types. Its days start there."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "open",
+      "reason": "The file holds finished entries only."
+    },
+    "period.entryTypes": {
+      "choice": "work",
+      "by": "open",
+      "reason": "Breaks, holidays and time off are not in the file."
+    },
+    "people.viewers": {
+      "choice": "recipients",
+      "by": "open",
+      "reason": "An admin makes an export. Whoever has its address gets the file, until an admin revokes it or the admin who made it loses the role."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "open",
+      "reason": "The file has the entries of every person."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "open",
+      "reason": "The entries of a person who left stay in the file."
+    },
+    "records.archivedProjects": {
+      "choice": "included",
+      "by": "open",
+      "reason": "The entries on an archived project stay in the file."
+    }
+  },
+  "questions": {
+    "start": {
+      "question": "Who starts the export?",
+      "options": {
+        "tool": "The other tool. It opens the address on its own schedule.",
+        "addon": "The add-on. It sends the file at a fixed time and keeps a log of what failed."
+      },
+      "choice": "tool",
+      "by": "open",
+      "reason": "The add-on has an address and no job."
+    },
+    "range": {
+      "question": "Which days are in the file?",
+      "options": {
+        "last-days": "The last full days. The admin sets how many.",
+        "last-month": "The last full month.",
+        "new": "What changed since the last fetch."
+      },
+      "choice": "last-days",
+      "by": "open",
+      "reason": "The file ends with yesterday, so a fetch at any hour of a day gives the same days."
+    },
+    "columns": {
+      "question": "Which columns does the other tool read?",
+      "options": {
+        "entries": "One line for each entry: date, user, project, description, hours.",
+        "totals": "One line for each person or project, with the total."
+      },
+      "choice": "entries",
+      "by": "open",
+      "reason": "src/lib/rows.ts has the columns."
+    },
+    "overnight": {
+      "question": "To which day belongs an entry that ends after midnight?",
+      "options": {
+        "start": "The file has one line for the entry, on the day on which it starts, with all its hours.",
+        "split": "The file has a line for each day, with the hours of that day."
+      },
+      "choice": "start",
+      "by": "open",
+      "reason": "src/lib/rows.ts writes each entry that starts in the days of the file, as a whole."
+    }
+  }
+}

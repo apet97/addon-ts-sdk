@@ -8,7 +8,7 @@ Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.
 2. Run npm run regenerate.
 3. Write the new files in src/handlers. Keep shared code in src/lib.
 
-After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
+After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. An entry with "by": "open" in addon.spec.json is a question that nobody has answered, so the work is not done yet. Before you submit a version for review, run npm run ready, which lists these questions too.
 
 Do not edit src/generated, manifest.json or the skill copies: the generator owns them. It also updates its other files, such as tests/twin.ts, until you edit them.
 
