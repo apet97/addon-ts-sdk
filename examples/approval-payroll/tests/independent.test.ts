@@ -178,7 +178,6 @@ const words = (html: string) =>
 /** The add-on installed in a workspace with the time above, Mina and Milo as managers and Pat as payroll officer. */
 async function open(t: TestContext, entries: readonly Entry[] = TIME) {
   const payroll = await payrollSystem(t);
-  process.env.APPROVAL_PAYROLL_LOCAL_ORIGIN = payroll.origin;
   const manifest = validateClockifyManifest(expected);
   assert.ok(manifest.ok);
   /** While true, the add-on's host is down for webhooks, and Clockify never sends them again. */
@@ -227,6 +226,7 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
     },
     db,
     codec: tokenCodec(Buffer.alloc(32, 7).toString("base64")),
+    variables: { OUTSIDE_LOCAL_ORIGIN: payroll.origin },
     now: () => clock.now(),
     onError: () => undefined,
   });

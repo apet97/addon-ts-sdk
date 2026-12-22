@@ -50,6 +50,17 @@
     },
     "resume": { "every": "hour", "uses": [] }
   },
+  "outside": {
+    "harvest": {
+      "address": { "url": "https://api.harvestapp.com/v2" },
+      "sends": [
+        "the Harvest access token and account ID that an admin types for one read"
+      ],
+      "reads": [
+        "the people, projects and time entries of that account, with rates"
+      ]
+    }
+  },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
   "decisions": {
     "period.timeZone": {

@@ -26,6 +26,7 @@ import { checkDeclaration } from "./inputs";
 import { jobMachines } from "./job-machines";
 import { linkRoutes } from "./links";
 import { compilePolicies, type OperationList, type Policy, type Uses } from "./policy";
+import { checkOutside } from "./outside";
 import { settingsManifest, type Values } from "./settings";
 
 export interface CompileOptions {
@@ -249,6 +250,7 @@ export function buildPlan(def: Definition, options: CompileOptions) {
   const baseUrl = options.publicOrigin ?? options.baseUrl ?? def.baseUrl ?? "https://addon.invalid";
   if (parseVerifiedHttpUrl(baseUrl).origin !== baseUrl)
     throw new AddonDefinitionError("Use a bare public origin as the add-on base URL.");
+  checkOutside(def.outside);
   const { pages, subscriptions, components, settings, links } = routes(def);
   const machines = jobMachines(def.jobs);
   if (def.store === "memory" && machines.length)

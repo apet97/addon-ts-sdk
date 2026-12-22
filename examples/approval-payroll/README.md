@@ -58,8 +58,8 @@ sending again. The payroll system answers 200 when it has the batch and 404 only
 will not accept it later. After a 404 the export counts as refused, and a payroll officer can try again. Until the
 payroll system answers, the page says that the export's answer was lost, and the hourly check asks again.
 
-Only `https` addresses on public hosts receive exports. Tests set `APPROVAL_PAYROLL_LOCAL_ORIGIN` to a loopback
-test destination; never set it in production.
+Only `https` addresses on public hosts receive exports. Tests set `OUTSIDE_LOCAL_ORIGIN` to a loopback
+origin, which gets every export; never set it in production.
 
 ## Invariants
 

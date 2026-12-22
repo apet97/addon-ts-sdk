@@ -1,32 +1,18 @@
+import {
+  OutsideAddressError,
+  type TypedOutsideService,
+} from "@apet97/clockify-addon-sdk/define";
 import type {
   ReadbackOutcome,
   WriteOutcome,
 } from "@apet97/clockify-addon-sdk/jobs";
-import { boundedFetch } from "@apet97/clockify115-sdk/bounded-fetch";
-import { validateWebhookUrl } from "@apet97/clockify115-sdk/webhooks";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { bounds, type Period } from "./periods.js";
 
 /** The header with the batch ID. The payroll system can drop a second copy by it. */
 const KEY_HEADER = "idempotency-key";
-/** One local origin that may receive exports over http, for tests and local runs. Never set it in production. */
-export const LOCAL_ORIGIN_VARIABLE = "APPROVAL_PAYROLL_LOCAL_ORIGIN";
-const DEADLINE_MS = 10_000;
-const MAX_ANSWER_BYTES = 64 * 1024;
 const UNREACHED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
-const request = boundedFetch({
-  deadlineMs: DEADLINE_MS,
-  maxResponseBytes: MAX_ANSWER_BYTES,
-});
-
-/** Why the add-on may not export to this address: only https addresses on public hosts receive exports. */
-export function destinationProblem(address: string): string | undefined {
-  const local = process.env[LOCAL_ORIGIN_VARIABLE];
-  if (local && URL.parse(address)?.origin === local) return undefined;
-  const checked = validateWebhookUrl(address);
-  return checked.ok ? undefined : checked.reason;
-}
 
 /** The same ID for every attempt to export one period of one workspace. */
 export function batchId(workspaceId: string, start: string): string {
@@ -71,16 +57,14 @@ function unreached(error: unknown) {
  * or a lost connection may have exported it, so the job reads it back before anything else.
  */
 export async function send(
+  service: TypedOutsideService,
   destination: string,
   body: ReturnType<typeof batch>,
 ): Promise<WriteOutcome> {
-  const problem = destinationProblem(destination);
-  if (problem) return { status: "refused", reason: problem };
   let answer: Response;
   try {
-    answer = await request(destination, {
+    answer = await service.fetch(destination, {
       method: "POST",
-      redirect: "manual",
       headers: {
         "content-type": "application/json",
         [KEY_HEADER]: body.batchId,
@@ -88,6 +72,8 @@ export async function send(
       body: JSON.stringify(body),
     });
   } catch (error) {
+    if (error instanceof OutsideAddressError)
+      return { status: "refused", reason: error.message };
     return unreached(error)
       ? {
           status: "refused",
@@ -110,21 +96,26 @@ export async function send(
  * never accepted it, which the payroll system must answer only for a batch it will not accept later.
  */
 export async function readBack(
+  service: TypedOutsideService,
   destination: string,
   id: string,
 ): Promise<ReadbackOutcome> {
-  const problem = destinationProblem(destination);
-  if (problem) return { status: "unreadable", reason: problem };
   try {
-    const answer = await request(`${destination.replace(/\/$/, "")}/${id}`, {
-      method: "GET",
-      redirect: "manual",
-    });
+    const answer = await service.fetch(
+      `${destination.replace(/\/$/, "")}/${id}`,
+      {
+        method: "GET",
+      },
+    );
     await answer.body?.cancel();
     if (answer.status === 200) return { status: "found", value: { id } };
     if (answer.status === 404) return { status: "absent", confirmed: true };
     return { status: "unreadable", reason: `HTTP ${answer.status}` };
-  } catch {
-    return { status: "unreadable", reason: "No answer." };
+  } catch (error) {
+    return {
+      status: "unreadable",
+      reason:
+        error instanceof OutsideAddressError ? error.message : "No answer.",
+    };
   }
 }

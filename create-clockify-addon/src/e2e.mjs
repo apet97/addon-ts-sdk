@@ -1,6 +1,29 @@
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
-function node(postgres, memory) {
+/** What a generated test adds when the spec declares outside services: a local receiver stands in for them. */
+function receiver(outside) {
+  return outside
+    ? {
+        imports: `
+      import {outsideReceiver} from "@apet97/clockify-addon-sdk/testing";
+      import {metadata} from "../src/generated/operations.js";`,
+        start: `
+      const outside = await outsideReceiver(metadata.outside);
+      t.after(()=>outside.close());`,
+        env: "env:outside.variables,",
+        bindings: "...outside.variables,",
+        fetch: "(request.url.startsWith(outside.origin) ? fetch : clock.fetch)",
+      }
+    : {
+        imports: "",
+        start: "",
+        env: "env:{},",
+        bindings: "",
+        fetch: "clock.fetch",
+      };
+}
+
+function node(postgres, memory, local) {
   const observe = memory
     ? ""
     : `const jobs = server.addon.jobs.forInstallation(
@@ -40,7 +63,7 @@ function node(postgres, memory) {
       ${postgres ? 'import {Pool} from "pg"; import {createPostgresDatabase,sql} from "@apet97/clockify-addon-sdk/stores/postgres";' : ""}`,
     setup: `${setup}
       const server = await serve(addon, {
-        env:{}, port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
+        ${local.env} port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
         ${postgres ? "db," : memory ? "" : 'databasePath:":memory:",allowEphemeralStorage:true,'}
         ${memory ? "" : 'codec:tokenCodec(secret),schedule:"manual",'}
       });
@@ -58,7 +81,7 @@ function node(postgres, memory) {
   };
 }
 
-function worker(d1) {
+function worker(d1, local) {
   return {
     imports: `import {build} from "esbuild";
       import {Miniflare, convertV4MiniflareOptions, Response as WorkerResponse} from "miniflare";
@@ -75,10 +98,10 @@ function worker(d1) {
     });
     const runtime = new Miniflare(convertV4MiniflareOptions({
       modules:true,script:bundle.outputFiles[0].text,compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
-      bindings:{PUBLIC_BASE_URL:manifest.baseUrl,CLOCKIFY_PARENT_ORIGIN:parentOrigin,PUBLIC_KEY:clock.publicKeyPem,${d1 ? "ADDON_KEY:secret" : ""}},
+      bindings:{PUBLIC_BASE_URL:manifest.baseUrl,CLOCKIFY_PARENT_ORIGIN:parentOrigin,PUBLIC_KEY:clock.publicKeyPem,${local.bindings}${d1 ? "ADDON_KEY:secret" : ""}},
       ${d1 ? 'd1Databases:["DB"],unsafeTriggerHandlers:true,' : ""}
       async outboundService(request) {
-        const response=await clock.fetch(request.url,{
+        const response=await ${local.fetch}(request.url,{
           method:request.method, headers:Object.fromEntries(request.headers),
           body:request.body && await request.arrayBuffer()
         });
@@ -116,12 +139,13 @@ function worker(d1) {
   };
 }
 
-export function e2e({ runtime, store }) {
+export function e2e({ runtime, store, outside }) {
+  const services = receiver(outside);
   const memory = store === "memory";
   const local =
     runtime === "worker"
-      ? worker(store === "d1")
-      : node(store === "postgres", memory);
+      ? worker(store === "d1", services)
+      : node(store === "postgres", memory, services);
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
@@ -129,7 +153,7 @@ export function e2e({ runtime, store }) {
     import {routes, ${memory ? "" : "schedules, "}webhookExamples} from "../src/generated/fixtures.js";
     import {assets} from "../src/generated/pages.js";
     import expected from "../manifest.json" with {type:"json"};
-    ${local.imports}
+    ${local.imports}${services.imports}
     ${local.constants}
 
     test("signed Clockify installation, pages, actions, deliveries and removal",async t=>{
@@ -139,7 +163,7 @@ export function e2e({ runtime, store }) {
       const parentOrigin="https://app.clockify.me";
       const clock = emulateAddon({manifest,role:"owner",handler:req=>dispatch(req)});
       t.after(()=>clock.close());
-      ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}
+      ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
       ${local.setup}
 
       const get = (path:string)=>dispatch(new Request(manifest.baseUrl+path));
@@ -204,7 +228,7 @@ export function e2e({ runtime, store }) {
 }
 
 /** How tests/twin.ts starts the add-on for each target: imports, start code and what it returns. */
-function twinTarget({ runtime, store }) {
+function twinTarget({ runtime, store }, local) {
   const memory = store === "memory";
   const codec = memory ? "" : "codec:tokenCodec(secret),";
   if (runtime === "worker") {
@@ -229,10 +253,10 @@ function twinTarget({ runtime, store }) {
     }`,
       start: `const runtime = new Miniflare(convertV4MiniflareOptions({
         modules:true, script:await bundle(), compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
-        bindings:{PUBLIC_BASE_URL:manifest.baseUrl, CLOCKIFY_PARENT_ORIGIN:parentOrigin, PUBLIC_KEY:clock.publicKeyPem, ${d1 ? "ADDON_KEY:secret" : ""}},
+        bindings:{PUBLIC_BASE_URL:manifest.baseUrl, CLOCKIFY_PARENT_ORIGIN:parentOrigin, PUBLIC_KEY:clock.publicKeyPem, ${local.bindings} ${d1 ? "ADDON_KEY:secret" : ""}},
         ${d1 ? 'd1Databases:["DB"],' : ""}
         async outboundService(request) {
-          const response = await clock.fetch(request.url, {
+          const response = await ${local.fetch}(request.url, {
             method:request.method, headers:Object.fromEntries(request.headers),
             body:request.body && await request.arrayBuffer(),
           });
@@ -273,7 +297,7 @@ function twinTarget({ runtime, store }) {
         : ""
     }
       const server = await serve(addon, {
-        env:{}, port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
+        ${local.env} port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
         ${postgres ? "db," : memory ? "" : 'databasePath:":memory:", allowEphemeralStorage:true,'}
         ${memory ? "" : `${codec} schedule:"manual",`}
       });
@@ -296,12 +320,13 @@ function twinTarget({ runtime, store }) {
  */
 export function twinHelper(spec) {
   const memory = spec.store === "memory";
-  const target = twinTarget(spec);
+  const services = receiver(spec.outside);
+  const target = twinTarget(spec, services);
   return `import type {TestContext} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import expected from "../manifest.json" with {type:"json"};
-    ${target.imports}
+    ${target.imports}${services.imports}
     ${memory || spec.runtime === "worker" ? "" : `import {tokenCodec} from "../src/generated/codec.js";`}
 
     type Emulator = ReturnType<typeof emulateAddon>;
@@ -333,7 +358,7 @@ export function twinHelper(spec) {
       const parentOrigin = "https://app.clockify.me";
       const clock = emulateAddon({manifest, role:"owner", handler:request=>dispatch(request), ...options});
       t.after(()=>clock.close());
-      ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}
+      ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
       ${target.start}
       const installed = await clock.sendLifecycle("INSTALLED");
       if (!installed.ok) throw new Error("INSTALLED answered " + installed.status);
@@ -341,7 +366,7 @@ export function twinHelper(spec) {
       return {
         clock,
         /** ${target.handleDoc[0].toUpperCase() + target.handleDoc.slice(1)}. */
-        ${target.handle},
+        ${target.handle},${spec.outside ? "\n        /** Stands in for the outside services: outside.calls lists what the add-on sent, and a test replaces outside.answer. */\n        outside," : ""}
         /**
          * Call a view (GET) or action (POST) as the add-on's page script does: a fresh signed viewer
          * token in x-addon-token and same-origin headers. options.role signs it for another role,

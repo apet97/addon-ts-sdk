@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { operatorSecrets } from "./outside.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
@@ -181,6 +182,9 @@ export async function main(load, output) {
     storage.db &&
     (await import(file("src/generated/codec.ts"))).tokenCodec(secret);
   const errors = [];
+  const outside = await (
+    await load("@apet97/clockify-addon-sdk/testing")
+  ).outsideReceiver(addon.definition.outside);
   let app;
   const handler = (request) => app.fetchHandler(request);
   const timings = [];
@@ -205,6 +209,7 @@ export async function main(load, output) {
       fetch: clock.fetch,
       db: storage.db,
       codec,
+      variables: outside.variables,
       onError: (error, context) =>
         errors.push({
           text: inspect({ error, context }, { depth: 8 }),
@@ -445,6 +450,7 @@ export async function main(load, output) {
     await app?.shutdown();
     await clock.close();
     await stranger.close();
+    await outside.close();
     await storage.close?.();
   }
   const slow = timings
@@ -460,8 +466,11 @@ export async function main(load, output) {
     "\n",
   );
   const leaked =
-    [clock.authToken, secret].some((value) => text.includes(value)) ||
-    jwt.test(text);
+    [
+      clock.authToken,
+      secret,
+      ...operatorSecrets(addon.definition.outside, outside.variables),
+    ].some((value) => text.includes(value)) || jwt.test(text);
   check(
     "logs.redacted",
     leaked ? ["log output"] : [],

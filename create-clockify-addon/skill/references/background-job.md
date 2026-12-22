@@ -42,6 +42,7 @@ The handler type is `JobHandler<"jobs.<id>">`.
 - `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
+- `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
 - `progress`: Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run.
 - `subjectId`: The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run.
 - `kind`: The kind given to `start`, else the job's own kind.

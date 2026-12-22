@@ -4,26 +4,58 @@ import type * as SDK from "@apet97/clockify-addon-sdk/define";
 import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
+import type { metadata } from "./operations.js";
+type Outside = (typeof metadata)["outside"];
 export interface Context {
-  "actions.save": SDK.ComponentContext<Uses<"actions.save">, Settings>;
-  "actions.prepare": SDK.ComponentContext<Uses<"actions.prepare">, Settings>;
-  "actions.approve": SDK.ComponentContext<Uses<"actions.approve">, Settings>;
-  "actions.confirm": SDK.ComponentContext<Uses<"actions.confirm">, Settings>;
-  "actions.retry": SDK.ComponentContext<Uses<"actions.retry">, Settings>;
-  "components.payroll": SDK.ComponentContext<
-    Uses<"components.payroll">,
-    Settings
+  "actions.save": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.save">, Settings>,
+    Outside
   >;
-  "webhooks.entries": SDK.WebhookContext<
-    | "NEW_TIME_ENTRY"
-    | "TIME_ENTRY_UPDATED"
-    | "TIME_ENTRY_DELETED"
-    | "TIME_ENTRY_RESTORED",
-    Uses<"webhooks.entries">,
-    Settings
+  "actions.prepare": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.prepare">, Settings>,
+    Outside
   >;
-  settings: SDK.ComponentContext<Uses<"settings">, Settings>;
-  "jobs.prepare": SDK.AddonJobContext<Uses<"jobs.prepare">, Settings>;
-  "jobs.export": SDK.AddonJobContext<Uses<"jobs.export">, Settings>;
-  "jobs.reconcile": SDK.AddonJobContext<Uses<"jobs.reconcile">, Settings>;
+  "actions.approve": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.approve">, Settings>,
+    Outside
+  >;
+  "actions.confirm": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.confirm">, Settings>,
+    Outside
+  >;
+  "actions.retry": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.retry">, Settings>,
+    Outside
+  >;
+  "components.payroll": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"components.payroll">, Settings>,
+    Outside
+  >;
+  "webhooks.entries": SDK.WithOutside<
+    SDK.WebhookContext<
+      | "NEW_TIME_ENTRY"
+      | "TIME_ENTRY_UPDATED"
+      | "TIME_ENTRY_DELETED"
+      | "TIME_ENTRY_RESTORED",
+      Uses<"webhooks.entries">,
+      Settings
+    >,
+    Outside
+  >;
+  settings: SDK.WithOutside<
+    SDK.ComponentContext<Uses<"settings">, Settings>,
+    Outside
+  >;
+  "jobs.prepare": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"jobs.prepare">, Settings>,
+    Outside
+  >;
+  "jobs.export": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"jobs.export">, Settings>,
+    Outside
+  >;
+  "jobs.reconcile": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"jobs.reconcile">, Settings>,
+    Outside
+  >;
 }

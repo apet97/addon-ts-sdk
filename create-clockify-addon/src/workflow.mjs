@@ -23,6 +23,12 @@ import {
   renderDecisions,
   summarizeDecisions,
 } from "./decisions.mjs";
+import {
+  isWorkerSecret,
+  operatorVariables,
+  outsideLines,
+  outsideRisks,
+} from "./outside.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
@@ -404,7 +410,10 @@ function tablesOf(spec) {
 }
 
 function risks(spec, effects, outline, decisions) {
-  const found = decisionRisks(decisions, spec);
+  const found = [
+    ...decisionRisks(decisions, spec),
+    ...outsideRisks(spec.outside),
+  ];
   for (const row of effects) {
     if (row.write && row.repeat !== "safe")
       found.push(
@@ -500,6 +509,7 @@ function renderProposal({ request, spec, plan, effects, outline, decisions }) {
         : "- Stored tables: none.",
     ]),
     section("Settings", settings),
+    section("Outside services", outsideLines(spec.outside)),
     section("Plan of API effects", [
       effects.length
         ? `Clockify operations the add-on calls: ${effects.length} (${reads.length} read, ${writes.length} write). Effects and retry safety come from the behaviour model in ${code(client + "/behavior")}, with its evidence label.`
@@ -1149,7 +1159,7 @@ function freePort() {
 export const placeholderD1 = "00000000-0000-0000-0000-000000000000";
 
 /** Start the Node bundle offline with throwaway settings and compare its served manifest with manifest.json. */
-async function tryNodeBundle(bundle, manifest, store) {
+async function tryNodeBundle(bundle, manifest, { store, outside }) {
   const scratch = await mkdtemp(join(tmpdir(), "clockify-preview-"));
   const port = await freePort();
   const env = {
@@ -1173,9 +1183,18 @@ async function tryNodeBundle(bundle, manifest, store) {
       message:
         "The bundle was not started: set CLOCKIFY_TEST_POSTGRES_URL to start a PostgreSQL bundle offline.",
     };
+  const receiver = await peer(
+    "@apet97/clockify-addon-sdk/testing",
+    join(bundle, ".."),
+  ).outsideReceiver(outside);
   const child = spawn(process.execPath, [bundle], {
     cwd: scratch,
-    env: { PATH: process.env.PATH, NODE_ENV: "production", ...env },
+    env: {
+      PATH: process.env.PATH,
+      NODE_ENV: "production",
+      ...receiver.variables,
+      ...env,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -1205,6 +1224,7 @@ async function tryNodeBundle(bundle, manifest, store) {
     };
   } finally {
     child.kill();
+    await receiver.close();
     await rm(scratch, { recursive: true, force: true });
   }
 }
@@ -1291,6 +1311,7 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
     blockers.push(
       `${unattendedNote(state.approval)} Have a person run --workflow approve at a terminal before deploying.`,
     );
+  const variables = operatorVariables(spec.outside, target);
   let deploy;
   const files = [entry, "manifest.json"];
   await writeFile(
@@ -1308,6 +1329,9 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
       blockers.push(
         'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
       );
+    for (const { name } of variables.filter((item) => !isWorkerSecret(item)))
+      if (!new RegExp(`^${name}\\s*=`, "m").test(wrangler))
+        blockers.push(`Set ${name} under [vars] in wrangler.toml.`);
     await writeFile(
       join(out, "wrangler.toml"),
       workerConfig(wrangler, entry, {
@@ -1317,7 +1341,13 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
     );
     files.push("wrangler.toml");
     deploy = [
-      `npx wrangler secret put ADDON_KEY --config ${previewFolder}/wrangler.toml`,
+      ...[
+        "ADDON_KEY",
+        ...variables.filter(isWorkerSecret).map(({ name }) => name),
+      ].map(
+        (name) =>
+          `npx wrangler secret put ${name} --config ${previewFolder}/wrangler.toml`,
+      ),
       `npx wrangler versions upload --config ${previewFolder}/wrangler.toml --preview-alias preview`,
     ];
   } else {
@@ -1328,7 +1358,7 @@ WORKDIR /app
 COPY ${entry} manifest.json ./
 ENV NODE_ENV=production PORT=8080
 EXPOSE 8080
-# Set PUBLIC_BASE_URL, CLOCKIFY_PARENT_ORIGIN, DEVELOPER_MODE, ADDON_KEY and ${spec.store === "postgres" ? "DATABASE_URL" : spec.store === "sqlite" ? "DATABASE_PATH (on a volume)" : "ALLOW_EPHEMERAL_STORAGE"} at run time.
+# Set PUBLIC_BASE_URL, CLOCKIFY_PARENT_ORIGIN, DEVELOPER_MODE, ADDON_KEY${variables.map(({ name }) => `, ${name}`).join("")} and ${spec.store === "postgres" ? "DATABASE_URL" : spec.store === "sqlite" ? "DATABASE_PATH (on a volume)" : "ALLOW_EPHEMERAL_STORAGE"} at run time.
 CMD ["node", "${entry}"]
 `,
     );
@@ -1336,7 +1366,7 @@ CMD ["node", "${entry}"]
     const image = `${manifest.key}-preview`;
     deploy = [
       `docker build -t ${image} ${previewFolder}`,
-      `docker run --rm -p 8080:8080 -e PUBLIC_BASE_URL=https://<preview-host> -e CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me -e DEVELOPER_MODE=true -e ADDON_KEY ${spec.store === "sqlite" ? "-v addon-data:/data -e DATABASE_PATH=/data/addon.sqlite " : spec.store === "postgres" ? "-e DATABASE_URL " : "-e ALLOW_EPHEMERAL_STORAGE=true "}${image}`,
+      `docker run --rm -p 8080:8080 -e PUBLIC_BASE_URL=https://<preview-host> -e CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me -e DEVELOPER_MODE=true -e ADDON_KEY ${variables.map(({ name }) => `-e ${name} `).join("")}${spec.store === "sqlite" ? "-v addon-data:/data -e DATABASE_PATH=/data/addon.sqlite " : spec.store === "postgres" ? "-e DATABASE_URL " : "-e ALLOW_EPHEMERAL_STORAGE=true "}${image}`,
       "Then add https://<preview-host>/manifest in the developer workspace's Developer Portal.",
     ];
   }
@@ -1364,7 +1394,7 @@ CMD ["node", "${entry}"]
           message:
             "The Worker bundle was built. Run it with wrangler dev to try it; the dry run does not start workerd.",
         }
-      : await tryNodeBundle(join(out, entry), manifest, spec.store);
+      : await tryNodeBundle(join(out, entry), manifest, spec);
   return {
     directory: target,
     folder: out,

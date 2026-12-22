@@ -10,6 +10,16 @@ export const metadata = {
   runtime: "node",
   store: "sqlite",
   scopes: ["PROJECT_READ", "REPORTS_READ", "USER_READ", "WORKSPACE_READ"],
+  outside: {
+    receiver: {
+      address: { typedBy: "ADMINS" },
+      sends: [
+        "the time and billable amount of each project and each person in a week",
+        "the names of these projects and people",
+        "the workspace ID",
+      ],
+    },
+  },
 } as const;
 export const operations = {
   "actions.save": ["projects.list", "projects.get"],

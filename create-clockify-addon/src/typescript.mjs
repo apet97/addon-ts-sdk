@@ -72,7 +72,9 @@ function context({ id, type, descriptor }) {
   );
 }
 
-function contexts(slots, managed) {
+function contexts(slots, managed, outside) {
+  const typed = (text) =>
+    outside ? `SDK.WithOutside<${text}, Outside>` : text;
   return `import type * as SDK from "${define}";
   ${
     slots.some((s) => s.id !== "lifecycle.deleted")
@@ -81,9 +83,13 @@ function contexts(slots, managed) {
   type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
   type Settings = SDK.SettingsValues<${managed ? 'typeof import("./settings.js").settings' : "undefined"}>;`
       : ""
+  }${
+    outside
+      ? '\n  import type { metadata } from "./operations.js";\n  type Outside = (typeof metadata)["outside"];'
+      : ""
   }
   export interface Context {
-    ${slots.map((slot) => `${quote(slot.id)}:${context(slot)};`).join("\n")}
+    ${slots.map((slot) => `${quote(slot.id)}:${typed(context(slot))};`).join("\n")}
   }`;
 }
 
@@ -316,7 +322,9 @@ export function sources(plan) {
       export const schedules: readonly string[] = ${literal(plan.schedules)};`,
     "handlers.ts": handlers(handled, managed, handled.length < slots.length),
     "pages.ts": pagesSource(plan),
-    ...(handled.length && { "context.ts": contexts(handled, managed) }),
+    ...(handled.length && {
+      "context.ts": contexts(handled, managed, plan.spec.outside),
+    }),
     ...(plan.spec.decisions && {
       "decisions.ts": decisionsSource(plan.spec.decisions),
     }),

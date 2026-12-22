@@ -4,31 +4,45 @@ import type * as SDK from "@apet97/clockify-addon-sdk/define";
 import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
+import type { metadata } from "./operations.js";
+type Outside = (typeof metadata)["outside"];
 export interface Context {
-  "lifecycle.deleted": SDK.DeletedContext;
-  "actions.configure": SDK.ComponentContext<
-    Uses<"actions.configure">,
-    Settings
+  "lifecycle.deleted": SDK.WithOutside<SDK.DeletedContext, Outside>;
+  "actions.configure": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.configure">, Settings>,
+    Outside
   >;
-  "actions.acknowledge": SDK.ComponentContext<
-    Uses<"actions.acknowledge">,
-    Settings
+  "actions.acknowledge": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.acknowledge">, Settings>,
+    Outside
   >;
-  "components.alerts": SDK.ComponentContext<
-    Uses<"components.alerts">,
-    Settings
+  "components.alerts": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"components.alerts">, Settings>,
+    Outside
   >;
-  "webhooks.entries": SDK.WebhookContext<
-    | "NEW_TIME_ENTRY"
-    | "NEW_TIMER_STARTED"
-    | "TIMER_STOPPED"
-    | "TIME_ENTRY_UPDATED"
-    | "TIME_ENTRY_DELETED"
-    | "TIME_ENTRY_RESTORED",
-    Uses<"webhooks.entries">,
-    Settings
+  "webhooks.entries": SDK.WithOutside<
+    SDK.WebhookContext<
+      | "NEW_TIME_ENTRY"
+      | "NEW_TIMER_STARTED"
+      | "TIMER_STOPPED"
+      | "TIME_ENTRY_UPDATED"
+      | "TIME_ENTRY_DELETED"
+      | "TIME_ENTRY_RESTORED",
+      Uses<"webhooks.entries">,
+      Settings
+    >,
+    Outside
   >;
-  settings: SDK.ComponentContext<Uses<"settings">, Settings>;
-  "jobs.recompute": SDK.AddonJobContext<Uses<"jobs.recompute">, Settings>;
-  "jobs.deliver": SDK.AddonJobContext<Uses<"jobs.deliver">, Settings>;
+  settings: SDK.WithOutside<
+    SDK.ComponentContext<Uses<"settings">, Settings>,
+    Outside
+  >;
+  "jobs.recompute": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"jobs.recompute">, Settings>,
+    Outside
+  >;
+  "jobs.deliver": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"jobs.deliver">, Settings>,
+    Outside
+  >;
 }

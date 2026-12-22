@@ -132,7 +132,12 @@ async function deliver(
     }
     if (!(await countSend(owned(ctx), installation, report))) continue;
     await ctx.fence();
-    const state = await send(destination.url, saved.secret, report);
+    const state = await send(
+      ctx.outside.receiver,
+      destination.url,
+      saved.secret,
+      report,
+    );
     await recordSend(
       owned(ctx),
       installation,

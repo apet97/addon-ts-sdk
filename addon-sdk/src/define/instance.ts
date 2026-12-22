@@ -27,6 +27,7 @@ import { registerWebhooks, type ReplayOutcome } from "./webhooks";
 import { createRequestBudget } from "./budget";
 import { sharedRequestBudget } from "./shared-budget";
 import { checkInstallMigrations, openKit, upgradeInstallation, type WebhookFailure } from "./kit";
+import { openOutside } from "./outside";
 import { bare, createMetrics, type AddonEvent, type AddonMetrics } from "./observe";
 import { runSchedules, type JobPeriod, type ScheduleOutcome } from "./schedules";
 
@@ -201,6 +202,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
       reportAddonError(report, error, { source: "router" });
     }
   };
+  const outside = await openOutside(definition.outside, options);
   const stores = await openStores(definition, options, report);
   const kit = await openKit(
     stores.db,
@@ -229,7 +231,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   }
   await jobs.repairInterrupted();
   const instance = new AddonInstance(
-    services(definition, plan, stores, jobs, options, kit, budget, observe),
+    services(definition, plan, stores, jobs, options, kit, budget, observe, outside),
     jobs,
     counters,
   );

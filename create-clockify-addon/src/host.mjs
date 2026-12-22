@@ -88,14 +88,21 @@ export async function openHostSession({
   let app;
   let claim;
   let emulator;
+  let outside;
   async function close() {
     try {
       await app?.shutdown();
     } finally {
       await emulator?.close();
+      await outside?.close();
     }
   }
   try {
+    // Stands in for the outside services, unless OUTSIDE_LOCAL_ORIGIN names a receiver of the developer.
+    if (addon.definition?.outside)
+      outside = await (
+        await load("@apet97/clockify-addon-sdk/testing")
+      ).outsideReceiver(addon.definition.outside);
     emulator = emulateAddon({
       manifest: { ...manifest, baseUrl: origin },
       serviceOrigin: origin,
@@ -122,6 +129,7 @@ export async function openHostSession({
       publicOrigin: origin,
       publicKey: emulator.publicKeyPem,
       fetch: emulator.fetch,
+      variables: { ...outside?.variables, ...process.env },
       db,
       codec,
       observe,

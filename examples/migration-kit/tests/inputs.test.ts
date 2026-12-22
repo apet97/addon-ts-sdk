@@ -73,9 +73,11 @@ async function checkHarvestProjects(adapter: typeof harvestAdapter) {
     ],
     time_entries: [],
   };
-  const read = await adapter(async (input) => {
-    const key = new URL(String(input)).pathname.split("/").at(-1)!;
-    return Response.json({ [key]: lists[key] ?? [], next_page: null });
+  const read = await adapter({
+    fetch: async (path) => {
+      const key = path.split("?")[0]!.split("/").at(-1)!;
+      return Response.json({ [key]: lists[key] ?? [], next_page: null });
+    },
   }).read({
     token: "t",
     accountId: "42",

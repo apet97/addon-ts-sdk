@@ -13,6 +13,7 @@ import {
   sdk,
 } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
+import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
@@ -356,6 +357,14 @@ function analyse(ts, directory, catalog, library = false) {
       return { decision, reading: "viewer", how: `${name} with ctx.timeZone` };
   }
 
+  const readOutside = outsideReader({
+    ts,
+    checker,
+    bare,
+    packageOf,
+    own,
+    packages: { sdk, client },
+  });
   const memo = new Map();
   function walk(root) {
     const calls = [];
@@ -363,6 +372,7 @@ function analyse(ts, directory, catalog, library = false) {
     const raw = [];
     const shown = [];
     const clocks = [];
+    const outside = [];
     /** Each walked declaration, and whether it was reached only inside a branch. */
     const visited = new Map();
     const queue = [[root, false]];
@@ -407,6 +417,8 @@ function analyse(ts, directory, catalog, library = false) {
       }
     };
     const visit = (node) => {
+      const seen = !library && readOutside(node);
+      if (seen) outside.push({ ...seen, at: where(node) });
       const read = clockRead(node);
       if (read)
         clocks.push({
@@ -465,7 +477,7 @@ function analyse(ts, directory, catalog, library = false) {
       branch = optional;
       visit(node);
     }
-    return { calls, dynamic, raw, clocks, shown };
+    return { calls, dynamic, raw, clocks, shown, outside };
   }
   return {
     program,
@@ -534,6 +546,8 @@ export async function checkAddonScopes(options = {}) {
   const groups = new Map();
   /** Operations that only unimplemented generated stubs declare. */
   const pending = new Set();
+  const services = new Set();
+  let unwritten = false;
   for (const slot of plan.slots) {
     if (slot.start) continue;
     const id =
@@ -554,6 +568,7 @@ export async function checkAddonScopes(options = {}) {
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
     const stub = (await Promise.all(group.files.map(isStub))).every(Boolean);
+    unwritten ||= stub;
     const called = new Map();
     /** Operations that a called helper uses only for some arguments. */
     const optional = new Map();
@@ -578,6 +593,14 @@ export async function checkAddonScopes(options = {}) {
         if (reported.has(place)) continue;
         reported.add(place);
         shown.push(call);
+      }
+      for (const seen of found?.outside ?? []) {
+        if (seen.kind === "use") services.add(seen.service);
+        const finding = outsideFinding(id, seen);
+        const place = finding && `${finding.code} ${seen.at}`;
+        if (!finding || reported.has(place)) continue;
+        reported.add(place);
+        findings.push(finding);
       }
       for (const clock of found?.clocks ?? []) {
         if (reported.has(clock.at + clock.read)) continue;
@@ -692,6 +715,14 @@ export async function checkAddonScopes(options = {}) {
       calls: [...called.keys()].sort(),
     };
   }
+  for (const service of Object.keys(spec.outside ?? {}))
+    if (!services.has(service))
+      findings.push({
+        code: "E_OUTSIDE_UNUSED",
+        item: `outside.${service}`,
+        ...(unwritten && { stub: true }),
+        message: `The spec declares the outside service ${service}, but no handler uses ctx.outside.${service}. Call it, or remove it from \`outside\`.`,
+      });
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {

@@ -10,6 +10,17 @@ export const metadata = {
   runtime: "node",
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "USER_READ"],
+  outside: {
+    payroll: {
+      address: { typedBy: "ADMINS" },
+      sends: [
+        "the name, ID and worked seconds of each person in a confirmed week",
+        "the IDs of the manager who approved it and of the payroll officer who confirmed it",
+        "the workspace ID",
+      ],
+      reads: ["whether the payroll system has a week"],
+    },
+  },
 } as const;
 export const operations = {
   "actions.save": ["users.list"],

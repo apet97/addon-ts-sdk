@@ -56,6 +56,16 @@
       ]
     }
   ],
+  "outside": {
+    "alerts": {
+      "address": { "typedBy": "ADMINS" },
+      "sends": [
+        "the name and ID of a project that reached a share of its budget",
+        "its budget and what is used of it, in time or money",
+        "the workspace ID"
+      ]
+    }
+  },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
   "decisions": {
     "period.timeZone": {

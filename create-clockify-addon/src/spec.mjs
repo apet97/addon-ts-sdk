@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { format } from "prettier";
 import { compileSpec, targets } from "./compile.mjs";
 import { decisionsOf, summarizeDecisions } from "./decisions.mjs";
+import { envExample, isEnvExample } from "./outside.mjs";
 import {
   dependencyOptions,
   pinnedScripts,
@@ -27,6 +28,7 @@ const handlers = "src/handlers/";
 const owned = (name) =>
   name.startsWith(generated) ||
   name === "manifest.json" ||
+  name === envExample ||
   skillFiles.includes(name);
 // The request workflow keeps its request, proposal, approval and invariants in workflow/.
 const kept = new Set([".git", ".gitignore", "node_modules", "workflow"]);
@@ -159,6 +161,13 @@ async function drift(directory, expected) {
       );
     if (!Object.hasOwn(expected, name)) stale.push(name);
   }
+  const example = join(directory, envExample);
+  if (
+    !Object.hasOwn(expected, envExample) &&
+    (await exists(example)) &&
+    isEnvExample(await readFile(example, "utf8"))
+  )
+    stale.push(envExample);
   return stale;
 }
 
@@ -381,6 +390,13 @@ export async function generateFromSpec(options = {}) {
   }
   const remove = await drift(directory, output);
   const previous = before && project(plan, {}, before);
+  // The first outside service changes the generated tests and AGENTS.md. A file that is still the text without it follows.
+  const { outside, ...local } = plan.spec;
+  const plain = before && outside && project({ ...plan, spec: local }, {});
+  const follows = async (name) =>
+    plain?.[name] !== undefined &&
+    plain[name] !== output[name] &&
+    (await readFile(at(name), "utf8")) === (await formatted(name, plain[name]));
   const switched =
     before &&
     (before.runtime !== plan.spec.runtime || before.store !== plan.spec.store);
@@ -415,13 +431,14 @@ export async function generateFromSpec(options = {}) {
       present &&
       !owned(name) &&
       name !== specName &&
-      (name.startsWith(handlers) || !previous || previous[name] === source)
+      (name.startsWith(handlers) || !previous || previous[name] === source) &&
+      !(await follows(name))
     )
       continue;
     const content = await formatted(name, next);
     const text = present && (await readFile(at(name), "utf8"));
     if (text === content) continue;
-    if (present && !owned(name) && !merged.has(name))
+    if (present && !owned(name) && !merged.has(name) && !(await follows(name)))
       if (!previous[name] || text !== (await formatted(name, previous[name]))) {
         if (!switched) continue;
         refuse(

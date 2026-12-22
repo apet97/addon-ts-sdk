@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { outsideCheck } from "./outside.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -84,6 +85,7 @@ export const readinessGuidance = {
   deployment: publishing + "#data-protection",
   key: manifestDocs + "#top-level-properties",
   listing: publishing + "#how-to-create-add-on",
+  outside: publishing + "#data-protection",
   runtime: checklist + "#configurations",
   manifest: manifestDocs,
   hsts: publishing + "#data-protection",
@@ -473,6 +475,7 @@ export async function checkAddonReadiness(options = {}) {
           message: `The manifest key is ${compiled.key}.`,
         },
     listing(compiled),
+    ...outsideCheck(parsed.outside, directory, wrangler),
   );
   if (checks[0].status === "pass")
     checks.push(...(await runtime(directory, target.store, options.signal)));

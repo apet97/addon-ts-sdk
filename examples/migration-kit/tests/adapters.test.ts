@@ -126,9 +126,11 @@ test("harvest start times read in the chosen zone", () => {
 
 test("harvest refuses a token it does not accept, without calling anything else", async () => {
   const seen: string[] = [];
-  const adapter = harvestAdapter(async (input) => {
-    seen.push(String(input));
-    return new Response("{}", { status: 401 });
+  const adapter = harvestAdapter({
+    fetch: async (path) => {
+      seen.push(path);
+      return new Response("{}", { status: 401 });
+    },
   });
   const read = await adapter.read({
     token: "bad",

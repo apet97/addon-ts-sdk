@@ -17,13 +17,17 @@ import {
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import {
+  outsideReceiver,
+  type OutsideCall,
+} from "@apet97/clockify-addon-sdk/testing";
+import {
   emulateAddon,
   type AddonEmulator,
   type EmulateAddonOptions,
 } from "@apet97/clockify115-testkit/addon";
 import { addon as builtAddon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
-import { HARVEST_API } from "../src/lib/adapters/harvest.js";
+import { metadata } from "../src/generated/operations.js";
 import type { Receipt } from "../src/lib/rows.js";
 import type { Migration } from "../src/lib/store.js";
 import expected from "../manifest.json" with { type: "json" };
@@ -134,14 +138,17 @@ export interface FakeHarvest {
   readonly projects: readonly object[];
   readonly time_entries: readonly object[];
   /** Every request the fake received. */
-  readonly requests?: Request[];
+  readonly requests?: OutsideCall[];
 }
 
-function harvestResponse(fake: FakeHarvest, request: Request): Response {
-  fake.requests?.push(request);
-  if (request.headers.get("authorization") !== "Bearer harvest-token")
+export function harvestResponse(
+  fake: FakeHarvest,
+  call: OutsideCall,
+): Response {
+  fake.requests?.push(call);
+  if (call.headers.get("authorization") !== "Bearer harvest-token")
     return new Response("{}", { status: 401 });
-  const url = new URL(request.url);
+  const url = new URL(call.path, "https://api.harvestapp.com");
   const key = url.pathname.split("/").at(-1) as
     "users" | "projects" | "time_entries";
   const list = fake[key];
@@ -216,29 +223,15 @@ export async function settledJob(
   assert.fail(`The job of ${subjectId} did not settle.`);
 }
 
-/** A fake Harvest on the global fetch, which the Harvest adapter uses. Dispose it to restore the real fetch. */
-export function fakeHarvestFetch(fake: FakeHarvest): Disposable {
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (input, init) => {
-    const request = new Request(input, init);
-    return request.url.startsWith(HARVEST_API)
-      ? Promise.resolve(harvestResponse(fake, request))
-      : realFetch(request);
-  };
-  return {
-    [Symbol.dispose]() {
-      globalThis.fetch = realFetch;
-    },
-  };
-}
-
 export async function lab(options: LabOptions = {}): Promise<Lab> {
   const stack = new AsyncDisposableStack();
   const directory = mkdtempSync(join(tmpdir(), "migration-kit-"));
   stack.defer(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, "addon.sqlite");
-  const realFetch = globalThis.fetch;
-  if (options.harvest) stack.use(fakeHarvestFetch(options.harvest));
+  const outside = await outsideReceiver(metadata.outside);
+  stack.defer(() => outside.close());
+  const { harvest } = options;
+  if (harvest) outside.answer = (call) => harvestResponse(harvest, call);
   let running: RunningAddon | undefined;
   const clock = emulateAddon({
     manifest,
@@ -246,7 +239,7 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     ...options.emulator,
     handler: (request) => {
       assert.ok(running, "The add-on is running.");
-      return realFetch(
+      return fetch(
         running.url + request.url.slice(manifest.baseUrl.length),
         request,
       );
@@ -260,7 +253,7 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
   );
   async function boot(transport?: Transport) {
     running = await serve(options.addon ?? builtAddon, {
-      env: {},
+      env: outside.variables,
       port: 0,
       publicOrigin: manifest.baseUrl,
       parentOrigin: PARENT_ORIGIN,

@@ -19,7 +19,6 @@ import expected from "../manifest.json" with { type: "json" };
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { alerts, budgets } from "../src/lib/budgets.js";
-import { LOCAL_ORIGIN_VARIABLE } from "../src/lib/delivery.js";
 
 export const stores = ["sqlite", "postgres"] as const;
 export const SITE = "00000000000000000000a001";
@@ -188,10 +187,6 @@ export async function lab(
 ) {
   const { db, close } = await open(store);
   const inbox = await receiver(t);
-  process.env[LOCAL_ORIGIN_VARIABLE] = inbox.origin;
-  t.after(() => {
-    delete process.env[LOCAL_ORIGIN_VARIABLE];
-  });
   const clock = emulateAddon({
     manifest,
     role: "owner",
@@ -216,7 +211,7 @@ export async function lab(
       : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
         defineAddon({ ...addon.definition, store }),
     {
-      env: {},
+      env: { OUTSIDE_LOCAL_ORIGIN: inbox.origin },
       port: 0,
       publicOrigin: manifest.baseUrl,
       parentOrigin: "https://app.clockify.me",

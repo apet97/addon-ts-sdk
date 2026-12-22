@@ -10,6 +10,16 @@ export const metadata = {
   runtime: "node",
   store: "sqlite",
   scopes: ["PROJECT_READ", "REPORTS_READ", "TIME_ENTRY_READ", "WORKSPACE_READ"],
+  outside: {
+    alerts: {
+      address: { typedBy: "ADMINS" },
+      sends: [
+        "the name and ID of a project that reached a share of its budget",
+        "its budget and what is used of it, in time or money",
+        "the workspace ID",
+      ],
+    },
+  },
 } as const;
 export const operations = {
   "lifecycle.deleted": [],

@@ -1,4 +1,10 @@
-import { AddonDefinitionError, type AddonInstance, type CompiledAddon } from "../define";
+import {
+  AddonDefinitionError,
+  OUTSIDE_LOCAL_ORIGIN,
+  operatorVariables,
+  type AddonInstance,
+  type CompiledAddon,
+} from "../define";
 import { errorReporter } from "../define/context";
 import { reportAddonError } from "../shared/addon";
 import {
@@ -63,7 +69,13 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
           : `${bind}, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory.`,
       );
     const owner = injected ?? binding ?? memory;
-    const key = JSON.stringify(config);
+    const variables = options.variables ?? env;
+    // Another value of an operator variable needs another instance. The key stays in this isolate's memory.
+    const used = [
+      OUTSIDE_LOCAL_ORIGIN,
+      ...operatorVariables(compiled.definition.outside).map(({ name }) => name),
+    ];
+    const key = JSON.stringify([config, used.map((name) => variables[name])]);
     const instances = cache.get(owner) ?? new Map<string, Promise<AddonInstance>>();
     cache.set(owner, instances);
     let pending = instances.get(key);
@@ -72,6 +84,7 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
         .instantiate({
           ...options,
           ...config,
+          variables,
           db: injected ?? (binding && createD1Database(binding)),
         })
         .catch((error: unknown) => {

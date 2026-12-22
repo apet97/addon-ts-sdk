@@ -24,6 +24,7 @@ const links = "addon-sdk/src/define/links.ts";
 const schedules = "addon-sdk/src/define/schedules.ts";
 const nodeRuntime = "addon-sdk/src/runtime/node.ts";
 const observability = "addon-sdk/src/clockify/clockify-observability.ts";
+const outsideTypes = "addon-sdk/src/define/outside.ts";
 const storageErrors = "addon-sdk/src/shared/errors.ts";
 const installations = "addon-sdk/src/clockify/clockify-installation-store.ts";
 const runtimes = {
@@ -98,6 +99,31 @@ const specs = {
     },
     actions: { backfill: { start: "backfill" } },
   },
+  outside: {
+    outside: {
+      mail: {
+        address: { variable: "MAIL_API_URL" },
+        sends: ["the name and the hours of each person"],
+        variables: {
+          MAIL_API_KEY: {
+            type: "secret",
+            description: "The API key of the mail service.",
+          },
+          MAIL_FROM: { type: "email", description: "The sender of each mail." },
+        },
+      },
+      hook: {
+        address: { typedBy: "ADMINS" },
+        sends: ["the hours of each project"],
+      },
+    },
+    components: {
+      panel: {
+        type: "sidebar",
+        actions: { share: { body: { to: "string", hook: "string" } } },
+      },
+    },
+  },
   worker: {
     runtime: "worker",
     store: "d1",
@@ -120,6 +146,50 @@ const specs = {
 
 // Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
 const written = {
+  outside: {
+    "src/handlers/components.panel.actions.share.ts": `import {
+  HttpError,
+  OutsideAddressError,
+} from "@apet97/clockify-addon-sdk/define";
+import type { ActionHandler } from "../generated/handlers.js";
+
+const handler: ActionHandler<"components.panel.actions.share"> = async (
+  ctx,
+) => {
+  const { mail, hook } = ctx.outside;
+  const { MAIL_API_KEY, MAIL_FROM } = mail.variables;
+  // Tell the person who types an address why the add-on does not call it.
+  const problem = hook.problem(ctx.body.hook);
+  if (problem) throw new HttpError(400, problem);
+  try {
+    // The path continues the declared address: MAIL_API_URL + "/messages".
+    const sent = await mail.fetch("/messages", {
+      method: "POST",
+      headers: {
+        authorization: \`Bearer \${MAIL_API_KEY}\`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ from: MAIL_FROM, to: ctx.body.to, text: "Hours" }),
+    });
+    await sent.body?.cancel();
+    if (!sent.ok) throw new HttpError(502, "The mail service refused the mail.");
+    const posted = await hook.fetch(ctx.body.hook, {
+      method: "POST",
+      body: "{}",
+    });
+    await posted.body?.cancel();
+    return { message: posted.ok ? "Sent." : "The address refused the message." };
+  } catch (error) {
+    // Nothing was sent. After any other error the receiver may have the message.
+    if (error instanceof OutsideAddressError)
+      throw new HttpError(400, error.message);
+    if (error instanceof HttpError) throw error;
+    return { message: "A service did not answer. It may have the message." };
+  }
+};
+export default handler;
+`,
+  },
   local: {
     "src/handlers/components.week.views.total.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
 import {
@@ -254,6 +324,7 @@ export function loadTypes(projects) {
         schedules,
         observability,
         storageErrors,
+        outsideTypes,
         installations,
         ...Object.keys(runtimes),
       ].map((file) => join(repository, file)),
@@ -364,6 +435,8 @@ const sections = [
   ["Job", schema.definitions.job],
   ["Job kind", schema.definitions.kind],
   ["Lifecycle", schema.properties.lifecycle],
+  ["Outside service", schema.definitions.outside],
+  ["Operator variable", schema.definitions.variable],
   ["Migration", schema.definitions.migration],
 ];
 const anchor = (title) => title.toLowerCase().replaceAll(" ", "-");
@@ -381,6 +454,8 @@ const linked = {
   job: "Job",
   kind: "Job kind",
   migration: "Migration",
+  outside: "Outside service",
+  variable: "Operator variable",
 };
 const named = {
   name: "text",
@@ -597,6 +672,15 @@ function references(types, scripts, projects) {
       "A report reads `dateRangeStart` and `dateRangeEnd` as wall-clock time in the request's `timeZone`: send `period.from` at `T00:00:00.000Z` and `period.through` at `T23:59:59.999Z` with `timeZone: period.timeZone`, as `reportQuery(ws, period)` does for a scoped client.",
       "To test it, give the emulator the zone and entries near local midnights: `emulateAddon({ manifest, timeZone: \"America/New_York\", seed: { entries } })`, and set `settings.weekStart` of the user in `emulator.state.users`. The emulator reads list bounds in the caller's time zone as Clockify does, so a handler that sends the period's own instants gets the shifted rows there too. `timeZone` sets the zone of the user who installs the add-on.",
     ]),
+    "outside-service.md": recipe("Talk to a service outside Clockify", [
+      "Declare each service in `outside`: whose address it is, what the add-on sends or reads, and the variables that the operator sets. See the [outside service fields](spec.md#outside-service). The proposal shows this to the person who approves the add-on.",
+      json("outside"),
+      `A handler calls a service only through \`ctx.outside.<id>\`. \`npm run verify\` rejects a call of \`fetch\` by itself or of a network module (\`E_OUTSIDE_UNDECLARED\`), an address in the code (\`E_OUTSIDE_ADDRESS\`), a declared service that no handler uses (\`E_OUTSIDE_UNUSED\`) and a variable read from the environment (\`E_VARIABLE_UNDECLARED\`). It does not look inside an npm package, so do not add a package that calls the service: call its HTTP API.`,
+      stub("outside", "components.panel.actions.share"),
+      `For a service with \`url\` or \`variable\`:\n\n${members(types.members(outsideTypes, "OutsideService"), "")}\n\nFor a service with \`typedBy\`:\n\n${members(types.members(outsideTypes, "TypedOutsideService"), "")}`,
+      "The add-on refuses to start while a variable is missing or malformed, and the message names it. `.env.example` lists the variables with their meaning. Never log a secret one.",
+      "Tests and local runs send nothing to the internet. `OUTSIDE_LOCAL_ORIGIN` holds one loopback origin that gets every call to an outside service, with the path and query of the real address. The generated tests set it. `twin.outside.calls` lists what the add-on sent, and `twin.outside.answer = () => new Response(null, { status: 503 })` changes the answer. In `workflow/invariants.ts` the same receiver is `world.outside`. The local host and `npm run ready` start one too.",
+    ]),
     "background-job.md": recipe("Add a background job with recovery", [
       "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the run is interrupted when its lease expires, and the job can start again. A start refused while that lease lasts tries once more right after it expires. Jobs need a SQL store. See the [job fields](spec.md#job).",
       json("background"),
@@ -674,7 +758,9 @@ assert.equal(entry.description, "General work");`,
             `| ${code(name)} | ${read[name].join(", ")} | ${meaning} |`,
         ),
         "| `ADDON_KEY` | Node, Worker | 32 random bytes in base64. It encrypts the stored tokens of SQL stores. Keep it stable, in a secret store. |",
+        "| `OUTSIDE_LOCAL_ORIGIN` | Node, Worker | A loopback origin that gets every call to an outside service. Tests and local runs only. |",
       ].join("\n"),
+      "`.env.example` lists the variables of the services in `outside`. The add-on does not start while one is missing or malformed. `npm run deploy` takes a secret or an address from its own environment and stores it as a Worker secret. It reads the other ones under `[vars]` in `wrangler.toml`.",
       "A Worker project deploys with `npm run deploy`, to the Cloudflare account that `wrangler login` signed in to. It runs `npm run verify` and refuses to deploy when it fails (`npm run deploy -- --force` deploys anyway). On the first deploy it creates the D1 database and writes its ID over the placeholder in `wrangler.toml`, sets `ADDON_KEY` as a Worker secret (from the environment, or new random bytes) and writes the `workers.dev` URL to `PUBLIC_BASE_URL` under `[vars]`. It applies a `migrations/` folder with `wrangler d1 migrations apply`; the SDK applies the spec's `migrations` on the Worker's first request. Then it checks that the deployed `/manifest` answers 200 and validates, and prints the URL to install by URL in Clockify. It never prints a secret. Without `CLOCKIFY_PARENT_ORIGIN` under `[vars]`, the Worker runs for a developer workspace. Keep the cron trigger for scheduled jobs and never put `ADDON_KEY` in `wrangler.toml`.",
       "A Node project has no deploy command: run `npm run verify`, bundle `src/index.ts` with esbuild (`--platform=node --format=esm`) and start it on your host with the variables above. The deployment guide in the repository has the exact commands.",
       "Clockify allows an add-on 50 requests per second in one workspace, counting every isolate and process together. On D1 and PostgreSQL the request budget (`requestBudget`, 40 per second by default) is shared through the database, so any number of Worker isolates or Node processes stay under it. On SQLite it is per process: run one process per database file, or set `requestBudget: { shared: true }` when several share it.",
@@ -701,7 +787,7 @@ assert.equal(entry.description, "General work");`,
         "| audit | `create-clockify-addon <dir> --workflow audit` | The readiness audit (`--ready`) has no failed check, including the static scope check. Its `approval` check warns when the approval was recorded unattended. |",
         "| preview | `create-clockify-addon <dir> --workflow preview --dry-run` | Verify and the audit have passed for the approved files and the current code; `dist/preview` holds the bundle and `preview.json` with the exact deploy commands; the dry run started the bundle offline and it served the generated manifest. |",
       ].join("\n"),
-      '## 1. Write the spec\n\nRead `spec.md`. Map each sentence of the request to the spec:\n\n| Question | Spec field |\n| --- | --- |\n| Who sees the result? | A component and its `accessLevel` |\n| Which Clockify changes feed it? | Webhook `events`. Use `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state. |\n| What does it store? | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows. |\n| What does an admin set? | `settings` |\n| What runs in the background? | `jobs` |\n\nIn the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.',
+      '## 1. Write the spec\n\nRead `spec.md`. Map each sentence of the request to the spec:\n\n| Question | Spec field |\n| --- | --- |\n| Who sees the result? | A component and its `accessLevel` |\n| Which Clockify changes feed it? | Webhook `events`. Use `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state. |\n| What does it store? | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows. |\n| What does an admin set? | `settings` |\n| What runs in the background? | `jobs` |\n| Does it name another service, such as mail, chat or a calendar? | `outside`, with what the add-on sends or reads there |\n\nIn the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.',
       '## 2. Write the invariants\n\n`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise in the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the add-on tables (`world.db`). It returns a message when the rule is broken. Do not read the add-on code or its stored settings to decide what is correct. Keep what the steps did in a `WeakMap` keyed by `world.clock`.\n\nSteps act as users and Clockify do:\n\n| Call | Does |\n| --- | --- |\n| `world.userFetch(userId)` | Calls the twin as a person. The twin delivers the matching webhooks. |\n| `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting. |\n| `world.runSchedules()` | Moves the twin clock, which is also `ctx.now()`, an hour ahead and runs the jobs that are due. |\n| `world.now()` | The time a handler reads from `ctx.now()`. Date the records of a step and a rule about "today" from it. |\n| `world.action(path)` | Presses a page button. |\n\nThe harness injects faults between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on\'s own requests, never the `world.userFetch` or `world.clock.fetch` calls of a step. So a step can treat any error as a broken test. To aim a fault at people too, set `caller: "user"` or `"any"` on it. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.',
       'The twin starts with a small seeded workspace. To add the records that a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`. Seeded IDs must not repeat the default IDs.\n\n`checkInvariants` runs the twin with `decisions: "model"` by default. A request that no recording covers, such as adding a tag to an untagged entry, gets a "synthetic" reply from the observed outcomes in the behaviour model for the role and plan, not a local 501. To allow only recorded answers, set `emulator: { decisions: "recorded" }`.\n\nReports come from recordings. Seed them as they were recorded:\n\n- one default USD currency\n- entries with a `userId`\n- whole-second starts that differ\n- integer USD `hourlyRate` and `costRate`, 0 when not billable\n- no entry that crosses the report range\n\nOne virtual second passes before each step, so the per-second rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice. Its transport never sends a write again; `writeOnce` sends a write again only after Clockify\'s own refusal (`clockify-429`), never after a `proxy-429`. So a page under repeated `clockify-429` faults, or a page whose write gets a `proxy-429`, answers an error unless it handles it.',
       `The approved invariants of the short-entries example in the SDK repository:\n\n${block("ts", readFileSync(join(repository, "examples/short-entries/workflow/invariants.ts"), "utf8"))}`,
@@ -780,7 +866,7 @@ For a plain-language request that a person must approve, follow \`request-workfl
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
+4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a service outside Clockify, such as mail or chat, \`outside-service.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
 6. Finish: run \`npm run format\`, then \`npm run verify\`. The add-on is done only when \`npm run verify\` passes. It fails while a handler that lists operations in \`uses\` is still the generated stub. When it fails, fix the code. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
 7. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.

@@ -16,7 +16,6 @@ import { Pool } from "pg";
 import expected from "../manifest.json" with { type: "json" };
 import { addon as shipped } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
-import { LOCAL_ORIGIN_VARIABLE } from "../src/lib/destination.js";
 import type { People } from "../src/lib/people.js";
 import { PERIODS, type Period } from "../src/lib/periods.js";
 
@@ -404,7 +403,6 @@ async function assemble(stack: AsyncDisposableStack, options: LabOptions) {
   const store = options.store ?? "sqlite";
   const sink = await payrollSink();
   stack.defer(() => sink.close());
-  process.env[LOCAL_ORIGIN_VARIABLE] = sink.origin;
   const storage = await open(store);
   stack.defer(() => storage.close());
   const addon =
@@ -436,6 +434,7 @@ async function assemble(stack: AsyncDisposableStack, options: LabOptions) {
       fetch: clock.fetch,
       db: storage.db,
       codec,
+      variables: { OUTSIDE_LOCAL_ORIGIN: sink.origin },
       now: () => Date.now() + offset,
       jobOptions: options.leaseMs
         ? { leaseMs: options.leaseMs, renewIntervalMs: options.leaseMs / 4 }

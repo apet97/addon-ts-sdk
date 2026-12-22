@@ -74,6 +74,9 @@ deploys to the Cloudflare account that `wrangler login` signed in to, as the Wor
    environment, or 32 new random bytes. The key goes to Cloudflare through a private temporary file
    that is deleted afterwards. It is never printed or written to the project. A redeploy keeps the
    existing secret.
+   For the services in `outside` of the spec, it takes each secret and address from the environment
+   and reads the other variables under `[vars]` in `wrangler.toml`. It refuses to deploy when one is
+   missing or malformed, and names it.
 4. It bundles `src/index.ts` into `dist/deploy` with the same build as the workflow preview and runs
    `wrangler deploy`. Without `PUBLIC_BASE_URL` under `[vars]` in `wrangler.toml`, the first deploy
    learns the `workers.dev` URL, writes it there and deploys again with it. Without
@@ -100,6 +103,7 @@ npx esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm \
   --external:pg --external:pg-native --outfile=dist/server.mjs \
   --banner:js='import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);'
 # On the host, with ADDON_KEY from its secret store and DATABASE_PATH or DATABASE_URL set:
+# Set the variables in .env.example too, when the project has that file.
 PUBLIC_BASE_URL=https://addon.example.com CLOCKIFY_PARENT_ORIGIN=https://app.clockify.me \
   NODE_ENV=production node dist/server.mjs
 curl --fail-with-body https://addon.example.com/manifest   # then install that URL in Clockify

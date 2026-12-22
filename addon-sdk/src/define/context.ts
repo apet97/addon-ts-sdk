@@ -37,9 +37,10 @@ import type { AddonStores, StorageOptions } from "./storage";
 import type { RequestBudget, RequestBudgetOptions } from "./budget";
 import type { Kit } from "./kit";
 import type { AddonEvent, AddonObserver } from "./observe";
+import type { OutsideEnv } from "./outside";
 
 export interface RuntimeEnv
-  extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions {
+  extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions, OutsideEnv {
   /** Exact Clockify iframe parent. Required to verify the signed service origins. */
   readonly parentOrigin?: string;
   readonly parser?: ClockifySignatureParser;
@@ -114,7 +115,10 @@ export function services(
   kit: Kit,
   budget: RequestBudget,
   observe: (event: AddonEvent) => void,
+  // A parameter of type `never` would make `ReturnType<typeof services>` any.
+  declared: object,
 ) {
+  const outside = declared as never;
   const { key } = definition;
   const { publicKey, parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin } = env;
   const parser = env.parser ?? createClockifySignatureParser(key, { publicKey });
@@ -206,6 +210,7 @@ export function services(
         settings: saved ?? settings(current),
         links: links(workspaceId, addonId, bound),
         storage: kit.data(workspaceId, addonId, bound),
+        outside,
         now,
       };
     };
@@ -346,6 +351,7 @@ export function services(
     onError,
     kit,
     observe,
+    outside,
   };
 }
 

@@ -25,11 +25,7 @@ import {
 import { Pool } from "pg";
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
-import {
-  ID_HEADER,
-  LOCAL_ORIGIN_VARIABLE,
-  SIGNATURE_HEADER,
-} from "../src/lib/delivery.js";
+import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
 import expected from "../manifest.json" with { type: "json" };
 
 const PARENT_ORIGIN = "https://app.clockify.me";
@@ -315,12 +311,6 @@ export async function lab(options: LabOptions): Promise<Lab> {
   };
   const db = open();
   const target = stack.use(await receiver());
-  const previous = process.env[LOCAL_ORIGIN_VARIABLE];
-  process.env[LOCAL_ORIGIN_VARIABLE] = new URL(target.url).origin;
-  stack.defer(() => {
-    if (previous === undefined) delete process.env[LOCAL_ORIGIN_VARIABLE];
-    else process.env[LOCAL_ORIGIN_VARIABLE] = previous;
-  });
   const servers: RunningAddon[] = [];
   const clock = emulateAddon({
     manifest,
@@ -346,7 +336,7 @@ export async function lab(options: LabOptions): Promise<Lab> {
   );
   async function boot(transport?: Transport) {
     const server = await serve(addons[options.store], {
-      env: {},
+      env: { OUTSIDE_LOCAL_ORIGIN: new URL(target.url).origin },
       port: 0,
       publicOrigin: manifest.baseUrl,
       parentOrigin: PARENT_ORIGIN,

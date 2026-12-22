@@ -621,6 +621,7 @@ export function compileSpec(
     store,
     scopes,
     acceptUnverifiedOperations,
+    outside: spec.outside,
   };
   const { defineAddon } = peer(sdk + "/define", directory);
   const paged =
@@ -675,6 +676,7 @@ export function compileSpec(
       directory,
     ),
     spec,
+    directory,
     manifest,
     metadata,
     bindings,

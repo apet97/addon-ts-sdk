@@ -22,6 +22,7 @@ export function registerLifecycle(router: Router, services: Services) {
   const { definition, plan, stores, verification, env, verifyOrigins, context, kit, observe } =
     services;
   const { installations, settings, db } = stores;
+  const { outside } = services;
   const { managed } = plan;
   const now = env.now ?? Date.now;
 
@@ -145,7 +146,7 @@ export function registerLifecycle(router: Router, services: Services) {
           };
           const purged = await purge();
           const result = await response(
-            definition.onDeleted?.({ workspaceId, addonId, claims, payload, db }),
+            definition.onDeleted?.({ workspaceId, addonId, claims, payload, db, outside }),
           );
           // onDeleted may have removed the rows that blocked the purge. If data still remains, answer
           // 500 so the failure is visible and a redelivery purges again; startup and the next

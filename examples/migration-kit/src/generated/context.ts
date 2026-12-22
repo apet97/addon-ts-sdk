@@ -4,26 +4,43 @@ import type * as SDK from "@apet97/clockify-addon-sdk/define";
 import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
+import type { metadata } from "./operations.js";
+type Outside = (typeof metadata)["outside"];
 export interface Context {
-  "actions.read": SDK.ComponentContext<Uses<"actions.read">, Settings>;
-  "actions.mapping": SDK.ComponentContext<Uses<"actions.mapping">, Settings>;
-  "actions.preview": SDK.ComponentContext<Uses<"actions.preview">, Settings>;
-  "actions.reconcile": SDK.ComponentContext<
-    Uses<"actions.reconcile">,
-    Settings
+  "actions.read": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.read">, Settings>,
+    Outside
   >;
-  "components.migrate.actions.start": SDK.ComponentContext<
-    Uses<"components.migrate.actions.start">,
-    Settings
+  "actions.mapping": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.mapping">, Settings>,
+    Outside
   >;
-  "components.migrate.actions.close": SDK.ComponentContext<
-    Uses<"components.migrate.actions.close">,
-    Settings
+  "actions.preview": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.preview">, Settings>,
+    Outside
   >;
-  "components.migrate": SDK.ComponentContext<
-    Uses<"components.migrate">,
-    Settings
+  "actions.reconcile": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.reconcile">, Settings>,
+    Outside
   >;
-  "jobs.import": SDK.AddonJobContext<Uses<"jobs.import">, Settings>;
-  "jobs.resume": SDK.AddonJobContext<Uses<"jobs.resume">, Settings>;
+  "components.migrate.actions.start": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"components.migrate.actions.start">, Settings>,
+    Outside
+  >;
+  "components.migrate.actions.close": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"components.migrate.actions.close">, Settings>,
+    Outside
+  >;
+  "components.migrate": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"components.migrate">, Settings>,
+    Outside
+  >;
+  "jobs.import": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"jobs.import">, Settings>,
+    Outside
+  >;
+  "jobs.resume": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"jobs.resume">, Settings>,
+    Outside
+  >;
 }
