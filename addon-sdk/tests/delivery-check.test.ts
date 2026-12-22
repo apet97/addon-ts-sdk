@@ -38,8 +38,8 @@ const spec = (every: string | undefined, decisions?: object) =>
     jobs: { send: { concurrency: "one-per-workspace", ...(every && { every }) } },
     ...(decisions && { decisions }),
   }) as AddonSpec;
-const lostAnswer = (choice: string) => ({
-  "delivery.lostAnswer": { choice, by: "answered", reason: "The receiver drops a repeat." },
+const lostAnswer = (choice: string, by = "answered") => ({
+  "delivery.lostAnswer": { choice, by, reason: "The receiver drops a repeat." },
 });
 const direct = `import type { JobHandler } from "../generated/handlers.js";
 
@@ -112,6 +112,10 @@ export const report = (bring: Deliver<"chat">) => bring("chat", { id: "1", to: "
         }),
       ]);
       expect(undecided[0]!.message).toContain("`send-again`");
+      // An open entry says what the code does now. Nobody has decided it.
+      expect(await findings(spec("hour", lostAnswer("leave", "open")))).toEqual([
+        { ...undecided[0], open: true },
+      ]);
       const unscheduled = await findings(spec(undefined, lostAnswer("leave")));
       expect(unscheduled.map(({ code }) => code)).toEqual(["E_DELIVERY_UNSCHEDULED"]);
       expect(unscheduled[0]!.message).toContain("Set every on the job");

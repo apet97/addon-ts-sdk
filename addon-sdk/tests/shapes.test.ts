@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   approveAddon,
+  checkAddonReadiness,
   createFromShape,
   proposeAddon,
   startAddonRequest,
@@ -36,30 +37,82 @@ function npm(directory: string, ...args: string[]) {
   });
 }
 
+/** Take what the code does now as the requester's answer to each question of the spec. */
+async function answerAll(directory: string) {
+  const file = join(directory, "addon.spec.json");
+  const spec = JSON.parse(await readFile(file, "utf8"));
+  for (const entry of [...Object.values(spec.decisions), ...Object.values(spec.questions)])
+    (entry as { by: string }).by = "answered";
+  await writeFile(file, JSON.stringify(spec));
+}
+
 describe("a new add-on from a shape", { timeout: 180_000 }, () => {
   // npm run verify runs the invariants and tests/planted.test.ts, where each planted bug must break one.
-  it.concurrent.each(names)("%s passes verify and ready as it is", async (shape) => {
-    const directory = await mkdtemp(join(tmpdir(), "shape-"));
-    try {
-      await symlink(join(repository, "node_modules"), join(directory, "node_modules"));
-      const { open } = await createFromShape({ directory, shape, key: "new-add-on" });
-      const spec = JSON.parse(await readFile(join(directory, "addon.spec.json"), "utf8"));
-      expect(spec.key).toBe("new-add-on");
-      // No question has a silent answer.
-      expect([...open].sort()).toEqual(
-        [
-          ...Object.keys(spec.decisions),
-          ...Object.keys(spec.questions).map((id) => `questions.${id}`),
-        ].sort(),
-      );
-      const verify = await npm(directory, "run", "verify");
-      expect(verify.code, verify.output).toBe(0);
-      expect(verify.output).toMatch(/the invariants find an add-on that/);
-      const ready = await npm(directory, "run", "ready");
-      expect(ready.code, ready.output).toBe(0);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
+  it.concurrent.each(names)(
+    "%s passes verify as it is, and ready with its answers",
+    async (shape) => {
+      const directory = await mkdtemp(join(tmpdir(), "shape-"));
+      try {
+        await symlink(join(repository, "node_modules"), join(directory, "node_modules"));
+        const { open } = await createFromShape({ directory, shape, key: "new-add-on" });
+        const spec = JSON.parse(await readFile(join(directory, "addon.spec.json"), "utf8"));
+        expect(spec.key).toBe("new-add-on");
+        // No question has a silent answer.
+        expect([...open].sort()).toEqual(
+          [
+            ...Object.keys(spec.decisions),
+            ...Object.keys(spec.questions).map((id) => `questions.${id}`),
+          ].sort(),
+        );
+        const verify = await npm(directory, "run", "verify");
+        expect(verify.code, verify.output).toBe(0);
+        expect(verify.output).toMatch(/the invariants find an add-on that/);
+        expect(verify.output).toContain(`open ${open.length} questions`);
+        await answerAll(directory);
+        const ready = await npm(directory, "run", "ready");
+        expect(ready.code, ready.output).toBe(0);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  // This one sends messages, so the check of ctx.deliver asks for a decision too.
+  it("counts its open questions in --check, and is not ready before each has an answer", async () => {
+    const directory = await empty();
+    const { open } = await createFromShape({ directory, shape: "threshold-alert" });
+    for (const option of [[], ["--strict"]]) {
+      const check = spawnSync(process.execPath, [creator, directory, "--check", ...option], {
+        encoding: "utf8",
+      });
+      expect(check.status, check.stderr).toBe(0);
+      expect(check.stdout.split("\n").filter((line) => /undecided|open/i.test(line))).toEqual([
+        `open ${open.length} questions in addon.spec.json: ${open.join(", ")}. --ready and --deploy refuse until each has an answer.`,
+      ]);
     }
+    const { ready, checks } = await checkAddonReadiness({
+      directory,
+      audit: false,
+      invariants: false,
+    });
+    expect(ready).toBe(false);
+    const failed = checks.filter(({ status }) => status === "fail");
+    expect(failed.map(({ id }) => id)).toEqual(["scopes", "decisions"]);
+    expect(failed[0]!.message).toMatch(/^E_DELIVERY_UNDECIDED [^\n]*$/);
+    const { message } = failed[1]!;
+    const listed = [...message.matchAll(/^- (?:decisions\["([^"]+)"\]|(questions\.\w+)): /gm)];
+    expect(listed.map(([, decision, question]) => decision ?? question).sort()).toEqual(
+      [...open].sort(),
+    );
+    expect(message).toContain('- decisions["delivery.lostAnswer"]: send-again | leave (now leave)');
+    expect(message).toContain("- questions.late: month | none | other (now month)");
+    // The author may take a usual default. Only the requester knows the rest.
+    const [ask, take] = message.split("You may decide");
+    expect(take).toContain(
+      '- decisions["period.entryTypes"]: work | all | chosen (now work, usual: work)',
+    );
+    expect(ask).not.toContain("period.entryTypes");
+    expect(take).not.toContain("questions.");
   });
 
   it("proposes with its open questions and refuses the approval until they are decided", async () => {
@@ -79,13 +132,11 @@ describe("a new add-on from a shape", { timeout: 180_000 }, () => {
     expect(proposal).toContain("- `split`: The part before midnight");
     const approve = () => approveAddon({ directory, by: "Reviewer", unattended: true });
     await expect(approve()).rejects.toMatchObject({ code: "E_WORKFLOW_UNDECIDED" });
-    const file = join(directory, "addon.spec.json");
-    const spec = JSON.parse(await readFile(file, "utf8"));
-    for (const entry of [...Object.values(spec.decisions), ...Object.values(spec.questions)])
-      (entry as { by: string }).by = "answered";
-    await writeFile(file, JSON.stringify(spec));
+    await answerAll(directory);
     await proposeAddon({ directory });
     await expect(approve()).resolves.toMatchObject({ mode: "unattended" });
+    const file = join(directory, "addon.spec.json");
+    const spec = JSON.parse(await readFile(file, "utf8"));
     spec.questions.overnight.choice = "later";
     await writeFile(file, JSON.stringify(spec));
     await expect(proposeAddon({ directory })).rejects.toMatchObject({

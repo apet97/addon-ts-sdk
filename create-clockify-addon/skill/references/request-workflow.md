@@ -380,7 +380,7 @@ export const invariants = defineInvariants({
 A request such as "Show managers who logged under their expected hours last week" has more than one valid reading. Whose time zone? Which day starts the week? Do running timers count? Who is a manager? Whose hours? An add-on built on the wrong reading passes its own tests. Run `--workflow propose` as soon as the spec names its operations. It prints the open questions, and the proposal shows each one with example data and with what each option does to it.
 
 1. Look for the answer in the request. If the request states it, record it as `answered` and give the words of the request as the `reason`.
-2. Ask the person every other question, in one message. Copy the example and the options from the proposal.
+2. The proposal offers a usual value for `period.runningTimers`, `period.entryTypes`, `period.rounding` and `records.deletedEntries`. When the request says nothing about one of them, you may take that value: record it as `defaulted` with its `reason`. Ask the person every other question, in one message. Copy the example and the options from the proposal.
 3. Record what they say as `answered`. The choice `custom` needs a `reason` that states the rule. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. The proposal shows the reviewer which answers are yours. Never record a guess as `answered`.
 4. Read "Not asked" in the proposal. Only a word in the request is missing for those questions. `propose` prints them too. The words are English, so read this list with care for a request in another language. Record an answer when the add-on does one of those things.
 
