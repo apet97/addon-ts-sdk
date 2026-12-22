@@ -873,17 +873,19 @@ export default handler;
       expect(await findings(stored, zone(choice)), choice).toEqual([]);
 
     // Listing running timers does not show whether the handler counts them: a handler may list them and count
-    // each as zero seconds. So no reading of period.runningTimers comes from the code, and none is contradicted.
+    // each as zero seconds. A read that leaves them out cannot count them, as timer-checks.test.ts shows.
     const utcDays = 'ctx.days(ctx.query.from, ctx.query.to, "UTC")';
     const running = handler(utcDays, `{ userId: ctx.userId, running: true, types: ["REGULAR"] }`);
     const timers = (choice: string) => ({
       ...zone("fixed"),
       "period.runningTimers": { choice, by: "answered" },
     });
-    for (const choice of ["counted", "skipped"]) {
+    for (const choice of ["counted", "skipped"])
       expect(await findings(running, timers(choice)), choice).toEqual([]);
-      expect(await findings(handler(utcDays), timers(choice)), choice).toEqual([]);
-    }
+    expect(await findings(handler(utcDays), timers("skipped"))).toEqual([]);
+    expect(codes(await findings(handler(utcDays), timers("counted")))).toEqual([
+      "E_DECISION_CONTRADICTED",
+    ]);
 
     // The types of entries that the code reads against the answer about breaks, holidays and time off.
     const types = (choice: string) => ({

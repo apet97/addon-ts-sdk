@@ -1,0 +1,163 @@
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { dayWindow, defineAddon, job, json, teamManagers, timeEntriesIn } from "../src/define";
+import { openTwin } from "../src/testing";
+import { localD1 } from "./local-d1";
+
+/*
+ * What the kit's work costs in a workspace of 300 people, when Clockify answers after 150 ms: time, requests to Clockify
+ * and D1 queries.
+ */
+const PEOPLE = 300;
+const ANSWER_MS = 150;
+/** Clockify waits this long for an add-on's page. */
+const PAGE_SECONDS = 30;
+/** Cloudflare ends an invocation of a Worker after this many D1 queries, on a paid plan. */
+const D1_QUERIES = 1_000;
+const window = dayWindow("2026-11-02", "2026-11-08");
+
+const uses = ["users.list", "users.findUserTeamManagers", "timeEntries.listForUser"] as const;
+
+const addon = defineAddon({
+  key: "many-people",
+  name: "Many people",
+  baseUrl: "https://many.example",
+  store: "d1",
+  actions: (action) => ({
+    entries: action({
+      uses: ["users.list", "timeEntries.listForUser"],
+      async handler(ctx) {
+        const people: (string | undefined)[] = [];
+        for await (const { userId } of timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] }))
+          people.push(userId);
+        return json({ people });
+      },
+    }),
+  }),
+  jobs: {
+    report: job({
+      every: "hour",
+      concurrency: "one-per-job",
+      uses,
+      async run(ctx) {
+        const began = ctx.now();
+        const people = new Set<string>();
+        for await (const { userId } of timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] }))
+          people.add(userId);
+        const read = ctx.now();
+        const managersOf = await teamManagers(ctx.clockify);
+        let managed = 0;
+        for (const id of people) if (!(await managersOf(id)).standIn) managed++;
+        return {
+          people: people.size,
+          managed,
+          entriesMs: read - began,
+          managersMs: ctx.now() - read,
+        };
+      },
+    }),
+  },
+});
+
+/** The add-on in a workspace where ten people manage thirty others each, and everybody has one entry in the week. */
+async function crowd() {
+  const database = localD1();
+  const requests: string[] = [];
+  const twin = await openTwin({
+    addon,
+    emulate: emulateAddon,
+    emulator: { now: "2026-11-09T08:00:00.000Z", timeZone: "UTC" },
+    env: { requestBudget: { shared: true } },
+    database: async () => ({ db: database.db }),
+    async transport(request, next) {
+      requests.push(`${request.method} ${new URL(request.url).pathname}`);
+      await new Promise((resolve) => setTimeout(resolve, ANSWER_MS));
+      return next(request);
+    },
+  });
+  onTestFinished(() => twin.close());
+  const { state, workspaceId } = twin.clock;
+  const { status } = await twin.user("POST", "/time-entries", {
+    start: "2026-11-03T09:00:00Z",
+    end: "2026-11-03T10:00:00Z",
+    description: "Work",
+  });
+  expect(status).toBe(201);
+  const sample = state.entries.at(-1)!;
+  const id = (kind: string, index: number) => kind + String(index).padStart(23, "0");
+  const known = state.users.map((user) => user.id);
+  const other = state.users.at(-1)!;
+  for (let index = known.length; index < PEOPLE; index++) {
+    const userId = id("a", index);
+    known.push(userId);
+    state.users.push({
+      ...structuredClone(other),
+      id: userId,
+      name: `Person ${index}`,
+      email: `person-${String(index).padStart(3, "0")}@example.invalid`,
+      roles: [],
+      memberships: [
+        {
+          userId,
+          targetId: workspaceId,
+          membershipType: "WORKSPACE",
+          membershipStatus: "ACTIVE",
+          hourlyRate: null,
+          costRate: null,
+        },
+      ],
+    });
+  }
+  for (let index = 0; index < 10; index++)
+    state.users.at(-1 - index)!.roles = [
+      {
+        role: "TEAM_MANAGER",
+        entities: known.slice(index * 29, index * 29 + 29).map((person) => ({
+          id: person,
+          name: "",
+          membershipStatus: "ACTIVE",
+          source: null,
+        })),
+      },
+    ];
+  for (const [index, userId] of known.entries())
+    if (userId !== sample.userId)
+      state.entries.push({ ...structuredClone(sample), id: id("e", index), userId });
+  /** What `work` cost. */
+  async function cost<T>(work: () => Promise<T>) {
+    const before = { at: twin.now(), requests: requests.length, queries: database.queries() };
+    const result = await work();
+    return {
+      result,
+      seconds: (twin.now() - before.at) / 1_000,
+      requests: requests.length - before.requests,
+      queries: database.queries() - before.queries,
+    };
+  }
+  return { twin, known, cost };
+}
+
+describe("a workspace of 300 people", { timeout: 120_000 }, () => {
+  it("gets a page with everybody's entries in time", async () => {
+    const { twin, cost } = await crowd();
+    const { result, seconds, requests, queries } = await cost(() =>
+      twin.call("/actions/entries", { method: "POST" }),
+    );
+    expect(result.status).toBe(200);
+    expect(new Set((result.body as { people: string[] }).people).size).toBe(PEOPLE);
+    expect(seconds).toBeLessThan(PAGE_SECONDS / 3);
+    expect(requests).toBeLessThan(PEOPLE + 10);
+    expect(queries).toBeLessThan(D1_QUERIES);
+  });
+
+  it("gets a report of everybody's entries and managers from one run of a job", async () => {
+    const { twin, cost } = await crowd();
+    const { result, requests, queries } = await cost(() => twin.runSchedules());
+    expect(result[0]).toMatchObject({
+      status: "succeeded",
+      result: { people: PEOPLE, managed: 290 },
+    });
+    expect(requests).toBeLessThan(PEOPLE + 10);
+    expect(queries).toBeLessThan(D1_QUERIES);
+  });
+});

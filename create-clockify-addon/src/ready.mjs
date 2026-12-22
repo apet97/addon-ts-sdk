@@ -108,6 +108,7 @@ export const readinessGuidance = {
   "tests.routes": "local check: a written test checks each view and action",
   "routes.success": "local check: each view and action answers with success",
   "pages.buttons": "local check: a button sends all that its action needs",
+  "actions.access": publishing + "#authentication-authorization",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",

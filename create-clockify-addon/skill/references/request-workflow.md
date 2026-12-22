@@ -25,6 +25,7 @@ Read `spec.md`. Map each sentence of the request to the spec:
 | What does it store besides?                                     | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows.                                                                     |
 | What does an admin set?                                         | `settings`                                                                                                                                                     |
 | What runs in the background?                                    | `jobs`                                                                                                                                                         |
+| Does it say where the add-on runs?                              | `runtime` and `store`: `worker` with `d1` for Cloudflare, `node` with `sqlite` or `postgres` for a server                                                      |
 | Does it name another service, such as mail, chat or a calendar? | `outside`, with what the add-on sends or reads there                                                                                                           |
 
 In the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.
@@ -398,7 +399,7 @@ Write the answers in `addon.spec.json`:
 }
 ```
 
-The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to `src/generated/decisions.ts`. Read them there (`decisions["period.timeZone"]`) and do not write a choice again. `npm run spec:check` reports `E_DECISION_CONTRADICTED` when a handler gives `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` says, or when it reads other entry types than `period.entryTypes` says. For the choice `user` it also accepts the viewer's time zone, which is right only when the viewer reads their own entries. It cannot check the other answers, so write an invariant for each one that changes a result.
+The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to `src/generated/decisions.ts`. Read them there (`decisions["period.timeZone"]`) and do not write a choice again. `npm run spec:check` reports `E_DECISION_CONTRADICTED` when a handler gives `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` says, when it reads other entry types than `period.entryTypes` says, or when it reads only finished entries and `period.runningTimers` says `counted`. For the choice `user` it also accepts the viewer's time zone, which is right only when the viewer reads their own entries. It cannot check the other answers, so write an invariant for each one that changes a result.
 
 ## 4. Propose, then stop for approval
 

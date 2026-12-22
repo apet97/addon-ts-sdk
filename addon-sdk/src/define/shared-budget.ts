@@ -57,6 +57,7 @@ export function sqlRequestBudget(
 export function sharedRequestBudget(
   db: SqlDatabase | undefined,
   shared: boolean | undefined,
+  now?: () => number,
 ): SharedRequestBudget | undefined {
   if (shared !== undefined && typeof shared !== "boolean")
     throw new AddonDefinitionError("requestBudget.shared must be true or false.");
@@ -65,5 +66,5 @@ export function sharedRequestBudget(
       "requestBudget.shared needs a database store: D1, PostgreSQL or SQLite.",
     );
   const on = shared ?? (db?.dialect === "d1" || db?.dialect === "postgres");
-  return on && db ? sqlRequestBudget(db) : undefined;
+  return on && db ? sqlRequestBudget(db, now) : undefined;
 }

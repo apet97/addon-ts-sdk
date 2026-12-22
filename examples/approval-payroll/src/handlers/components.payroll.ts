@@ -9,7 +9,7 @@ import {
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
-import { people } from "../lib/people.js";
+import { nameOf, people, type People } from "../lib/people.js";
 import {
   allPeriods,
   periodOf,
@@ -40,7 +40,7 @@ function shares(lines: Period["lines"]): Map<string, number> {
   );
 }
 
-function status(period: Period): string {
+function status(period: Period, config: People): string {
   const flag = period.changedAfterExport
     ? " The time changed after the export was sent: correct it in the payroll system."
     : "";
@@ -50,7 +50,7 @@ function status(period: Period): string {
     case "open":
       return "Waiting for a manager's approval.";
     case "approved":
-      return `Approved by ${period.approval?.by ?? "?"}. Waiting for payroll.`;
+      return `Approved by ${nameOf(config, period.approval?.by ?? "?")}. Waiting for payroll.`;
     case "confirmed":
       switch (period.export?.status) {
         case "refused":
@@ -208,7 +208,7 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
             value: (period) =>
               hours(period.lines.reduce((sum, line) => sum + line.seconds, 0)),
           },
-          { label: "Status", value: status },
+          { label: "Status", value: (period) => status(period, config) },
         ],
         rows: periods,
         key: (period) => period.start,
@@ -226,7 +226,7 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
           order: (a, b) => b.at - a.at,
           empty: "Nothing happened yet.",
           value: (item) =>
-            `${new Date(item.at).toISOString()}: week ${item.start}, ${item.event} by ${item.by}${item.detail ? ` (${item.detail})` : ""}`,
+            `${new Date(item.at).toISOString()}: week ${item.start}, ${item.event} by ${nameOf(config, item.by)}${item.detail ? ` (${item.detail})` : ""}`,
         }),
       ),
     ],

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { format } from "prettier";
+import ts from "typescript";
 import {
   approveAddon,
   checkAddonReadiness,
@@ -15,6 +16,8 @@ import {
   startAddonRequest,
   verifyAddon,
 } from "create-clockify-addon";
+import { helperExamples } from "../../create-clockify-addon/src/compile.mjs";
+import { compilerHost } from "../../create-clockify-addon/src/compiler-host.mjs";
 import { helperOperations } from "../../create-clockify-addon/src/scopes.mjs";
 import {
   addon,
@@ -793,7 +796,7 @@ describe("the generated handler stub", () => {
         "utf8",
       ),
     ) as {
-      helpers: Record<string, { uses: string[] }>;
+      helpers: Record<string, { uses: string[]; mayUse?: string[] }>;
       wallClockWindows?: Record<string, { helpers: string[] }>;
     };
 
@@ -837,6 +840,54 @@ describe("the generated handler stub", () => {
     expect(stub).toContain("ctx.clockify.users.list({");
     expect(stub).toContain("ctx.clockify.workspaces.get()");
   });
+
+  it(
+    "shows only calls that compile with the kit and need only the operations that it names",
+    () => {
+      const { helpers } = manifestOf("@apet97/clockify-addon-sdk");
+      const examples = Object.entries(helperExamples).map(([name, [call]]) => {
+        const { uses, mayUse = [] } = helpers[name]!;
+        // The one helper that reads the context of a webhook.
+        const slot =
+          name === "deliveredEntry" ? 'webhook({ events: "NEW_TIME_ENTRY", ' : "action({ ";
+        const operations = JSON.stringify([...uses, ...mayUse]);
+        return `void ${slot}uses: ${operations}, async handler(ctx) { ${call!.replace("…", "void entry;")} } });`;
+      });
+      const source = [
+        `import { action, dayWindow, webhook, ${Object.keys(helperExamples).join(", ")} } from "../src/define";`,
+        "declare const userId: string, projectId: string;",
+        "declare const entry: { id: string; userId: string; timeInterval: { start: string } };",
+        ...examples,
+      ];
+      const file = resolve(import.meta.dirname, "helper-examples.ts");
+      const options: ts.CompilerOptions = {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        lib: ["lib.es2024.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+        types: ["node"],
+        strict: true,
+        skipLibCheck: true,
+        noEmit: true,
+      };
+      const host: ts.CompilerHost = compilerHost(ts, kit, options);
+      const getSourceFile = host.getSourceFile.bind(host);
+      host.getSourceFile = (name, ...rest) =>
+        name === file
+          ? ts.createSourceFile(name, source.join("\n"), ts.ScriptTarget.ES2022, true)
+          : getSourceFile(name, ...rest);
+      const program = ts.createProgram({ rootNames: [file], options, host });
+      const errors = ts.getPreEmitDiagnostics(program).map((error) => {
+        const at = error.file?.getLineAndCharacterOfPosition(error.start ?? 0).line ?? 0;
+        return [
+          error.file?.fileName === file ? source[at] : error.file?.fileName,
+          ts.flattenDiagnosticMessageText(error.messageText, " "),
+        ];
+      });
+      expect(errors).toEqual([]);
+    },
+    timeoutMs,
+  );
 });
 
 describe("the recipes", () => {

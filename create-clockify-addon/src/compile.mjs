@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { checkDecisions } from "./decisions.mjs";
+import { checkDecisions, checkPlatform } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { createdTables } from "./stored-tables.mjs";
@@ -333,7 +333,8 @@ function declarations(spec, directory) {
         "TypeScript reads a file named *.d.ts as a declaration. Choose another ID.",
       );
     filenames.add(filename);
-    const { start, calledBy, ...options } = input;
+    // The proposal shows the reasons in calledBy and forOthers. The runtime does not know them.
+    const { start, calledBy, forOthers, ...options } = input;
     if (
       start !== undefined &&
       !Object.hasOwn(spec.jobs ?? {}, start) &&
@@ -361,6 +362,7 @@ function declarations(spec, directory) {
       uses: input.uses ?? [],
       start,
       calledBy,
+      forOthers,
       handler,
       descriptor,
     });
@@ -502,7 +504,7 @@ function parameters(schema, skip = []) {
 }
 
 /** A short working call of each kit helper that its helper-operations.json names, and what the call gives. */
-const helperExamples = {
+export const helperExamples = {
   stopTimer: [
     "const stopped = await stopTimer(ctx.clockify, entry, { end: ctx.now() });",
     `stopTimer comes from "${sdk}/define". It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
@@ -528,8 +530,8 @@ const helperExamples = {
     `projectManagers comes from "${sdk}/define". It gives who manages a project. The owner and the admins stand in for a project without a manager.`,
   ],
   teamManagers: [
-    "const { people, standIn } = await teamManagers(ctx.clockify, userId);",
-    `teamManagers comes from "${sdk}/define". It gives who manages a person, and needs users.findUserTeamManagers and users.list in uses.`,
+    "const managersOf = await teamManagers(ctx.clockify); const { people, standIn } = await managersOf(userId);",
+    `teamManagers comes from "${sdk}/define". It gives who manages a person, for as many people as you like: call it once, before a loop. It needs users.findUserTeamManagers and users.list in uses.`,
   ],
   projectNames: [
     "const names = await projectNames(ctx.clockify);",
@@ -618,7 +620,7 @@ function callSheet(names, directory) {
               `body: ${operation.replacedBy}.body(current, { ...changes })`,
             )
             .join(", ")} })`,
-          "  A PUT replaces the whole record: read it first (current) and build the body with",
+          "  A PUT replaces the whole record: read it directly before, after every other call (current), and build the body with",
           `  ${operation.replacedBy} from "${client}/updates", so the fields you do not change keep their values.`,
           `  The body alone, ${call.slice(name.length + 1, -1)}, sends only what you list.`,
         ]
@@ -681,6 +683,7 @@ export function compileSpec(
       `${runtime} + ${store}`,
       "The runtime cannot open this store.",
     );
+  checkPlatform(spec);
   if (store === "memory" && spec.projections)
     refuse(
       "E_JOBS_MEMORY",
@@ -785,8 +788,15 @@ export function compileSpec(
   const admins = new Set();
   for (const { spec: page, path, method, admin, subroute } of pages) {
     const item = byHandler.get(page.handler);
-    if (subroute) item.route = { path, method, admin };
-    else {
+    if (subroute) {
+      item.route = { path, method, admin };
+      if (admin && item.forOthers)
+        refuse(
+          "E_SPEC_SCHEMA",
+          item.id + ".forOthers",
+          "Only admins can call this action, so it needs no reason. Remove forOthers.",
+        );
+    } else {
       owners.set(item.id, path);
       if (admin) admins.add(item.id);
     }

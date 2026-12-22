@@ -184,7 +184,19 @@ the HTTP error. After a success it draws the page again, so the page handler
 shows the new state. The generated page draws a form for each other action.
 `--check` reports `E_ACTION_UNREACHABLE` for an action that no page can call. When
 only a caller outside the pages uses the action, name that caller in `calledBy`
-of the action in the spec. The proposal shows it. Nested actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
+of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
+for a form field that a person may leave empty when the `body` of its action refuses
+an empty one: declare `string?`, or give the field `required: true`.
+
+`ctx.clockify` in an action has the rights of the person who calls, so Clockify
+refuses what that person may not do. Clockify checks nothing that a job does,
+because a job has the rights of the add-on, and nothing that a handler writes
+into its own tables. There the handler must look at who asks. `--ready` fails
+with `actions.access` when a plain member can change what belongs to another
+person. When every member may do that, say why in `forOthers` of the action. The
+proposal shows the reason.
+
+Nested actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
 `path` when two pages declare the same ID.
 
 An action with `start` has no handler file. The generated handler starts the
@@ -274,12 +286,13 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`.                                                                                                                                                       |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.                                                                                                                                                            |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.                                                                                                                                                    |
-| `E_STALE_RESEND`                                   | Give `writeOnce` a `read` and build the body from the record that it returns, so that an update which waits after a 429 does not overwrite what a person changed meanwhile.                                                                                                             |
+| `E_STALE_RESEND`                                   | Give `writeOnce` a `read` that reads the record last, and build the body from what it returns. An update that waits after a 429, or after another call, would overwrite what a person changed meanwhile.                                                                                |
 | `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.                                                                                          |
 | `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                                                                             |
 | `E_RAW_DAY_HOUR`                                   | Find a clock hour with `clockHourIn(day, hour, timeZone)`. The start of a day plus or minus hours is wrong around a clock change.                                                                                                                                                       |
 | `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                                                                                                                      |
 | `E_OTHER_STOPPED`                                  | Look for the answer `other-stopped` of `stopTimer`, and tell the person that the timer that they had just started has ended. A `// other-stopped: <reason>` comment accepts a stop where that cannot matter.                                                                            |
+| `E_START_UNREAD`                                   | Read the answer of `ctx.jobs.start`. An open run refuses the start and can be past the data that changed. A `// start-unread: <reason>` comment accepts a start whose work a later run does anyway.                                                                                     |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                                                                            |
 | `E_WORKER_GLOBAL`                                  | Workers do not have this Node global, such as `Buffer` or `process`. Use what the message names, or set `nodejs_compat`.                                                                                                                                                                |
 | `E_OUTSIDE_UNDECLARED`, `E_OUTSIDE_ADDRESS`        | Declare the service in `outside`, and use `ctx.outside.<id>.fetch()` or a job's `ctx.deliver("<id>", …)`. Keep its address out of the code.                                                                                                                                             |
@@ -347,7 +360,8 @@ that a tool can read. The checks are:
   reads the time from `ctx.now()`. A call to a host that does not go through
   `ctx.outside` or `ctx.deliver`, a message to the Slack Web API without
   `readAnswer` (`E_ANSWER_UNREAD`), a variable read from the environment, an
-  update that is sent again with an old body (`E_STALE_RESEND`) and a stop of
+  update with an old body, because it is sent again or because another Clockify
+  call runs between the read and the save (`E_STALE_RESEND`), and a stop of
   whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or
@@ -357,7 +371,9 @@ that a tool can read. The checks are:
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
   the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), and a `stopTimer`
   in a project that never looks for the answer that another timer ended fails with
-  `E_OTHER_STOPPED` (`// other-stopped: <reason>`). In a Worker
+  `E_OTHER_STOPPED` (`// other-stopped: <reason>`). A `ctx.jobs.start` that an
+  open run can refuse and whose answer nobody reads fails with `E_START_UNREAD`
+  (`// start-unread: <reason>`). In a Worker
   project, code in `src` that uses a global of Node that Workers do not have,
   such as `Buffer`, fails with `E_WORKER_GLOBAL`. The check fails when it cannot
   run.
@@ -394,6 +410,13 @@ that a tool can read. The checks are:
   that has a button and answers HTTP 400 to that, because it needs fields, fails.
   Declare the fields under `body` of the action, so that it gets no button, and
   draw a form with that action.
+- `actions.access`: the check calls each action that every member can call as a
+  plain member, with the ID of a time entry, an approval or a user of somebody
+  else, or of a row that the add-on keeps about somebody else. The action fails
+  when a job that it starts then changes such a record in Clockify, or when a row
+  about it changes in a table of the add-on and no call for the member named the
+  record. `forOthers` of the action in the spec gives the reason when this is
+  meant. An action whose body the spec does not declare is a warning.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
@@ -551,7 +574,8 @@ operation in a `uses` list, a webhook event, a `date` input, a page, a table or 
 settings form, which Clockify stores as 0 when an admin empties it. Some need a word of
 the request as well, such as "managers" or "budget". No word answers or removes a question. The
 words are English. "Not asked" in the proposal lists the questions that only lack the word, and
-`propose` and the prompt of `approve` print them too. Each
+`propose` and the prompt of `approve` print them too. A request that names Cloudflare, Node.js,
+PostgreSQL or SQLite raises `hosting.platform` when the spec has another `runtime` or `store`. Each
 question comes with fixed example data and what each option does to it. Write each answer in
 `decisions` in `addon.spec.json`:
 
@@ -576,7 +600,9 @@ answers it. The approval covers the answers, so a changed answer needs a new app
 The generator writes the choices to `src/generated/decisions.ts` for the project's code.
 `npm run spec:check` reports `E_DECISION_CONTRADICTED` for a handler that gives `ctx.days`,
 `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` records, or
-that reads other entry types than `period.entryTypes` records. `ctx.days` without a time zone and
+that reads other entry types than `period.entryTypes` records. With the choice `counted` of
+`period.runningTimers` it reports `timeEntriesIn` without `running: true`, and an add-on that knows
+time only from reports or from a projection without timers. `ctx.days` without a time zone and
 `ctx.timeZone` hold the zone of the viewer's token, which is UTC for a workspace owner, so they do not
 count as `viewer`: take the zone from `viewerCalendar`. That zone also counts for `user`, because on a
 page of the viewer's own entries both are one person. The proposal lists a risk when `people.viewers`
