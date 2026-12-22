@@ -441,7 +441,7 @@ const queue = ["/none"];`,
     expect(text).toMatch(/- Route `components\.goals\.actions\.save`, POST `[^`]+`, ADMINS\./);
     expect(text).toContain("- Route `actions.cancel`, POST `/api/goals/:goalId/cancel`, EVERYONE.");
     expect(text).toContain(
-      '- `goal` "Goal" (NUMBER, default 40, ADMINS can change it): Hours that a person logs in one week.',
+      '- `goal` "Goal" (NUMBER, whole numbers only, default 40, ADMINS can change it): Hours that a person logs in one week.',
     );
     expect(text).toContain('- `note` "Note" (TXT, default "", EVERYONE can change it)');
   });

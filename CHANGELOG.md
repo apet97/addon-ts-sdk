@@ -113,11 +113,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   spreads. A query in a loop reads all rows and passes.
 - The creator refuses a spec that receives one event of a record and misses another that completes it
   (`E_WEBHOOK_EVENTS`). A stopped timer sends only `TIMER_STOPPED`, only `NEW_TIME_ENTRY` names the second part of a
-  split, and only `TIME_ENTRY_UPDATED` reports the end of the first part when a person splits a running timer. So a
-  spec with one of the three needs all of them, and a spec with `TIME_ENTRY_SPLIT` too. An add-on with `migrations`
-  that follows a record needs every event that adds, changes, removes or restores it. To leave an event out on
-  purpose, give the reason in the new webhook field `without`; the proposal shows it. Every command that reads the
-  spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
+  split, and only `TIME_ENTRY_UPDATED` reports the end of the first part when a person splits a running timer. So
+  `NEW_TIME_ENTRY` needs `TIMER_STOPPED` and `TIME_ENTRY_UPDATED`, those two need each other, and `TIME_ENTRY_SPLIT`
+  needs all three. An add-on with `migrations` that follows a record needs every event that adds, changes, removes or
+  restores it. To leave an event out on purpose, give the reason in the new webhook field `without`; the proposal shows
+  it. Every command that reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
   `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
   (`E_WEBHOOK_MODE`), such as `TIME_ENTRY_UPDATED` or `TIME_ENTRY_DELETED`: 1 h, 2 h, 1 h ended at 2 h.
