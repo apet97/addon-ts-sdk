@@ -27,9 +27,12 @@ if [ "$(git rev-parse origin/main)" != "$sha" ]; then
   exit 2
 fi
 
-# One line per run of this commit. Empty output means the request failed, so the caller asks again.
+# One line per run of this commit on main. The commit can also have a run of another branch, for example a test of the
+# same tree before the push: that run says nothing about main. Empty output means the request failed, so the caller
+# asks again.
 runs() {
-  gh run list --commit "$sha" --limit 40 --json databaseId,status,conclusion,workflowName --jq "$1" 2>/dev/null
+  gh run list --commit "$sha" --limit 40 --json databaseId,status,conclusion,workflowName,headBranch \
+    --jq "[.[] | select(.headBranch == \"main\")] | $1" 2>/dev/null
 }
 pause=${SHIP_POLL_SECONDS:-30}
 tries=0
