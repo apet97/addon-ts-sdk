@@ -300,6 +300,10 @@ export async function main(load, output, again) {
     return timedEmulator(emulator, timed);
   };
   const traffic = watchTraffic(() => emulator.requests, isPaged);
+  const counted =
+    target.store === "d1"
+      ? countedDatabase(storage.db, traffic.query)
+      : undefined;
   /**
    * Time a request: how long this machine works on it, without the emulator's part, and the add-on's pauses, which pass
    * on the twin's clock. A pause also stands for the rate limit of Clockify.
@@ -474,9 +478,8 @@ export async function main(load, output, again) {
         second,
         ...(typeof manifest.settings === "object" &&
           spec.lifecycle?.settingsUpdated && { limited }),
-        ...(target.store === "d1" && {
-          addPeople: () => addPeople(emulator),
-        }),
+        addPeople: () => addPeople(emulator),
+        worker: counted,
         sendStranger: (path, init) =>
           timed(`${init.method} ${path.split("?")[0]}`, () =>
             shown((request) => app.fetchHandler(request))(
@@ -556,12 +559,7 @@ export async function main(load, output, again) {
         emulator: { now },
         // The probe closes the store itself, after it has looked at the tables.
         ...(storage.db && {
-          database: async () => ({
-            db:
-              target.store === "d1"
-                ? countedDatabase(storage.db, traffic.query)
-                : storage.db,
-          }),
+          database: async () => ({ db: counted?.db ?? storage.db }),
         }),
         transport: (request, next) =>
           second.transport(request, () =>

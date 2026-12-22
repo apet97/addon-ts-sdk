@@ -66,7 +66,7 @@ function table(state: object, name: string): Row[] {
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
  * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
- * clock. The newest approval request covers a week with time for a client.
+ * clock. One entry of the owner has no description. The newest approval request covers a week with time for a client.
  */
 export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void {
   const { state, workspaceId, userId: owner } = clock;
@@ -309,6 +309,8 @@ export function fillWorkspace(clock: FillableWorkspace, uses: readonly string[])
   const tags = table(state, "tags");
   for (const row of half("entries"))
     if (!submitted.has(row)) row.tagIds = tags.slice(0, 1).map((tag) => tag.id);
+  // It comes last, so every other record stays as it is.
+  entries.push({ ...hourOf(id("e1", 3), owner, 4), description: "" });
   if (lists("tags.list")) tags.at(-1)!.archived = true;
 }
 

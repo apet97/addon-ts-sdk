@@ -4,7 +4,6 @@
  * again, and the approvers open their links and decide, also with an old page or a used link. The add-on may approve
  * the timesheet in Clockify only when each client approved exactly what the timesheet holds at that moment.
  */
-import { LINK_HEADER } from "@apet97/clockify-addon-sdk/define";
 import {
   defineInvariants,
   type InvariantWorld,
@@ -184,16 +183,7 @@ const open = (
   origin: string,
   link: string,
   body?: object,
-) =>
-  world.app.fetchHandler(
-    new Request(`${origin}/links/review`, {
-      headers: {
-        [LINK_HEADER]: decodeURIComponent(link),
-        ...(body && { origin, "content-type": "application/json" }),
-      },
-      ...(body && { method: "POST", body: JSON.stringify(body) }),
-    }),
-  );
+) => world.open(`${origin}/links/review#link=${link}`, body);
 
 export const approvalInvariants = defineInvariants({
   emulator: {

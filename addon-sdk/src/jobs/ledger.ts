@@ -63,6 +63,12 @@ export async function readRow(
   return row && rowFrom(row);
 }
 
+/**
+ * How many rows that have ended one run remembers, the latest ones. Each older one costs its own queries again, so a
+ * Worker gets through a list of about this length.
+ */
+const ENDED_ROWS = 5_000;
+
 const unsent = "clockify_job_rows.status = 'pending' AND clockify_job_rows.attempt = 'unsent'";
 
 /** When the send of an attempted row must have left (its sender's lease end), or undefined if unknown. */
@@ -82,6 +88,28 @@ export function rowProcessor<T extends JobStateTableSpec>(
   advanced: () => void,
 ) {
   const id = subject.id;
+  /**
+   * The rows of this subject that have ended, by their keys. A run that goes on where another one stopped asks for all
+   * of them again, and D1 counts its queries. So the first such row reads them all with one query.
+   */
+  let ended: Promise<Map<string, ProcessedRow>> | undefined;
+  async function readEnded() {
+    try {
+      const rows = await db.run(
+        sql(
+          `SELECT * FROM clockify_job_rows WHERE subject_id = ? AND generation = ? AND status IN ('created','refused')
+           ORDER BY updated_at DESC LIMIT ?`,
+          [id, subject.generation, ENDED_ROWS],
+        ),
+      );
+      return new Map(rows.map(rowFrom).map((row) => [row.rowKey, row as ProcessedRow]));
+    } catch (error) {
+      // The next row tries again.
+      ended = undefined;
+      throw error;
+    }
+  }
+
   async function claim(rowKey: string, marker: string) {
     await fence();
     const time = now();
@@ -108,6 +136,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
     await fence();
     if (!result || (!row && result.status !== "created" && result.status !== "refused"))
       throw new JobFenceError("lost-lease");
+    if (!row) await (ended ??= readEnded());
     return { row: result, sendBy: sendByOf(row) };
   }
 
@@ -239,6 +268,8 @@ export function rowProcessor<T extends JobStateTableSpec>(
       0,
       MAX_TIMER_MS,
     );
+    const known = (await ended)?.get(input.rowKey);
+    if (known) return known;
     const claimedRow = await claim(input.rowKey, input.marker);
     const { sendBy } = claimedRow;
     let { row } = claimedRow;
@@ -344,6 +375,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
       ),
     );
     await fence();
+    (await ended)?.delete(rowKey);
     return Boolean(released);
   }
 

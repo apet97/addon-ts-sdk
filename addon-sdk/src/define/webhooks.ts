@@ -192,7 +192,7 @@ export function registerWebhooks(router: Router, services: Services) {
       leaseMs,
     };
     const turn = await recordTurn({
-      storage: kit.data(workspaceId, addonId, generation),
+      storage: kit.own(workspaceId, addonId, generation),
       record,
       slot: JSON.stringify([path, event, ...(once ? [chosen] : [])]),
       own,

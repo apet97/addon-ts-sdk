@@ -200,6 +200,7 @@ export function watchTraffic(requests, isPaged) {
       } catch (error) {
         run.status = "failed";
         run.reason = error instanceof Error ? error.message : String(error);
+        run.atLimit = isAtLimit(error);
         throw error;
       }
     },
@@ -235,6 +236,13 @@ export function watchTraffic(requests, isPaged) {
         .map(({ operation }) => operation);
     },
   };
+}
+
+/** Whether the kit stopped a job before the limit of D1. A client can wrap that error in one of its own. */
+function isAtLimit(error) {
+  for (let at = error; at instanceof Error; at = at.cause)
+    if (at.name === "JobFenceError") return at.reason === "query-limit";
+  return false;
 }
 
 /** Why a run could not get what it asked for: the emulator holds no answer, or another service had to give it. */

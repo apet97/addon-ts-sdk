@@ -52,6 +52,16 @@ const handler: LinkSubmitHandler<"links.decide.submit"> = () => ({ ok: true });
 export default handler;
 ```
 
+In a test, `open` of `startTwin` opens the link as the client does, and sends the form of the page. In an invariant suite, `world.open` does the same.
+
+```ts
+const page = await twin.open(link);
+assert.equal(page.status, 200);
+assert.match(page.body, /client-42/);
+// The values of the form, as the submit handler gets them in ctx.body.
+assert.equal((await twin.open(link, { decision: "yes" })).status, 200);
+```
+
 ## A page for a client who comes back
 
 | The request | Take | Why |
