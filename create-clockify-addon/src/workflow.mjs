@@ -61,7 +61,7 @@ import {
   twinAnswers,
 } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
-import { AddonSpecError, refuse } from "./schema.mjs";
+import { AddonSpecError, refuse, validateSpec } from "./schema.mjs";
 import { changeLines, reviewChanges } from "./spec-diff.mjs";
 import { identityOf, requestText, requireEmpty, shapeRows } from "./shapes.mjs";
 import { generateFromSpec } from "./spec.mjs";
@@ -258,6 +258,7 @@ export async function startAddonRequest({ directory, request, key, name }) {
     runtime: "node",
     store: "sqlite",
   };
+  validateSpec(spec);
   await put(target, workflowFiles.request, text);
   await put(target, workflowFiles.spec, JSON.stringify(spec));
   await put(target, workflowFiles.invariants, starterInvariants);

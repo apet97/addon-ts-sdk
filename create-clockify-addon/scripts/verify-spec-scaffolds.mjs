@@ -6,6 +6,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -14,8 +15,10 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { format } from "prettier";
 import { inspectRuntimeJavaScript } from "../../scripts/javascript-runtime-inspection.mjs";
 import schema from "../addon.spec.schema.json" with { type: "json" };
@@ -36,6 +39,7 @@ const entryEvents = [
   "TIME_ENTRY_DELETED",
   "TIME_ENTRY_RESTORED",
 ];
+const root = fileURLToPath(new URL("../..", import.meta.url));
 const read = (path) => readFileSync(path, "utf8");
 const install = [
   "install",
@@ -476,12 +480,27 @@ async function startedNode(directory, spec) {
   }
 }
 
-export async function verifySpecScaffolds({
-  root,
-  temp,
-  tarball,
-  creatorTarball,
-}) {
+function packWorkspace(workspace, temp) {
+  const output = execFileSync(
+    "npm",
+    [
+      "pack",
+      "--ignore-scripts",
+      "--pack-destination",
+      temp,
+      "--json",
+      "-w",
+      workspace,
+    ],
+    { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const [{ filename } = {}] = JSON.parse(output);
+  if (!filename)
+    throw new Error(`Packed ${workspace} tarball was not created.`);
+  return join(temp, filename);
+}
+
+async function verifySpecScaffolds(temp) {
   const linked = join(root, "node_modules/@apet97/clockify115-sdk");
   assert.ok(
     existsSync(linked),
@@ -494,10 +513,14 @@ export async function verifySpecScaffolds({
     url,
     "Set CLOCKIFY_TEST_POSTGRES_URL to an isolated PostgreSQL 16 test database.",
   );
+  const tarball = packWorkspace("@apet97/clockify-addon-sdk", temp);
+  const creatorTarball = packWorkspace("create-clockify-addon", temp);
   const client = packPeer(sdk, temp, "wrapper");
   const testkit = packPeer(sdk, temp, "testkit");
   const runner = join(temp, "creator-runner");
-  execFileSync("npm", [...install, tarball, client], {
+  mkdirSync(runner);
+  writeFileSync(join(runner, "package.json"), '{ "private": true }\n');
+  execFileSync("npm", [...install, creatorTarball, tarball, client], {
     cwd: runner,
     stdio: "inherit",
   });
@@ -657,4 +680,13 @@ export async function verifySpecScaffolds({
   console.log(
     "Signed requests exercised all 11 component types and 51 webhook events.",
   );
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const temp = mkdtempSync(join(tmpdir(), "clockify-addon-scaffolds-"));
+  try {
+    await verifySpecScaffolds(temp);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }

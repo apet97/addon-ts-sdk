@@ -1,22 +1,4 @@
 export type ClockifyAddonRuntime = "node" | "worker";
-export type ClockifyAddonFeatureSet = "all" | "minimal";
-
-export interface CreateClockifyAddonOptions {
-  readonly directory: string;
-  readonly runtime: ClockifyAddonRuntime;
-  readonly features: ClockifyAddonFeatureSet;
-  readonly sdkSpec?: string;
-  readonly schemaVersion?: "1.5" | "1.5.1" | "1.6";
-  readonly key?: string;
-  readonly name?: string;
-  readonly plan?: "FREE" | "BASIC" | "STANDARD" | "PRO" | "ENTERPRISE";
-}
-
-export type ScaffoldClockifyAddonOptions = CreateClockifyAddonOptions;
-
-export function scaffoldClockifyAddon(
-  options: CreateClockifyAddonOptions,
-): Promise<string>;
 
 export type AddonSpecErrorCode =
   | "E_SPEC_SCHEMA"
@@ -288,7 +270,8 @@ interface Spec extends Pages {
   readonly key: string;
   readonly name: string;
   readonly schemaVersion?: "1.2" | "1.3" | "1.4" | "1.5" | "1.5.1" | "1.6";
-  readonly minimalSubscriptionPlan?: CreateClockifyAddonOptions["plan"];
+  readonly minimalSubscriptionPlan?:
+    "FREE" | "BASIC" | "STANDARD" | "PRO" | "ENTERPRISE";
   readonly description?: string;
   readonly iconPath?: string;
   /** An SVG file in the project. The add-on serves it at `iconPath`. */

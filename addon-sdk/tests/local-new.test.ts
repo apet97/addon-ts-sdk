@@ -31,7 +31,8 @@ it("starts no project with a build that is not of the source beside it, and link
     return { status: run.status, output: run.stdout + run.stderr };
   };
   const project = join(home, "my-addon");
-  const start = () => node("scripts/local-new.mjs", project, "--key", "my-addon");
+  const start = () =>
+    node("scripts/local-new.mjs", project, "--request", "Tag entries.", "--key", "my-addon");
   /** The last step of the build. */
   const build = () => {
     mkdirSync(join(checkout, "addon-sdk/dist"), { recursive: true });
@@ -50,10 +51,15 @@ it("starts no project with a build that is not of the source beside it, and link
   expect(existsSync(project)).toBe(false);
 
   build();
-  // A template needs an empty directory, so its packages come last. A spec does not.
+  // The creator makes nothing from a key alone.
+  expect(node("scripts/local-new.mjs", project, "--key", "my-addon")).toEqual({
+    status: 1,
+    output: expect.stringContaining("--request"),
+  });
+  expect(existsSync(project)).toBe(false);
   expect(start()).toEqual({
     status: 0,
-    output: expect.stringContaining("created, packages: false"),
+    output: expect.stringContaining("created, packages: true"),
   });
   expect(
     node("scripts/local-new.mjs", join(home, "from-spec"), "--spec", "addon.spec.json"),
