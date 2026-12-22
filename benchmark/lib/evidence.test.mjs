@@ -27,8 +27,10 @@ function folder(t, files) {
 }
 const project = (scripts) =>
   JSON.stringify({ name: "planted", version: "1.0.0", scripts });
+/** The benchmark can itself be started with `npm run -s`, and npm hands that on to every npm below it. */
+const env = { ...process.env, npm_config_loglevel: "silent" };
 const limited = (timeoutMs) => (command, cwd) =>
-  runCommand(command, { cwd, env: process.env, timeoutMs });
+  runCommand(command, { cwd, env, timeoutMs });
 
 test("the project of a run is in its folder or directly below it, and a verify that hangs is ended at its limit", async (t) => {
   const dir = folder(t, {

@@ -74,14 +74,14 @@ export async function ownVerify(root, run, logFile) {
   const results = [];
   for (const project of projectsIn(root)) {
     const { code, timedOut, ms, stdout } = await run(
-      "npm run verify 2>&1",
+      "npm run verify --loglevel=notice 2>&1",
       join(root, project),
     );
     appendFileSync(
       logFile,
       `--- npm run verify in ${project} ---\n${stdout}\n`,
     );
-    // npm prints two lines before each script: its name, and the command that it runs.
+    // At this log level npm prints two lines before each script: its name, and the command that it runs.
     const [, script, command] =
       [...stdout.matchAll(/^> (.+)\n> (.+)$/gm)].at(-1) ?? [];
     results.push({
