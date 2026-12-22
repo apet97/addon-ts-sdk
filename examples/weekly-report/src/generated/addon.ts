@@ -15,8 +15,23 @@ export const addon = defineAddon({
     {
       version: 1,
       statements: [
-        "CREATE TABLE report_settings (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, destination TEXT, saves INTEGER NOT NULL, send_day TEXT NOT NULL CHECK (send_day IN ('MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY')), send_hour INTEGER NOT NULL CHECK (send_hour BETWEEN 0 AND 23), time_zone TEXT NOT NULL, projects TEXT NOT NULL, PRIMARY KEY (workspace_id, addon_id), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
+        "CREATE TABLE report_settings (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, destination TEXT, secret TEXT NOT NULL, send_day TEXT NOT NULL CHECK (send_day IN ('MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY')), send_hour INTEGER NOT NULL CHECK (send_hour BETWEEN 0 AND 23), time_zone TEXT NOT NULL, projects TEXT NOT NULL, PRIMARY KEY (workspace_id, addon_id), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
+        "CREATE TABLE weekly_reports (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, first_day TEXT NOT NULL, time_zone TEXT NOT NULL, report_id TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('ready', 'forbidden', 'failed')), attempts INTEGER NOT NULL CHECK (attempts > 0), summary TEXT, refusal TEXT CHECK (refusal IN ('plan', 'permission', 'unknown')), problem TEXT, delivery TEXT NOT NULL CHECK (delivery IN ('none', 'pending', 'delivered', 'failed')), sends INTEGER NOT NULL, delivery_problem TEXT, PRIMARY KEY (workspace_id, addon_id, first_day), CHECK ((status = 'ready') = (summary IS NOT NULL)), CHECK ((status = 'forbidden') = (refusal IS NOT NULL)), CHECK ((status = 'failed') = (problem IS NOT NULL)), CHECK (status = 'ready' OR delivery = 'none'), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
+      ],
+    },
+    {
+      version: 2,
+      description:
+        "Count the saves of the settings, let the signing secret leave the table, and keep a report that waits for an admin or for a time.",
+      statements: [
+        "ALTER TABLE report_settings RENAME TO report_settings_before",
+        "CREATE TABLE report_settings (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, destination TEXT, old_secret TEXT, saves INTEGER NOT NULL, send_day TEXT NOT NULL CHECK (send_day IN ('MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY')), send_hour INTEGER NOT NULL CHECK (send_hour BETWEEN 0 AND 23), time_zone TEXT NOT NULL, projects TEXT NOT NULL, PRIMARY KEY (workspace_id, addon_id), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
+        "INSERT INTO report_settings (workspace_id, addon_id, destination, old_secret, saves, send_day, send_hour, time_zone, projects) SELECT workspace_id, addon_id, destination, secret, 1, send_day, send_hour, time_zone, projects FROM report_settings_before",
+        "DROP TABLE report_settings_before",
+        "ALTER TABLE weekly_reports RENAME TO weekly_reports_before",
         "CREATE TABLE weekly_reports (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, first_day TEXT NOT NULL, time_zone TEXT NOT NULL, report_id TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('ready', 'forbidden', 'failed')), attempts INTEGER NOT NULL CHECK (attempts > 0), summary TEXT, refusal TEXT CHECK (refusal IN ('plan', 'permission', 'unknown')), problem TEXT, delivery TEXT NOT NULL CHECK (delivery IN ('none', 'pending', 'blocked', 'delivered', 'failed')), sends INTEGER NOT NULL, delivery_problem TEXT, send_at BIGINT, PRIMARY KEY (workspace_id, addon_id, first_day), CHECK ((status = 'ready') = (summary IS NOT NULL)), CHECK ((status = 'forbidden') = (refusal IS NOT NULL)), CHECK ((status = 'failed') = (problem IS NOT NULL)), CHECK (status = 'ready' OR delivery = 'none'), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
+        "INSERT INTO weekly_reports (workspace_id, addon_id, first_day, time_zone, report_id, status, attempts, summary, refusal, problem, delivery, sends, delivery_problem) SELECT workspace_id, addon_id, first_day, time_zone, report_id, status, attempts, summary, refusal, problem, delivery, sends, delivery_problem FROM weekly_reports_before",
+        "DROP TABLE weekly_reports_before",
       ],
     },
   ],

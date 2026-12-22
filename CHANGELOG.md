@@ -703,8 +703,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   (`world.outside`), the local host and the readiness check use it.
 - The recipe `outside-service.md` has a complete add-on that declares two services, sends them messages from a job and
   lets a person type an address. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with
-  `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. Their first migration changed, so start them
-  with a new database.
+  `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
+  settings, its secret and its messages: a new migration changes the tables, and the first run moves the secret out of them.
 - `writeOnce` takes `read`, which runs directly before each send and gives the record to the write. When it returns
   `undefined`, nothing is sent and the status is `not-needed`. `deadline` ends the resends at a time, and `beforeResend`
   accepts a job's `ctx.fence`.

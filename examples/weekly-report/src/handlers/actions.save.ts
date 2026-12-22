@@ -9,7 +9,7 @@ import {
 import type { Context } from "../generated/context.js";
 import type { ActionHandler } from "../generated/handlers.js";
 import { LIST_LIMIT, listed, readFailure } from "../lib/clockify.js";
-import { SIGNING_SECRET } from "../lib/delivery.js";
+import { SIGNING_SECRET, signingSecret } from "../lib/delivery.js";
 import {
   dayNamed,
   MAX_PROJECTS,
@@ -151,7 +151,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
     }
   if (typeof projects === "string") throw new FormError({ projects });
   // The first save makes the signing secret, and later saves keep it.
-  if ((await ctx.secrets.get(SIGNING_SECRET)) === undefined)
+  if ((await signingSecret(ctx)) === undefined)
     await ctx.secrets.put(
       SIGNING_SECRET,
       randomBytes(SECRET_BYTES).toString("base64url"),

@@ -14,6 +14,7 @@ import {
   sql,
   type SqlDatabase,
   type SqlRow,
+  type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import {
@@ -31,6 +32,7 @@ import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
 import expected from "../manifest.json" with { type: "json" };
+import release1 from "./release-1.json" with { type: "json" };
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const WORKSPACE = "000000000000000000000001";
@@ -66,11 +68,10 @@ const manifest = (() => {
 export const stores = ["sqlite", "postgres"] as const;
 export type Store = (typeof stores)[number];
 
-const addons = {
-  sqlite: addon,
+/** The add-on on this store, with the tables of the spec or those of release 1. */
+const addonOn = (store: Store, migrations = addon.definition.migrations) =>
   // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-  postgres: defineAddon({ ...addon.definition, store: "postgres" }),
-};
+  defineAddon({ ...addon.definition, store, migrations });
 
 function postgresUrl(): string {
   const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
@@ -262,6 +263,15 @@ export interface LabOptions {
   readonly entries?: Seed["entries"];
   readonly projects?: Seed["projects"];
   readonly transport?: Transport;
+  /**
+   * The rows that release 1 stored. Then the add-on is installed on the tables of that release, which release-1.json
+   * keeps, and starts on them as an update does.
+   */
+  readonly stored?: (site: {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly destination: string;
+  }) => readonly SqlStatement[];
 }
 
 /** Run the add-on in this process against the emulator, on Monday 2026-12-14 at 10:00 in Tokyo. */
@@ -298,8 +308,11 @@ export async function lab(options: LabOptions): Promise<Lab> {
   const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
     "base64",
   );
-  async function boot(transport?: Transport) {
-    const server = await serve(addons[options.store], {
+  async function boot(
+    transport?: Transport,
+    definition = addonOn(options.store),
+  ) {
+    const server = await serve(definition, {
       env: target.variables,
       port: 0,
       publicOrigin: manifest.baseUrl,
@@ -315,9 +328,20 @@ export async function lab(options: LabOptions): Promise<Lab> {
     stack.defer(() => server.close());
     return server;
   }
-  await boot(options.transport);
+  const { stored } = options;
+  const first = await boot(
+    options.transport,
+    addonOn(options.store, stored && [release1]),
+  );
   const installed = await clock.sendLifecycle("INSTALLED");
   assert.ok(installed.ok, "INSTALLED is accepted.");
+  if (stored) {
+    await first.close();
+    servers.pop();
+    const { workspaceId, addonId } = clock;
+    await db.atomic(stored({ workspaceId, addonId, destination: target.url }));
+    await boot(options.transport);
+  }
   return {
     clock,
     db,

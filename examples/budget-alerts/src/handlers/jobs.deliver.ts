@@ -8,7 +8,7 @@ import {
   openAlerts,
   type Alert,
 } from "../lib/budgets.js";
-import { alertMessage, SIGNING_SECRET } from "../lib/delivery.js";
+import { alertMessage, signingSecret } from "../lib/delivery.js";
 
 const BATCH = 100;
 
@@ -42,7 +42,7 @@ const handler: JobHandler<"jobs.deliver"> = async (ctx) => {
     const open = await openAlerts(db, workspaceId, after, BATCH);
     if (!open.length) return done;
     const { destination, saves } = await configOf(db, workspaceId);
-    const secret = await ctx.secrets.get(SIGNING_SECRET);
+    const secret = await signingSecret(ctx);
     for (const alert of open) {
       after = alert.number;
       let { delivery, reason } = alert;

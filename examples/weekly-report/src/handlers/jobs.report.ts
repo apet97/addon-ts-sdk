@@ -2,7 +2,7 @@ import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { Context } from "../generated/context.js";
 import type { JobHandler } from "../generated/handlers.js";
 import { readFailure, readNames, readWeek } from "../lib/clockify.js";
-import { reportMessage, sendState, SIGNING_SECRET } from "../lib/delivery.js";
+import { reportMessage, sendState, signingSecret } from "../lib/delivery.js";
 import {
   database,
   MAX_BUILD_ATTEMPTS,
@@ -110,7 +110,7 @@ async function deliver(
   installation: Installation,
   { destination, saves }: Saved,
 ) {
-  const secret = await ctx.secrets.get(SIGNING_SECRET);
+  const secret = await signingSecret(ctx);
   const results: string[] = [];
   for (const report of await unsent(db, installation)) {
     const state =

@@ -19,17 +19,32 @@ export const addon = defineAddon({
     {
       version: 1,
       statements: [
-        "CREATE TABLE config (workspace_id TEXT NOT NULL PRIMARY KEY, thresholds TEXT NOT NULL, destination TEXT, time_zone TEXT NOT NULL, evaluated_at BIGINT NOT NULL, saves INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE config (workspace_id TEXT NOT NULL PRIMARY KEY, thresholds TEXT NOT NULL, destination TEXT, secret TEXT, time_zone TEXT NOT NULL, evaluated_at BIGINT NOT NULL, CHECK (destination IS NULL OR secret IS NOT NULL))",
         "CREATE TABLE budgets (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, unit TEXT NOT NULL CHECK (unit IN ('time', 'money')), project_name TEXT NOT NULL, amount BIGINT NOT NULL CHECK (amount > 0), billable_only INTEGER NOT NULL, expenses INTEGER NOT NULL, reset TEXT NOT NULL CHECK (reset IN ('none', 'week', 'month', 'year')), reset_month INTEGER NOT NULL, reset_day INTEGER NOT NULL, reset_hour INTEGER NOT NULL, period_start BIGINT, used BIGINT, amounts TEXT CHECK (amounts IN ('known', 'hidden', 'mixed')), currency TEXT, PRIMARY KEY (workspace_id, project_id, unit))",
         "CREATE TABLE entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, project_id TEXT, billable INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('finished', 'running', 'deleted')), started_at BIGINT NOT NULL, seconds BIGINT NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('webhook', 'report')), observed_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))",
         "CREATE INDEX entries_by_project ON entries (workspace_id, project_id, started_at)",
         "CREATE TABLE thresholds (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, state TEXT NOT NULL CHECK (state IN ('unseen', 'armed', 'crossed', 'baseline')), crossings INTEGER NOT NULL, PRIMARY KEY (workspace_id, project_id, unit, percent))",
-        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, number INTEGER NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, crossing INTEGER NOT NULL, used BIGINT NOT NULL, budget BIGINT NOT NULL, currency TEXT, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'blocked', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, acknowledged_at BIGINT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, number), UNIQUE (workspace_id, project_id, unit, period_start, percent, crossing))",
+        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, number INTEGER NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, crossing INTEGER NOT NULL, used BIGINT NOT NULL, budget BIGINT NOT NULL, currency TEXT, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, acknowledged_at BIGINT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, number), UNIQUE (workspace_id, project_id, unit, period_start, percent, crossing))",
       ],
     },
     {
       version: 2,
       statements: ["ALTER TABLE budgets ADD COLUMN schedule TEXT"],
+    },
+    {
+      version: 3,
+      description:
+        "Count the saves of the settings, let the signing secret leave the table and keep an alert that waits for an admin.",
+      statements: [
+        "ALTER TABLE config RENAME TO config_before",
+        "CREATE TABLE config (workspace_id TEXT NOT NULL PRIMARY KEY, thresholds TEXT NOT NULL, destination TEXT, old_secret TEXT, time_zone TEXT NOT NULL, evaluated_at BIGINT NOT NULL, saves INTEGER NOT NULL DEFAULT 0)",
+        "INSERT INTO config (workspace_id, thresholds, destination, old_secret, time_zone, evaluated_at) SELECT workspace_id, thresholds, destination, secret, time_zone, evaluated_at FROM config_before",
+        "DROP TABLE config_before",
+        "ALTER TABLE alerts RENAME TO alerts_before",
+        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, number INTEGER NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, crossing INTEGER NOT NULL, used BIGINT NOT NULL, budget BIGINT NOT NULL, currency TEXT, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'blocked', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, acknowledged_at BIGINT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, number), UNIQUE (workspace_id, project_id, unit, period_start, percent, crossing))",
+        "INSERT INTO alerts (workspace_id, alert_id, number, project_id, project_name, unit, percent, period_start, crossing, used, budget, currency, raised_at, delivery, reason, acknowledged_at) SELECT workspace_id, alert_id, number, project_id, project_name, unit, percent, period_start, crossing, used, budget, currency, raised_at, delivery, reason, acknowledged_at FROM alerts_before",
+        "DROP TABLE alerts_before",
+      ],
     },
   ],
   delivery: { lostAnswer: "leave" },

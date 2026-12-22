@@ -1,8 +1,10 @@
 import type {
   DeliveryMessage,
   DeliveryResult,
+  HandlerContext,
 } from "@apet97/clockify-addon-sdk/define";
-import type { SendState, Unsent } from "./store.js";
+import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
+import { database, type SendState, type Unsent } from "./store.js";
 
 /** The header with the report ID. It is the same in each send of a report, so a receiver can drop a repeat. */
 export const ID_HEADER = "x-weekly-report-id";
@@ -12,6 +14,35 @@ export const SIGNATURE_HEADER = "x-weekly-report-signature";
 export const SIGNING_SECRET = "signing";
 /** The most sends of one report to one URL. */
 export const MAX_SENDS = 3;
+
+/**
+ * The signing secret, or undefined before the first save. Release 1 kept it as plain text in the table
+ * `report_settings`: the first call after the update moves it to `ctx.secrets` and empties the column.
+ */
+export async function signingSecret(
+  ctx: Pick<HandlerContext, "db" | "secrets" | "workspaceId" | "addonId">,
+): Promise<string | undefined> {
+  const db = database(ctx.db);
+  const ids = [ctx.workspaceId, ctx.addonId];
+  const [row] = await db.run(
+    sql(
+      "SELECT old_secret FROM report_settings WHERE workspace_id = ? AND addon_id = ? AND old_secret IS NOT NULL",
+      ids,
+    ),
+  );
+  const saved = await ctx.secrets.get(SIGNING_SECRET);
+  if (!row) return saved;
+  // Save before the column is emptied: a process that stops in between loses nothing, and the next call ends the move.
+  const secret = saved ?? sqlText(row.old_secret, "old_secret");
+  if (saved === undefined) await ctx.secrets.put(SIGNING_SECRET, secret);
+  await db.run(
+    sql(
+      "UPDATE report_settings SET old_secret = NULL WHERE workspace_id = ? AND addon_id = ?",
+      ids,
+    ),
+  );
+  return secret;
+}
 
 /** One report as a message signed with the secret. */
 export function reportMessage(

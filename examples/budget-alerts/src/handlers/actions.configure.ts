@@ -3,12 +3,16 @@ import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { startJob, type ActionHandler } from "../generated/handlers.js";
 import { assertNever, database, thresholdsOf } from "../lib/budgets.js";
-import { MIN_SECRET_LENGTH, SIGNING_SECRET } from "../lib/delivery.js";
+import {
+  MIN_SECRET_LENGTH,
+  SIGNING_SECRET,
+  signingSecret,
+} from "../lib/delivery.js";
 import { configFields } from "../lib/views.js";
 
 const handler: ActionHandler<"actions.configure"> = async (ctx) => {
   const db = database(ctx.db);
-  const saved = (await ctx.secrets.get(SIGNING_SECRET)) !== undefined;
+  const saved = (await signingSecret(ctx)) !== undefined;
   const values = parseForm(configFields(saved), ctx.body);
   const errors: Record<string, string> = {};
   const thresholds = thresholdsOf(values.thresholds);
