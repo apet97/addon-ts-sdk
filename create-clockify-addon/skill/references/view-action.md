@@ -29,6 +29,7 @@ Let the SDK check the request. Do not parse it in the handler.
 - Read time entries with `timeEntriesIn(ctx.clockify, window, { userId, types: ["REGULAR"] })` from `@apet97/clockify-addon-sdk/define`, with `timeEntries.listForUser` in `uses`. It gives each finished entry of working time that starts in the window, which `ctx.days(from, to, timeZone)` or `dayWindow(from, to, timeZone)` builds. Read entries this way (`time-checks.md` says why). Without `userId` it reads every user, with `users.list` in `uses` too. `local-time.md` has the rules for days.
 - `listAll(ctx.clockify.tags.list)` reads every page or throws. `verify` refuses a direct list call that reads only the first page (`E_FIRST_PAGE`).
 - For a report, use `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })`.
+- For money, keep one total for each `hourlyRate.currency`: a client can have its own currency. `workspaceCurrency` is only the default.
 
 ## Days
 
