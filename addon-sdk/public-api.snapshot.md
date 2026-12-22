@@ -8380,11 +8380,13 @@ export { INVARIANT_JOB_PROGRESS, INVARIANT_KEPT_FIELDS, INVARIANT_REFUSED_MESSAG
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
+export { withErrorText } from "./error-text.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
 export { limitedSettings, type LimitedSettings } from "./limited-writes.js";
 export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
+export type { NewPerson } from "./new-person.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
 export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1.js";
 export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWorkspace, } from "./workspace.js";
@@ -8585,6 +8587,8 @@ export interface InvariantWorld {
     repeatWebhooks(count?: number): void;
     /** Send a page action as the installing user, or as another person of the workspace, and return its response. */
     action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
+    /** Open a link of `ctx.links.url` as a person without an account does. With `form`, send the form of the page. */
+    open(link: string, form?: object): Promise<Response>;
     /**
      * Stop the add-on and start a new instance on the same database, as a process restart.
      * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
@@ -9086,6 +9090,22 @@ export interface OutsideReceiver extends AsyncDisposable {
 export declare function outsideReceiver(outside: OutsideDeclarations | undefined, variables?: VariableDeclarations): Promise<OutsideReceiver>;
 ```
 
+### testing/error-text.d.ts
+
+```ts
+import type { AddonErrorContext, AddonErrorReporter } from "../shared/addon.js";
+/** The text of an error, without tokens. */
+export declare const text: (error: unknown) => string;
+/**
+ * Why the add-on failed, for the author of a test: the text of an error and of each of its causes. A log hides a text
+ * that has a word such as "key", because a secret can stand beside it. The author needs it, so only tokens are hidden
+ * here. A failed Clockify request names its route, as in a log.
+ */
+export declare function reportedText(error: unknown): string;
+/** The reporter of a local host: it gets the redacted error of a log, and the text that tells its author why. */
+export declare const withErrorText: (report: (error: unknown, context: AddonErrorContext, text: string) => void) => AddonErrorReporter;
+```
+
 ### testing/refusals.d.ts
 
 ```ts
@@ -9199,6 +9219,7 @@ import type { CompiledAddon, RuntimeEnv } from "../define/index.js";
 import type { AddonInstance } from "../define/instance.js";
 import type { SqlDatabase } from "../stores/sql.js";
 import { type TwinEmulator } from "./emulator.js";
+import { type NewPerson } from "./new-person.js";
 import { type OutsideReceiver } from "./outside.js";
 import { type UpdateLog } from "./updates.js";
 export interface TwinReply {
@@ -9266,10 +9287,20 @@ export interface Twin<E extends TwinEmulator> {
     /** Call the add-on with no token and no page headers, as a stranger does. */
     anonymous(path: string, init?: RequestInit): Promise<TwinReply>;
     /**
+     * Open a link of `ctx.links.url`, a page or a feed, as a person without an account does, and return its content. With
+     * `form`, send the form of the page: the values that its `submit` handler gets.
+     */
+    open(link: string, form?: object): Promise<TwinReply>;
+    /**
      * Act as the workspace owner on the emulated Clockify REST API, under `/workspaces/{id}`. The emulator sends the
      * webhooks of a change to the add-on before it answers.
      */
     user(method: string, path: string, body?: unknown): Promise<TwinReply>;
+    /**
+     * Add a person to the workspace and return their ID. `manages` takes the IDs of people and of projects. To call the
+     * add-on as this person, give the ID as `user` to `call`.
+     */
+    addPerson(person?: NewPerson): string;
     /** Let time pass for Clockify and the add-on. Deliveries that are due by then are made on the way. */
     advance(ms: number): Promise<void>;
     /**
@@ -9279,7 +9310,10 @@ export interface Twin<E extends TwinEmulator> {
     runSchedules(options?: {
         readonly at?: string | number;
     }): Promise<TwinRun[]>;
-    /** Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock. */
+    /**
+     * Wait for a job subject to end and return its final state. Fails after 2 hours on the add-on's clock, and names the
+     * known subject IDs when no job has this one.
+     */
     finished(subjectId: string): Promise<string | undefined>;
     close(): Promise<void>;
 }
@@ -9345,6 +9379,29 @@ export declare function aimFaults(clock: Pick<InvariantEmulator, "inject">): voi
  * a fault that no request of the steps has met yet would make that page fail in a right add-on.
  */
 export declare function holdFaults(clock: Pick<InvariantEmulator, "inject" | "clearFaults">): <T>(work: () => Promise<T>) => Promise<T>;
+export {};
+```
+
+### testing/new-person.d.ts
+
+```ts
+export interface NewPerson {
+    readonly name?: string;
+    /** `admin` for an admin of the workspace. A plain member without it. */
+    readonly role?: "admin" | "member";
+    /** The IDs of the people and the projects that this person manages. */
+    readonly manages?: readonly string[];
+    /** The person left the workspace: Clockify keeps the account, and the membership is over. */
+    readonly left?: boolean;
+}
+/** The parts of the emulator that hold its people. */
+interface Workspace {
+    readonly workspaceId: string;
+    readonly userId: string;
+    readonly state: object;
+}
+/** Add a person to the emulator's workspace, like its second person but with a role of their own. Returns the ID. */
+export declare function addPerson({ workspaceId, userId, state }: Workspace, { name, role, manages, left }?: NewPerson): string;
 export {};
 ```
 
@@ -11039,7 +11096,7 @@ export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
 export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
-export { billableAmount, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
+export { billableAmount, entryFingerprint, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
 export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
 export { currentRecord, deliveredEntry, recordOrGone, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
@@ -11430,6 +11487,15 @@ type Billable = {
  * without a rate. Pass rounded hours to bill a rounded duration. Round the total, not each entry, with `round`.
  */
 export declare function billableAmount(entry: Billable, hours?: number): number;
+/**
+ * A short text that changes when anybody changes the entry: its times, description, project, task, tags, type, billable
+ * flag or a custom field. A person decides from what a page showed, and the entry can change before the click. So put
+ * this text into a hidden field beside the entry, and compare it in `read` of `writeOnce`, directly before the write.
+ *
+ * It takes an entry of `timeEntries.get`, `timeEntries.listForUser` or `timeEntriesIn`. For one that lacks a field, as
+ * the payload of a webhook can, it throws the `UnsafeUpdateError` of the Clockify SDK.
+ */
+export declare function entryFingerprint(entry: object): Promise<string>;
 /**
  * A map from user ID to name (`users.list` in `uses`), to label records. People who left are in it, because their
  * entries still count, so it is not a list of who works here now: for that, read `users.list` with `status: "ACTIVE"`.
@@ -12155,7 +12221,8 @@ export declare function writeOnce<T>(write: () => Promise<T>, options?: WriteOnc
 ```ts
 import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import type { ClockifySettings, ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import type { ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import { type Collection } from "./common.js";
 import { type ComponentAsset, type Definition } from "./definition.js";
 import { type Route, type Webhook } from "./handlers.js";
 import { type Machine } from "./job-machines.js";
@@ -12185,7 +12252,24 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: Machine[];
-    managed: ClockifySettings | undefined;
+    managed: import("./settings.js").ManagedSettings<Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+        readonly id?: string;
+        readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+        readonly settings?: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+            readonly id?: string;
+            readonly value?: string | number | boolean | string[];
+            readonly fractions?: boolean;
+        }>;
+        readonly groups?: Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+        }>;
+    }>> | undefined;
 } | Promise<{
     manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
     policy: Policy;
@@ -12193,7 +12277,24 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: Machine[];
-    managed: ClockifySettings | undefined;
+    managed: import("./settings.js").ManagedSettings<Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+        readonly id?: string;
+        readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+        readonly settings?: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+            readonly id?: string;
+            readonly value?: string | number | boolean | string[];
+            readonly fractions?: boolean;
+        }>;
+        readonly groups?: Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+        }>;
+    }>> | undefined;
 }>;
 export type AddonPlan = Awaited<ReturnType<typeof buildPlan>>;
 export {};
@@ -12277,7 +12378,24 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         links: LinkRoute[];
         subscriptions: import("./compile.js").Subscription[];
         machines: import("./job-machines.js").Machine[];
-        managed: import("../clockify/generated/v1_6.js").ClockifySettings | undefined;
+        managed: import("./settings.js").ManagedSettings<import("./common.js").Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings?: import("./common.js").Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+            readonly groups?: import("./common.js").Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+                readonly id?: string;
+                readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+                readonly settings: import("./common.js").Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                    readonly id?: string;
+                    readonly value?: string | number | boolean | string[];
+                    readonly fractions?: boolean;
+                }>;
+            }>;
+        }>> | undefined;
     };
     definition: Definition;
     env: RuntimeEnv & {
@@ -12829,8 +12947,6 @@ export declare const LINK_HEADER = "x-addon-link";
 export declare const DEFAULT_LINK_EXPIRY_SECONDS = 604800;
 /** No link stays valid for longer than 30 days. */
 export declare const MAX_LINK_EXPIRY_SECONDS = 2592000;
-/** The kit storage collection that holds the current credential of each feed link. Uninstall deletes it. */
-export declare const FEED_LINK_COLLECTION = "clockify:feed-links";
 /** The query parameter that carries a feed link credential. A client can send `Authorization: Bearer <credential>` instead. */
 export declare const FEED_KEY_PARAMETER = "key";
 /** Create signed links to the add-on's public pages and feeds. */
@@ -13831,7 +13947,41 @@ export declare function settingsManifest(spec: ManagedSettings): ClockifySetting
  */
 export declare function fractionProblem(spec: ManagedSettings, values: Readonly<Record<string, unknown>>): string | undefined;
 export type Values = Readonly<Record<string, SettingValue>>;
-export declare function settingValues(spec: ClockifySettings | undefined, ...sources: readonly Readonly<Record<string, unknown>>[]): Values | undefined;
+/** The settings whose unfit saved value the owner of the add-on has heard of. */
+export declare const UNFIT_SETTINGS_COLLECTION = "clockify:unfit-settings";
+/** A setting that does not take a value, and why. It never holds the value, which can be a secret or an address. */
+export interface UnfitSetting {
+    readonly id: string;
+    readonly reason: string;
+}
+export declare const unfitText: ({ id, reason }: UnfitSetting) => string;
+/**
+ * The value of each declared setting: the one in `saved` when the setting takes it, else the default, which the
+ * manifest check guarantees. `unfit` names the settings that do not take their saved value.
+ */
+export declare function settingValues(spec: ManagedSettings | undefined, saved?: Readonly<Record<string, unknown>>): {
+    readonly values: Values;
+    readonly unfit: readonly UnfitSetting[];
+};
+/**
+ * What the settings are after an admin saved them. Clockify can send a setting that nobody changed, and the add-on may
+ * not take its value since an update. So only a changed value is refused, and an unchanged one stays `stored` as it is,
+ * for an update that takes it again.
+ */
+export declare function settingsChange(spec: ManagedSettings, saved: Readonly<Record<string, unknown>>, sent: readonly {
+    readonly id: string;
+    readonly value: unknown;
+}[]): {
+    changed: string[];
+    /** Why the add-on does not take what was sent, for its owner and without a value. Empty when it does. */
+    refused: string[];
+    /** The part of it that the person who saved the settings can repair. */
+    problem: string | undefined;
+    values: Readonly<Record<string, SettingValue>>;
+    stored: {
+        [x: string]: unknown;
+    };
+};
 export {};
 ```
 
@@ -13953,6 +14103,8 @@ type Identity = readonly [workspaceId: string, addonId: string];
 export interface Kit {
     /** With `generation`, every write and delete is refused once that installation generation is gone. */
     data(workspaceId: string, addonId: string, generation?: string): WorkspaceData;
+    /** The same for the kit's own collections, `KIT_COLLECTIONS`. `data` refuses their names. */
+    own(workspaceId: string, addonId: string, generation?: string): WorkspaceData;
     dataVersion(workspaceId: string, addonId: string): Promise<number>;
     /** Move the version only from `from`. Returns false when another process moved it. */
     setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
@@ -14060,10 +14212,12 @@ interface CallOptions {
  * dispatches, and waiting requests go out in arrival order. A 429 pauses the whole workspace for
  * the wait it asks for. A call that has no time for the pause is not sent: it gets the same refusal at
  * once. With `shared`, each dispatch also reserves a slot in the database, at
- * least 1001/`perSecond` ms after the workspace's previous one from any process; the pause after a
- * 429 stays per process. The run of a job checks that it owns its job after the wait in line, before
- * each dispatch: in the reservation itself, or by a query of its own without `shared`. When it lost its
- * job, all its waiting requests end at once, and none of them was sent.
+ * least 1051/`perSecond` ms after the workspace's previous one from any process. A process that is
+ * held up sends the request of its slot late, and it has one slot at a time. So a window can hold one
+ * more for each process that is held up. The pause after a 429 stays per process. The run of a job
+ * checks that it owns its job after the wait in line, before each dispatch: in the reservation itself,
+ * or by a query of its own without `shared`. When it lost its job, all its waiting requests end at
+ * once, and none of them was sent.
  */
 export declare function createRequestBudget(options?: RequestBudgetOptions, hooks?: {
     readonly now?: () => number;

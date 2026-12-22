@@ -32,6 +32,9 @@ test("an entry longer than the maximum ends the maximum after its start", async 
     description: "Twelve",
   });
   assert.equal(await end(exact), Date.parse("2026-11-04T20:00:00Z"));
+  // A save with the same end changes nothing that a person sees, so look at the requests.
+  const saves = twin.clock.requests.filter(({ method }) => method === "PUT");
+  assert.equal(saves.length, 1, "only the long entry is saved");
 
   await twin.settings({ maxHours: 4 });
   const five = await create({

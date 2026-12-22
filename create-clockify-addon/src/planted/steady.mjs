@@ -27,5 +27,6 @@ export const steady = (text, now) =>
     .replace(/\b(127\.0\.0\.1|localhost):\d+/g, "$1:~")
     .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z/g, fromNow(now))
     .replace(/\b1[6-9]\d{11}\b/g, fromNow(now))
-    // Seconds, as the signature of a delivery holds them and the kit stores them.
-    .replace(/\b1[6-9]\d{8}\b/g, fromNow(now, 1_000));
+    // Seconds, as the signature of a delivery holds them and the kit stores them: when it was made, and when it ends.
+    // The one of a webhook ends after 100 years.
+    .replace(/\b(?:1[6-9]|4[7-9]|5[01])\d{8}\b/g, fromNow(now, 1_000));

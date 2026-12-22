@@ -2,8 +2,12 @@ import { BridgeGuardError } from "../clockify115/guard";
 import { isClockifyAdminRole } from "../clockify/clockify-request-wire";
 import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser";
 import { findCause } from "../shared/cause";
+import { digest } from "../shared/digest";
+import { once } from "../shared/once";
 import { distinctNames } from "./people";
 import { entryHours, listAll } from "./reports";
+
+const loadUpdates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/updates"));
 
 type Billable = {
   readonly billable?: boolean | null;
@@ -21,6 +25,33 @@ export function billableAmount(entry: Billable, hours = entryHours(entry)): numb
   return entry.billable && typeof cents === "number" && Number.isFinite(cents)
     ? (cents * hours) / 100
     : 0;
+}
+
+/**
+ * A short text that changes when anybody changes the entry: its times, description, project, task, tags, type, billable
+ * flag or a custom field. A person decides from what a page showed, and the entry can change before the click. So put
+ * this text into a hidden field beside the entry, and compare it in `read` of `writeOnce`, directly before the write.
+ *
+ * It takes an entry of `timeEntries.get`, `timeEntries.listForUser` or `timeEntriesIn`. For one that lacks a field, as
+ * the payload of a webhook can, it throws the `UnsafeUpdateError` of the Clockify SDK.
+ */
+export async function entryFingerprint(entry: object): Promise<string> {
+  const { timeEntryUpdate } = await loadUpdates();
+  const { start, end, description, tagIds, customFields, ...rest } = timeEntryUpdate.body(entry);
+  // Two answers can write a time or an empty text in another way, and can list the tags and fields in another order.
+  const values = customFields?.map(({ customFieldId, value }) => [customFieldId, value]);
+  const inOrder = (items: readonly unknown[] = []) =>
+    items.map((item) => JSON.stringify(item)).sort();
+  return digest(
+    JSON.stringify({
+      ...rest,
+      start: Date.parse(start),
+      end: end && Date.parse(end),
+      description: description || undefined,
+      tagIds: inOrder(tagIds),
+      customFields: inOrder(values?.filter(([, value]) => value !== null && value !== "")),
+    }),
+  );
 }
 
 /**

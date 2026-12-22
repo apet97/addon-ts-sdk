@@ -43,7 +43,9 @@ import {
 } from "./messages";
 import { watchWrites } from "./writes";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
+import { openLink } from "./open-link";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
+import { checkShowsIds, INVARIANT_NAMES, pageWithIds } from "./shown-ids";
 import {
   formatRefusal,
   isRefusal,
@@ -278,6 +280,8 @@ export interface InvariantWorld {
   repeatWebhooks(count?: number): void;
   /** Send a page action as the installing user, or as another person of the workspace, and return its response. */
   action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
+  /** Open a link of `ctx.links.url` as a person without an account does. With `form`, send the form of the page. */
+  open(link: string, form?: object): Promise<Response>;
   /**
    * Stop the add-on and start a new instance on the same database, as a process restart.
    * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
@@ -413,6 +417,12 @@ export interface CheckInvariantsOptions {
   /** Rules checked after removal, besides the built-in removal rules. */
   readonly removed?: readonly AddonInvariant[];
   readonly steps: readonly InvariantStep[];
+  /**
+   * Each page that shows IDs on purpose, by its path, with the reason:
+   * `{ "/settings": "The form asks for the ID of a project" }`. No other page may show the ID of a person, a project, a
+   * client, a task, a tag or a group that has a name. The report and the proposal show the reason.
+   */
+  readonly showsIds?: Readonly<Record<string, string>>;
   /**
    * The harness adds steps, records and faults of its own, which follow from the add-on's operations, events and jobs.
    * Each run has three default steps in its second half, every second one with a default fault. The rules are
@@ -593,6 +603,7 @@ export const INVARIANT_REFUSED_MESSAGE =
   "a job goes on to its other messages when a service refuses one";
 export const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults";
+export { INVARIANT_NAMES } from "./shown-ids";
 /** How often in a row an add-on can get the delivery of its own change and make the next change for it. */
 const CHANGES_IN_A_ROW = 20;
 /** A delivery to the add-on. The delivery of a change that the add-on made while it handled another one follows that one. */
@@ -603,6 +614,7 @@ interface Row {
   last: number;
   readonly after?: Row;
 }
+
 /** The name a report gives to a run that ended with an error instead of a broken rule. */
 const RUN_COMPLETES = "the run completes";
 /** What a rule misses that never called `world.compared`. */
@@ -864,6 +876,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const facts = declared(options.addon, manifest);
   const leftOut = new Map<string, string>();
   const leaveOut = (name: string, reason: string) => leftOut.set(name, reason);
+  const showsIds = options.showsIds ?? {};
+  checkShowsIds(showsIds, pages);
+  for (const [path, reason] of Object.entries(showsIds)) leaveOut(`names on ${path}`, reason);
   /** A suite without steps only builds the emulator, as the check of a proposal does. */
   const plays = length > 0;
   /** Whether a group of records is there. The reason of an author who leaves it out is in the report. */
@@ -1229,6 +1244,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           ...as,
         });
       },
+      open: (link, form) =>
+        openLink((request) => world.app.fetchHandler(request), manifest.baseUrl, link, form),
       advance: (ms) => time.advance(ms),
       async restart(how = {}) {
         knownOptions("world.restart", how, ["crash", "laterMs"]);
@@ -1560,6 +1577,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         "step",
       );
     };
+    /** What each page answered in the last look, without those that show IDs for a reason. */
+    const opened = new Map<string, string>();
     /**
      * Open every page of the add-on as the person who installed it. Only an answer that the twin refused is no bug. A
      * page that shows the progress of a job asks for it here at the latest.
@@ -1572,9 +1591,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         const refused = () =>
           (clock.requests ?? []).filter(({ kind }) => kind === "unknown").length;
         const before = refused();
-        const { status } = await clock.sendComponent(path);
+        const response = await clock.sendComponent(path);
+        const { status } = response;
         if (status >= 500 && refused() === before)
           return `The page ${path} answered ${status} to ${startSetting.role === "owner" ? "the owner" : "an admin"}.`;
+        if (!(path in showsIds)) opened.set(path, await response.text());
       }
       direct = false;
       return undefined;
@@ -1672,7 +1693,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         await checkProjections("settled");
         await settled([...options.invariants, ...(options.settled ?? [])], "settled");
       }
-      if (plays) await builtIn(INVARIANT_PAGES, "settled", openPages);
+      if (plays) {
+        await builtIn(INVARIANT_PAGES, "settled", openPages);
+        await builtIn(INVARIANT_NAMES, "settled", async () => pageWithIds(opened, clock.state));
+      }
       progress.add(events, {
         invariant: INVARIANT_JOB_PROGRESS,
         phase: "settled",

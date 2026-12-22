@@ -1,11 +1,11 @@
+import { digest } from "../shared/digest";
 import type { ClockifyWebhookEvent } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
 import type { AddonResponse } from "../shared/response";
 import type { JsonValue } from "./common";
 import type { WorkspaceData } from "./kit";
+import { KIT_COLLECTIONS } from "./kit-collections";
 
-/** The kit's collection of deliveries that were accepted while another delivery about the same record ran. */
-const COLLECTION = "clockify.deliveries";
 /** Clockify sends a refused delivery again for up to 24 hours. A stored delivery that fails is tried for as long. */
 const SENT_AGAIN_MS = 86_400_000;
 
@@ -69,11 +69,6 @@ export const deliveryId = ({ path, event, claims, payload }: Delivery) =>
  */
 export const turnOwner = (id = "") => `${id}:${crypto.randomUUID()}`;
 
-async function digest(text: string): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export interface TurnOptions {
   readonly storage: WorkspaceData;
   /** The record whose deliveries run one after another. */
@@ -121,7 +116,7 @@ export async function recordTurn(options: TurnOptions) {
     const found = new Map<string, { delivery: Delivery; revision?: number }>();
     let after: string | undefined;
     do {
-      const page = await storage.list<Delivery>(COLLECTION, { prefix, after });
+      const page = await storage.list<Delivery>(KIT_COLLECTIONS.deliveries, { prefix, after });
       for (const { key, value, revision } of page.items)
         found.set(key, { delivery: value, revision });
       after = page.next;
@@ -137,11 +132,16 @@ export async function recordTurn(options: TurnOptions) {
       const [running] = (await holder())?.split(":") ?? [];
       if (running === "" || running === owner.split(":")[0]) return false;
       for (;;) {
-        const current = await storage.get<Delivery>(COLLECTION, ownKey);
+        const current = await storage.get<Delivery>(KIT_COLLECTIONS.deliveries, ownKey);
         if (current && current.value.at > own.at) return true;
-        const written = await storage.put(COLLECTION, ownKey, own as unknown as JsonValue, {
-          expectedRevision: current?.revision ?? 0,
-        });
+        const written = await storage.put(
+          KIT_COLLECTIONS.deliveries,
+          ownKey,
+          own as unknown as JsonValue,
+          {
+            expectedRevision: current?.revision ?? 0,
+          },
+        );
         if (!written.ok) continue;
         if (current) await settle(current.value);
         return true;
@@ -194,7 +194,7 @@ export async function recordTurn(options: TurnOptions) {
           unfinished ||= !answers;
           continue;
         }
-        await storage.delete(COLLECTION, key, { expectedRevision: revision });
+        await storage.delete(KIT_COLLECTIONS.deliveries, key, { expectedRevision: revision });
       }
       // A renewal takes away the mark of a delivery that was stored during this pass.
       if (ran > 1)

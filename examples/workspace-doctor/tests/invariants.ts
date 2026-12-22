@@ -307,7 +307,7 @@ function evidenceText(
       if (!row) return undefined;
       const { start, end } = row.timeInterval;
       return (
-        `Entry ${row.id} "${row.description}": ${at(start)}` +
+        `Entry "${row.description}": ${at(start)}` +
         (end
           ? ` to ${at(end)}, ${span(Date.parse(end) - Date.parse(start))}`
           : ", still running") +

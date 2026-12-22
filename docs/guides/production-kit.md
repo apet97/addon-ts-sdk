@@ -64,6 +64,9 @@ installations that already exist, so a deploy upgrades stored data for every wor
 migration is reported to `onError` and retried at the next startup or install.
 `AddonInstance.migrateInstallations()` runs the pending ones on demand.
 
+Saved settings need no migration: when an update does not take a saved value, handlers read the default of that setting,
+`onError` hears of it once for each workspace and setting, and the saved value stays for an update that takes it.
+
 ## Request budget and 429 recovery
 
 Clockify allows 50 requests per second for one add-on in one workspace when it calls with
@@ -77,8 +80,10 @@ for. A job's reads wait out a 429 and try again. A request does so only while so
 The limit counts every isolate and process of the add-on together, so on D1 and PostgreSQL the
 budget is shared through the database by default (`requestBudget: { shared }`). Before each call,
 one atomic upsert on the `clockify_addon_request_budget` row of the workspace reserves the next
-slot, at least 1001/`perSecond` ms after the previous one from any isolate or process, so
-together they stay at `perSecond`. The database's clock counts, so the servers' clocks need not
+slot, at least 1051/`perSecond` ms after the previous one from any isolate or process, so
+together they stay below `perSecond`: at 40, a second has 38 slots. A process that is held up, such as one on a busy
+machine, sends the request of its slot late. It has one slot at a time, so it adds one request to a second at most.
+The database's clock counts, so the servers' clocks need not
 agree. Each Clockify call costs one database query, and in a job the same query checks that the run
 still owns its job. On SQLite and the memory store the budget is per process:
 set `shared: true` when several processes use one SQLite file, and give each memory-store process a
@@ -169,6 +174,37 @@ const started = await writeOnce(
 
 For a stop, use `stopTimer`, which does the same. When such a write was refused, a job decides again in its next run, and
 a page action tells the person.
+
+A person who deletes or changes an entry decides from what a page showed. Somebody can change the entry before the click,
+for example a custom field that the page does not show. `entryFingerprint(entry)` is a short text that changes with every
+field that a person can edit. Put it into a hidden field beside the entry, and compare it in `read`, directly before the
+write:
+
+```ts
+import {
+  entryFingerprint,
+  recordOrGone,
+  writeOnce,
+} from "@apet97/clockify-addon-sdk/define";
+
+// The page has hidden({ id: "seen", value: await entryFingerprint(entry) }) beside the entry's ID.
+const { timeEntryId, seen } = ctx.body;
+const result = await writeOnce(
+  () => ctx.clockify.timeEntries.delete({ timeEntryId }),
+  {
+    read: async () => {
+      const entry = await recordOrGone(() =>
+        ctx.clockify.timeEntries.get({ timeEntryId }),
+      );
+      return entry && (await entryFingerprint(entry)) === seen
+        ? entry
+        : undefined;
+    },
+    extractId: false,
+  },
+);
+// "not-needed": the entry is gone, or somebody changed it after the person looked. Say so on the page.
+```
 
 A job needs `writeOnce` for each write that Clockify applies again when it comes again, such as a create or
 `balances.update`: the job runs again after an error, and a sent write whose answer was lost would happen twice. Store

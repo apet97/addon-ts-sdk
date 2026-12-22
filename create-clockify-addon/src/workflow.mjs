@@ -570,7 +570,7 @@ function renderProposal(parts) {
           `- No run makes the write ${write}. Reason: ${reason}`,
       ),
       suite.defaults.length || suite.untried.length ? "" : undefined,
-      "Built in: every page answers, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, a change of the add-on does not lead to the next one without end, and uninstall removes the installation and every row of the add-on's tables.",
+      "Built in: every page answers and shows names instead of IDs, one record that fails stops no other record, the add-on keeps what a person changed meanwhile, a change of the add-on does not lead to the next one without end, and uninstall removes the installation and every row of the add-on's tables.",
     ]),
     section(
       "Risks to review",

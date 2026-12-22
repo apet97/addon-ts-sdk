@@ -88,6 +88,7 @@ export const SUITE_OPTIONS = [
   "settled",
   "removed",
   "steps",
+  "showsIds",
   "defaults",
   "untriedWrites",
   "setup",

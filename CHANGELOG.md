@@ -26,7 +26,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   slower than in 1.4.0. On D1 and PostgreSQL the budget is shared by every isolate and process
   through a new kit table, `clockify_addon_request_budget` (kit migration 3), because Clockify's
   limit counts the add-on's calls in a workspace together: each call reserves its slot with one
-  upsert. `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
+  upsert. A second has 38 slots at the default of 40, and a process that is held up adds one late request at most.
+  `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
 - `AddonErrorSource` gains `"job"` and `"storage"`, which the `/define` runtime reports, and
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
@@ -241,8 +242,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   from `world.people()`, because the workspace also has a person who left, and an entry that
   `world.everyday(id)` does not claim.
 
+- `checkInvariants` fails when a page shows the ID of a person, a project, a client, a task, a tag or a group that has a
+  name. The ID may stand beside a name that two of them have. Migration: show the name. When the reader needs the ID,
+  give the reason: `showsIds: { "/settings": "The form asks for the ID of a project" }`. The report and
+  `workflow/PROPOSAL.md` show it.
+
 ### Changed
 
+- The kit keeps its own values in `clockify_addon_data` under names with a slash, such as `kit/secrets` and `kit/setup`.
+  `ctx.storage` refuses such a name, so an add-on cannot overwrite them.
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
   `SKILL.md` has at most 8,000 bytes and says first when an add-on is done. A recipe has at most 10,000. The long recipes
   are split: `context.md`, `emulator.md`, `import-job.md`, `installation-job.md`, `invariants.md`, `invariants-world.md`,
@@ -606,6 +614,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `twin.finished("typo")` says that no job has this subject ID, and names the IDs that there are. Before, it said that the
+  job did not end in 2 hours.
 - `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with
   Clockify's `message` and the `statusCode`. Before, it waited 35 s for a change that could not come, and then returned
   `unresolved` without the message, as if Clockify could have applied the write. `stopTimer` does the same.
@@ -637,6 +647,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   or because it names another workspace. `onError` gets the error, and without `onError` it is a line in the log:
   `A signed NEW_TIME_ENTRY webhook was refused, and no handler ran: Invalid payload for NEW_TIME_ENTRY.`
   Clockify still gets 400 or 401 and sends the same body again for up to 24 hours. Before, nobody heard of it.
+- An installation goes on when an update of the add-on does not take a setting that it saved: a choice is gone, the type
+  is another one, or `fractions` is gone. Handlers read the default of the new manifest there, and the other settings keep
+  their values. `onError` hears of it once for each workspace and setting, with the reason and without the value, which
+  can be a secret. The saved value stays, so it counts again when you take the change back. Before, every page, webhook
+  and job of that installation failed with "Stored settings do not match the declaration." The proposal names such a
+  setting under "Changes since the approval".
+- `onError` gets a `SETTINGS_UPDATED` event that the add-on answers with 400, with the setting and the reason and without
+  the value. An admin can save the other settings while an old value that the update does not take comes along. Before,
+  Clockify got 400 for all of them and nobody heard of it.
 - When Clockify refuses a call because the installation lacks a scope, the error that the kit reports names the scope.
 - In a SQL store, `ctx.storage.put` with an `expectedRevision` above 0 no longer writes a key that does not exist, so a
   value that another request deleted does not come back. It returns `{ ok: false }`, as the memory store did.
@@ -649,7 +668,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The hourly job of a projection goes on when Clockify refuses the entries of one person. Before, everybody
   after that person in the list kept old rows for as long as the refusal lasted.
 - `time-ledger` and `approval-payroll`: the hourly job compares everybody else when the requests of one person
-  fail. Before, it stopped at that person.
+  fail. Before, it stopped at that person. In `approval-payroll`, a week that was sent also gets the answer of the
+  payroll system then.
 - The type `AddonSpec` of the creator has the fields that its schema has: `links`, `icon`, and `query` and `body` of a
   view or an action. The `value` of a text or link setting is optional, as in the schema.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
@@ -809,6 +829,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists, and an older read or list does not replace a newer one. Overlapping or late deliveries no longer take
   hours out of a client's total or add them to a client that the project left. Migration 2 adds the time of the read to
   `project_clients`.
+- The form of the `data-feeds` example lists projects, clients and people by name. Before, an admin had to type their
+  IDs. The example needs the scopes `PROJECT_READ` and `CLIENT_READ` for these lists.
+- The forms of the `retainer-pace` example take the name of a project or client. Its pages show an ID only where two
+  retainers have the same name. The `workspace-doctor` example names an entry by its description and times, without its ID.
 - The CSV time import names a row whose duration is too long for a date, such as a time stamp in the duration column.
   Before, the preview failed with a server error.
 - The budget-alerts example counts an edit back to an earlier value and a second deletion of a restored entry. It reads
@@ -1168,6 +1192,14 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The skill has a recipe for a value that people change too (`own-values.md`): what to store, whose value Clockify shows,
+  and what an undo may take back.
+- `startLocalHost` returns `outside`, the stand-in for the services that the add-on declares. Without a `codec` it makes a
+  key, so `ctx.secrets` works, and `host.errors` holds the text of each error and of its causes in `message`.
+- `twin.open(link)` and `world.open(link)` open a link of `ctx.links.url` in a test, as a person without an account does.
+  `open(link, form)` sends the form of the page.
+- `twin.addPerson({ name, manages, role, left })` adds a person to the workspace of a test and returns the ID. `manages`
+  takes the IDs of the people and the projects of a manager.
 - `npm run ready` (`settings.limited`) and the generated end-to-end test save other values of the managed settings while
   Clockify refuses the first write of each kind for its rate limit, and name each write that never comes again. A loop of
   the add-on's own often looks right and never waits, for example because it reads `status` of an error that has
@@ -1364,6 +1396,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   people. The owner and the admins stand in when nobody does, and `standIn` says so. `projectManagers`
   throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
   shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
+- `entryFingerprint` from `/define` gives a short text that changes with every field of an entry that a person can edit,
+  custom fields included. An action that deletes an entry compares it with what the person saw. The stub of a handler with
+  `timeEntries.delete` shows it.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
   follows a source outside it, such as a calendar. An event that moves is one update of its entry, also when its whole
   series moves, which changes every original start: `seriesOf` says which events belong together. When a person changed
@@ -1459,7 +1494,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   bug in a kit helper that the add-on calls (a period one day or one week early, the end of a list
   lost, deletes lost, a running timer counted, another user's entries), at most 20 in the add-on's own
   comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
-  file that does not compile is refused with `E_PLANTED`.
+  file that does not fit the code or does not compile is refused with `E_PLANTED`, and the message names
+  each such entry. With `"all": true`, an entry plants its bug at every place where its text is, such as
+  the access level of each page in `src/generated/addon.ts`.
   It prints `warning E_PLANTED_BUG` for each bug that no test notices, with the place and what to
   check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
   run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.

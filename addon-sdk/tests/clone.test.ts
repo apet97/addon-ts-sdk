@@ -57,4 +57,8 @@ it("is the only place that clones a request or an answer, so every original keep
   const creator = clones("../create-clockify-addon/src", "**/*.mjs");
   expect(creator.found).toEqual(["planted/clone.mjs"]);
   expect(Math.min(kit.read, creator.read)).toBeGreaterThan(50);
+  // A shape has no such helper. It reads the text of a request and sends a new request with it.
+  const shapes = clones("../create-clockify-addon/shapes", "**/*.ts");
+  expect(shapes.found).toEqual([]);
+  expect(shapes.read).toBeGreaterThan(30);
 });

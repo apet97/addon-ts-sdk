@@ -22,6 +22,7 @@ import {
   type RuntimeEnv,
 } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
+import { openTwin } from "../src/testing";
 
 const base = { key: "client-review", name: "Client review", baseUrl: "https://review.example" };
 const parentOrigin = "https://app.clockify.me";
@@ -131,7 +132,54 @@ async function installed(addon: CompiledAddon, options: RuntimeEnv = {}) {
   return { app, emulator, ids, credential, request, open, post };
 }
 
+/** The add-on in the twin of the kit, as a generated project tests it. */
+async function twinOf(addon: CompiledAddon) {
+  const twin = await openTwin({
+    addon,
+    emulate: emulateAddon,
+    env: { codec: await codec() },
+    database: async () => {
+      const db = createSqliteDatabase(":memory:");
+      return { db, close: () => db.close() };
+    },
+  });
+  onTestFinished(() => twin.close());
+  return { twin, links: twin.app.links(twin.clock) };
+}
+
 describe("signed links", () => {
+  it("opens in a test as a person opens it, and sends the form of the page", async () => {
+    const { addon, decisions } = reviewAddon();
+    const { twin, links } = await twinOf(addon);
+    const link = await links.url("review", { subject: "client-42", expiresIn: 60 });
+    expect(await twin.open(link)).toEqual({
+      status: 200,
+      body: `Hours for client-42 in ${twin.clock.workspaceId}`,
+    });
+    expect(await twin.open(link, { decision: "approve" })).toEqual({
+      status: 200,
+      body: { recorded: "approve" },
+    });
+    expect(decisions).toEqual([["client-42", "approve"]]);
+    expect((await twin.open(link.slice(0, -4))).status).toBe(401);
+    await twin.advance(61_000);
+    expect((await twin.open(link)).status).toBe(401);
+    await expect(twin.open("https://other.example/links/review#link=x")).rejects.toThrow(
+      "This link leads to https://other.example, and the add-on is at https://review.example.",
+    );
+  });
+
+  it("opens a feed in a test", async () => {
+    const hours = linkPage({ feed: true, handler: (ctx) => json({ of: ctx.subject }) });
+    const { twin, links } = await twinOf(
+      defineAddon({ ...base, store: "sqlite", links: { hours } }),
+    );
+    expect(await twin.open(await links.url("hours", { subject: "client-42" }))).toEqual({
+      status: 200,
+      body: { of: "client-42" },
+    });
+  });
+
   it("serves a static page without a credential and the content only with a valid one", async () => {
     const { addon, seen } = reviewAddon();
     const { emulator, ids, credential, request, open } = await installed(addon);

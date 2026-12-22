@@ -500,6 +500,22 @@ const check = (world: InvariantWorld) => goals(world);`,
     },
   );
 
+  it("shows the reviewer which page shows IDs, and why", async () => {
+    const reason = "The form asks for the ID of a person";
+    const shown = `- Left out: names on \`/components/goals\`. Reason: ${reason}`;
+    const options = `showsIds: { "/components/goals": "${reason}" },`;
+    expect(await proposed(spec, suite({ options }))).toContain(shown);
+    const before = `const why = "${reason}";`;
+    expect(
+      await proposed(spec, suite({ before, options: 'showsIds: { "/components/goals": why },' })),
+    ).toContain(shown);
+    expect(
+      await refused(spec, suite({ options: options.replace("/components/goals", "/goals") })),
+    ).toContain(
+      "showsIds names /goals, which is no page of the add-on. Its pages: /components/goals.",
+    );
+  });
+
   it("refuses invariants that throw while they load", async () => {
     const message = await refused(
       spec,
