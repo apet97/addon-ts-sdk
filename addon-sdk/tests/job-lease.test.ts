@@ -1,6 +1,6 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { defineAddon, job } from "../src/define";
+import { defineAddon, job, type AddonInstance } from "../src/define";
 import { JOB_PERIOD_MS } from "../src/define/schedules";
 import { DEFAULT_JOB_LEASE_MS } from "../src/jobs";
 import { sql } from "../src/stores/sql";
@@ -88,7 +88,7 @@ describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", (store) => 
       handler: (request) => first.fetchHandler(request),
     });
     const db = databases[store]();
-    const start = () =>
+    const start = (): Promise<AddonInstance> =>
       addon.instantiate({
         parentOrigin: "https://app.clockify.me",
         publicKey: emulator.publicKeyPem,
@@ -104,7 +104,7 @@ describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", (store) => 
       await emulator.close();
     });
     expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
-    const started = async (app: typeof first) => {
+    const started = async (app: AddonInstance) => {
       for (const run of await app.runSchedules())
         if (run.status === "started") await run.completion;
       await vi.waitFor(() => expect(resume).toHaveLength(completions.length));
@@ -118,9 +118,7 @@ describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", (store) => 
     expect(await completions[0]).toMatchObject({ status: "interrupted", reason: "lost-lease" });
     expect(await completions[1]).toMatchObject({ status: "succeeded" });
     expect(refused).toEqual([1, 1, 1, 1]);
-    const { tags } = emulator.state;
-    expect(tags.map(({ name }) => name).filter((name) => name.startsWith("Run"))).toEqual([
-      "Run 2",
-    ]);
+    const tags = emulator.state.tags.map(({ name }) => String(name));
+    expect(tags.filter((name) => name.startsWith("Run"))).toEqual(["Run 2"]);
   });
 });

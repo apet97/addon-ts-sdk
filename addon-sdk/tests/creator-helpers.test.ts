@@ -870,8 +870,8 @@ describe("the generated handler stub", () => {
         skipLibCheck: true,
         noEmit: true,
       };
-      const host = compilerHost(ts, kit, options);
-      const { getSourceFile } = host;
+      const host: ts.CompilerHost = compilerHost(ts, kit, options);
+      const getSourceFile = host.getSourceFile.bind(host);
       host.getSourceFile = (name, ...rest) =>
         name === file
           ? ts.createSourceFile(name, source.join("\n"), ts.ScriptTarget.ES2022, true)
