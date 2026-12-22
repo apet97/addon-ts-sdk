@@ -13,7 +13,11 @@ export class JobFenceError extends Error {
   }
 
   override readonly name = "JobFenceError";
-  constructor(readonly reason: JobFenceReason) {
+  constructor(
+    readonly reason: JobFenceReason,
+    /** The job's fence stopped a write before the request left, so Clockify got nothing of it. */
+    readonly notSent = false,
+  ) {
     super(reason);
   }
 }
@@ -30,10 +34,11 @@ export function jobFenceErrorOf(error: unknown): JobFenceError | undefined {
   return findCause(error, (value) => value instanceof JobFenceError);
 }
 
+/** A query that gives a row while the run owns its job. */
 function owned<T extends JobStateTableSpec>(
-  dialect: string,
   { subject, owner }: JobRun<T>,
   at: number,
+  lock: "" | " FOR SHARE" = "",
 ) {
   return sql(
     `SELECT 1 FROM clockify_job_subjects s
@@ -41,7 +46,7 @@ function owned<T extends JobStateTableSpec>(
      JOIN clockify_job_leases l ON l.subject_id = s.id AND l.generation = s.generation
      WHERE s.id = ? AND s.generation = ? AND s.workspace_id = ? AND s.addon_id = ?
        AND s.running_owner = ? AND s.state = ? AND i.status = 'ACTIVE'
-       AND l.owner = ? AND l.confirmed_until > ?${dialect === "postgres" ? " FOR SHARE" : ""}`,
+       AND l.owner = ? AND l.confirmed_until > ?${lock}`,
     [
       subject.id,
       subject.generation,
@@ -55,6 +60,14 @@ function owned<T extends JobStateTableSpec>(
   );
 }
 
+const questions = new WeakMap<JobFence, () => SqlStatement>();
+
+/**
+ * What a job's fence asks, as a query that gives a row while the run owns its job. In `WHERE EXISTS (…)` it lets one
+ * statement ask and act: D1 counts the queries of a run. When it gives no row, the fence throws the reason.
+ */
+export const fenceQuery = (fence: JobFence): SqlStatement => questions.get(fence)!();
+
 /**
  * Run the ownership check as the first statement of the transaction. Without ownership it inserts a lease row with
  * missing required values, which fails the transaction in every dialect, so no later statement commits. PostgreSQL
@@ -64,10 +77,11 @@ export function fencedAtomic<T extends JobStateTableSpec>(
   { db, now }: Storage<T>,
   run: JobRun<T>,
   fence: JobFence,
+  accepting: () => boolean,
 ): FencedAtomic {
   return async (statements) => {
-    await fence();
-    const check = owned(db.dialect, run, now());
+    if (!accepting()) throw new JobFenceError("shutting-down");
+    const check = owned(run, now(), db.dialect === "postgres" ? " FOR SHARE" : "");
     const probe = sql(
       `INSERT INTO clockify_job_leases (subject_id, workspace_id, addon_id, owner, expires_at)
        SELECT ?, NULL, NULL, NULL, 0 WHERE NOT EXISTS (${check.sql})`,
@@ -86,13 +100,14 @@ export function fencedAtomic<T extends JobStateTableSpec>(
 
 export function jobFence<T extends JobStateTableSpec>(
   { db, now }: Storage<T>,
-  { subject, owner }: JobRun<T>,
+  run: JobRun<T>,
   accepting: () => boolean,
 ): JobFence {
+  const { subject, owner } = run;
   function checkLifecycle() {
     if (!accepting()) throw new JobFenceError("shutting-down");
   }
-  return async () => {
+  const fence: JobFence = async () => {
     checkLifecycle();
     const row = await firstRow(
       db,
@@ -120,4 +135,6 @@ export function jobFence<T extends JobStateTableSpec>(
       throw new JobFenceError("lost-lease");
     return { ok: true };
   };
+  questions.set(fence, () => owned(run, now()));
+  return fence;
 }

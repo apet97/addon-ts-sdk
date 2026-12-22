@@ -74,16 +74,17 @@ function seeded({ now, currency }: InvariantSetting) {
   });
 }
 
-/** The zone of the settings, and the weeks whose report the rule has compared. */
+/** The zone of the settings, the weeks whose report the rule has compared, and the text of each week that arrived. */
 interface Run {
   zone: (typeof ZONES)[number];
   readonly compared: Set<string>;
+  readonly arrived: Map<string, string>;
 }
 const runs = new WeakMap<object, Run>();
 function runOf(world: InvariantWorld): Run {
   const known = runs.get(world.clock);
   if (known) return known;
-  const made: Run = { zone: "UTC", compared: new Set() };
+  const made: Run = { zone: "UTC", compared: new Set(), arrived: new Map() };
   runs.set(world.clock, made);
   return made;
 }
@@ -92,7 +93,7 @@ async function save(world: InvariantWorld) {
   const day = world.random.pick(SEND_DAYS)!;
   const { zone } = runOf(world);
   const saved = await world.action("/actions/save", {
-    destination: "",
+    destination: "https://hooks.example.com/weekly-report",
     day,
     hour: 9,
     timeZone: zone,
@@ -149,6 +150,14 @@ export const reportInvariants = defineInvariants({
       Infinity,
       ...entries.filter(({ description }) => description === "Work"),
     );
+    world.outside.answer = ({ body }) => {
+      const { week } = JSON.parse(body) as { week: { firstDay: string } };
+      const { arrived } = runOf(world);
+      // The receiver refuses a second text for a week.
+      if ((arrived.get(week.firstDay) ?? body) !== body) return 409;
+      arrived.set(week.firstDay, body);
+      return 200;
+    };
     await save(world);
   },
   steps: [
@@ -199,8 +208,9 @@ export const reportInvariants = defineInvariants({
     { kind: "server-error", operation: "users.list" },
   ],
   async settle(world) {
-    // Two runs: the second repeats a build that a fault of the last step ended.
-    for (let hour = 0; hour < 2; hour++)
+    // The second run repeats a build that a fault of the last step ended. The receiver can ask the add-on to wait for
+    // up to two hours.
+    for (let hour = 0; hour < 4; hour++)
       world.note(JSON.stringify(await world.runSchedules()));
   },
   invariants: [
@@ -291,6 +301,26 @@ export const reportInvariants = defineInvariants({
           return `The newest report is ${newest.join(", ")}.`;
         if (status !== "Ready" && !status.startsWith("Clockify refused"))
           return `The newest report ends as "${status}".`;
+      },
+    },
+    {
+      name: "the receiver has each delivered report, and the page says why it does not have another one",
+      async check(world) {
+        const { arrived } = runOf(world);
+        for (const [week = "", status, , , , delivery = ""] of await rows(
+          world,
+        )) {
+          const first = WEEK.exec(week)?.[1];
+          if (!first || status !== "Ready") continue;
+          if (delivery.startsWith("Delivered") && !arrived.has(first))
+            return `${week} is "${delivery}", but it did not arrive.`;
+          if (
+            !/^(Delivered|Not delivered\. The receiver answered HTTP (422|503)|Not delivered\. The receiver did not answer)/.test(
+              delivery,
+            )
+          )
+            return `${week} ends as "${delivery}".`;
+        }
       },
     },
   ],

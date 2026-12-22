@@ -45,6 +45,8 @@ Every group that used PostgreSQL reported `postgresSchemaCleaned: true`.
 
 The five webhook invariants and the eleven job invariants are 16 distinct properties. Iterative deepening changes the generated count of the webhook model between runs. Over nine runs at the four commits of this receipt, it was 8,228 to 8,249, with 860 distinct states each time. At this commit, the local run generated 8,239 states and the CI run 8,240. `ClockifyJobs` and `ClockifyJobsLease1` gave the counts above in every run that finished them.
 
+Since `25fa0962` the job model has one step more, `Withhold`: the fence stops a write that is marked as sent but has not left, and the mark is taken back. One local run on 2026-12-22 then found no violation, with 1,741,877 generated and 438,426 distinct states for `ClockifyJobs` and 2,223,675 and 581,878 for `ClockifyJobsLease1`, both at depth 27.
+
 ## Other runs
 
 All passed 13 groups with 389 properties, except where noted.

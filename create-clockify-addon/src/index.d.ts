@@ -366,6 +366,8 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** The add-on sends data to an outside service that it does not read. */
+  readonly sends?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
@@ -655,6 +657,11 @@ export interface ScopeReport {
   readonly findings: readonly ScopeFinding[];
   /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
   readonly packages: readonly string[];
+  /** The outside services to which each job sends messages with `ctx.deliver`. */
+  readonly messages: readonly {
+    readonly job: string;
+    readonly service: string;
+  }[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
@@ -1265,6 +1272,15 @@ export function proposeAddon(options?: {
   readonly notAsked: readonly {
     readonly id: string;
     readonly question: string;
+  }[];
+  /**
+   * The recorded answers that no rule and no step of the invariants tries, each with the record that a test of it
+   * needs. An add-on that does something else passes the invariants. They block nothing.
+   */
+  readonly untested: readonly {
+    readonly id: string;
+    readonly choice: string;
+    readonly needs: string;
   }[];
   readonly invariants: readonly string[];
 }>;

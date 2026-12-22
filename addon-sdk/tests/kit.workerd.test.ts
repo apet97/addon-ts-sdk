@@ -123,19 +123,16 @@ it(
   },
 );
 
-it("gives one request slot to one of two budgets sharing a D1 database", async () => {
+it("gives each request of two budgets that share a D1 database a slot of its own", async () => {
   const binding = await mf.getD1Database("BUDGET");
-  const [a, b] = [createD1Database(binding), createD1Database(binding)];
-  await a.run(sql(REQUEST_BUDGET_TABLE_SQL));
-  const now = () => 1_000;
-  const takes = await Promise.all(
-    Array.from({ length: 10 }, (_, index) =>
-      sqlRequestBudget(index % 2 ? a : b, now).take("w", 50),
-    ),
+  const budgets = [createD1Database(binding), createD1Database(binding)].map(sqlRequestBudget);
+  await createD1Database(binding).run(sql(REQUEST_BUDGET_TABLE_SQL));
+  const slots = await Promise.all(
+    Array.from({ length: 10 }, (_, index) => budgets[index % 2]!.take("w", 500)),
   );
-  expect(takes.filter((wait) => wait === 0)).toHaveLength(1);
-  expect(takes.filter((wait) => wait === 50)).toHaveLength(9);
-  expect(await sqlRequestBudget(a, () => 1_050).take("w", 50)).toBe(0);
+  const times = slots.map((slot) => slot!.at).sort((x, y) => x - y);
+  expect(times).toEqual(times.map((_, index) => times[0]! + index * 500));
+  expect(slots.filter((slot) => slot!.wait === 0)).toHaveLength(1);
 });
 
 it(
