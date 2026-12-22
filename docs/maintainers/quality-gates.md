@@ -4,9 +4,10 @@ This maintainer runbook explains what each repository gate proves and which fres
 remain manual. Builders generally need the focused commands in the task guides, not this full gate
 inventory.
 
-The root `npm run ci:verify` script is the canonical local and CI gate. It runs the package checks
-through npm workspaces, includes the package's `prepack` chain, and adds installed-package checks to
-exercise the artifacts that would be distributed. Locked inputs make many local checks repeatable.
+The root `npm run ci:verify` script is the canonical local gate, and the CI jobs run its parts. It
+runs the package checks through npm workspaces, includes each step of the package's `prepack` chain,
+and adds installed-package checks to exercise the artifacts that would be distributed. Its last step,
+`npm run verify:formal`, needs Java and the pinned TLC jar. Locked inputs make many local checks repeatable.
 Scaffold dependency installation and npm advisory audits also depend on external registry state.
 
 For this checkout, make the built `@apet97/clockify115-sdk` and its
@@ -124,12 +125,14 @@ The full `npm run ci:verify` sequence runs in this order.
    navigation, the `@AGENTS.md` pointer in `CLAUDE.md` to the canonical instructions, and configured stale claims. Captured
    upstream snapshots, generated evidence, historical plans, archives, and ignored local execution
    notes remain outside the active-doc set.
-9. **`npm run build`** — emits the ESM and CJS outputs with type declarations.
+9. **`npm run build`** — emits the ESM and CJS outputs with type declarations. It also writes
+   `src/clockify/generated/**` and `helper-operations.json` again. So `npm run verify:generated` must
+   come first: after a build it compares new files with new files and misses a stale committed file.
 10. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
     excluding generated files, declarations and `src/testing/`. The aggregate floors are
     97% statements, 92% branches, 98% functions, and 98% lines. The Vitest project `built`,
     `addon-sdk/tests/*.built.test.ts`, runs generated projects against the built SDK, so
-    `ci:verify` runs `npm run build` before this step. `npm run test:node` leaves it out, and
+    `npm run build` comes first. `npm run test:node` leaves it out, and
     `npm run test:minimum` builds before it runs the `node` and `built` projects.
     - **`npm run test:replay`** — focused local Clockify replay coverage for component auth-token,
      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
@@ -150,21 +153,25 @@ The full `npm run ci:verify` sequence runs in this order.
     include the snapshot diff.
 14. **`npm run verify:dist`** — imports the **built** ESM and CJS and boots the README quick-start; a
     green `build` alone does not prove the package imports.
-15. **`npm run pack:dry-run`** — lists the package contents for inspection. The expected SDK contents include its built output, docs, vendored
-    schemas, third-party notices, license, and README, while the creator tarball contains its bin, typed source export,
+15. **`npm run audit:prod`** — `npm audit --omit=dev --json`, the production dependency audit.
+16. **`npm run audit:all`** — `npm audit --json`, the full dependency audit. Both audits should
+    report 0 vulnerabilities.
+17. **`npm run pack:dry-run`** — lists the contents of both packages for inspection. It leaves out the
+    `prepack` scripts, because `ci:verify` runs each of those steps by itself. The
+    expected SDK contents include its built output, docs, vendored schemas, third-party notices, license, and README, while the creator tarball contains its bin, typed source export,
     add-on spec schema, the `skill` folder, license, and README.
-16. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
+18. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
     `publint --strict` and Are The Types Wrong against each tarball. The dual-format SDK uses the
     Node16 profile; the ESM-only creator uses the `esm-only` profile. Node10 findings are not release
     blockers because both packages require Node 22.13.0 or newer.
-17. **`npm run verify:package-consumer`** — packs the already-built package with `--ignore-scripts`,
+19. **`npm run verify:package-consumer`** — packs the already-built package with `--ignore-scripts`,
     installs that tarball into temporary runtime ESM/CJS and TypeScript ESM/CJS consumers, imports
     every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through
     `jose@6` dynamic imports, and boots a `/manifest` server. Standalone consumers check the stores,
     jobs, and component UI with `skipLibCheck: false` and no optional peers installed. When the
     client is available locally, a separate consumer links it, compiles both module formats, and
     exercises the bridge, definition, and Node and Worker runtimes.
-18. **`npm run verify:scaffolds`** — packs both packages, installs the creator tarball into a
+20. **`npm run verify:scaffolds`** — packs both packages, installs the creator tarball into a
     temporary runner, and generates Node minimal, Node all-features, Worker minimal, and
     Worker all-features projects through that installed export. It installs and type-checks each
     project. It executes their runtime through Node processes and real `workerd` Worker sessions,
@@ -185,13 +192,7 @@ The full `npm run ci:verify` sequence runs in this order.
     linked checkout or `CLOCKIFY_TEST_POSTGRES_URL`, and prints five `PASS` lines when it
     succeeds. In the SQLite project it also replaces the generated job start with a plain reply
     and requires the generated test to fail.
-
-19. **`npm run verify:examples`** — runs `npm run verify` in each example workspace. Each
-    example type-checks, checks that its spec, handlers and generated files agree
-    (`spec:check`, except `examples/e2e`, which has no spec), lints, checks formatting and runs its
-    tests.
-
-20. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
+21. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
     `wrapper` and `testkit` of the clockify-ts-sdk checkout that `local:setup` linked, from
     disposable copies. The checkout must be at the commit in `.clockify-ts-sdk-ref` or a
     descendant of it. A
@@ -213,10 +214,13 @@ The full `npm run ci:verify` sequence runs in this order.
     `@apet97/clockify115-sdk` and fails when a breaking change in its changelog stays on the
     line of an earlier npm version: under 1.0.0 a breaking change needs a new minor version. The
     `curl $PUBLIC_BASE_URL/manifest` step needs a public HTTPS URL, so the gate leaves it out.
-
-21. **`npm run audit:prod`** — `npm audit --omit=dev --json`, the production dependency audit.
-22. **`npm run audit:all`** — `npm audit --json`, the full dependency audit. Both audits should
-    report 0 vulnerabilities.
+22. **`npm run verify:examples:1`** — runs `npm run verify` in the examples of the first shard. Each
+    example type-checks, checks that its spec, handlers and generated files agree
+    (`spec:check`, except `examples/e2e`, which has no spec), lints, checks formatting and runs its
+    tests. `npm run verify:examples` runs both shards.
+23. **`npm run verify:examples:2`** — runs the same checks in the examples of the second shard. Add
+    a new example to the shard that takes less time in CI.
+24. **`npm run verify:formal`** — checks the bounded models. See [Independent checks](#independent-checks).
 
 ### Independent checks
 
@@ -298,14 +302,35 @@ Makefile shortcuts:
   `verify-fast` respectively. Run the Java parity tests directly with
   `npm test -w @apet97/clockify-addon-sdk -- tests/parity`.
 
-GitHub Actions runs `npm run ci:verify` on Node 24.x, and `npm run type-check` with `npm run test:minimum` on
-Node 22.13.0, for pushes to `main` and `codex/**`, pull requests, and manual dispatches. Source development and both published packages require Node 22.13.0 or
-newer. The source-build toolchain remains TypeScript 6, Vitest 4, and Vite 8.
+### The CI jobs
+
+GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/**`, pull requests,
+and manual dispatches. Its jobs run at the same time. Each job runs one named script of
+`package.json`. `ci:sdk` checks the committed generated files and then builds. The other Node 24.x
+jobs build first, so `npm run build` and then `npm run <script>` repeat a red job here.
+
+| Job | Node | What it runs |
+| --- | --- | --- |
+| `ci:sdk` | 24.x | The static checks, the SDK suite with coverage and the audits |
+| `ci:packages` | 24.x | The package contents, lint and consumers, the scaffolds and the quick starts |
+| `verify:examples:1`, `verify:examples:2` | 24.x | One shard of the examples each |
+| `verify:formal` | 24.x | The formal checks. Only this job installs TLC. |
+| `ci:minimum` | 22.13.0 | `npm run type-check`, then `npm run test:minimum` |
+
+`ci:verify` is the Node 24.x scripts in this order. `ci:minimum` repeats a part of
+the suite on the oldest Node, so `ci:verify` leaves it out. `addon-sdk/tests/ci-workflow.test.ts`
+fails when a step of `ci:verify` runs in no job or in two jobs, when a build comes before
+`verify:generated`, and when an example is in no shard or in two shards.
+
+The workflow has no `concurrency` setting, as in `clockify-ts-sdk`. So a newer push cancels no run,
+and each pushed commit gets its own result.
+
+Source development and both published packages require Node 22.13.0 or newer. The source-build toolchain remains TypeScript 6, Vitest 4, and Vite 8.
 
 The package `prepack` chain includes type-check, generated drift, tests, lint, format check, build,
-`verify:public-api`, and `verify:dist`; `npm pack --dry-run` is therefore both a contents check and
-a final package smoke. `verify:package-lint` and `verify:package-consumer` stay outside `prepack` to
-avoid recursive package creation while still proving the tarball has a correct package shape and
+`verify:public-api`, and `verify:dist`. It runs before `npm publish` and before a plain `npm pack`.
+`npm run pack:dry-run` leaves it out, so that `ci:verify` runs the SDK suite once.
+`verify:package-lint` and `verify:package-consumer` stay outside `prepack` to avoid recursive package creation while still proving the tarball has a correct package shape and
 works exactly as an installed dependency.
 
 ## Development add-on

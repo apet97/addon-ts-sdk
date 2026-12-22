@@ -10,6 +10,7 @@ import {
   runQuickStart,
 } from "../../scripts/verify-registry-consumer.mjs";
 import { parsePin, readPin } from "../../scripts/sdk-pin.mjs";
+import { ciSteps } from "./ci-steps.js";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const read = (name: string) => readFileSync(resolve(repoRoot, name), "utf8");
@@ -221,6 +222,6 @@ describe("packed quick starts", () => {
     expect(scripts["verify:quick-start"]).toBe(
       "node scripts/verify-registry-consumer.mjs --packed",
     );
-    expect(scripts["ci:verify"].split(" && ")).toContain("npm run verify:quick-start");
+    expect(ciSteps("ci:verify")).toContain("npm run verify:quick-start");
   });
 });
