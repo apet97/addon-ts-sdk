@@ -480,7 +480,7 @@ class Trials {
         await cp(join(directory, name), join(copy, name), { recursive: true });
     const runtime = join(copy, "src", runtimeFolder);
     await mkdir(runtime);
-    for (const name of ["runtime.mjs", "steady.mjs"])
+    for (const name of ["runtime.mjs", "steady.mjs", "clone.mjs"])
       await copyFile(new URL(name, import.meta.url), join(runtime, name));
     await writeFile(join(runtime, "bug.json"), JSON.stringify(planted));
     for (const [module, name] of helperModules)

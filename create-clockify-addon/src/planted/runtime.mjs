@@ -1,6 +1,7 @@
 // Copied into a temporary copy of an add-on's src while its tests run with a planted bug. Never part of an add-on:
 // the project's own src does not import it, and no package exports it.
 import { appendFileSync, readFileSync } from "node:fs";
+import { cloneOf } from "./clone.mjs";
 import { steady } from "./steady.mjs";
 
 /** The bug of this copy: `{ helper, bug }`, or `{}` for a copy without a bug in a helper. */
@@ -105,11 +106,14 @@ function watchedFetch(now, send = globalThis.fetch) {
     const request = new Request(input, init);
     const { pathname } = new URL(request.url);
     if (request.method !== "GET")
-      saw(`${request.method} ${pathname}`, await request.clone().text(), now());
+      saw(
+        `${request.method} ${pathname}`,
+        await cloneOf(request).text(),
+        now(),
+      );
     const response = await send(request);
     if (request.method === "GET" && pathname.endsWith("/users") && response.ok)
-      for (const { id } of await response
-        .clone()
+      for (const { id } of await cloneOf(response)
         .json()
         .catch(() => []))
         users.add(id);
