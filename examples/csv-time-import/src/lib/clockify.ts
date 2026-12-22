@@ -171,6 +171,30 @@ export function entriesIn(
   );
 }
 
+/** The ID of each entry that Clockify now has for these import rows, by entryKey. An incomplete list throws. */
+export async function existingEntries(
+  timeEntries: EntryList,
+  entries: readonly Entry[],
+): Promise<ReadonlyMap<string, string>> {
+  const spans = new Map<string, { first: number; last: number }>();
+  for (const { userId, start } of entries) {
+    const time = Date.parse(start);
+    const span = spans.get(userId) ?? { first: time, last: time };
+    spans.set(userId, {
+      first: Math.min(span.first, time),
+      last: Math.max(span.last, time),
+    });
+  }
+  const existing = new Map<string, string>();
+  for (const [userId, { first, last }] of spans)
+    for await (const entry of entriesIn(timeEntries, userId, {
+      start: new Date(first).toISOString(),
+      end: new Date(last + policy.addon.csvWindow).toISOString(),
+    }))
+      existing.set(listedKey(userId, entry), entry.id);
+  return existing;
+}
+
 /** One complete search for the entries with the key of an import row. An incomplete list throws. */
 export async function findEntries(
   timeEntries: EntryList,

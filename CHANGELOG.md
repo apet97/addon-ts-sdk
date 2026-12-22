@@ -303,6 +303,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `tags` and `task` of its delivery, so a tag or a task that it has is not reported as missing.
 - `required-fields-audit` and `required-fields-audit-pg`: a delivery that Clockify repeats after a backfill is not
   counted again, and does not list an entry again that the backfill found deleted.
+- `csv-time-import`: a row whose entry came to Clockify after the preview is not added again. The import looks in Clockify
+  again when it starts. Before, a file that was previewed while its own import ran was added twice by the next Start. An
+  import that a stopped process left goes on before a newer one starts.
 - `migration-kit`: a new start takes the earlier final check off the page.
 - `migration-kit`: each start sends the rows and projects again that Clockify refused before.
 - `migration-kit`: the preview names the rows that it leaves out and why.
