@@ -691,11 +691,15 @@ export interface ScopeReport {
  * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to or taken off the start of a local day,
  * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
- * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`
- * (a `// wide-window: <reason>` comment accepts a window that only has to hold every entry),
- * the entry types that `timeEntriesIn` reads against `period.entryTypes`, and a read of finished entries only against
- * the choice `counted` of `period.runningTimers`: `timeEntriesIn` without `running: true`, and an add-on whose only
- * source of time is a report or a projection without timers.
+ * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets against
+ * `period.timeZone` (a `// wide-window: <reason>` comment accepts a window that only has to hold every entry), the first
+ * day of a week in `localPeriod` or a report request against `period.weekStart`, and `rounding` and `archived` of a
+ * report request against `period.rounding` and `records.archivedProjects`. The entry types that `timeEntriesIn` reads
+ * count against `period.entryTypes`, and so do the rows of a detailed report when no code looks at their `type`. A read
+ * of finished entries only counts against the choice `counted` of `period.runningTimers`: `timeEntriesIn` without
+ * `running: true`, and an add-on whose only source of time is a report or a projection without timers. The clock in
+ * place of the end that a timer lacks, or a read of timers that nothing looks for, counts against `skipped`. A value that
+ * the code gets later is not judged.
  * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
  * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
  * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, a message to the

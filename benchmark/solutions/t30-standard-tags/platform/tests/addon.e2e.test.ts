@@ -168,14 +168,24 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
         path,
       );
   }
-  const started = await server.addon.runSchedules();
-  assert.deepEqual(
-    started.map(({ job, status }) => [job, status]),
-    schedules.map((job) => [job, job === "setup" ? "skipped" : "started"]),
-  );
-  for (const outcome of started)
-    if (outcome.status === "started")
-      assert.equal((await outcome.completion).status, "succeeded", outcome.job);
+  if (schedules.length) {
+    await settled();
+    // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
+    for (const turn of schedules.keys()) {
+      const outcomes = await server.addon.runSchedules();
+      if (turn === 0)
+        assert.deepEqual(
+          outcomes.map(({ job }) => job),
+          schedules,
+        );
+      for (const outcome of outcomes)
+        if (outcome.status === "started") await outcome.completion;
+      if (!outcomes.some(({ status }) => status === "refused")) break;
+    }
+    // The installation or an action may have started a job already, so it is not due again. That run counts.
+    const ended = await settled();
+    for (const job of schedules) assert.equal(ended.get(job), "succeeded", job);
+  }
   for (const { type } of manifest.lifecycle ?? []) {
     if (type === "STATUS_CHANGED")
       assert.ok(
