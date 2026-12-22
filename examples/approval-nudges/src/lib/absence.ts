@@ -4,6 +4,7 @@ import type { ClockifyApi } from "@apet97/clockify115-sdk/requests";
 import { weekdayOf, type Weekday } from "./days.js";
 
 const NOON = 12;
+const WHOLE_DAY = 86_400_000;
 
 type Holiday = ClockifyApi.HolidayDto;
 type TimeOff = ClockifyApi.TimeOffRequestFullV1Dto;
@@ -52,7 +53,7 @@ function hoursOn(
   // Whole days run from midnight to 23:59:59 in the zone that the person had then. After a move to another zone, noon
   // still lies in the right day.
   const noon = Date.parse(clockHourIn(day, NOON, timeZone));
-  return start <= noon && noon <= end ? [[0, Infinity]] : [];
+  return start <= noon && noon <= end ? [[0, WHOLE_DAY]] : [];
 }
 
 /** Whether approved requests take a person's whole working day. */

@@ -141,7 +141,9 @@ test("a day off is a whole working day of approved time off", () => {
     [undefined, hours],
     ["Time off", hours, afternoon],
     ["Time off", hours, onMonday("12:00", "16:00")],
-    // The same time in two requests is no more time off.
+    // The same time in two requests is no more time off, and no less.
+    ["Time off", request(start, end), request(start, end)],
+    ["Time off", request(start, end), morning],
     [undefined, morning, morning],
     [undefined, hours, hours],
     [undefined, hours, morning],

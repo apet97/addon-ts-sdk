@@ -220,7 +220,7 @@ After every step:
 
 When no work is pending:
 
-- everybody who has something to do gets the reminder: In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it. A short fault of Slack costs nobody the reminder.
+- everybody who has something to do gets the reminder: In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it. A short fault of Slack costs nobody the reminder. When the job stands still for a whole morning, nobody gets a message for it later, and the tab names these people.
 
 Steps: a morning passes for somebody; somebody books time off, and it is approved; a request for time off moves or is refused after all; an admin adds a holiday, which sends no event; an admin removes a holiday; an admin switches somebody off or on; somebody submits the timesheet of last week; an approver decides about a timesheet; an admin changes a profile, which sends no event about it; Slack answers the next message with 200, but not with a success; Slack gets a new token, and an admin saves it later or never; the Worker starts again.
 Faults: webhook-repeat; webhook-lost; clockify-429; server-error.
