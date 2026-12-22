@@ -308,6 +308,7 @@ function invariantOutline(text, directory) {
     invariants: [],
     settled: [],
     upgrade: [],
+    removed: [],
     steps: [],
     faults: [],
     /** Each named object with its code, for the comparison with the approved invariants. */
@@ -409,7 +410,7 @@ function invariantOutline(text, directory) {
       } else if (
         name &&
         list &&
-        ["invariants", "settled", "upgrade", "steps"].includes(list)
+        ["invariants", "settled", "upgrade", "removed", "steps"].includes(list)
       ) {
         outline[list].push({ name, ...(description && { description }) });
         keep(list, name, node);
@@ -577,6 +578,9 @@ function renderProposal(parts) {
         : []),
       ...(outline.upgrade.length
         ? ["", "After an upgrade:", ...outline.upgrade.map(rule)]
+        : []),
+      ...(outline.removed.length
+        ? ["", "After removal:", ...outline.removed.map(rule)]
         : []),
       "",
       `Steps: ${outline.steps.map(({ name }) => name).join("; ") || "none"}.`,
@@ -850,6 +854,7 @@ export async function proposeAddon({ directory = "." } = {}) {
       ...result.outline.invariants,
       ...result.outline.settled,
       ...result.outline.upgrade,
+      ...result.outline.removed,
     ].map(({ name }) => name),
   };
 }

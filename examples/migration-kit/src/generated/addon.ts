@@ -24,6 +24,7 @@ export const addon = defineAddon({
     }),
     mapping: handlers.action({
       accessLevel: "ADMINS",
+      body: { migrationId: "string", mapping: "string" },
       handler: actions$mapping,
     }),
     preview: handlers.action({
@@ -43,11 +44,13 @@ export const addon = defineAddon({
       actions: {
         start: handlers.action({
           accessLevel: "ADMINS",
+          body: { digest: "string" },
           uses: operations["components.migrate.actions.start"],
           handler: components$migrate$actions$start,
         }),
         close: handlers.action({
           accessLevel: "ADMINS",
+          body: { migrationId: "string" },
           handler: components$migrate$actions$close,
         }),
       },

@@ -219,7 +219,10 @@ async function finish(
   // The page shows the import's progress until the migration is closed. The kit's progress rule checks the ID it asks for.
   const page = await world.clock.sendComponent("/components/migrate");
   assert.equal(page.status, 200);
-  assert.equal((await post(world, "/actions/close")).status, "closed");
+  const closed = await post(world, "/actions/close", {
+    migrationId: check.id,
+  });
+  assert.equal(closed.status, "closed");
 }
 
 async function importCsv(world: InvariantWorld) {

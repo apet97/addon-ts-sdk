@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { startTwin } from "./twin.js";
+
+const id = (number: number) => number.toString(16).padStart(24, "0");
+function person(number: number, name: string, membershipStatus = "ACTIVE") {
+  return {
+    id: id(number),
+    name,
+    email: `person${number}@example.com`,
+    status: "ACTIVE",
+    roles: [],
+    memberships: [
+      {
+        userId: id(number),
+        targetId: "000000000000000000000001",
+        membershipType: "WORKSPACE",
+        membershipStatus,
+      },
+    ],
+    settings: { timeZone: "UTC", weekStart: "MONDAY" },
+  };
+}
+
+/** The settings page of a workspace with these people, and its Save button. */
+async function settings(t: TestContext, users: ReturnType<typeof person>[]) {
+  const { clock } = await startTwin(t, { seed: { users } });
+  const labels = async () => {
+    const response = await clock.sendComponent("/settings", { role: "admin" });
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    return new Map(
+      [
+        ...html.matchAll(
+          /<input[^>]* name="((?:manager|payroll)-[^"]+)"[^>]*>[^<]*(?:<[^>]*>)*([^<]+)/g,
+        ),
+      ].map(([input, name, label]) => [
+        name,
+        { label: label?.trim(), ticked: / checked/.test(input) },
+      ]),
+    );
+  };
+  return {
+    clock,
+    labels,
+    /** Press Save on the page as it is, after ticking these boxes and clearing those. */
+    async save({
+      tick = [],
+      clear = [],
+    }: {
+      tick?: string[];
+      clear?: string[];
+    }) {
+      const ticked = [...(await labels())]
+        .filter(([name, { ticked }]) => ticked && !clear.includes(name!))
+        .map(([name]) => name!);
+      const response = await clock.sendFromComponent("/actions/save", {
+        method: "POST",
+        role: "admin",
+        body: {
+          destination: [""],
+          ...Object.fromEntries(
+            [...ticked, ...tick].map((name) => [name, ["true"]]),
+          ),
+        },
+      });
+      return ((await response.json()) as { message: string }).message;
+    },
+  };
+}
+
+test("Every active person of a large workspace can get a duty, and nobody who left", async (t) => {
+  const people = Array.from({ length: 250 }, (_, index) =>
+    person(0xa000 + index, `Person ${index}`),
+  );
+  const { labels, save } = await settings(t, [
+    ...people,
+    person(0xb000, "Lee Leaver", "INACTIVE"),
+  ]);
+  const last = `manager-${people.at(-1)!.id}`;
+  const listed = await labels();
+  assert.equal(listed.get(last)?.label, "Person 249: manager");
+  assert.equal(listed.has(`manager-${id(0xb000)}`), false);
+
+  assert.match(await save({ tick: [last] }), /^Saved 1 managers and 0 /);
+  // The next save, for another person, keeps the first duty.
+  assert.match(
+    await save({ tick: [`payroll-${people[0]!.id}`] }),
+    /^Saved 1 managers and 1 /,
+  );
+});
+
+test("A save keeps the duty of a person who was deactivated, until an admin takes it away", async (t) => {
+  const { clock, labels, save } = await settings(t, [
+    person(0xa001, "Pat Payroll"),
+  ]);
+  const duty = `payroll-${id(0xa001)}`;
+  await save({ tick: [duty] });
+  const pat = (clock.state.users as ReturnType<typeof person>[]).find(
+    (user) => user.id === id(0xa001),
+  );
+  pat!.memberships[0]!.membershipStatus = "INACTIVE";
+  assert.deepEqual((await labels()).get(duty), {
+    label: "Pat Payroll (not active): payroll",
+    ticked: true,
+  });
+  assert.match(await save({}), / 1 payroll officers\.$/);
+  assert.match(await save({ clear: [duty] }), / 0 payroll officers\.$/);
+  assert.equal((await labels()).has(duty), false);
+});
+
+test("Two people with the same name can be told apart", async (t) => {
+  const { labels } = await settings(t, [
+    person(0xa001, "Ana Lee"),
+    person(0xa002, "Ana Lee"),
+  ]);
+  const listed = await labels();
+  assert.deepEqual(
+    [0xa001, 0xa002].map(
+      (number) => listed.get(`manager-${id(number)}`)?.label,
+    ),
+    [
+      "Ana Lee (person40961@example.com): manager",
+      "Ana Lee (person40962@example.com): manager",
+    ],
+  );
+});

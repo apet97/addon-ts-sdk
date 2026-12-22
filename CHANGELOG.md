@@ -427,6 +427,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `client-approval`: a list that Clockify sends in part closes no review. Before, a request that was missing from such a
+  list counted as withdrawn, its link ended, and the approver could not decide. The settings page fails instead of
+  showing only some of the clients.
+- `approval-payroll`: the settings page lists every active person, and people with a duty who are no longer active. Before,
+  it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
+  such a person. Two people with the same name now show their email address.
+- `migration-kit`: Start, Close and Save mapping act on the source whose rows the page shows. Before, Start imported the
+  newest preview, also when another admin had made it from another file after the page was opened.
+- `migration-kit`: the page shows how many rows of the running import are done. Before, it asked for the progress under
+  another name than the import has, and showed nothing.
 - `migration-kit`: a CSV row with a time that does not exist is left out and named. Before, 30 February became 2 March,
   09:75 became 10:15, a time that the clock change skips moved by an hour, and a month 13 or a huge duration stopped the
   whole file with HTTP 500. An entry of the source account that starts in the skipped hour now starts an hour later in
@@ -661,6 +671,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `checkInvariants` uses `decisions: "model"`, so the host declined calls the invariants accept
   (`long-entry-flag`'s tag update, `approval-payroll`'s per-user entry list). `openHostSession` now defaults to
   `decisions: "model"` as well; pass `decisions: "recorded"` to allow only recorded answers.
+- `create-clockify-addon --workflow propose` shows the invariants under `removed`, which hold after the add-on is
+  removed, and names each one that changed since the approval. Before, the person who approved did not see them. An
+  approved add-on that has such invariants needs a new approval.
 - `--workflow verify` no longer trusts the project's own invariants test or verify script. An add-on
   that broke an approved invariant passed verify, audit and preview after
   `tests/invariants.test.ts` was edited to `assert.ok(report.ok || true)`. Verify now runs the

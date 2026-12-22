@@ -1,5 +1,4 @@
 import type { ActionHandler } from "../generated/handlers.js";
-import { formBody } from "../lib/form.js";
 import { failureOf, readProjects, readUsers } from "../lib/clockify.js";
 import { currentPlan } from "../lib/engine.js";
 import { importSubject } from "../lib/rows.js";
@@ -11,14 +10,13 @@ import {
 } from "../lib/store.js";
 
 /**
- * Start or continue the import. The start is refused when the preview is not the one the admin saw, or when anything
- * the plan uses changed since (PLAN_STALE), and when the plan has blockers (MAPPING_BLOCKED). The first start locks the
- * mapping and records the project member rates the import restores at the end.
+ * Start or continue the import. The start is refused when the preview is not the one on the page of the admin, or when
+ * anything the plan uses changed since (PLAN_STALE), and when the plan has blockers (MAPPING_BLOCKED). The first start
+ * locks the mapping and records the project member rates the import restores at the end.
  */
 const handler: ActionHandler<"components.migrate.actions.start"> = async (
   ctx,
 ) => {
-  const body = formBody(ctx.body);
   const item = await openMigration(ctx.storage);
   const migration = item?.value;
   if (!item || !migration?.preview || migration.status !== "previewed")
@@ -27,17 +25,19 @@ const handler: ActionHandler<"components.migrate.actions.start"> = async (
       code: "NO_PREVIEW",
       message: "Preview the import first.",
     };
+  if (ctx.body.digest !== migration.preview.digest)
+    return {
+      status: "refused",
+      code: "PLAN_STALE",
+      message:
+        "Nothing was imported. Someone made another preview after you opened this page. Open the page again to see it.",
+    };
   const stale = {
     status: "refused",
     code: "PLAN_STALE",
     message:
       "Something the plan uses changed since the preview. Preview again.",
   } as const;
-  if (
-    typeof body.digest === "string" &&
-    body.digest !== migration.preview.digest
-  )
-    return stale;
   try {
     const [users, projects] = await Promise.all([
       readUsers(ctx.clockify),
