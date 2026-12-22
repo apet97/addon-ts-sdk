@@ -468,7 +468,7 @@ never repeats a write. Webhook and link handlers send each request once, so a we
 a 429 answers 500 and Clockify delivers it again. Component page, action and view handlers, which
 call with the viewer's token, send a read (GET or HEAD) answered 429 again after the workspace
 pause, at most twice, and never a write. A failure that such a handler or a link handler lets through
-gets the answer in [When Clockify fails in a route](../../docs/guides/production-kit.md#when-clockify-fails-in-a-route).
+gets the answer in [When Clockify fails in a route](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/production-kit.md#when-clockify-fails-in-a-route).
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting
