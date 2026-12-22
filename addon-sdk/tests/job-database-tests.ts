@@ -99,7 +99,7 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
     expect(Number(lease.confirmed_until)).toBe(100);
     const subjects = sql("SELECT * FROM clockify_job_subjects ORDER BY id");
     const before = await other.run(subjects);
-    expect(await migrateJobs(db)).toEqual([4, 5, 6]);
+    expect(await migrateJobs(db)).toEqual([4, 5, 6, 7]);
     expect(await other.run(subjects)).toEqual(before);
     const current = sql("SELECT acquisition, token, confirmed_until FROM clockify_job_leases");
     expect(await other.run(current)).toEqual([{ ...lease, acquisition: lease.token }]);
@@ -140,6 +140,7 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       { namespace: "clockify-sdk-jobs", version: 4 },
       { namespace: "clockify-sdk-jobs", version: 5 },
       { namespace: "clockify-sdk-jobs", version: 6 },
+      { namespace: "clockify-sdk-jobs", version: 7 },
     ]);
     for (const table of ["subjects", "leases", "receipts", "rows"]) {
       expect(await other.run(sql(`SELECT * FROM clockify_job_${table}`))).toEqual([]);

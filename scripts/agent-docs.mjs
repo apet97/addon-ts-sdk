@@ -819,6 +819,8 @@ function references(types, scripts, projects) {
   const tick = types.constant(schedules, "SCHEDULE_TICK_MS");
   const minutes = tick.value / 60_000;
   const margin = types.constant(schedules, "SCHEDULE_MARGIN_MS").value / 1_000;
+  const step =
+    types.constant(schedules, "SCHEDULE_CLOCK_STEP_MS").value / 1_000;
   const kept = types.constant(
     "addon-sdk/src/jobs/receipts.ts",
     "JOB_RECEIPT_DAYS",
@@ -882,12 +884,13 @@ function references(types, scripts, projects) {
     "scheduled-job.md": recipe("Add a scheduled job", [
       "Add a job with `every` set to a period. Each period the SDK starts it once for each active installation, with the installation token. A run uses the job ID as its subject ID and does not start while the previous run is open. Jobs need a SQL store. See the [job fields](spec.md#job).",
       json("daily"),
-      `On Node, \`serve\` checks for due jobs every ${minutes} minutes. ${code("schedule")}: ${schedule.doc} On Workers, the cron trigger in \`wrangler.toml\` checks for them: \`${cron}\`. \`npm run ready\` fails when you change it to a trigger that does not keep the period of each job.`,
+      `On Node, \`serve\` checks for due jobs every ${minutes} minutes. ${code("schedule")}: ${schedule.doc} Give your own call the time for which you planned it, \`addon.runSchedules({ now })\`. Without \`now\`, a job can start up to ${margin} s before its period ends. On Workers, the cron trigger in \`wrangler.toml\` checks for them: \`${cron}\`. \`npm run ready\` fails when you change it to a trigger that does not keep the period of each job.`,
       [
         "What a period promises:",
         "",
-        "- The period counts from the start of the last run, so an hourly job starts every hour, however long a run takes. A failed or interrupted run counts as a run.",
-        `- A job starts at the first check at or after the end of its period. A check up to ${margin} s before the end counts too, because timers are not exact. So the time between two starts can be ${minutes} minutes longer than the period, and never more than ${margin} s shorter.`,
+        "- The period counts from the check that started the last run, so an hourly job starts every hour, however long a run takes. A failed or interrupted run counts as a run.",
+        `- A job starts at the first check at or after the end of its period, so it starts less than ${minutes} minutes late.`,
+        `- Processes that share a database count from the same check, and one of them starts the job. Each process reads the clock of its machine. When the clocks of two machines differ, a job can start early by that difference, and by up to ${step} s when a machine corrects its clock. So keep the clocks in sync.`,
         "- A run that is still open at the end of its period is not started a second time. The next run starts at the first check after it ends.",
         "- While no process runs, no job starts. After that the job runs once and not once for each missed period. So let a run find its work by reading what is due, and never count runs to measure time.",
         "- A period has no time of day. For a report at 08:00 in the user's time zone, run every hour or more often, and let the run decide with `ctx.now()` whether the report is due and not yet sent.",

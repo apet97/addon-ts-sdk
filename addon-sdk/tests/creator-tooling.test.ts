@@ -225,6 +225,7 @@ describe("the cron trigger of a Worker", () => {
     ],
     ['["0,15,30,45 * * * *"]', "jobs.often (every 5 minutes)"],
     ['["*/15 * * * *"]', "jobs.often (every 5 minutes)"],
+    ['["0,4,10,14,20,24,30,34,40,44,50,54 * * * *"]', "jobs.often (every 5 minutes)"],
     ['["0 * * * *"]', "jobs.often (every 5 minutes)"],
     ['["0 3 * * *"]', "jobs.often (every 5 minutes) and jobs.hourly (every hour)"],
     [

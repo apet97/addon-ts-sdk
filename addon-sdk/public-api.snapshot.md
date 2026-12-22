@@ -9775,7 +9775,11 @@ export type JobReceipt = {
     readonly finishedAt: number;
 } & Outcome<unknown>));
 export declare function readReceipt(db: SqlDatabase, id: string): Promise<JobReceipt | undefined>;
-/** When the latest run of a subject started, or `undefined` when it never ran. */
+/**
+ * From when the next period of a scheduled job counts, or `undefined` when it never ran: the time of the check that
+ * started its last run, or the start of a run that something else than the schedule started. A run starts some time after
+ * its check, and not always the same time.
+ */
 export declare function lastStart(db: SqlDatabase, subjectId: string): Promise<number | undefined>;
 export interface JobRun<T extends JobStateTableSpec> {
     readonly subject: JobSubject<T>;
@@ -9787,7 +9791,7 @@ export declare function beginRun<T extends JobStateTableSpec>({ db, states, now 
     id: string;
     generation: string;
     leaseMs: number;
-}), kind: Kind<T>, owner: string): Promise<JobRun<T> | undefined>;
+}), kind: Kind<T>, owner: string, scheduledAt?: number): Promise<JobRun<T> | undefined>;
 export declare function interruption(store: Storage): {
     readonly status: "interrupted";
     readonly error: string;
@@ -9884,6 +9888,14 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
     repairInterrupted(): Promise<number>;
     shutdown(): Promise<void>;
 }
+/** What the schedule adds to a start: the time of the check that found the job due. The next period counts from it. */
+export interface Scheduled {
+    readonly scheduledAt?: number;
+}
+/** A runner for the kit's own schedule. */
+export interface ScheduledRunner<T extends JobStateTableSpec> extends JobRunner<T> {
+    start<R>(job: StartJob<T, R> & Scheduled): Promise<JobStart<R>>;
+}
 /** Share one runner across requests to enforce the local concurrency limit. */
 export declare function createJobRunner<const T extends JobStateTableSpec = typeof STANDARD_JOB_STATES>(db: SqlDatabase, options?: JobRunnerOptions<T>): JobRunner<T>;
 export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxConcurrentJobs" | "shutdownWaitMs">): {
@@ -9905,7 +9917,7 @@ export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxCon
         status: "running";
     }>): void;
 };
-export declare function runnerWithLifecycle<T extends JobStateTableSpec>(db: SqlDatabase, options: JobRunnerOptions<T>, local: ReturnType<typeof jobLifecycle>): JobRunner<T>;
+export declare function runnerWithLifecycle<T extends JobStateTableSpec>(db: SqlDatabase, options: JobRunnerOptions<T>, local: ReturnType<typeof jobLifecycle>): ScheduledRunner<T>;
 export {};
 ```
 
@@ -11221,7 +11233,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     installationJobs: (identity: {
         readonly workspaceId: string;
         readonly addonId: string;
-    }, waitUntil?: WaitUntil) => import("./jobs.js").AddonJobs;
+    }, waitUntil?: WaitUntil) => import("./jobs.js").ScheduledJobs;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
     linkContext: (request: ContextRequest, route: LinkRoute, credential: string) => Promise<LinkContext<Uses> | undefined>;
     verification: {
@@ -11678,7 +11690,11 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     handle(request: AddonRequest): Promise<AddonResponse>;
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
     readonly fetchHandler: (request: Request, waitUntil?: WaitUntil) => Promise<Response>;
-    /** Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. */
+    /**
+     * Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. When your
+     * own scheduler calls it, give `now`, the time for which it planned the call: then no job starts before its period
+     * ends. Without `now` a job can start up to a minute early, because such calls are late by a different time each time.
+     */
     runSchedules(options?: {
         readonly now?: number;
         readonly waitUntil?: WaitUntil;
@@ -12194,10 +12210,11 @@ export {};
 import type { JobCompletion, JobRefusal } from "../jobs/runner.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Machine } from "./job-machines.js";
-import { type AddonJobs } from "./jobs.js";
+import { type ScheduledJobs } from "./jobs.js";
 /**
- * How often a scheduled job starts for each active installation, counted from the start of its last run. A period in
- * minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a Worker.
+ * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
+ * period in minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a
+ * Worker.
  */
 export type JobPeriod = "5 minutes" | "10 minutes" | "15 minutes" | "20 minutes" | "30 minutes" | "hour" | "day";
 /** The length of each job period. */
@@ -12205,9 +12222,14 @@ export declare const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>>;
 /** How often the Node runtime checks for due scheduled jobs. A Worker uses its cron trigger. */
 export declare const SCHEDULE_TICK_MS = 300000;
 /**
- * How long before the end of its period a job may start again. A run starts a moment after the check that found it due,
- * and a timer or a cron trigger is not exact. Without this margin the check one period later comes too soon, and the
- * job waits for the next one.
+ * How long before the end of its period a job may start when the check gives the time for which it was planned, as both
+ * runtimes do. Two such checks are a period apart, except that a machine sets its clock right in small steps.
+ */
+export declare const SCHEDULE_CLOCK_STEP_MS = 1000;
+/**
+ * How long before the end of its period a job may start when the check gives no time. The application's own scheduler
+ * makes such a check, and it comes late by a different time each time. Without this margin a check that is less late than
+ * the last one comes too soon, and the job waits for the next one.
  */
 export declare const SCHEDULE_MARGIN_MS = 60000;
 type Identity = {
@@ -12230,11 +12252,17 @@ export type ScheduleOutcome = Identity & {
 /** A scheduled job runs again after it ends, so its start kind must leave each final state. */
 export declare function checkSchedule(machine: Omit<Machine, "table">): void;
 /**
- * Start each due scheduled job once. A job is due when its period has passed since its last run started, however long
- * that run took, and when no run is open. A scheduled run uses the job name as its subject ID and expects the revision
- * it judged due, so processes that share a store start it once per period.
+ * Start each due scheduled job once. A job is due when its period has passed between the check that started its last run
+ * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
+ * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
+ * subject ID and expects the revision it judged due, so the processes start it once per period.
  */
-export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => AddonJobs, now: () => number): Promise<ScheduleOutcome[]>;
+export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => ScheduledJobs, 
+/** The time of this check, and how long before the end of its period a job may start. */
+{ at: checkedAt, marginMs }: {
+    readonly at: number;
+    readonly marginMs: number;
+}): Promise<ScheduleOutcome[]>;
 export {};
 ```
 
@@ -12243,6 +12271,7 @@ export {};
 ```ts
 import { type JobConcurrency, type JobContext, type JobRow, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject, type RepairingJobSubject } from "../jobs/index.js";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
+import { type Scheduled } from "../jobs/runner.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Fence } from "./context.js";
@@ -12332,6 +12361,10 @@ export interface AddonJobs {
         readonly limit?: number;
     }): Promise<JobRow[]>;
 }
+/** The jobs of one installation for the kit's own schedule. */
+export interface ScheduledJobs extends AddonJobs {
+    start(name: string, options?: StartOptions & Scheduled): ReturnType<AddonJobs["start"]>;
+}
 type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
@@ -12346,7 +12379,7 @@ export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
 export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, delivery?: DeliveryRules): Promise<{
-    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
+    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => ScheduledJobs;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;
@@ -12942,7 +12975,9 @@ export interface WorkerContext {
 export declare function worker(compiled: CompiledAddon, options?: WorkerOptions): {
     fetch(request: Request, env?: object, ctx?: WorkerContext): Promise<Response>;
     /** Start due scheduled jobs from a cron trigger. The add-on origin comes from PUBLIC_BASE_URL. */
-    scheduled(_event: unknown, env?: object, ctx?: WorkerContext): Promise<void>;
+    scheduled(event: {
+        readonly scheduledTime?: number;
+    }, env?: object, ctx?: WorkerContext): Promise<void>;
 };
 ```
 

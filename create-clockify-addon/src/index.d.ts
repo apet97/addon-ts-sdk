@@ -186,7 +186,7 @@ type Table = {
 
 type SpecJob = Hook & {
   readonly concurrency?: "parallel" | "one-per-job" | "one-per-workspace";
-  /** Start the job once per period for each active installation, counted from the start of its last run. */
+  /** Start the job once per period for each active installation, counted from the check that started its last run. */
   readonly every?:
     | "5 minutes"
     | "10 minutes"

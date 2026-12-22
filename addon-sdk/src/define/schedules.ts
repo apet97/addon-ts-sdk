@@ -3,11 +3,12 @@ import { lastStart } from "../jobs/receipts";
 import { sql, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Machine } from "./job-machines";
-import { scopedSubjectId, type AddonJobs } from "./jobs";
+import { scopedSubjectId, type ScheduledJobs } from "./jobs";
 
 /**
- * How often a scheduled job starts for each active installation, counted from the start of its last run. A period in
- * minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a Worker.
+ * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
+ * period in minutes is a multiple of the 5 minutes between two checks, on Node and in the generated cron trigger of a
+ * Worker.
  */
 export type JobPeriod =
   "5 minutes" | "10 minutes" | "15 minutes" | "20 minutes" | "30 minutes" | "hour" | "day";
@@ -27,9 +28,15 @@ export const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>> = {
 export const SCHEDULE_TICK_MS = 300_000;
 
 /**
- * How long before the end of its period a job may start again. A run starts a moment after the check that found it due,
- * and a timer or a cron trigger is not exact. Without this margin the check one period later comes too soon, and the
- * job waits for the next one.
+ * How long before the end of its period a job may start when the check gives the time for which it was planned, as both
+ * runtimes do. Two such checks are a period apart, except that a machine sets its clock right in small steps.
+ */
+export const SCHEDULE_CLOCK_STEP_MS = 1_000;
+
+/**
+ * How long before the end of its period a job may start when the check gives no time. The application's own scheduler
+ * makes such a check, and it comes late by a different time each time. Without this margin a check that is less late than
+ * the last one comes too soon, and the job waits for the next one.
  */
 export const SCHEDULE_MARGIN_MS = 60_000;
 
@@ -89,15 +96,17 @@ async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {
 }
 
 /**
- * Start each due scheduled job once. A job is due when its period has passed since its last run started, however long
- * that run took, and when no run is open. A scheduled run uses the job name as its subject ID and expects the revision
- * it judged due, so processes that share a store start it once per period.
+ * Start each due scheduled job once. A job is due when its period has passed between the check that started its last run
+ * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
+ * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
+ * subject ID and expects the revision it judged due, so the processes start it once per period.
  */
 export async function runSchedules(
   db: SqlDatabase | undefined,
   machines: readonly Machine[],
-  jobsFor: (identity: Identity) => AddonJobs,
-  now: () => number,
+  jobsFor: (identity: Identity) => ScheduledJobs,
+  /** The time of this check, and how long before the end of its period a job may start. */
+  { at: checkedAt, marginMs }: { readonly at: number; readonly marginMs: number },
 ): Promise<ScheduleOutcome[]> {
   const scheduled = machines.flatMap(({ name, spec }) =>
     spec.every ? [{ name, period: JOB_PERIOD_MS[spec.every] }] : [],
@@ -116,13 +125,14 @@ export async function runSchedules(
       const last =
         subject &&
         (await lastStart(db, scopedSubjectId(identity.workspaceId, identity.addonId, name)));
-      if (last !== undefined && now() - last < period - SCHEDULE_MARGIN_MS) {
+      if (last !== undefined && checkedAt - last < period - marginMs) {
         outcomes.push({ ...at, status: "skipped", reason: "not-due" });
         continue;
       }
       const started = await jobs.start(name, {
         subjectId: name,
         expectedRevision: subject?.revision ?? 0,
+        scheduledAt: checkedAt,
       });
       if (started.status === "started")
         outcomes.push({ ...at, status: "started", completion: started.completion });

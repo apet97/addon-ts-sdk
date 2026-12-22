@@ -831,7 +831,7 @@
             "hour",
             "day"
           ],
-          "description": "Start the job once per period for each active installation. The period counts from the start of the last run."
+          "description": "Start the job once per period for each active installation. The period counts from the check that started the last run."
         },
         "kind": {
           "$ref": "#/definitions/name",

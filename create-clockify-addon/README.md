@@ -192,8 +192,8 @@ starts and, on Node SQL stores, that it succeeds.
 
 Set `every` to `5 minutes`, `10 minutes`, `15 minutes`, `20 minutes`,
 `30 minutes`, `hour` or `day` to start a job once per period for each active
-installation, with the installation's token. The period counts from the start of
-the last run. A scheduled run uses the job name as its subject ID and is skipped
+installation, with the installation's token. The period counts from the check that
+started the last run. A scheduled run uses the job name as its subject ID and is skipped
 while the previous run is still running. Node checks for due jobs every five
 minutes, and so does the cron trigger in the generated `wrangler.toml` of a
 Worker. The signed test runs each scheduled job and checks

@@ -117,10 +117,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
-- The period of a scheduled job counts from the start of its last run. Before, it counted from the
-  end of the run, and an hourly job ran every 65 minutes. A job is due from one minute before its
-  period ends, because a timer and a cron trigger are not exact. An index on the job receipts (jobs
-  migration 6) finds the last start.
+- The period of a scheduled job counts from the check that started its last run. Before, it counted
+  from the end of the run, and an hourly job ran every 65 minutes. The receipt of the run keeps the
+  time of that check (jobs migration 7), so all processes on one database count from the same moment.
+  A job starts early only by the difference between the clocks of two machines. A Worker counts from
+  the time for which its cron trigger was planned. Give your own scheduler's time with
+  `addon.runSchedules({ now })`. Without it, a job is due from one minute before its period ends. An
+  index on the job receipts (jobs migration 6) finds the last start.
 - A job receipt stays for seven days. After that, the next start of the same subject deletes it, at
   most 500 receipts in one start. Before, a job that ran every five minutes added 288 rows a day for
   each installation, and none went away. The receipts of open runs and the newest receipt stay.

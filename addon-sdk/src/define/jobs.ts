@@ -7,7 +7,6 @@ import {
   migrateJobs,
   type JobContext,
   type JobRow,
-  type JobRunner,
   type JobRunnerOptions,
   type JobStart,
   type JobStateTableSpec,
@@ -16,7 +15,12 @@ import {
 } from "../jobs";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { MAX_TIMER_MS } from "../jobs/options";
-import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
+import {
+  runnerLifecycle,
+  runnerWithLifecycle,
+  type Scheduled,
+  type ScheduledRunner,
+} from "../jobs/runner";
 import { loadSubject, recoverSubject } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
@@ -139,6 +143,11 @@ export interface AddonJobs {
   ): Promise<JobRow[]>;
 }
 
+/** The jobs of one installation for the kit's own schedule. */
+export interface ScheduledJobs extends AddonJobs {
+  start(name: string, options?: StartOptions & Scheduled): ReturnType<AddonJobs["start"]>;
+}
+
 type Identity = { readonly workspaceId: string; readonly addonId: string };
 type Bind = (
   spec: OperationList,
@@ -245,7 +254,7 @@ export async function startRunners(
   const now = options?.now ?? Date.now;
   const leaseTimers = options?.autoRenew ?? db?.dialect !== "d1";
   const retrying = new Set<string>();
-  const runners = new Map<JobStateTableSpec, JobRunner<JobStateTableSpec>>();
+  const runners = new Map<JobStateTableSpec, ScheduledRunner<JobStateTableSpec>>();
   const byKind = new Map<string, { machine: Machine; kind: string }>();
   if (machines.length) {
     if (!db) throw new AddonDefinitionError("Jobs require SQL storage");
@@ -292,7 +301,7 @@ export async function startRunners(
     { workspaceId, addonId }: Identity,
     bind: Bind,
     waitUntil?: (task: Promise<unknown>) => void,
-  ): AddonJobs {
+  ): ScheduledJobs {
     const scoped = (id: string) => scopedSubjectId(workspaceId, addonId, id);
     async function lookup(subjectId: string) {
       if (!db || !runners.size) return;
@@ -364,7 +373,7 @@ export async function startRunners(
       );
       (timer as unknown as { unref?: () => void }).unref?.();
     }
-    const jobs: AddonJobs = {
+    const jobs: ScheduledJobs = {
       async status(subjectId) {
         return (await lookup(subjectId))?.subject;
       },
@@ -413,6 +422,7 @@ export async function startRunners(
           expectedRevision: expectedRevision ?? existing?.subject.revision,
           expectedGeneration: existing?.subject.generation,
           create: existing ? undefined : { workspaceId, addonId, data },
+          scheduledAt: input.scheduledAt,
           run: async (context) => {
             // A denied Clockify request ends the run as interrupted, even when the handler catches the client's error.
             let denied: JobFenceError | undefined;

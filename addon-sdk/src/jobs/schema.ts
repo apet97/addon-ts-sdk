@@ -146,6 +146,12 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       ON clockify_job_receipts(subject_id, started_at)`,
     ],
   },
+  {
+    version: 7,
+    description:
+      "Keep the time of the check that started a scheduled run. Its next period counts from there.",
+    statements: ["ALTER TABLE clockify_job_receipts ADD COLUMN scheduled_at BIGINT"],
+  },
 ];
 
 export function migrateJobs(db: SqlDatabase, options: { now?: () => number } = {}) {
