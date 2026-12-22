@@ -185,7 +185,11 @@
     },
     "decisions": {
       "$ref": "#/definitions/decisions",
-      "description": "The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry."
+      "description": "The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open."
+    },
+    "questions": {
+      "$ref": "#/definitions/questions",
+      "description": "The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options, and the approval is refused while one is open."
     }
   },
   "definitions": {
@@ -285,14 +289,57 @@
           "description": "The chosen option of the decision, such as viewer."
         },
         "by": {
-          "enum": ["answered", "defaulted"],
-          "description": "answered when the requester gave the answer. defaulted when the author chose for them; reason is then required."
+          "enum": ["answered", "defaulted", "open"],
+          "description": "answered when the requester gave the answer. defaulted when the author chose for them; reason is then required. open when nobody decided yet: choice is what the code does now."
         },
         "reason": {
           "type": "string",
           "minLength": 1,
           "maxLength": 500,
           "description": "Why this option, in one or two sentences. The proposal shows it to the reviewer."
+        }
+      },
+      "if": { "properties": { "by": { "const": "defaulted" } } },
+      "then": { "properties": { "reason": {} }, "required": ["reason"] }
+    },
+    "questions": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][A-Za-z0-9]*$": { "$ref": "#/definitions/question" }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question", "options", "choice", "by"],
+      "properties": {
+        "question": {
+          "$ref": "#/definitions/name",
+          "description": "The question, as a person asks it."
+        },
+        "options": {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z][a-z0-9-]*$": { "$ref": "#/definitions/name" }
+          },
+          "description": "What each answer means for the people who use the add-on, by option ID."
+        },
+        "choice": {
+          "$ref": "#/definitions/name",
+          "description": "The option that the code follows."
+        },
+        "by": {
+          "enum": ["answered", "defaulted", "open"],
+          "description": "As in a decision."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "As in a decision."
         }
       },
       "if": { "properties": { "by": { "const": "defaulted" } } },

@@ -1,6 +1,5 @@
 import type { WorkspaceData } from "@apet97/clockify-addon-sdk/define";
 import { dayIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
-import { iterPages } from "@apet97/clockify115-sdk/iter";
 import {
   GROUPINGS,
   METRICS,
@@ -11,6 +10,7 @@ import {
   type Period,
 } from "./measure.js";
 import type { Format } from "./serialize.js";
+import { stored } from "./stored.js";
 
 /** The kit storage collection of feed definitions, keyed by feed ID. Uninstall deletes it. */
 export const FEEDS = "feeds";
@@ -19,7 +19,6 @@ const MAX_DAYS = 366;
 const DAY_MS = 86_400_000;
 const ID = /^[0-9a-f]{24}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const ADMIN_ROLES = new Set(["WORKSPACE_ADMIN", "OWNER"]);
 
 export type Range =
   | { readonly kind: "fixed"; readonly from: string; readonly through: string }
@@ -159,50 +158,5 @@ export function queryOf(feed: FeedDefinition, now: number): DataQuery {
   return { metrics: feed.metrics, by: feed.by, period, where: feed.where };
 }
 
-export async function feeds(storage: WorkspaceData) {
-  const all: FeedDefinition[] = [];
-  let after: string | undefined;
-  do {
-    const page = await storage.list<FeedDefinition>(FEEDS, { after });
-    all.push(...page.items.map(({ value }) => value));
-    after = page.next;
-  } while (after);
-  return all;
-}
-
-type ListUsers = (request: {
-  readonly "include-roles": boolean;
-  readonly status?: "ACTIVE";
-  readonly page?: number;
-  readonly "page-size"?: number;
-}) => PromiseLike<
-  readonly {
-    readonly id?: string;
-    readonly status?: string;
-    readonly roles?: unknown;
-  }[]
->;
-
-/**
- * Whether a user is still an active admin or owner of the workspace. A feed serves nothing otherwise, so it never
- * shows more than the admin who defined it could see today. A workspace with more users than the pages read counts
- * as no access, never as access.
- */
-export async function ownerHasAccess(listUsers: ListUsers, owner: string) {
-  for await (const page of iterPages(
-    (request: Parameters<ListUsers>[0]) => listUsers(request),
-    { "include-roles": true, status: "ACTIVE" },
-    { pageSize: 200, maxPages: 50 },
-  ))
-    for (const user of page.items) {
-      if (user.id !== owner) continue;
-      const roles = Array.isArray(user.roles) ? user.roles : [];
-      return (
-        user.status === "ACTIVE" &&
-        roles.some((binding: unknown) =>
-          ADMIN_ROLES.has(String((binding as { role?: unknown } | null)?.role)),
-        )
-      );
-    }
-  return false;
-}
+export const feeds = (storage: WorkspaceData) =>
+  stored<FeedDefinition>(storage, FEEDS);

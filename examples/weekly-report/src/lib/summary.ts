@@ -4,6 +4,7 @@ import {
 } from "@apet97/clockify115-sdk/domain";
 import { reportAmounts } from "@apet97/clockify115-sdk/report-query";
 import type { Names, ReportRow, WeekReport } from "./clockify.js";
+import { mostTimeFirst, subjectOf, type Subject } from "./subjects.js";
 import type { Week, Weekday } from "./weeks.js";
 
 /** Money in minor units of one currency. */
@@ -20,12 +21,6 @@ export type Amount =
   | { readonly kind: "known"; readonly byCurrency: readonly Money[] }
   | { readonly kind: "hidden" }
   | { readonly kind: "unknown" };
-
-/** What a line counts: a named project or user, one that the add-on could not name, or time without a project. */
-export type Subject =
-  | { readonly kind: "named"; readonly id: string; readonly name: string }
-  | { readonly kind: "unnamed"; readonly id: string }
-  | { readonly kind: "none" };
 
 /** Time in seconds and the billable amount of a week, a project or a user. */
 export interface Totals {
@@ -120,18 +115,6 @@ function totalAmount(report: WeekReport): Amount {
   }
 }
 
-/** The text that names a line, for ordering and display. */
-export function label(line: Subject, none: string): string {
-  switch (line.kind) {
-    case "named":
-      return line.name;
-    case "unnamed":
-      return line.id;
-    case "none":
-      return none;
-  }
-}
-
 function lines(
   report: WeekReport,
   key: (row: ReportRow) => string | null,
@@ -142,24 +125,14 @@ function lines(
     groups.set(key(row), add(groups.get(key(row)) ?? tally(), row));
   return [...groups]
     .map(([id, sums]): Line => {
-      const name = id === null ? undefined : names.get(id);
       return {
-        subject:
-          id === null
-            ? { kind: "none" }
-            : name === undefined
-              ? { kind: "unnamed", id }
-              : { kind: "named", id, name },
+        subject: subjectOf(id, names),
         seconds: sums.seconds,
         billableSeconds: sums.billableSeconds,
         billableAmount: lineAmount(sums, report.amounts),
       };
     })
-    .sort(
-      (a, b) =>
-        b.seconds - a.seconds ||
-        label(a.subject, "").localeCompare(label(b.subject, "")),
-    );
+    .sort(mostTimeFirst);
 }
 
 /** Add up the rows of a week for each project and each user. The billable amount of the week comes from the report totals. */
