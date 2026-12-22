@@ -33,6 +33,8 @@ const SAID: Readonly<
   waiting: ({ detail }) => `${detail}.`,
   stopped: ({ detail }) =>
     `the review ended because ${detail} rejected the timesheet.`,
+  removed: () =>
+    "the review ended because the timesheet has no time for this client.",
   applied: () => "the decision is applied in Clockify.",
   "not-applied": ({ detail }) => `the decision is not applied: ${detail}`,
   changed: () => "the entries changed after the decision.",

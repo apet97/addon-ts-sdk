@@ -32,8 +32,12 @@ the `APPROVAL_WRITE` scope:
 - A timesheet with time for no client, or for a client without an approver, has time that no approver checks. The
   add-on records the decisions, and a manager approves or rejects the request in Clockify.
 - A newer submission ends all links and decisions of the older one.
-- When an entry moves to another client, the add-on prepares a link for that client too. The first client still
-  decides, also when none of its time is left. The page then shows no entries.
+- When an entry moves to another client, the add-on prepares a link for that client too.
+- When a timesheet has no time left for a client, the review of that client ends, also after its approval. When time
+  for the client comes back, the add-on prepares a new link.
+- When a change to the entries leaves only time that its approvers approved, the add-on approves the request at once.
+  When no client is left in the timesheet, a manager decides in Clockify.
+- After a rejection, the add-on prepares no more links for that submission.
 - The add-on follows a timesheet from the first link that it prepares. When a submitted timesheet has no time for a
   client with an approver, a later change to an entry prepares no link. The user withdraws it and submits it again.
 
@@ -55,6 +59,7 @@ A link works once. It stops working when:
 
 - the approver sends a decision
 - the approver of another client in the timesheet rejects it
+- the timesheet has no time left for the client
 - it expires, 7 days after the add-on prepared it
 - a manager renews it
 - the user submits the timesheet again
@@ -81,7 +86,20 @@ entries changed after the approval. A rejection stays until the request ends in 
 ## Reconciliation and duplicates
 
 Approval webhooks, time-entry webhooks and each request from a link read the pending requests from Clockify again.
-Thus a duplicate, repeated or late delivery changes nothing twice. The time-entry webhooks use `once` delivery.
+Thus a duplicate, repeated or late delivery changes nothing twice. All webhooks use `reconcile` delivery. `once` would
+drop an edit back to an earlier value, because its payload equals the payload of the earlier edit.
+
+A time-entry event reads the pending requests once for all requests of its owner. It reads nothing when no request of
+that person has a decision and the entry starts outside the period of each open review. When such an entry left the
+period, a link shows the change when it opens.
+
+An overlapping delivery can read a newer timesheet. So the add-on reads the pending requests again before a change to
+an entry ends a review, marks an approval as changed or approves a request, and it acts on the second read. Clockify
+has no condition on a status change: a change to an entry after the last read and before the status change does not
+stop the approval. The same holds for the read before a decision from a link.
+
+When Clockify lists more pending requests than the bound below, the add-on cannot find a request that is not on the
+pages it reads. It then prepares and records nothing for that request, and the webhook answers 500.
 
 ## Bounds
 
@@ -92,7 +110,7 @@ Thus a duplicate, repeated or late delivery changes nothing twice. The time-entr
 | `MAX_CLIENT_PAGES`                  | 4 pages of clients on the settings page         |
 | `DEFAULT_LINK_EXPIRY_SECONDS` (SDK) | 7 days                                          |
 | `MAX_ROWS` (SDK blocks)             | 1,000 reviews and 1,000 audit events on the tab |
-| `MAX_RECHECKS`                      | 10 current requests for each time-entry event   |
+| `MAX_RECHECKS`                      | 10 newest requests for each time-entry event    |
 | `MAX_NOTE_LENGTH`                   | 2,000 characters                                |
 | `MAX_APPROVER_LENGTH`               | 100 characters                                  |
 
@@ -102,7 +120,8 @@ Thus a duplicate, repeated or late delivery changes nothing twice. The time-entr
 CLOCKIFY_TEST_POSTGRES_URL=postgres://localhost:5432/test npm run verify -w client-approval
 ```
 
-The tests run each case on SQLite and on PostgreSQL. The Clockify emulator does not answer the approval request
+The tests in `approval.test.ts` run each case on SQLite and on PostgreSQL. The Clockify emulator does not answer the approval request
 list or the status change for add-on tokens. [`tests/approvals-stand-in.ts`](tests/approvals-stand-in.ts) sends
 each of these requests to the emulator first, for its token and scope checks, and then answers from the emulator
-state. A check against live Clockify is pending.
+state. [`tests/independent.test.ts`](tests/independent.test.ts) runs on SQLite only. It has its own answers for these
+two requests, which check the token but not the scopes. A check against live Clockify is pending.

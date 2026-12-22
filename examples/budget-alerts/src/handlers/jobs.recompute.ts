@@ -269,15 +269,10 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
         ? await spentIn(ctx, budget, period, config, now)
         : undefined;
     raised += (
-      await evaluate(
-        owned(ctx),
-        workspaceId,
-        budget,
-        config,
-        period,
-        now,
+      await evaluate(owned(ctx), workspaceId, budget, config, period, now, {
+        reconciled: true,
         spent,
-      )
+      })
     ).length;
     if (budget.unit === "time")
       await owned(ctx).run(

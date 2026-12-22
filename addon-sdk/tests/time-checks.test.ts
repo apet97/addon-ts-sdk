@@ -114,8 +114,7 @@ const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entrie
     const source = `await newest(ctx.clockify.timeEntries, userId);
   await writeOnce((current) => ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, {}) }), {
     read: () => ctx.clockify.timeEntries.get({ timeEntryId }),
-  });
-  await newest(ctx.clockify.timeEntries, userId);`;
+  });`;
     await checked(directory, source, lib);
     const { findings } = await checkAddonScopes({ directory });
     expect(findings.map(({ code, operation }) => `${code} ${operation}`)).not.toContain(

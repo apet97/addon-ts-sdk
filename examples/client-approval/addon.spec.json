@@ -21,17 +21,18 @@
   "webhooks": {
     "approvals": {
       "events": ["NEW_APPROVAL_REQUEST", "APPROVAL_REQUEST_STATUS_UPDATED"],
-      "uses": ["approvals.list"]
+      "uses": ["approvals.list", "approvals.updateStatus"]
     },
     "entries": {
       "events": [
         "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
         "TIME_ENTRY_UPDATED",
         "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED"
+        "TIME_ENTRY_RESTORED",
+        "TIME_ENTRY_SPLIT"
       ],
-      "mode": "once",
-      "uses": ["approvals.list"]
+      "uses": ["approvals.list", "approvals.updateStatus"]
     }
   },
   "links": {

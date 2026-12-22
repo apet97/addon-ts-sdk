@@ -29,9 +29,11 @@
       "path": "/webhooks/approval-request-status-updated"
     },
     { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIMER_STOPPED", "path": "/webhooks/timer-stopped" },
     { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
     { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
-    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
+    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" },
+    { "event": "TIME_ENTRY_SPLIT", "path": "/webhooks/time-entry-split" }
   ],
   "settings": "/settings",
   "description": "Asks an approver at each client to approve or reject a submitted timesheet through a link that works once."

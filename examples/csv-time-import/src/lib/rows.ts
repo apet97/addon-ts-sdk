@@ -346,6 +346,8 @@ export async function readRow(
     finish = end ?? (duration === undefined ? undefined : start + duration);
     if (finish !== undefined && finish <= start)
       problems.push("The end must be after the start.");
+    else if (finish !== undefined && Number.isNaN(new Date(finish).getTime()))
+      problems.push("The duration is too long.");
     else if (
       end !== undefined &&
       duration !== undefined &&

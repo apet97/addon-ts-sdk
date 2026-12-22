@@ -4,7 +4,13 @@ import { test } from "node:test";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.recompute.js";
-import { alerts, configOf, evaluate, type Budget } from "../src/lib/budgets.js";
+import {
+  alerts,
+  configOf,
+  evaluate,
+  periodOf,
+  type Budget,
+} from "../src/lib/budgets.js";
 import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
 import { alertLabel } from "../src/lib/views.js";
 import {
@@ -170,7 +176,9 @@ for (const store of stores) {
     const first = week("2026-12-07");
     const at = Date.parse("2026-12-10T12:00:00Z");
     // The project has no reset in Clockify, so the add-on sees the weekly budget once before the entry.
-    await evaluate(it.db, ws, budget, config, first, at - HOUR);
+    await evaluate(it.db, ws, budget, config, first, at - HOUR, {
+      reconciled: true,
+    });
     await it.db.atomic([ledger(1, "2026-12-08T09:00:00Z", 6)]);
     await evaluate(it.db, ws, budget, config, first, at);
     await evaluate(it.db, ws, budget, config, first, at + HOUR);
@@ -187,6 +195,88 @@ for (const store of stores) {
       ],
       "The second week counts only its own entry.",
     );
+  });
+
+  test(`${store}: an evaluation with an older time zone or period changes nothing`, async (t) => {
+    const start = Date.parse("2026-12-08T09:00:00Z");
+    const it = await lab(t, store);
+    await it.configure();
+    const ws = it.clock.workspaceId;
+    const [site] = (await it.budgets()).filter(({ unit }) => unit === "time");
+    assert.ok(site);
+    const budget: Budget = { ...site, reset: "week", resetDay: 1 };
+    const old = await configOf(it.db, ws);
+    const moved = { ...old, timeZone: "Asia/Tokyo" };
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const reconciled = { reconciled: true };
+    const run = (config: typeof old, at: number, options = {}) =>
+      evaluate(
+        it.db,
+        ws,
+        budget,
+        config,
+        periodOf(budget, config.timeZone, at),
+        at,
+        options,
+      );
+    await it.db.run(
+      sql(
+        "INSERT INTO entries (workspace_id, entry_id, project_id, billable, state, started_at, seconds, version, source, observed_at) VALUES (?, ?, ?, 1, 'finished', ?, ?, '1', 'webhook', ?)",
+        [ws, id(1), SITE, start, 9 * 3600, start],
+      ),
+    );
+    // 9 h of 10 h were there at setup. The zone moves, and a webhook that read the old zone ends later.
+    await run(old, now, reconciled);
+    await run(moved, now, reconciled);
+    await run(old, now);
+    const periodStart = async () =>
+      (await it.budgets()).find(({ unit }) => unit === "time")?.periodStart;
+    assert.equal(await periodStart(), Date.parse("2026-12-06T15:00:00Z"));
+    // A webhook that read the new zone before the recompute did not read the entries of its period either.
+    await run(old, now, reconciled);
+    await run(moved, now);
+    assert.equal(await periodStart(), Date.parse("2026-12-07T00:00:00Z"));
+    // A slow webhook of last week ends after the first evaluation of this week.
+    await run(old, now + 7 * DAY);
+    await run(old, now);
+    assert.equal(await periodStart(), Date.parse("2026-12-14T00:00:00Z"));
+    assert.deepEqual(await alerts(it.db, ws), []);
+  });
+
+  test(`${store}: a webhook during a recompute counts the budget as the last recompute did`, async (t) => {
+    const now = Date.now();
+    const it = await lab(t, store, {
+      entries: [entry(id(1), SITE, now - 40 * DAY, 4)],
+    });
+    await it.configure();
+    const site = async () => {
+      const list = await it.budgets();
+      const found = list.find(({ unit }) => unit === "time");
+      return [found?.amount, found?.reset];
+    };
+    // 4 h of 10 h in total become 4 h of 2 h each month, and none of the 4 h are in this month.
+    const { projects } = it.clock.state;
+    const at = projects.findIndex((row) => row.id === SITE);
+    projects[at] = {
+      ...projects[at],
+      timeEstimate: {
+        active: true,
+        type: "MANUAL",
+        estimate: "PT2H",
+        includeNonBillable: true,
+        resetOption: "MONTHLY",
+      },
+      estimateReset: { interval: "MONTHLY", dayOfMonth: 1, hour: 0 },
+    } as never;
+    let during: unknown;
+    it.meanwhile(async () => {
+      await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, now - HOUR, 0.5));
+      during = await site();
+    });
+    await it.recompute();
+    assert.deepEqual(during, [10 * 3600, "none"]);
+    assert.deepEqual(await site(), [2 * 3600, "month"]);
+    assert.deepEqual(await it.alerts(), []);
   });
 
   test(`${store}: parallel deliveries raise each threshold once, numbered without gaps`, async (t) => {

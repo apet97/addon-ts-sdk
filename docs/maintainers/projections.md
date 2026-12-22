@@ -241,8 +241,8 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | Delete: keep a tombstone | retainer-pace, budget-alerts | Declaration. |
 | Delete: remove the row | time-ledger | Declaration. `rows()` hides the tombstone. |
 | Restore | all three | Declaration. |
-| A delete delivery that comes again after the restore | time-ledger reads the entry again | Not handled by the delivery: a delete carries nothing to order it by. The next reconcile stores the entry again. |
-| Repeated delivery (`mode: once`, payload hash) | retainer-pace, budget-alerts | Declaration. The read makes a repeat harmless. |
+| A delete delivery that comes again after the restore | budget-alerts and time-ledger read the entry first; retainer-pace does not handle it | Not handled by the delivery: a delete carries nothing to order it by. The next reconcile stores the entry again. |
+| Repeated delivery (`mode: reconcile`) | retainer-pace, budget-alerts | Declaration. The read makes a repeat harmless. |
 | Old delivery after a new one | all three | Declaration. |
 | Webhook row against reconcile row (15-minute window) | retainer-pace, budget-alerts | Declaration: `observed_at`. The window goes. |
 | Running timer as a row | retainer-pace, budget-alerts | Declaration: `running: true`. |

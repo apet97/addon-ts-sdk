@@ -205,6 +205,17 @@ export async function lab(
       fetch(server.url + request.url.slice(manifest.baseUrl.length), request),
   });
   t.after(() => clock.close());
+  const answer = options.amountsForbidden ? withoutRates(clock) : clock.fetch;
+  let overlap: (() => Promise<void>) | undefined;
+  const clockify: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.endsWith("/reports/detailed")) {
+      const meanwhile = overlap;
+      overlap = undefined;
+      await meanwhile?.();
+    }
+    return answer(request);
+  };
   const server = await serve(
     store === "sqlite"
       ? addon
@@ -216,7 +227,7 @@ export async function lab(
       publicOrigin: manifest.baseUrl,
       parentOrigin: "https://app.clockify.me",
       publicKey: clock.publicKeyPem,
-      fetch: options.amountsForbidden ? withoutRates(clock) : clock.fetch,
+      fetch: clockify,
       db,
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
@@ -332,6 +343,10 @@ export async function lab(
       if (payload.timeInterval.end === null) apply(payload, false);
     },
     late: send,
+    /** Let something happen while the add-on waits for its next detailed report. */
+    meanwhile(work: () => Promise<void>) {
+      overlap = work;
+    },
     change: apply,
     /** Wait until no alert waits for its delivery job, and return the alerts, oldest first. */
     async alerts() {
