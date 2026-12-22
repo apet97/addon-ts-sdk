@@ -473,6 +473,7 @@ const WEEK = { timeZone: "UTC", period: "week", weekStart: "MONDAY" } as const;
 
 const handler: ViewHandler<"components.hours.views.lastWeek"> = async (ctx) => {
   const thisWeek = localPeriod(dayIn(ctx.now(), "UTC"), WEEK);
+  // raw-day-hour: each day has 24 hours in UTC.
   const week = localPeriod(dayIn(Date.parse(thisWeek.start) - DAY, "UTC"), WEEK);
   const people = await ctx.clockify.users.list({ "include-roles": false, status: "ALL", "page-size": 200 });
   const lengths = new Map<string, number>();
@@ -601,11 +602,11 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
   it("is reported for hours that are always 0, with the place and the hours that somebody would see", () => {
     expect(report.ok).toBe(false);
     const [zero] = missed(report, /3600` is always 0/);
-    expect(zero.places).toEqual(["src/handlers/components.hours.views.lastWeek.ts:36"]);
+    expect(zero.places).toEqual(["src/handlers/components.hours.views.lastWeek.ts:37"]);
     expect(zero.difference?.what).toBe("GET /api/last-week answered 200");
     expect(zero.difference?.is).toContain('"hours":0');
     expect(plantedLines(report).join("\n")).toMatch(
-      /^warning E_PLANTED_BUG src\/handlers\/components\.hours\.views\.lastWeek\.ts:36: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
+      /^warning E_PLANTED_BUG src\/handlers\/components\.hours\.views\.lastWeek\.ts:37: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
     );
   });
 
