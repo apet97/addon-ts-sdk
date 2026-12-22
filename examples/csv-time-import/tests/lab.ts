@@ -40,9 +40,14 @@ export const MEMBER = { id: "0000000000000000000000b2", name: "Other User" };
 const PUMP_MS = 500;
 /**
  * The most virtual time in one step of the import job. The clock runs 50 times faster than real time, so without this
- * limit a slow database uses up the time in which the job looks for an entry. An entry is due for the next look after 5 s.
+ * limit a slow database uses up the time in which the job looks for an entry.
+ *
+ * The job gives a row up when a look ends 35 s or more after the lost send, and tests hide the entry from two looks. So
+ * look 2 has to end earlier on every machine. An entry is due 5 s after the last look, and a waiting step can end just
+ * before that, so a look can begin 5 s and one more step later. With 4 s, the send ends by 4 s, look 1 runs from 13 to
+ * 17 s and look 2 from 26 to 30 s at the latest. With 6 s, look 2 can end at 40 s, and with 10 s at 60 s.
  */
-const STEP_MS = 10_000;
+const STEP_MS = 4_000;
 /** The import job reads the status at the start of each step. It writes the status before it waits for the last time. */
 const STEP_STARTS = [
   "SELECT status FROM csv_imports",
