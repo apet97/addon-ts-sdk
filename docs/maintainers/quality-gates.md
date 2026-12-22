@@ -94,7 +94,7 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 24. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
 25. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
 26. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
-27. **`npm run verify:examples:1`**: the first eighth of the examples and of the shapes in `create-clockify-addon/shapes`. Each example runs its `npm run verify`: it type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. Each example with a spec, and a new project from each shape, then runs `npm run planted` with every planted bug. A planted bug that no test notices is a warning in a project and fails here. `npm run verify:examples` runs all seven parts. `scripts/verify-examples.mjs` finds the projects and divides them by the time that they take, so a new example or shape needs no entry. An example that takes longer than 400 s is three items: its checks, and each half of its planted bugs with `npm run planted -- --part 1/2`. The script checks two items at once, and each line of its output begins with the name of the project.
+27. **`npm run verify:examples:1`**: the first ninth of the examples and of the shapes in `create-clockify-addon/shapes`. Each example runs its `npm run verify`: it type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. Each example with a spec, and a new project from each shape, then runs `npm run planted` with every planted bug. A planted bug that no test notices is a warning in a project and fails here. `npm run verify:examples` runs all nine parts. `scripts/verify-examples.mjs` finds the projects and divides them by the time that they take, so a new example or shape needs no entry. An example that takes longer than 400 s is three items: its checks, and each half of its planted bugs with `npm run planted -- --part 1/2`. The script checks two items at once, the planted bugs of each on three cores, and each line of its output begins with the name of the project.
 28. **`npm run verify:examples:2`**: the second part.
 29. **`npm run verify:examples:3`**: the third part.
 30. **`npm run verify:examples:4`**: the fourth part.
@@ -102,7 +102,8 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 32. **`npm run verify:examples:6`**: the sixth part.
 33. **`npm run verify:examples:7`**: the seventh part.
 34. **`npm run verify:examples:8`**: the eighth part.
-35. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
+35. **`npm run verify:examples:9`**: the ninth part.
+36. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
 
 ### Scaffold gate
 
@@ -164,7 +165,7 @@ GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/*
 | `ci:sdk-and-formal`                        | 24.x    | The static checks, the SDK tests with coverage, the audits and the formal checks. Only this job installs TLC. |
 | `test:creator:1` to `test:creator:3`       | 24.x    | One shard of the creator tests each                                                                           |
 | `test:creator:minimum:1` to `:4`           | 22.13.0 | One of four shards of the creator tests each, because they are slower there                                   |
-| `verify:examples:1` to `verify:examples:8` | 24.x    | An eighth of the examples and shapes each, with all planted bugs                                              |
+| `verify:examples:1` to `verify:examples:9` | 24.x    | A ninth of the examples and shapes each, with all planted bugs                                                |
 | `ci:packages`                              | 24.x    | Package contents, lint and consumers, scaffolds and quick starts                                              |
 | `ci:minimum`                               | 22.13.0 | `npm run type-check`, then `npm run test:minimum`                                                             |
 

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
@@ -157,6 +157,20 @@ describe("the jobs of the examples", { timeout: 300_000 }, () => {
     );
     expect(status, stderr).toBe(0);
     expect(stdout).toMatch(/\nTimes: first \d+ s, second \d+ s\n$/);
+  });
+
+  it("give the planted bugs of each project three cores on Linux, and its verify all of them", () => {
+    const all = availableParallelism();
+    const cores = `node -p "'cores ' + require('os').availableParallelism()"`;
+    const own = { verify: `${cores} && npm run planted`, planted: cores };
+    const { status, stdout, stderr } = run({ first: own, second: own }, "1/1");
+    expect(status, stderr).toBe(0);
+    const some = process.platform === "linux" ? Math.min(3, all) : all;
+    for (const name of ["first", "second"])
+      expect(stdout.match(new RegExp(`(?<=^${name} \\| cores )\\d+$`, "gm"))).toEqual([
+        String(all),
+        String(some),
+      ]);
   });
 
   it("have each project once, also when there are more jobs than projects", () => {
