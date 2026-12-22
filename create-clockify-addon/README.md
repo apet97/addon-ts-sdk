@@ -188,6 +188,14 @@ of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMP
 for a form field that a person may leave empty when the `body` of its action refuses
 an empty one: declare `string?`, or give the field `required: true`.
 
+`ctx.clockify` in an action has the rights of the person who calls, so Clockify
+refuses what that person may not do. Clockify checks nothing that a job does,
+because a job has the rights of the add-on, and nothing that a handler writes
+into its own tables. There the handler must look at who asks. `--ready` fails
+with `actions.access` when a plain member can change what belongs to another
+person. When every member may do that, say why in `forOthers` of the action. The
+proposal shows the reason.
+
 Nested actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
 `path` when two pages declare the same ID.
 
@@ -401,6 +409,13 @@ that a tool can read. The checks are:
   that has a button and answers HTTP 400 to that, because it needs fields, fails.
   Declare the fields under `body` of the action, so that it gets no button, and
   draw a form with that action.
+- `actions.access`: the check calls each action that every member can call as a
+  plain member, with the ID of a time entry, an approval or a user of somebody
+  else, or of a row that the add-on keeps about somebody else. The action fails
+  when a job that it starts then changes such a record in Clockify, or when a row
+  about it changes in a table of the add-on and no call for the member named the
+  record. `forOthers` of the action in the spec gives the reason when this is
+  meant. An action whose body the spec does not declare is a warning.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the
