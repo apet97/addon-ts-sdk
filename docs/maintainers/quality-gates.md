@@ -173,7 +173,7 @@ Run it for all three before a release, and for one of them after a change to lif
 2. Set `CLOCKIFY_DEV_WORKSPACE_ID` and `CLOCKIFY_DEV_API_KEY`, the key of an admin, in the environment of the command only.
 3. Install the add-on by link when the script asks for it, and uninstall it when the script asks for that. The script does the rest: it writes one time entry, opens the page as a signed-in person, sends the page's actions and deletes its records.
 
-After a failure the add-on stays installed, and the next run continues with it. `--receipt <file>` writes the steps and their times. The receipts of the last complete runs are in `docs/maintainers/live-smoke/`.
+After a failure the add-on stays installed. The next run asks you to uninstall it and starts again with the installation. `--receipt <file>` writes the steps of a complete run and their times. The receipts of the last runs are in `docs/maintainers/live-smoke/`.
 
 ## Development add-on
 

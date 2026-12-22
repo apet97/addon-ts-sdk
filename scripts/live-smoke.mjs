@@ -211,8 +211,8 @@ const workspace = await clockify("GET", `/workspaces/${workspaceId}`);
 if (workspace.id !== workspaceId)
   throw new Error("The key does not open the named workspace.");
 const person = await clockify("GET", "/user");
-// After a failure the add-on is still installed: the next run goes on with it.
-const installed =
+// A run that failed leaves the add-on installed.
+const leftover =
   existsSync(store) &&
   rows().some(([table]) => table === "clockify_installations");
 
@@ -237,20 +237,33 @@ let project;
 let entry;
 const removeEntry = async () => {
   if (!entry) return;
-  const { id } = entry;
+  await inWorkspace("DELETE", `time-entries/${entry.id}`);
   entry = undefined;
-  await inWorkspace("DELETE", `time-entries/${id}`);
+};
+const removeProject = async () => {
+  if (!project) return;
+  const { id, name: called } = project;
+  await inWorkspace("PUT", `projects/${id}`, { name: called, archived: true });
+  await inWorkspace("DELETE", `projects/${id}`);
+  project = undefined;
 };
 try {
-  if (!installed) {
+  if (leftover) {
     console.log(
-      `\nInstall ${spec.name} in the developer workspace: Settings > Integrations & add-ons > Link:\n${tunnel.manifestUrl}\n`,
+      `\nAn earlier run left ${spec.name} installed. Uninstall it: Settings > Integrations & add-ons, in the menu of its row.\nIf it is not in that list, stop this script and delete ${store}.\n`,
     );
-    await step("Clockify installs the add-on", () =>
-      lifecycle("/lifecycle/installed"),
-    );
+    await lifecycle("/lifecycle/deleted");
+    requests.length = 0;
   }
+  console.log(
+    `\nInstall ${spec.name} in the developer workspace: Settings > Integrations & add-ons > Link:\n${tunnel.manifestUrl}\n`,
+  );
+  await step("Clockify installs the add-on", () =>
+    lifecycle("/lifecycle/installed"),
+  );
   const { authToken, backendUrl } = await installation();
+  if (new URL(backendUrl).origin !== new URL(api).origin)
+    throw new Error(`The installation belongs to ${new URL(backendUrl).host}.`);
   const token = await step(
     "Clockify signs a token for the person who opens the page",
     async () => {
@@ -352,16 +365,20 @@ try {
     },
   );
 } finally {
-  await removeEntry();
-  if (project) {
-    await inWorkspace("PUT", `projects/${project.id}`, {
-      name: project.name,
-      archived: true,
-    });
-    await inWorkspace("DELETE", `projects/${project.id}`);
-  }
-  await tunnel.close();
+  // Each by itself: one that fails must not stop the others.
+  for (const [what, remove] of [
+    [`the time entry "${name}"`, removeEntry],
+    [`the project "${project?.name}"`, removeProject],
+    ["the tunnel", () => tunnel.close()],
+  ])
+    try {
+      await remove();
+    } catch (error) {
+      console.error(`Still there: ${what}. ${error.message}`);
+      process.exitCode = 1;
+    }
 }
+if (process.exitCode) process.exit();
 const refused = requests.filter((request) => request.verified === false).length;
 const result = {
   example,
