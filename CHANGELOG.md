@@ -314,6 +314,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   every time zone.
 - `csv-time-import`, `migration-kit`: a time in the hour that a clock change repeats is the first of the two in every time
   zone. Before, zones east of UTC took the second.
+- `workspace-doctor`, `approval-payroll`: a date with a month 13 or a day 0 gets the message for a wrong date. Before, it
+  gave HTTP 500.
 - `migration-kit`: a new start takes the earlier final check off the page.
 - `migration-kit`: each start sends the rows and projects again that Clockify refused before.
 - `migration-kit`: the preview names the rows that it leaves out and why.

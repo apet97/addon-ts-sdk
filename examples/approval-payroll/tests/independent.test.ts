@@ -1082,8 +1082,18 @@ test("nobody takes a step without its duty: not a worker, not the owner, and not
 test("the add-on does not prepare a week that still runs or starts on another day, and does not post to a private address", async (t) => {
   const office = await open(t);
   await office.settings();
-  for (const period of ["2026-12-14", "2026-12-21", "2026-12-01", "x"])
-    assert.equal((await office.act(MINA, "prepare", { period })).status, 400);
+  for (const period of [
+    "2026-12-14",
+    "2026-12-21",
+    "2026-12-01",
+    "2026-13-07",
+    "x",
+  ])
+    assert.equal(
+      (await office.act(MINA, "prepare", { period })).status,
+      400,
+      period,
+    );
   assert.equal(await office.week("2026-12-14"), undefined);
   for (const destination of [
     "http://payroll.example.com/batches",
