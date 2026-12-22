@@ -84,6 +84,8 @@ export function tokenCodec(secret:unknown): ClockifyTokenCodec {
   };
 }`;
 
+// It leaves out no-unnecessary-condition, which rejects a guard on a field that the types call never null: they were
+// wrong about some fields, in which Clockify sends null.
 const lint = `import tseslint from "typescript-eslint";
 export default [
   ...tseslint.configs.recommended,
@@ -91,8 +93,7 @@ export default [
     files:["**/*.ts"],
     languageOptions:{parserOptions:{projectService:true,tsconfigRootDir:import.meta.dirname}},
     rules:{
-      "@typescript-eslint/switch-exhaustiveness-check":"error",
-      "@typescript-eslint/no-unnecessary-condition":"error"
+      "@typescript-eslint/switch-exhaustiveness-check":"error"
     }
   }
 ];`;
@@ -104,7 +105,7 @@ export const tsconfig = {
     lib: ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     types: ["node"],
     strict: true,
-    // An index can miss: without this the type says that it never does, and the lint rule rejects the guard.
+    // An index can miss: without this the type says that it never does.
     noUncheckedIndexedAccess: true,
     noEmit: true,
     skipLibCheck: true,
