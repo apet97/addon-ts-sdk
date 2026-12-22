@@ -119,8 +119,10 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   adding hours to the start of a day or taking them off: a day with a clock change has 23 or 25 hours (`E_RAW_DAY_HOUR`).
 - Read the money of a detailed report row with `detailedAmount` (`@apet97/clockify115-sdk/reports`), never from `row.amount`:
   Clockify rounds that field, so its sum differs from the total (`E_ROUNDED_AMOUNT`).
-- Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are
-  unknown in the model; convert with `@apet97/clockify115-sdk/money`.
+- Keep every amount with its currency and never add amounts in different currencies. Rates, invoice and report amounts are in
+  minor units: 5000 is 50.00. The `amount` of an expense that you write is in major units, and its `total` in minor units:
+  `@apet97/clockify115-sdk/money` converts them. A total across several currencies is
+  unknown in the model.
 - List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`
   fails on a missing or extra scope. Of 175 operations, 148 have a recorded add-on scope, 5 are unverified (they
   need `acceptUnverifiedOperations`) and 22 are unreachable with an add-on token.
