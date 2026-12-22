@@ -1,8 +1,6 @@
 # Maintainer Documentation
 
-These references describe internal boundaries, proof gates, release evidence, and parity work.
-Builders should start with [How an add-on works](../how-an-addon-works.md) and the task guides in the
-[documentation index](../README.md).
+Internal boundaries, proof gates, release evidence and parity work. For builder documentation, start at the [documentation index](../README.md).
 
 ## Architecture and product surface
 
