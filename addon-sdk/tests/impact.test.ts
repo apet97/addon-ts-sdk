@@ -295,10 +295,10 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
       operations: ["timeEntries.get", "users.list"],
     });
     const [addon] = addons;
-    if (!addon || "error" in addon) throw new Error(`not checked: ${addon?.error}`);
+    if ("error" in addon) throw new Error(`not checked: ${addon.error}`);
     const lines: Record<string, string[]> = {};
     for (const { handler, operation, at } of addon.uses)
-      (lines[handler] ??= []).push(`${operation} ${(await lineOf(directory, at))?.trim()}`);
+      (lines[handler] ??= []).push(`${operation} ${(await lineOf(directory, at)).trim()}`);
     for (const [id, [, line]] of Object.entries(shapes))
       expect(lines[`actions.${id}`], id).toEqual([
         expect.stringMatching(
