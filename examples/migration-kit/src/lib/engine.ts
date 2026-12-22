@@ -26,18 +26,21 @@ import {
 } from "./clockify.js";
 import {
   buildPlan,
-  finalRates,
-  needsRates,
+  latestRates,
+  pairKey,
   rows,
   type Plan,
   type PlannedRow,
 } from "./plan.js";
+import { giveBack, isChanged, lend } from "./rates.js";
 import { marker, markerOf, receiptsOf, rowKey, type Marker } from "./rows.js";
 import { billableCents, seconds } from "./source.js";
 import {
   snapshotEntries,
   snapshotMeta,
+  updateMigration,
   type Issue,
+  type LentRates,
   type Migration,
   type Reconciliation,
   type Totals,
@@ -49,6 +52,7 @@ export const REFUSALS_IN_A_ROW = 5;
 export const MAX_SENDS = 3;
 const MAX_DESCRIPTION = 3_000;
 const MAX_ISSUES_KEPT = 200;
+const NO_RATES = { hourlyCents: null, costCents: null };
 /** Wait this long after the import before reading entries back, so Clockify lists the last ones. */
 export const FINAL_CHECK_SETTLE_MS = policy.lag.final;
 
@@ -310,6 +314,29 @@ export async function runImport(
     }
   }
 
+  let lent = migration.lent;
+  /** Store whose rates are the import's now, so that they come back also when this process dies. */
+  async function keepLent(next: LentRates | undefined, changed: boolean) {
+    const left = changed && (next ?? lent)?.who;
+    await runtime.fence();
+    await updateMigration(runtime.storage, (current) =>
+      current.id === migration.id
+        ? {
+            ...current,
+            lent: next,
+            ...(left && {
+              ratesLeft: [...new Set([...(current.ratesLeft ?? []), left])],
+            }),
+          }
+        : undefined,
+    );
+    lent = next;
+  }
+  /** Give the member who has rates of the import the own ones again. */
+  async function ownRates() {
+    if (lent) await keepLent(undefined, await giveBack(destination, lent));
+  }
+
   /** Write a row unless Clockify has it, or refused it since the admin last started this migration. */
   async function write(row: PlannedRow) {
     const key = rowKey("entry", row.entry.id);
@@ -362,32 +389,43 @@ export async function runImport(
         "MAPPING_BLOCKED",
         plan.blockers.map((b) => b.message).join(" "),
       );
+    // The run before can have stopped or died while a member had its rates.
+    await ownRates();
     await report("Writing entries without a project.");
     for (const row of plan.plain) await write(row);
+    const latest = latestRates(plan);
     for (const stream of plan.streams) {
-      const rates = needsRates(stream, plan.costRates);
+      const { userId, who } = stream;
+      const ownAfterwards = latest.get(pairKey(stream));
       for (const segment of stream.segments) {
         const projectId = await project(segment.rows[0]!);
-        if (rates && projectId)
-          await destination.setMemberRates(projectId, stream.userId, {
+        if (ownAfterwards && projectId) {
+          const rates = {
             hourlyCents:
               segment.billableCents > 0 ? segment.billableCents : null,
             costCents: plan.costRates ? segment.costCents : null,
+          };
+          const now =
+            (await destination.memberRates(projectId, userId)) ?? NO_RATES;
+          const member = { projectId, userId, who };
+          const next = lend(
+            member,
+            rates,
+            now,
+            ownAfterwards,
+            runtime.now(),
+            lent,
+          );
+          await keepLent(next, lent !== undefined && isChanged(lent, now));
+          await destination.setMemberRates(projectId, userId, {
+            ...rates,
+            since: next.since,
           });
+        }
         for (const row of segment.rows) await write(row);
         await report("Writing entries by rate period.");
       }
-    }
-    for (const { stream, hourlyCents, costCents } of finalRates(
-      plan,
-      migration.preRates ?? {},
-    ).values()) {
-      const projectId = await project(stream.segments[0]!.rows[0]!);
-      if (projectId)
-        await destination.setMemberRates(projectId, stream.userId, {
-          hourlyCents,
-          costCents,
-        });
+      await ownRates();
     }
     await report("The import is complete.");
     return { status: "imported", written: done };

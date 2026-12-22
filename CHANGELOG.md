@@ -722,6 +722,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   zone. Before, zones east of UTC took the second.
 - `workspace-doctor`, `approval-payroll`: a date with a month 13 or a day 0 gets the message for a wrong date. Before, it
   gave HTTP 500.
+- `migration-kit`: time that a member logged before an import keeps its rate, also on the day of the import, and each
+  imported row of that day has the rate of the source. Before, Clockify gave every rate that the import set to all
+  entries of the member in the project since midnight in UTC.
+- `migration-kit`: a member has a rate of the source only while the import writes the member's rows in that project. A
+  rate that an admin changes in Clockify during the import, or before a later start, stays. The page names a member
+  whose rate changed during the import. Before, each start ended with the rates from before the first one.
 - `migration-kit`: a new start takes the earlier final check off the page.
 - `migration-kit`: each start sends the rows and projects again that Clockify refused before.
 - `migration-kit`: the preview names the rows that it leaves out and why.

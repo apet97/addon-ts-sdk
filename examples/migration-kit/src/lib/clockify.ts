@@ -1,8 +1,8 @@
 import {
   classifyClockifyFailure,
-  isClockifyNotFound,
   type ClockifyFailure,
 } from "@apet97/clockify-addon-sdk/clockify115";
+import { recordOrGone } from "@apet97/clockify-addon-sdk/define";
 import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import {
@@ -12,6 +12,7 @@ import {
 } from "@apet97/clockify115-sdk/write-outcome";
 import type { Context } from "../generated/context.js";
 import { fold } from "./source.js";
+import type { MemberRates } from "./store.js";
 
 const PAGE_SIZE = 200;
 const MAX_PAGES = 50;
@@ -121,7 +122,7 @@ type ImportClient = {
   timeEntries: Pick<Full["timeEntries"], "createForUser" | "listForUser">;
   projects: Pick<
     Full["projects"],
-    "list" | "create" | "updateUserHourlyRate" | "updateUserCostRate"
+    "list" | "create" | "get" | "updateUserHourlyRate" | "updateUserCostRate"
   >;
 };
 type EntryClient = {
@@ -223,6 +224,11 @@ export interface Destination {
   ): Promise<WriteOutcome<{ id: string }>>;
   findProject(name: string): Promise<{ id: string } | undefined>;
   projects(): Promise<DestProject[]>;
+  /** The rates that a member has in a project now, or undefined when the project or the member is gone. */
+  memberRates(
+    projectId: string,
+    userId: string,
+  ): Promise<MemberRates | undefined>;
   /** Set a project member's rates. A null leaves that rate as it is. Clockify's own 429 is sent again, as for a create. */
   setMemberRates(
     projectId: string,
@@ -231,10 +237,13 @@ export interface Destination {
   ): Promise<void>;
 }
 
-export interface MemberRateWrite {
-  readonly hourlyCents: number | null;
-  readonly costCents: number | null;
-}
+export type MemberRateWrite = MemberRates & {
+  /**
+   * From when the rates count. Clockify gives a new rate also to the entries of the member in the project that start
+   * then or later, and without this time to every entry of the present day in UTC.
+   */
+  readonly since: string;
+};
 
 /** The destination of the import job. */
 export function clockifyDestination(clockify: ImportClient): Destination {
@@ -284,20 +293,35 @@ export function clockifyDestination(clockify: ImportClient): Destination {
       return found && { id: found.id };
     },
     projects: () => readProjects(clockify),
+    async memberRates(projectId, userId) {
+      const project = await recordOrGone(() =>
+        clockify.projects.get({ projectId }),
+      );
+      const member = project?.memberships?.find((m) => m.userId === userId);
+      return (
+        member && {
+          hourlyCents: amount(member.hourlyRate),
+          costCents: amount(member.costRate),
+        }
+      );
+    },
     // Each rate is sent again only while Clockify refuses it for its own rate limit, which applied nothing.
-    async setMemberRates(projectId, userId, rates) {
-      if (rates.hourlyCents !== null) {
-        const amount = rates.hourlyCents;
+    async setMemberRates(projectId, userId, { hourlyCents, costCents, since }) {
+      const member = { projectId, userId, since };
+      if (hourlyCents !== null)
         await resendRefusedWrite(() =>
-          clockify.projects.updateUserHourlyRate({ projectId, userId, amount }),
+          clockify.projects.updateUserHourlyRate({
+            ...member,
+            amount: hourlyCents,
+          }),
         );
-      }
-      if (rates.costCents !== null) {
-        const amount = rates.costCents;
+      if (costCents !== null)
         await resendRefusedWrite(() =>
-          clockify.projects.updateUserCostRate({ projectId, userId, amount }),
+          clockify.projects.updateUserCostRate({
+            ...member,
+            amount: costCents,
+          }),
         );
-      }
     },
   };
 }
@@ -307,10 +331,8 @@ export async function readEntry(
   clockify: EntryClient,
   id: string,
 ): Promise<ListedEntry | "missing"> {
-  try {
-    return await clockify.timeEntries.get({ timeEntryId: id });
-  } catch (error) {
-    if (await isClockifyNotFound(error)) return "missing";
-    throw error;
-  }
+  const entry = await recordOrGone(() =>
+    clockify.timeEntries.get({ timeEntryId: id }),
+  );
+  return entry ?? "missing";
 }

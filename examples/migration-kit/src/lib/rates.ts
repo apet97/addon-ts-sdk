@@ -1,0 +1,82 @@
+import type { Destination } from "./clockify.js";
+import { iso } from "./source.js";
+import type { LentRates, MemberRates } from "./store.js";
+
+/** How far the clock of the add-on may be ahead of Clockify's, which refuses a rate that counts from the future. */
+const CLOCKS_APART_MS = 60_000;
+
+type Kind = keyof MemberRates;
+
+/** Whether the member has a rate that the import sent. In Clockify a rate of 0 counts as none. */
+const isLent = (lent: LentRates, now: MemberRates, kind: Kind) =>
+  lent.sent.some((rates) => rates[kind] === (now[kind] ?? 0));
+
+const wasSent = (lent: LentRates, kind: Kind) =>
+  typeof lent.sent.at(-1)?.[kind] === "number";
+
+/** Whether the import sent this rate and somebody else set another one since. */
+const isReplaced = (lent: LentRates, now: MemberRates, kind: Kind) =>
+  wasSent(lent, kind) &&
+  !isLent(lent, now, kind) &&
+  (now[kind] ?? 0) !== (lent.back[kind] ?? 0);
+
+/**
+ * What to keep before a member gets `rates` for the next rows. `now` are the member's rates in Clockify: one that the
+ * import did not send is the member's own, also when somebody set it a moment ago, and comes back later. A member
+ * without an own rate gets the `latest` one of the source.
+ */
+export function lend(
+  member: Pick<LentRates, "projectId" | "userId" | "who">,
+  rates: MemberRates,
+  now: MemberRates,
+  latest: MemberRates,
+  at: number,
+  lent?: LentRates,
+): LentRates {
+  const last = lent?.sent.at(-1);
+  const back = (kind: Kind) =>
+    lent && isLent(lent, now, kind)
+      ? lent.back[kind]
+      : (now[kind] ?? latest[kind]);
+  return {
+    ...member,
+    since: lent?.since ?? iso(at - CLOCKS_APART_MS),
+    sent: [
+      ...(last ? [last] : []),
+      {
+        hourlyCents: rates.hourlyCents ?? last?.hourlyCents ?? null,
+        costCents: rates.costCents ?? last?.costCents ?? null,
+      },
+    ],
+    back: { hourlyCents: back("hourlyCents"), costCents: back("costCents") },
+  };
+}
+
+/** Whether somebody else changed one of the rates that the import had sent. */
+export function isChanged(lent: LentRates, now: MemberRates): boolean {
+  return (
+    isReplaced(lent, now, "hourlyCents") || isReplaced(lent, now, "costCents")
+  );
+}
+
+/**
+ * Give a member the own rates again. A rate that somebody else changed stays, and then the answer is true. The own rate
+ * is sent also when Clockify shows it already, because a read right after a write can be old.
+ */
+export async function giveBack(
+  destination: Pick<Destination, "memberRates" | "setMemberRates">,
+  lent: LentRates,
+): Promise<boolean> {
+  const { projectId, userId, since, back } = lent;
+  const now = await destination.memberRates(projectId, userId);
+  // The project or the member is gone, and the rate with it.
+  if (!now) return false;
+  const own = (kind: Kind) =>
+    wasSent(lent, kind) && !isReplaced(lent, now, kind) ? back[kind] : null;
+  await destination.setMemberRates(projectId, userId, {
+    hourlyCents: own("hourlyCents"),
+    costCents: own("costCents"),
+    since,
+  });
+  return isChanged(lent, now);
+}

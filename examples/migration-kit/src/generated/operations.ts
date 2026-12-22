@@ -42,6 +42,7 @@ export const operations = {
     "timeEntries.listForUser",
     "projects.create",
     "projects.list",
+    "projects.get",
     "projects.updateUserHourlyRate",
     "projects.updateUserCostRate",
     "timeEntries.get",

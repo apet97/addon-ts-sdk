@@ -48,6 +48,30 @@
     "to": "null,"
   },
   {
+    "bug": "an import whose rates also count for the time that the member logged before it",
+    "file": "src/lib/rates.ts",
+    "from": "iso(at - CLOCKS_APART_MS)",
+    "to": "iso(at - 86_400_000)"
+  },
+  {
+    "bug": "an import that puts an old rate over the one that an admin set meanwhile",
+    "file": "src/lib/rates.ts",
+    "from": "wasSent(lent, kind) && !isReplaced(lent, now, kind) ? back[kind] : null;",
+    "to": "wasSent(lent, kind) ? back[kind] : null;"
+  },
+  {
+    "bug": "an import that takes an old answer for a rate that is back",
+    "file": "src/lib/rates.ts",
+    "from": "wasSent(lent, kind) && !isReplaced(lent, now, kind) ? back[kind] : null;",
+    "to": "isLent(lent, now, kind) ? back[kind] : null;"
+  },
+  {
+    "bug": "an import that leaves the member at its last rate",
+    "file": "src/lib/engine.ts",
+    "from": "if (lent) await keepLent(undefined, await giveBack(destination, lent));",
+    "to": "await Promise.resolve();"
+  },
+  {
     "bug": "a page that asks for the progress under the migration's ID",
     "file": "src/handlers/components.migrate.ts",
     "from": "ctx.jobs.progress(importSubject(migration))",
