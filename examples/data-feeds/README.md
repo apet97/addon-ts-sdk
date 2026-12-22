@@ -34,6 +34,12 @@ says which summary report (`amountShown`) and which field of its totals and grou
   the reason. It is never `0`.
 - **Totals are Clockify's totals.** The total lines come from the report's totals, not from adding rows, so they match
   a direct report for the same period, filters and time zone.
+- **What Clockify's summary report leaves out.** It gives no number of entries and no billable time per group, so
+  `entries` and `billableDuration` have a number in the total lines and are `not-reported` in every row. A period
+  without entries has no totals at all, so its total lines are `unknown` too, not `0`. A money value that Clockify
+  reports as an empty list has status `none`.
+- **All or nothing.** When Clockify fails or limits one of a feed's reports, the pull answers 500 without any data, not
+  a part of it. After a rate limit, the next pull first waits for the pause that Clockify asked for.
 - **The admin's access, checked at every pull.** A pull first reads the workspace roster. If the admin who defined
   the feed is no longer an active admin or owner, the feed answers 403 and serves nothing. A revoked or replaced URL
   answers 401. Uninstall deletes every definition and credential.
@@ -66,6 +72,9 @@ a report range that drops the last day, a report read in UTC, rows that read mon
 instead of their own measure's, a feed that ignores its project, client or user filter, and eight changes to the
 JSON envelope, the default format, the columns, the units and the reasons.
 [`tests/feeds.test.ts`](tests/feeds.test.ts) checks the page and the action answers, with seven planted changes.
+[`tests/independent.test.ts`](tests/independent.test.ts) checks the promises above from the outside, with expected
+numbers worked out by hand. No recording shows how a summary report counts a running timer or an entry that crosses the
+start or end of the period, so no test covers how a feed shows them.
 
 ## Output coverage
 
