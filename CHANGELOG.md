@@ -280,6 +280,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The SDK needs `jose` 6.3.1 or later (before: 6.2.12). It copies the header and the payload that it gives to a key
+  resolver, so a resolver cannot change what is verified. What the SDK accepts and refuses stays the same.
 - `projectNames` adds the client to a name that two projects share, such as `Site (Acme)` and `Site (no client)`. Before,
   both had the same label in tables, forms, messages and files, such as the alerts of the shape `threshold-alert` and the
   CSV file of `scheduled-export`. Migration: where a rule, a test or a reader of such a file compares the label
