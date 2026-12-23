@@ -277,6 +277,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   name. The ID may stand beside a name that two of them have. Migration: show the name. When the reader needs the ID,
   give the reason: `showsIds: { "/settings": "The form asks for the ID of a project" }`. The report and
   `workflow/PROPOSAL.md` show it.
+- `--check` reports `E_DATE_TYPED` for a text field whose name, hint or description asks for a day as `YYYY-MM-DD`. A
+  person who writes `16.12.2026` got an error there. Migration: use `date()` from `@apet97/clockify-addon-sdk/ui/blocks`.
+  The action still gets `YYYY-MM-DD`.
+- A page of `defineComponent` has `lang="en"` unless it gives `language`. Before, it took the language of the person, so a
+  screen reader spoke English text with German or Japanese sounds. Migration: a page whose own text follows the person
+  gives `language: ctx.claims.language`.
 
 ### Changed
 
@@ -700,6 +706,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
+  JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
+  page's script still gets JSON.
+- A long name no longer pushes a page of the kit wider than its frame, and a table column keeps at most 24em. A field
+  with an error has its red border, the text of an empty field has enough contrast in the dark theme, a `rowPart` list
+  says "Loading…" while its next page loads, and headings keep their order in size.
+- Two dropdowns with different `labels` in one list of fields compile.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.

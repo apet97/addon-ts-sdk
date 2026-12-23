@@ -934,6 +934,22 @@ describe("UI block fields for records and long lists", () => {
     throw new Error("Expected a form error.");
   };
 
+  it("shows the labels of two dropdowns in one list of fields", () => {
+    const fields = [
+      {
+        ...dropdown({ id: "by", name: "By", value: "day", allowedValues: ["day"] }),
+        labels: { day: "One day" },
+      },
+      {
+        ...dropdown({ id: "as", name: "As", value: "csv", allowedValues: ["csv"] }),
+        labels: { csv: "A table" },
+      },
+    ];
+    const markup = form({ id: "two", fields, submit: "Show", values: {} }).value;
+    expect(markup).toContain(">One day</label>");
+    expect(markup).toContain(">A table</label>");
+  });
+
   it("renders a date, a hidden value, labels and a select list for many options", () => {
     const markup = form({
       id: "rule",
