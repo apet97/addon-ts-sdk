@@ -741,6 +741,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `checkInvariants` gives the drawn week start to the member profile of the installing user, and `users.list` keeps
   `MONDAY`, as Clockify answers (recorded). A suite failed the job that read `memberProfiles.get` and passed the one that
   read `users.list`, which is wrong for everybody whose week starts on another day.
+- `E_SPEC_SCHEMA` for a wrong ID prints the pattern of the ID, and the spec reference shows each pattern that differs.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.

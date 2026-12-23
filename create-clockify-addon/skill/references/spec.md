@@ -1,6 +1,6 @@
 # Spec fields
 
-`addon.spec.json` has these fields. The schema `node_modules/create-clockify-addon/addon.spec.schema.json` holds the same text for editor completion. IDs start with a letter and have up to 64 letters, digits, `_` or `-`.
+`addon.spec.json` has these fields. The schema `node_modules/create-clockify-addon/addon.spec.schema.json` holds the same text for editor completion. IDs start with a letter and have up to 64 letters, digits, `_` or `-`, unless the field shows another pattern.
 
 `spec-parts.md` has the webhook event names and the parts that the links below name.
 
@@ -22,17 +22,17 @@
 - `components` (map of ID to [component](#component)): Pages that Clockify shows in a frame, by ID. Each ID gets src/handlers/components.<id>.ts.
 - `webhooks` (map of ID to [webhook](#webhook)): Event subscriptions, by ID. Each ID gets src/handlers/webhooks.<id>.ts. At most 20 entries.
 - `settings` ([managed](spec-parts.md#managed-settings) or [hosted](spec-parts.md#hosted-settings)): A settings form that Clockify shows from the manifest (managed), or a settings page that the add-on serves (hosted).
-- `actions` ([actions](#action-or-view)): POST routes, by ID. They need no component. When no page calls an action, name its caller in calledBy. Each ID without start gets src/handlers/actions.<id>.ts.
-- `views` ([views](#action-or-view)): GET routes that return data, by ID. They need no component. Each ID gets src/handlers/views.<id>.ts.
+- `actions` ([actions](#action)): POST routes, by ID. They need no component. When no page calls an action, name its caller in calledBy. Each ID without start gets src/handlers/actions.<id>.ts.
+- `views` ([views](#view)): GET routes that return data, by ID. They need no component. Each ID gets src/handlers/views.<id>.ts.
 - `links` ([links](spec-parts.md#link-page)): Public pages that only a signed link opens, for people without a Clockify account, by ID. Each ID gets src/handlers/links.<id>.ts. A handler makes a link with ctx.links.url().
 - `lifecycle` ([object](spec-parts.md#lifecycle)): Handlers that run after the SDK has processed a lifecycle event.
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
-- `projections` (map of ID to [projection](spec-parts.md#projection)): A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. At most one entry.
+- `projections` (map of ID (`^(?!clockify_)[a-z][a-z0-9_]{0,47}$`) to [projection](spec-parts.md#projection)): A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. At most one entry.
 - `migrations` (list of [migration](spec-parts.md#migration)): SQL migrations for your tables. The SDK applies each version once, in order. Do not change the statements of a version that ran in a database that you keep: the add-on then does not start. Give the change a new version.
 - `outside` (map of ID to [outside](spec-parts.md#outside-service)): Each service outside Clockify that the add-on talks to, such as mail, chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(), and a job sends it messages with ctx.deliver. The proposal shows each one, and a call to any other host is refused.
-- `variables` (map of ID to [variable](spec-parts.md#operator-variable)): The variables that the operator sets for the add-on itself, by name, such as a license key. Declare a variable of an outside service there instead. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.variables.
-- `decisions` (map of ID to [decision](spec-parts.md#decision)): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The approval needs an entry for each question. It refuses an open one, as --ready and --deploy do.
-- `questions` (map of ID to [question](spec-parts.md#question)): The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options. The approval, --ready and --deploy are refused while one is open.
+- `variables` (map of ID (`^[A-Z][A-Z0-9_]{1,63}$`) to [variable](spec-parts.md#operator-variable)): The variables that the operator sets for the add-on itself, by name, such as a license key. Declare a variable of an outside service there instead. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.variables.
+- `decisions` (map of ID (`^[a-z]+\.[A-Za-z]+$`) to [decision](spec-parts.md#decision)): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The approval needs an entry for each question. It refuses an open one, as --ready and --deploy do.
+- `questions` (map of ID (`^[a-z][A-Za-z0-9]*$`) to [question](spec-parts.md#question)): The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options. The approval, --ready and --deploy are refused while one is open.
 
 ## Component
 
@@ -45,8 +45,8 @@
 - `path` (URL path): The URL path of the page.
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `accessLevel` (`ADMINS`, `EVERYONE`): Who can open the page.
-- `actions` ([actions](#action-or-view)): POST routes that the page calls.
-- `views` ([views](#action-or-view)): GET routes that the page calls.
+- `actions` ([actions](#action)): POST routes that the page calls.
+- `views` ([views](#view)): GET routes that the page calls.
 
 ## Webhook
 
@@ -56,7 +56,7 @@
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `path` (URL path): The URL path that receives the deliveries.
 
-## Action or view
+## Action
 
 - `path` (URL path): The URL path. The default is /actions/<id>. A :name segment, such as /api/sweeps/:jobId/cancel, arrives in ctx.params.
 - `uses` (list of text): The Clockify operations that the handler calls.
@@ -66,6 +66,13 @@
 - `forOthers` (text): Why every member may change what belongs to another person with the action although Clockify does not check it, in one sentence. The proposal shows it. Without it, --ready refuses an action that does so. 1 to 500 characters.
 - `query` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, each also with `?` for optional): Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400.
 - `body` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, each also with `?` for optional): JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400. string refuses an empty text, so declare string? for a field that a person may leave empty.
+
+## View
+
+- `path` (URL path): The URL path. The default is /views/<id>. A :name segment, such as /api/sweeps/:jobId, arrives in ctx.params.
+- `uses` (list of text): The Clockify operations that the handler calls.
+- `accessLevel` (`ADMINS`, `EVERYONE`): Who can call the view.
+- `query` (map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, each also with `?` for optional): Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400.
 
 ## Job
 
@@ -77,5 +84,5 @@
 - `initial` (text): The state of a new subject.
 - `open` (list of text): The states that count as open for the limit.
 - `oneOpenPerWorkspace` (boolean or list of text or { job }): The open-run limit of a custom state table: true, a list of kinds, or { "job": <id> }.
-- `moves` (map of ID to list of text): The allowed moves, from each state to a list of states.
-- `kinds` (map of ID to [kind](spec-parts.md#job-kind)): The kinds of run and their states.
+- `moves` (map of ID (`^\S.*$`) to list of text): The allowed moves, from each state to a list of states.
+- `kinds` (map of ID (`^\S.*$`) to [kind](spec-parts.md#job-kind)): The kinds of run and their states.
