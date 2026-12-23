@@ -48,6 +48,12 @@
     "to": "[...pending, ...approved.slice(0, 0)]"
   },
   {
+    "bug": "a request for expenses alone counts as a timesheet",
+    "file": "src/lib/clockify.ts",
+    "from": "if (!entries.length && expenses.length) continue;",
+    "to": ""
+  },
+  {
     "bug": "after a morning without a run, the tab names nobody",
     "file": "src/lib/days.ts",
     "from": "!isOver(end, lookedAt)",

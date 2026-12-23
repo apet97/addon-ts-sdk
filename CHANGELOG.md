@@ -814,6 +814,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   run. The migration imports the other rows, then stops with `ENTRY_EDITED` and names the row.
 - The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
   rounds the time in reports. The hours beside them are rounded.
+- `approval-nudges` takes a week with expenses and no time for no timesheet. Clockify makes a request of the type
+  `TIMESHEET_AND_EXPENSE` for it, so the person got no reminder to submit time that they logged later, and the manager
+  got one about a timesheet that did not exist.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
   statement had up to 900 values, and D1 takes at most 100.
 - The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says

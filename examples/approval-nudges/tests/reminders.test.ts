@@ -540,6 +540,41 @@ test("nobody gets a reminder for a week off, or after 12:00", async (t) => {
     [OWNER, id(2)],
   );
   const { reasons } = await tab();
+test("a week that was submitted with expenses and no time is no timesheet", async (t) => {
+  const { runs, slack, clock, user } = await startOffice(t, {
+    seed: { users: [manager(1, OWNER), person(2)] },
+  });
+  clock.state.approvals.length = 0;
+  const { expenses } = clock.state as unknown as { expenses: object[] };
+  const [category] = (
+    clock.state as unknown as { expenseCategories: { id: string }[] }
+  ).expenseCategories;
+  expenses.splice(0, expenses.length, {
+    id: "f".repeat(24),
+    workspaceId: "000000000000000000000001",
+    userId: OWNER,
+    date: "2026-12-15T00:00:00Z",
+    projectId: "000000000000000000000a01",
+    categoryId: category!.id,
+    notes: "Train",
+    quantity: 60,
+    billable: true,
+    total: 60,
+  });
+  // The person names no type, so Clockify makes a request for time and expenses.
+  const { status, body } = await user("POST", "/approval-requests", {
+    periodStart: "2026-12-14T00:00:00Z",
+    period: "WEEKLY",
+  });
+  assert.equal(status, 201, JSON.stringify(body));
+  await runs(MORNING[0]!, WEDNESDAY);
+  // On Monday the owner still has to submit the time, like everybody. On Wednesday no timesheet waits for the manager.
+  assert.deepEqual(
+    slack.messages.map(({ to }) => to),
+    [OWNER, OTHER, ...ids(1, 2)],
+  );
+});
+
   assert.equal(
     reasons["Monday 2026-12-21 Person 1"],
     "Off for the whole week before",

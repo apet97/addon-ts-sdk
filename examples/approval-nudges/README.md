@@ -16,7 +16,7 @@ in the person's zone, from the week start in the member profile. The list of peo
 them, so the add-on reads each profile. Where a profile names none, the week start of the workspace counts.
 
 **Submitted** is a timesheet that waits for approval or is approved. A rejected or withdrawn one is not submitted, and a
-request for expenses alone is no timesheet. Clockify's list of people has no joining date, so a person who began this
+request for expenses alone is no timesheet, also when Clockify calls it one for time and expenses. Clockify's list of people has no joining date, so a person who began this
 week gets a reminder too. Clockify takes no timesheet without time or expenses, so a person who never tracks time gets
 one each Monday. An admin can switch such people off.
 
