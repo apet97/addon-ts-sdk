@@ -1696,7 +1696,10 @@ describe("verified browser and application routes", () => {
         days: view({
           handler(ctx) {
             expectTypeOf(ctx.settings.days).toBeNumber();
-            return new Response(String(ctx.settings.days), { headers: { "x-days": "true" } });
+            const headers = new Headers({ "x-days": "true" });
+            for (const cookie of ["session=1; Path=/", "csrf=2"])
+              headers.append("set-cookie", cookie);
+            return new Response(String(ctx.settings.days), { headers });
           },
         }),
         empty: view({ handler: () => new Response(null, { status: 204 }) }),
@@ -1714,6 +1717,7 @@ describe("verified browser and application routes", () => {
     expect(await title.json()).toBe("Hello");
     const days = await send("/views/days", "GET");
     expect(days.headers.get("x-days")).toBe("true");
+    expect(days.headers.getSetCookie()).toEqual(["session=1; Path=/", "csrf=2"]);
     expect(await days.text()).toBe("7");
     expect((await send("/views/empty", "GET")).status).toBe(204);
     expect(await (await send("/views/show", "GET")).json()).toBe(false);

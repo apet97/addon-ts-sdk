@@ -119,9 +119,14 @@ export async function response(
   const value = await result;
   if (value === undefined) return { status: 204 };
   if (value instanceof Response) {
+    // Each cookie is an entry of its own with the same name.
+    const cookies = value.headers.getSetCookie();
     return {
       status: value.status,
-      headers: Object.fromEntries(value.headers),
+      headers: {
+        ...Object.fromEntries(value.headers),
+        ...(cookies.length > 0 && { "set-cookie": cookies }),
+      },
       body: value.body ? new Uint8Array(await value.arrayBuffer()) : undefined,
     };
   }
