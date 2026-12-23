@@ -26,7 +26,7 @@ SDK 1.x uses `jose@6` and keeps CommonJS support. `jose@6` is ESM-only (`"type":
 The toolchain tracks current major versions when they keep the SDK runtime contract.
 
 - TypeScript 6 emits the ESM and CJS declarations. The emit configs set `rootDir: "./src"`. The CJS build uses `module` and `moduleResolution: "Node16"` to avoid the deprecated Node10 resolution.
-- Vitest 4 runs the tests. `npm run test:coverage` uses the V8 coverage provider with text and JSON summary reporters.
+- Vitest 5 runs the tests. `npm run test:coverage` uses the V8 coverage provider with text and JSON summary reporters.
 - Vite 8 powers Vitest and needs Node 22.12+ in the Node 22 line.
 - ESLint 10 needs Node 22.13. This is the `engines` value of the root and both package manifests, and the oldest version in CI. Do not raise it without a support-policy review.
 - TypeScript stays on major 6 and `@types/node` on major 22 until you review their compatibility lanes. Dependabot groups routine tooling updates as minor and patch changes, and ignores these two new majors.

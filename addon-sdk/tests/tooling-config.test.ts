@@ -9,7 +9,7 @@ describe("tooling configuration", () => {
   const packageRoot = process.cwd();
   const repoRoot = resolve(packageRoot, "..");
 
-  it("wires the coverage gate and uses Vitest 4 coverage fields", () => {
+  it("wires the coverage gate and uses Vitest 5 coverage fields", () => {
     const packageJson = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
     const rootPackageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
     const config = readFileSync(resolve(packageRoot, "vitest.config.mts"), "utf8");
@@ -26,7 +26,7 @@ describe("tooling configuration", () => {
       ciVerifySteps.slice(0, ciVerifySteps.indexOf("npm run test:coverage")),
       "Build the SDK before coverage. Without dist the creator loads the SDK source a second time through tsx, and V8 coverage mis-maps both copies.",
     ).toContain("npm run build");
-    expect(packageJson.devDependencies["@vitest/coverage-v8"]).toMatch(/^\^4\./);
+    expect(packageJson.devDependencies["@vitest/coverage-v8"]).toMatch(/^\^5\./);
     expect(config).toContain('provider: "v8"');
     expect(config).toContain('reporter: ["text", "json-summary"]');
     expect(config).toContain('include: ["src/**/*.ts"]');
@@ -148,14 +148,14 @@ describe("tooling configuration", () => {
     expect(sdkPackageJson.devDependencies).toMatchObject({
       "@arethetypeswrong/cli": "^0.18.5",
       "@types/node": "^22.20.1",
-      "@vitest/coverage-v8": "^4.1.11",
+      "@vitest/coverage-v8": "^5.1.2",
       eslint: "^10.17.0",
       prettier: "^3.10.3",
       tsx: "^4.23.16",
       typescript: "^6.0.3",
       "typescript-eslint": "^8.76.0",
       vite: "^8.4.4",
-      vitest: "^4.1.10",
+      vitest: "^5.1.2",
     });
     const minimum = rootPackageJson.engines.node.replace(">=", "").replaceAll(".", "\\.");
     expect(workflow).toMatch(new RegExp(`- node-version: ${minimum}\\s+script: ci:minimum`));

@@ -177,7 +177,7 @@ The creator jobs and the jobs of the examples divide their work by the times in 
 
 The workflow has no `concurrency` setting, as in `clockify-ts-sdk`: a newer push cancels no run, and each pushed commit gets its own result.
 
-The source-build toolchain is TypeScript 6, Vitest 4 and Vite 8. The `prepack` chain (type-check, generated drift, tests, lint, format check, build, `verify:public-api`, `verify:dist`) runs before `npm publish` and before a plain `npm pack`. `verify:package-lint` and `verify:package-consumer` stay outside `prepack` to avoid recursive packing, while still proving the tarball shape and behavior as an installed dependency.
+The source-build toolchain is TypeScript 6, Vitest 5 and Vite 8. The `prepack` chain (type-check, generated drift, tests, lint, format check, build, `verify:public-api`, `verify:dist`) runs before `npm publish` and before a plain `npm pack`. `verify:package-lint` and `verify:package-consumer` stay outside `prepack` to avoid recursive packing, while still proving the tarball shape and behavior as an installed dependency.
 
 ## Live smoke run
 
