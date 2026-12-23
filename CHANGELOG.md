@@ -293,6 +293,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A page of `defineComponent` has `lang="en"` unless it gives `language`. Before, it took the language of the person, so a
   screen reader spoke English text with German or Japanese sounds. Migration: a page whose own text follows the person
   gives `language: ctx.claims.language`.
+- `createJobRunner` and `jobOptions` refuse a `renewIntervalMs` that is not shorter than `leaseMs`, unless `autoRenew` is
+  false: such a run lost its job at the end of the first lease. Without `renewIntervalMs`, the lease is renewed after a
+  quarter of its time, and after 30 seconds at most, so a lease of 30 seconds or less works too. Migration: leave
+  `renewIntervalMs` out, or give one that is shorter than the lease.
 
 ### Changed
 

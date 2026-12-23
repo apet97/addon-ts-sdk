@@ -54,6 +54,32 @@ describe.each(["sqlite", "d1"] as const)("the lease of a job on %s", patient, (s
     expect(queries() - before).toBeLessThan(150);
   });
 
+  it("lasts as long as the job runs also when the developer made it short", async () => {
+    const addon = defineAddon({
+      ...base,
+      store,
+      jobs: {
+        slow: job({
+          every: "hour",
+          concurrency: "one-per-job",
+          async run(ctx) {
+            await ctx.sleep(100_000);
+          },
+        }),
+      },
+    });
+    const { db } = databases[store]();
+    const twin = await openTwin({
+      addon,
+      emulate: emulateAddon,
+      emulator: { now: NOW },
+      database: async () => ({ db }),
+      env: { jobOptions: { leaseMs: 20_000 } },
+    });
+    onTestFinished(() => twin.close());
+    expect(await twin.runSchedules()).toMatchObject([{ job: "slow", status: "succeeded" }]);
+  });
+
   it("ends the writes of a run whose process stood still while another run took the job", async () => {
     let clock = Date.parse(NOW);
     /** Lets a run go on. The test calls both at the same time. */

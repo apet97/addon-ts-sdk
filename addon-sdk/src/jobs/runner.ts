@@ -40,6 +40,7 @@ export interface JobRunnerOptions<
   readonly maxQueuedRows?: number;
   /** Renew the lease every `renewIntervalMs` while the run goes on, so that a run can last longer than its lease. Defaults to true. */
   readonly autoRenew?: boolean;
+  /** Defaults to a quarter of `leaseMs`, and to 30 seconds at most. With `autoRenew` it must be shorter than `leaseMs`. */
   readonly renewIntervalMs?: number;
   readonly shutdownWaitMs?: number;
 }
@@ -190,12 +191,17 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
   );
   const queueLimit = bounded(options.maxQueuedRows ?? DEFAULT_MAX_QUEUED_ROWS, "maxQueuedRows", 0);
   const renewMs = bounded(
-    options.renewIntervalMs ?? DEFAULT_JOB_RENEW_INTERVAL_MS,
+    options.renewIntervalMs ??
+      Math.max(1, Math.min(DEFAULT_JOB_RENEW_INTERVAL_MS, Math.floor(leaseMs / 4))),
     "renewIntervalMs",
     1,
     MAX_TIMER_MS,
   );
   const autoRenew = options.autoRenew ?? true;
+  if (autoRenew && options.renewIntervalMs !== undefined && renewMs >= leaseMs)
+    throw new RangeError(
+      `renewIntervalMs (${renewMs}) must be shorter than leaseMs (${leaseMs}), or the lease ends before its renewal.`,
+    );
   async function release(subject: { id: string; generation: string }, owner: string) {
     try {
       await store.leaseRelease(subject, owner).catch(() => undefined);

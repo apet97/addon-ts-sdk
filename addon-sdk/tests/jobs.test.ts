@@ -73,6 +73,12 @@ describe("job states", () => {
     })) {
       expect(() => createJobRunner(db, { [name]: value })).toThrow(name);
     }
+    // The lease would end before its first renewal.
+    const lapsing = { leaseMs: 5_000, renewIntervalMs: 5_000 };
+    expect(() => createJobRunner(db, lapsing)).toThrow(
+      /renewIntervalMs \(5000\).+leaseMs \(5000\)/,
+    );
+    expect(() => createJobRunner(db, { ...lapsing, autoRenew: false })).not.toThrow();
     const store = createJobStore(db, { now: () => NaN });
     await expect(store.leaseRenew("task", "owner")).rejects.toThrow("expiresAt");
     expect(db.run).not.toHaveBeenCalled();
