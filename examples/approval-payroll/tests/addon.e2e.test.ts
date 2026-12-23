@@ -121,10 +121,14 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     const page = await clock.sendComponent(path);
     assert.equal(page.status, 200, path);
     assert.ok(page.headers.get("content-type")?.startsWith("text/html"), path);
+    // Clockify shows the tab of a page for everyone to each person. A page that only some can use says who they are.
     assert.equal(
       (await clock.sendComponent(path, { role: "member" })).status,
       accessLevel === "ADMINS" ? 403 : 200,
-      path,
+      path +
+        (accessLevel === "ADMINS"
+          ? " is for admins."
+          : " is for everyone: answer 200, and say in the page who can use it."),
     );
   }
   for (const [path, { body }] of Object.entries(assets)) {

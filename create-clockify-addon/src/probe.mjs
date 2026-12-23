@@ -440,7 +440,9 @@ export async function main(load, output, again) {
         headers.push(path);
       const member = await clock.sendComponent(path, { role: "member" });
       if (member.status !== (accessLevel === "ADMINS" ? 403 : 200))
-        access.push(`${path} (${member.status})`);
+        access.push(
+          `${path} (${member.status}${accessLevel === "ADMINS" ? "" : ". It is for everyone: answer 200, and say in the page who can use it"})`,
+        );
     }
     check(
       "components.render",

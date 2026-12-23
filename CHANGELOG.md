@@ -820,6 +820,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `pages.outage` of `npm run ready` opens the links and feeds that the add-on made too, and warns about a page or view
   with `uses` that did not call Clockify while it failed. `components.managers` is new: a page for everyone that
   answers an error only to a team manager fails.
+- The generated end-to-end test of a Worker with D1 waits for the job of an action before the next action, as the one
+  for Node does. Before, it failed for a correct add-on with two buttons whose jobs share one open run.
+- The generated end-to-end test and `components.access` say what a page for everyone has to do when only some people
+  can use it: answer 200, and name them in the page.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up
