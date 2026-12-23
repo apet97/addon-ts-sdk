@@ -1,16 +1,23 @@
 import {
+  date,
   form,
   hidden,
   html,
   secret,
   table,
+  type Column,
 } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { text } from "@apet97/clockify-addon-sdk/define";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { importSubject } from "../lib/rows.js";
-import { openMigration, type MigrationStatus } from "../lib/store.js";
+import type { SourceSkip } from "../lib/source.js";
+import {
+  openMigration,
+  snapshotMeta,
+  type MigrationStatus,
+} from "../lib/store.js";
 
 const STATUSES: Readonly<Record<MigrationStatus, string>> = {
   read: "The source is read. Check the mapping, then preview the import.",
@@ -22,7 +29,10 @@ const STATUSES: Readonly<Record<MigrationStatus, string>> = {
   checked: "The final check passed. Close the migration.",
 };
 
-/** Why the preview leaves a row out, as the plan names it. */
+/** The most left-out rows that the page names. */
+const MAX_LEFT_OUT = 200;
+
+/** Why the read or the preview leaves a row out. The read of a CSV file gives a sentence instead. */
 const LEFT_OUT: Readonly<Record<string, string>> = {
   PERSON_SKIPPED: "The mapping skips this person.",
   DUPLICATE_IN_SOURCE:
@@ -31,7 +41,18 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     "An earlier import wrote another row under this ID. That entry stays as it is.",
   STARTS_LATER:
     "It starts after the source was read, so the import could not keep its rate. Read the source again later.",
+  SKIPPED_RUNNING_TIMER: "The timer still runs.",
+  SKIPPED_CORRECTION: "A correction: it has no time.",
+  SKIPPED_MISSING_INFORMATION: "It has no person, project or valid date.",
+  SKIPPED_TODAY_OR_LATER: "It is dated today or later. Read it another day.",
+  SKIPPED_UNKNOWN_BILLABLE: "Harvest does not say whether it is billable.",
+  SKIPPED_UNKNOWN_START: "Its start time cannot be read.",
 };
+
+const LEFT_OUT_COLUMNS: readonly Column<SourceSkip>[] = [
+  { label: "Row ID", value: (row) => row.id, rowHeader: true },
+  { label: "Why", value: (row) => LEFT_OUT[row.reason] ?? row.reason },
+];
 
 const zone = text({
   id: "timeZone",
@@ -62,6 +83,13 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
           name: "Harvest personal access token",
           set: false,
         }),
+        date({
+          id: "from",
+          name: "First day",
+          description:
+            "Leave both days empty to read everything, up to 20,000 entries. Read a larger account in parts.",
+        }),
+        date({ id: "to", name: "Last day" }),
         zone,
       ],
       submit: "Read Harvest",
@@ -104,6 +132,10 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
       : undefined;
     // Another admin can read or preview another source while this page is open, so a form names what the page shows.
     const shown = hidden({ id: "migrationId", value: migration.id });
+    const { skipped, skippedCount } = await snapshotMeta(
+      ctx.storage,
+      migration.id,
+    );
     body.push(
       html`<h2>Migration from ${migration.source}</h2>
         <p>${STATUSES[migration.status]}</p>
@@ -112,6 +144,18 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
         ${migration.lent && migration.status !== "importing" ? html`<p>${migration.lent.who} still has a rate of the import, because Clockify did not take the own one. The next start or Close gives it back.</p>` : ""}
         ${migration.ratesLeft ? html`<p>Somebody changed these rates in Clockify during the import, so they stay as they are: ${migration.ratesLeft.join(", ")}.</p>` : ""}
         ${migration.locked ? html`<p>The mapping is locked.</p>` : ""}`,
+    );
+    if (skippedCount)
+      body.push(
+        table({
+          caption: `Rows that the read left out: ${skippedCount} (the first ${MAX_LEFT_OUT})`,
+          rows: skipped.slice(0, MAX_LEFT_OUT),
+          key: (row) => row.id + row.reason,
+          empty: "",
+          columns: LEFT_OUT_COLUMNS,
+        }),
+      );
+    body.push(
       form({
         id: "mapping",
         action: "/actions/mapping",
@@ -144,19 +188,14 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
           ${migration.preview.writtenEarlier} written by an earlier migration,
           ${migration.preview.changedSinceImport} changed since an earlier
           import, ${migration.preview.skipped} skipped.
+          ${migration.preview.createProjects.length ? `The import creates these projects: ${migration.preview.createProjects.join(", ")}.` : ""}
         </p>`,
         table({
-          caption: "Rows this import does not write (the first 200)",
+          caption: `Rows that the preview leaves out (the first ${MAX_LEFT_OUT})`,
           rows: migration.preview.leftOut ?? [],
           key: (row) => row.id,
-          empty: "No row is left out.",
-          columns: [
-            { label: "Row ID", value: (row) => row.id, rowHeader: true },
-            {
-              label: "Why",
-              value: (row) => LEFT_OUT[row.reason] ?? row.reason,
-            },
-          ],
+          empty: "The preview leaves no row out.",
+          columns: LEFT_OUT_COLUMNS,
         }),
         table({
           caption: "Blockers",

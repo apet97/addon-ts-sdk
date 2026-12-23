@@ -16,8 +16,8 @@ export interface SourceProject {
 
 /**
  * One time entry as every adapter hands it to the engine. Times are UTC instants in whole seconds. `billable` is the
- * state the engine writes: an adapter writes a billable row without a rate as non-billable, as the Harvest migrator does,
- * because Clockify would bill it at the workspace default rate.
+ * state the engine writes: an adapter writes a billable row without a rate, or with rate 0, as non-billable, as the Harvest
+ * migrator does, because Clockify would bill it at the workspace default rate.
  */
 export interface SourceEntry {
   readonly id: string;

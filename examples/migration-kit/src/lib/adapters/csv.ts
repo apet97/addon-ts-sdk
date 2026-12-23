@@ -159,7 +159,7 @@ export const csvAdapter: SourceAdapter<CsvInput> = {
           date: cell("start").slice(0, 10),
           start: iso(start),
           end: iso(end),
-          billable: wantsBillable && billableRate !== undefined,
+          billable: wantsBillable && (billableRate ?? 0) > 0,
           ...(billableRate !== undefined && {
             billableRateCents: billableRate,
           }),

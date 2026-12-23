@@ -226,6 +226,11 @@ export function harvestAdapter(
           refused: "HARVEST_TIME_ZONE",
           message: `The time zone ${input.timeZone} is not known.`,
         };
+      if ([input.from, input.to].some((day) => day && !isDay(day)))
+        return {
+          refused: "HARVEST_RANGE",
+          message: "Give the first and the last day as YYYY-MM-DD.",
+        };
       const accountId = input.accountId.trim();
       const get = async (path: string, query: Record<string, string>) => {
         let response: Response;

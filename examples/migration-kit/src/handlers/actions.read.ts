@@ -71,7 +71,18 @@ const handler: ActionHandler<"actions.read"> = async (ctx) => {
           ),
         ),
       },
-      projects: suggested.projects,
+      projects: {
+        ...suggested.projects,
+        ...Object.fromEntries(
+          Object.entries(kept?.projects ?? {}).filter(
+            ([id, choice]) =>
+              snapshot.projects.some((project) => project.id === id) &&
+              projects.some(
+                (project) => project.id === choice && !project.archived,
+              ),
+          ),
+        ),
+      },
     };
     const id = crypto.randomUUID();
     const stored = await storeSnapshot(ctx.storage, id, snapshot);
@@ -94,6 +105,7 @@ const handler: ActionHandler<"actions.read"> = async (ctx) => {
     );
     return {
       status: "read",
+      message: `${snapshot.entries.length} rows are read. ${snapshot.skipped.length ? `${snapshot.skipped.length} rows are left out; the page names them.` : "No row is left out."}`,
       migrationId: id,
       source: snapshot.source,
       entries: snapshot.entries.length,

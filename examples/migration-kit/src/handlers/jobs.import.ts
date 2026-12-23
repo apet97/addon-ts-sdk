@@ -52,7 +52,13 @@ const handler: JobHandler<"jobs.import"> = async (ctx) => {
       readUsers(ctx.clockify),
       readProjects(ctx.clockify),
     ]);
-    const plan = await currentPlan(ctx, migration, users, projects);
+    const plan = await currentPlan(
+      ctx,
+      migration,
+      users,
+      projects,
+      phase === "reconciling",
+    );
     if (phase === "reconciling") {
       const report = await reconcile(runtime, migration, plan, (id) =>
         readEntry(ctx.clockify, id),

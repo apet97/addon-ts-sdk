@@ -815,6 +815,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The example retainer-pace no longer shows the used amount of the last month beside the hours of a new month. Until the
   next reconciliation, a new period shows only its budget. The column Period names the last day of the period, not the
   day after it. Migration 4 stores the period of each amount.
+- The example migration-kit goes on with an import in the project that it created itself. After a stop, it refused its own
+  project with `PROJECT_NAME_TAKEN`, and the import could not end.
+- The final check of the example migration-kit also compares the rows of a project that was archived and of a person who
+  left since the import. It passed without them.
+- The example migration-kit keeps the project choices of the admin when the source is read again, imports a row with rate
+  0 as not billable, names billable rows without a project as the blocker `RATE_PROJECT`, and names on its page the rows
+  that the read left out. Its Harvest form takes a first and a last day, for an account with more than 20,000 entries.
 - The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
   rounds the time in reports. The hours beside them are rounded.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
