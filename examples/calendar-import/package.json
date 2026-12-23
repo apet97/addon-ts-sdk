@@ -17,6 +17,7 @@
         "tests/addon.e2e.test.ts": "a4673b0fe6cc2b75",
         "tests/twin.ts": "b25e89758ac1c946",
         "tests/routes.test.ts": "aaa305e387252b6e",
+        "tests/answers.test.ts": "8af33c537285dbf9",
         "src/handlers/components.calendar.actions.connect.ts": "8548e040fae22989",
         "src/handlers/components.calendar.actions.addRule.ts": "c44c898c4899b8cf",
         "src/handlers/components.calendar.actions.removeRule.ts": "8228a1c46e795845",
@@ -40,6 +41,7 @@
         "planted": "b3b9b755b3a00d74",
         "test": "e399159c2bdba62d",
         "posttest": "177db8d9296f9114",
+        "answers": "668316a9d970f5be",
         "verify:fast": "40f9a9d7e7004d20",
         "verify": "6efef0c590b0d553"
       },
@@ -101,7 +103,8 @@
     "format": "prettier --write .",
     "planted": "create-clockify-addon --planted",
     "posttypecheck": "echo The add-on is done only when npm run verify passes.",
-    "posttest": "echo The add-on is done only when npm run verify passes."
+    "posttest": "echo The add-on is done only when npm run verify passes.",
+    "answers": "node --import tsx --test --test-update-snapshots tests/answers.test.ts && echo Read tests/answers.test.ts.snapshot. Is each answer right for the request."
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^2.0.0"

@@ -1,0 +1,114 @@
+exports[`POST /actions/create 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "name": "Enter a value.",
+        "metrics": "Enter a value.",
+        "by": "Select one option.",
+        "range": "Select one option.",
+        "days": "Enter a number.",
+        "timeZone": "Enter a value.",
+        "format": "Select one option."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/revoke 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "feed": "Enter a value."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/rotate 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "feed": "Enter a value."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/feeds 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Data feeds",
+      "Data feeds",
+      "Each feed is a URL that Excel or Power BI can refresh on a schedule. It serves data only while the admin who defined it is still an admin. Rotate a feed to replace its URL, or revoke it to stop it.",
+      "No feeds yet. Define one below.",
+      "Name (required)",
+      "Metrics (required)",
+      "Separated by commas, from: entries, duration, billableDuration, earned, cost, profit. entries and billableDuration have a number only in the total lines, because Clockify reports none per group.",
+      "[metrics: duration, earned]",
+      "Group by (required)",
+      "none",
+      "[by: project]",
+      "project",
+      "user",
+      "client",
+      "project,user",
+      "client,project",
+      "Period (required)",
+      "last: the last N days up to today. fixed: from and through.",
+      "[range: last]",
+      "last",
+      "fixed",
+      "Days (required)",
+      "[days: 30]",
+      "From",
+      "Through",
+      "Time zone (required)",
+      "[timeZone: Pacific/Kiritimati]",
+      "Only these projects",
+      "Hidden Project",
+      "Joined Project",
+      "Public Project",
+      "Only these clients",
+      "Mock Client",
+      "Only these people",
+      "Idle User",
+      "Mock User",
+      "Other User",
+      "Default format (required)",
+      "Add format=json or format=csv to the URL to choose per request.",
+      "json",
+      "[format: csv]",
+      "csv",
+      "Create feed",
+      "Feed ID (required)",
+      "Issue a new URL",
+      "Feed ID (required)",
+      "Revoke feed"
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

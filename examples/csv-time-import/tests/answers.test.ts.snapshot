@@ -1,0 +1,66 @@
+exports[`POST /actions/cancel 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "nothing",
+      "message": "This import is not open."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/preview 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "csv": "Choose a file that has text."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/start 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "nothing",
+      "message": "This preview is gone. Preview the file again."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/import 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "CSV import",
+      "CSV import",
+      "Choose a CSV file and press Preview. Check the rows, then press Start. The",
+      "import runs in the background and continues after a restart.",
+      "CSV file (required)",
+      "Save the file as UTF-8 text. It can have a maximum of 1000 rows and about 1 MB. Use these columns: user, project, task, tags, description, start, end, duration, billable. A time without an offset is in the time zone of the user.",
+      "Preview"
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

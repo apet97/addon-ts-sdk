@@ -2,10 +2,23 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { cronLine } from "./cron.mjs";
-import { e2e, projectionTest, routeTests, twinHelper } from "./e2e.mjs";
+import {
+  answersTest,
+  answerTests,
+  e2e,
+  projectionTest,
+  recordedAnswers,
+  routeTests,
+  twinHelper,
+} from "./e2e.mjs";
 import { projectNode } from "./node-version.mjs";
 import { envExample, envExampleText, operatorVariables } from "./outside.mjs";
-import { header, routeSamples, sources } from "./typescript.mjs";
+import {
+  answerRequests,
+  header,
+  routeSamples,
+  sources,
+} from "./typescript.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
 const sdk = "@apet97/clockify-addon-sdk";
@@ -127,7 +140,7 @@ export const tsconfig = {
 };
 
 function packageJson(
-  { name, worker, postgres, once, store, invariants },
+  { name, worker, postgres, once, store, invariants, answers },
   options,
 ) {
   const fields = {
@@ -154,6 +167,10 @@ function packageJson(
       planted: "create-clockify-addon --planted",
       test: "node --import tsx --test tests/*.test.ts",
       posttest: `echo ${finish}`,
+      ...(answers && {
+        // The hint has no quotes, as the one of format:check.
+        answers: `node --import tsx --test --test-update-snapshots ${answersTest} && echo Read ${recordedAnswers}. Is each answer right for the request.`,
+      }),
       "verify:fast": "npm run typecheck --ignore-scripts && npm run spec:check",
       // verify:fast lists an unwritten handler as pending, so that the Stop hook passes while the work goes on.
       // verify runs the same checks and fails on it.
@@ -291,7 +308,15 @@ export function project(plan, options) {
     "manifest.json": JSON.stringify(manifest),
     "package.json": JSON.stringify(
       packageJson(
-        { name, worker, postgres, once, store: spec.store, invariants },
+        {
+          name,
+          worker,
+          postgres,
+          once,
+          store: spec.store,
+          invariants,
+          answers: routeTested,
+        },
         options,
       ),
     ),
@@ -353,6 +378,10 @@ ${cronLine}
     }),
     ...(routeTested && {
       "tests/routes.test.ts": routeTests(routeSamples(slots), pages),
+      [answersTest]: answerTests(
+        answerRequests(slots, pages),
+        plan.kept.length > 0 || slots.some(({ type }) => type === "Job"),
+      ),
     }),
     ...(plan.icon && { [plan.icon.file]: plan.icon.body }),
     ...sources(plan),

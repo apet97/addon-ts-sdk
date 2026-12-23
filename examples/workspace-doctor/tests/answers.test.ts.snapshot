@@ -1,0 +1,264 @@
+exports[`POST /actions/diagnose 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "message": "For Mock User, 26 May 2026 to 1 Jun 2026 (Pacific/Kiritimati): 4 likely causes.\\n\\nThe rate changed after the time was recorded. 20 billable entries keep the rate in force when they were recorded, for example 50.00 USD/h on \\"Work 204\\", while the rate for this work is now 0.00 USD/h. Clockify does not reprice past entries on its own, so they come to 663.33 USD, not the 0.00 USD the current rate would give. If the new rate should apply to this time too, an admin can change the rate again and choose to apply it to past entries.\\n\\nSome time is not billable. 20 entries (12 h 49 min) are marked non-billable, so they add time but no billable amount. Mark the entries billable, or check the project's default billable setting, if this time should be billed.\\n\\nReports round each entry. This workspace rounds time to the nearest 15 minutes when a report has rounding turned on. Clockify rounds every entry on its own, so 38 entries that took 24 h 20 min show as 26 h 00 min in a rounded report, and amounts follow the rounded time. Turn rounding off in the report to see the tracked time, or change the rounding rule in the workspace settings.\\n\\nA timer is still running. 1 entry started at 1 Jun 2026, 17:30 is still running. Reports and totals count an entry only once its timer stops. Ask the member to stop the timer, or stop it for them if they forgot.",
+      "diagnosis": {
+        "symptom": "any",
+        "subject": {
+          "id": "000000000000000000000002",
+          "name": "Mock User"
+        },
+        "window": {
+          "from": "2026-05-26",
+          "to": "2026-06-01",
+          "timeZone": "Pacific/Kiritimati",
+          "start": "2026-05-25T10:00:00.000Z",
+          "end": "2026-06-01T10:00:00.000Z"
+        },
+        "findings": [
+          {
+            "cause": "rate-change",
+            "title": "The rate changed after the time was recorded",
+            "explanation": "20 billable entries keep the rate in force when they were recorded, for example 50.00 USD/h on \\"Work 204\\", while the rate for this work is now 0.00 USD/h. Clockify does not reprice past entries on its own, so they come to 663.33 USD, not the 0.00 USD the current rate would give.",
+            "next": "If the new rate should apply to this time too, an admin can change the rate again and choose to apply it to past entries.",
+            "evidence": [
+              "project:000000000000000000000a01",
+              "project:000000000000000000000a03",
+              "entry:5eed00000000000000000204",
+              "entry:5eed00000000000000000203",
+              "entry:5eed00000000000000000101",
+              "entry:5eed00000000000000000100",
+              "entry:5eed00000000000000000099"
+            ]
+          },
+          {
+            "cause": "not-billable",
+            "title": "Some time is not billable",
+            "explanation": "20 entries (12 h 49 min) are marked non-billable, so they add time but no billable amount.",
+            "next": "Mark the entries billable, or check the project's default billable setting, if this time should be billed.",
+            "evidence": [
+              "entry:5eed00000000000000000207",
+              "entry:5eed00000000000000000206",
+              "entry:5eed00000000000000000205",
+              "entry:5eed00000000000000000103",
+              "entry:5eed00000000000000000102"
+            ]
+          },
+          {
+            "cause": "rounding",
+            "title": "Reports round each entry",
+            "explanation": "This workspace rounds time to the nearest 15 minutes when a report has rounding turned on. Clockify rounds every entry on its own, so 38 entries that took 24 h 20 min show as 26 h 00 min in a rounded report, and amounts follow the rounded time.",
+            "next": "Turn rounding off in the report to see the tracked time, or change the rounding rule in the workspace settings.",
+            "evidence": [
+              "setting:round",
+              "setting:timeRoundingInReports",
+              "entry:5eed00000000000000000207",
+              "entry:5eed00000000000000000206",
+              "entry:5eed00000000000000000205",
+              "entry:5eed00000000000000000204",
+              "entry:5eed00000000000000000203"
+            ]
+          },
+          {
+            "cause": "running-entry",
+            "title": "A timer is still running",
+            "explanation": "1 entry started at 1 Jun 2026, 17:30 is still running. Reports and totals count an entry only once its timer stops.",
+            "next": "Ask the member to stop the timer, or stop it for them if they forgot.",
+            "evidence": [
+              "entry:5eed00000000000000000208"
+            ]
+          }
+        ],
+        "evidence": [
+          {
+            "id": "project:000000000000000000000a01",
+            "kind": "project",
+            "read": "5",
+            "text": "Project Joined Project: project rate not set."
+          },
+          {
+            "id": "project:000000000000000000000a03",
+            "kind": "project",
+            "read": "6",
+            "text": "Project Public Project: project rate not set."
+          },
+          {
+            "id": "entry:5eed00000000000000000204",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 204\\": 1 Jun 2026, 14:45 to 1 Jun 2026, 15:23, 38 min, billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000203",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 203\\": 1 Jun 2026, 14:15 to 1 Jun 2026, 15:02, 47 min, billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000101",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 101\\": 1 Jun 2026, 14:00 to 1 Jun 2026, 14:43, 43 min, billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000100",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 100\\": 1 Jun 2026, 00:00 to 1 Jun 2026, 00:42, 42 min, billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000099",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 99\\": 31 May 2026, 19:00 to 31 May 2026, 19:42, 42 min, billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000207",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 207\\": 1 Jun 2026, 16:45 to 1 Jun 2026, 17:04, 19 min, non-billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000206",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 206\\": 1 Jun 2026, 16:15 to 1 Jun 2026, 16:32, 17 min, non-billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000205",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 205\\": 1 Jun 2026, 15:45 to 1 Jun 2026, 15:58, 13 min, non-billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000103",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"No description\\": 1 Jun 2026, 14:00 to 1 Jun 2026, 14:45, 45 min, non-billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "entry:5eed00000000000000000102",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"No description\\": 1 Jun 2026, 00:00 to 1 Jun 2026, 00:44, 44 min, non-billable, rate 50.00 USD/h."
+          },
+          {
+            "id": "setting:round",
+            "kind": "setting",
+            "read": "1",
+            "text": "Workspace setting round: Round to nearest 15 minutes."
+          },
+          {
+            "id": "setting:timeRoundingInReports",
+            "kind": "setting",
+            "read": "1",
+            "text": "Workspace setting timeRoundingInReports: false."
+          },
+          {
+            "id": "entry:5eed00000000000000000208",
+            "kind": "entry",
+            "read": "4",
+            "text": "Entry \\"Work 208\\": 1 Jun 2026, 17:30, still running, billable, rate 50.00 USD/h."
+          }
+        ],
+        "reads": [
+          {
+            "id": "1",
+            "operation": "workspaces.get",
+            "about": "workspace settings",
+            "records": 1
+          },
+          {
+            "id": "2",
+            "operation": "users.list",
+            "about": "the member list, for your own time zone",
+            "records": 3
+          },
+          {
+            "id": "3",
+            "operation": "users.list",
+            "about": "deactivated members with this email",
+            "records": 0
+          },
+          {
+            "id": "4",
+            "operation": "timeEntries.listForUser",
+            "about": "Mock User's entries from 2026-05-26 to 2026-06-01",
+            "records": 41
+          },
+          {
+            "id": "5",
+            "operation": "projects.get",
+            "about": "project Joined Project",
+            "records": 1
+          },
+          {
+            "id": "6",
+            "operation": "projects.get",
+            "about": "project Public Project",
+            "records": 1
+          }
+        ],
+        "gaps": [],
+        "readOnly": [
+          {
+            "operation": "workspaces.get",
+            "claim": "getWorkspaceInfo.effect",
+            "label": "documented"
+          },
+          {
+            "operation": "users.list",
+            "claim": "findWorkspaceUsers.effect",
+            "label": "documented"
+          },
+          {
+            "operation": "timeEntries.listForUser",
+            "claim": "getWorkspacesWorkspaceIdUserUserIdTimeEntries.effect",
+            "label": "documented"
+          },
+          {
+            "operation": "projects.get",
+            "claim": "getProjectById.effect",
+            "label": "documented"
+          }
+        ],
+        "answer": "For Mock User, 26 May 2026 to 1 Jun 2026 (Pacific/Kiritimati): 4 likely causes.\\n\\nThe rate changed after the time was recorded. 20 billable entries keep the rate in force when they were recorded, for example 50.00 USD/h on \\"Work 204\\", while the rate for this work is now 0.00 USD/h. Clockify does not reprice past entries on its own, so they come to 663.33 USD, not the 0.00 USD the current rate would give. If the new rate should apply to this time too, an admin can change the rate again and choose to apply it to past entries.\\n\\nSome time is not billable. 20 entries (12 h 49 min) are marked non-billable, so they add time but no billable amount. Mark the entries billable, or check the project's default billable setting, if this time should be billed.\\n\\nReports round each entry. This workspace rounds time to the nearest 15 minutes when a report has rounding turned on. Clockify rounds every entry on its own, so 38 entries that took 24 h 20 min show as 26 h 00 min in a rounded report, and amounts follow the rounded time. Turn rounding off in the report to see the tracked time, or change the rounding rule in the workspace settings.\\n\\nA timer is still running. 1 entry started at 1 Jun 2026, 17:30 is still running. Reports and totals count an entry only once its timer stops. Ask the member to stop the timer, or stop it for them if they forgot."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/doctor 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Workspace doctor",
+      "Workspace doctor",
+      "Describe what looks wrong. The doctor reads the member&#39;s entries, rates and the workspace settings, changes nothing, and explains the cause with the records it read.",
+      "What looks wrong",
+      "[symptom: Anything unexpected]",
+      "Anything unexpected",
+      "Wrong amounts",
+      "Missing entries",
+      "Rounding surprise",
+      "Time-zone surprise",
+      "Member&#39;s email",
+      "First day",
+      "Last day",
+      "Explain",
+      "No diagnosis yet."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

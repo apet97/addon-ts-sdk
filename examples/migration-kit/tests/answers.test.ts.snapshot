@@ -1,0 +1,126 @@
+exports[`POST /actions/close 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "nothing",
+      "message": "No migration is open."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/mapping 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "refused",
+      "code": "MAPPING_INVALID",
+      "message": "The mapping is not JSON."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/preview 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "refused",
+      "code": "NO_MIGRATION",
+      "message": "Read a source first."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/read 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "refused",
+      "code": "HARVEST_CONNECTION",
+      "message": "Enter a Harvest personal access token and account ID."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/reconcile 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "refused",
+      "code": "NOT_IMPORTED",
+      "message": "Run the import first."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`POST /actions/start 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "refused",
+      "code": "NO_PREVIEW",
+      "message": "Preview the import first."
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/migrate 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Migration",
+      "Migration",
+      "Read Harvest or a CSV file, map people and projects, preview, then start.",
+      "The import continues after a restart and never writes a row twice.",
+      "Harvest account ID (required)",
+      "Harvest personal access token",
+      "Status: not set.",
+      "Clear the saved secret",
+      "Time zone (required)",
+      "[timeZone: UTC]",
+      "Read Harvest",
+      "CSV text (required)",
+      "Columns: id, person, email, project, notes, start, end, duration, billable, billable_rate, cost_rate.",
+      "Name of the list",
+      "An ID counts once in all files with the same name. Give a file that uses the IDs of another file again its own name. Keep the name when you read a file again: under another name its rows are written again.",
+      "Time zone (required)",
+      "[timeZone: UTC]",
+      "Read CSV"
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

@@ -17,6 +17,7 @@
         "tests/addon.e2e.test.ts": "f770b8d558e6a892",
         "tests/twin.ts": "b25e89758ac1c946",
         "tests/routes.test.ts": "0c6536deb27aeb82",
+        "tests/answers.test.ts": "12c02eeb783a5cb5",
         "src/handlers/components.review.ts": "91e4650049ea8136",
         "src/handlers/webhooks.entries.ts": "711aa8df9b6ad729"
       },
@@ -36,6 +37,7 @@
         "planted": "b3b9b755b3a00d74",
         "test": "e399159c2bdba62d",
         "posttest": "177db8d9296f9114",
+        "answers": "668316a9d970f5be",
         "verify:fast": "40f9a9d7e7004d20",
         "verify": "6efef0c590b0d553"
       },
@@ -97,7 +99,8 @@
     "format": "prettier --write .",
     "planted": "create-clockify-addon --planted",
     "posttypecheck": "echo The add-on is done only when npm run verify passes.",
-    "posttest": "echo The add-on is done only when npm run verify passes."
+    "posttest": "echo The add-on is done only when npm run verify passes.",
+    "answers": "node --import tsx --test --test-update-snapshots tests/answers.test.ts && echo Read tests/answers.test.ts.snapshot. Is each answer right for the request."
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^2.0.0"

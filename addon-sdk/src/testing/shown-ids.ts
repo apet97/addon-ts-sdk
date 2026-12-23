@@ -15,7 +15,7 @@ const ID = /\b[0-9a-f]{24}\b(?!@)/g;
  * What a page says to a reader: no comment, no script, no style, no tag and no attribute, such as the value of an
  * option. The text of a field is left out too, because a person may have typed an ID there.
  */
-const said = (html: string) =>
+export const said = (html: string) =>
   html
     .replace(/<!--[^]*?-->|<(script|style|template|textarea)\b[^]*?<\/\1\s*>/gi, " ")
     .replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/g, " ");

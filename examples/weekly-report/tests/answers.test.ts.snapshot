@@ -1,0 +1,77 @@
+exports[`POST /actions/save 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "day": "Select one option.",
+        "hour": "Enter a number.",
+        "timeZone": "Enter a value."
+      }
+    }
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/reports 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Weekly reports",
+      "Weekly reports",
+      "Open the settings of the add-on to choose the day, the hour and the",
+      "webhook URL. The first report comes after the first save.",
+      "There are no reports yet."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;
+
+exports[`page /settings 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Weekly report",
+      "Weekly report",
+      "Each week the add-on builds a report of the last full week: the time and",
+      "the billable amount of each project and each user. The week starts on",
+      "the first day of the week in the workspace settings.",
+      "Save the settings to start. The first save makes the signing secret.",
+      "Webhook URL",
+      "The add-on sends each new report here once, as JSON signed with the secret. Use an https address on a public host. Leave it empty to keep the reports only on the page.",
+      "Day (required)",
+      "The add-on builds the report of the last full week on this day.",
+      "[day: Monday]",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+      "Hour (required)",
+      "A whole hour from 0 to 23, in the time zone below.",
+      "[hour: 9]",
+      "Time zone (required)",
+      "An IANA time zone, such as Europe/Berlin. Each week starts and ends at midnight in this time zone.",
+      "[timeZone: Pacific/Kiritimati]",
+      "Projects",
+      "One project name or project ID on each line, at most 50. Leave it empty to include all projects.",
+      "Save settings"
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

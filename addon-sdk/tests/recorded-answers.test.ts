@@ -1,0 +1,133 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { checkPlantedBugs, generateFromSpec, plantedLines } from "create-clockify-addon";
+import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
+import { tooOldFor } from "./node-needs";
+
+const spec = {
+  specVersion: 2,
+  key: "my-hours",
+  name: "My hours",
+  runtime: "node",
+  store: "sqlite",
+  components: { hours: { type: "sidebar" } },
+  views: {
+    hours: {
+      uses: ["timeEntries.listForUser", "projects.list"],
+      query: { from: "date", to: "date?", projectId: "string?" },
+    },
+  },
+  actions: { close: { path: "/api/projects/:projectId/close", body: { note: "string" } } },
+  decisions: { "period.timeZone": { choice: "viewer", by: "answered" } },
+};
+/** The hours of a person by project. It calls the helpers that most of the planted bugs are for. */
+const view = `import { entryHours, json, projectNames, round, timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"views.hours"> = async (ctx) => {
+  const { from, to, projectId } = ctx.query;
+  const names = await projectNames(ctx.clockify);
+  const hours: Record<string, number> = {};
+  const window = ctx.days(from, to ?? from);
+  for await (const entry of timeEntriesIn(ctx.clockify, window, { userId: ctx.userId, types: ["REGULAR"] })) {
+    if (projectId && entry.projectId !== projectId) continue;
+    const name = names.get(entry.projectId ?? "") ?? "No project";
+    hours[name] = round((hours[name] ?? 0) + entryHours(entry), 2);
+  }
+  return json({ hours });
+};
+export default handler;
+`;
+
+async function project() {
+  const directory = await mkdtemp(join(tmpdir(), "recorded-answers-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await generateFromSpec({ directory, spec: spec as never });
+  await symlink(
+    resolve(import.meta.dirname, "../../node_modules"),
+    join(directory, "node_modules"),
+    "junction",
+  );
+  await writeFile(join(directory, "src/handlers/views.hours.ts"), view);
+  const npm = (...words: string[]) => {
+    const { status, stdout, stderr } = spawnSync("npm", ["run", "--silent", ...words], {
+      cwd: directory,
+      encoding: "utf8",
+    });
+    return { status, output: stdout + stderr };
+  };
+  return { directory, at: (name: string) => join(directory, name), npm };
+}
+
+const tooOld = tooOldFor("A generated project", projectNode);
+
+describe.skipIf(tooOld)("the generated tests/answers.test.ts", { timeout: 300_000 }, () => {
+  it("asks each page, view and action, with the fields that it needs and with every field", async () => {
+    const { at } = await project();
+    const source = (await readFile(at("tests/answers.test.ts"), "utf8")).replace(/\s+/g, " ");
+    const requests = [
+      ...source.matchAll(/test\("([^"]+)", \(t\) => unchanged\(t, (\{.*?\})\)?,? ?\);/g),
+    ];
+    expect(requests.map(([, name, request]) => [name, request.trim()])).toEqual([
+      ["page /components/hours", '{ method: "PAGE", path: "/components/hours" }'],
+      [
+        "POST /api/projects/:projectId/close",
+        '{ method: "POST", path: "/api/projects/{project}/close", body: { note: "example" }, }',
+      ],
+      ["GET /views/hours", '{ method: "GET", path: "/views/hours?from=2026-06-01" }'],
+      [
+        "GET /views/hours with every field",
+        '{ method: "GET", path: "/views/hours?from=2026-06-01&to=2026-06-01&projectId={project}", }',
+      ],
+    ]);
+  });
+
+  it("compares nothing before npm run answers, and then fails for a changed answer", async () => {
+    const { at, npm } = await project();
+    const snapshot = at("tests/answers.test.ts.snapshot");
+    const fresh = npm("test");
+    expect(fresh.status, fresh.output).toBe(0);
+    expect(fresh.output).toContain("no recorded answers: run npm run answers");
+    expect(existsSync(snapshot)).toBe(false);
+
+    const recording = npm("answers");
+    expect(recording.status, recording.output).toBe(0);
+    expect(recording.output).toContain("Read tests/answers.test.ts.snapshot.");
+    expect(await readFile(snapshot, "utf8")).toContain('"No project"');
+    expect(npm("test").status).toBe(0);
+    for (const tool of ["typecheck", "lint", "format:check"]) {
+      if (tool === "format:check") npm("format");
+      const checked = npm(tool);
+      expect(checked.status, checked.output).toBe(0);
+    }
+
+    await writeFile(
+      at("src/handlers/views.hours.ts"),
+      // The day also has a break and time off.
+      view.replace('types: ["REGULAR"]', 'types: "all"'),
+    );
+    const changed = npm("test");
+    expect(changed.status).toBe(1);
+    expect(changed.output).toContain("GET /views/hours");
+  });
+
+  it("notices every planted bug that shows, and its message says to record the answers first", async () => {
+    const { directory, npm } = await project();
+    const before = await checkPlantedBugs({ directory });
+    expect(before.unrecorded).toBe(true);
+    expect(before.missed.length).toBeGreaterThan(5);
+    expect(plantedLines(before)).toContainEqual(
+      expect.stringMatching(/^note Do this first: run npm run answers, /),
+    );
+    expect(npm("answers").status).toBe(0);
+    const after = await checkPlantedBugs({ directory });
+    expect(after.unrecorded).toBe(false);
+    expect(after.missed).toEqual([]);
+    expect(after.undecided).toEqual([]);
+    expect(after.noticed).toBeGreaterThanOrEqual(before.missed.length);
+  });
+});

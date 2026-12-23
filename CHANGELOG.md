@@ -280,6 +280,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `npm run verify` and `--planted` fail when a run proves that the tests of a project miss a planted bug, with
+  `error E_PLANTED_BUG`. Before, they only warned, so a green `verify` said little about the tests. They still pass for a
+  bug that the time limit left out, for one that nobody can decide, and while a test file took no part. The first advice
+  is `npm run answers`, when its answers are not recorded yet. Migration: run it, read the answers, and write the check
+  that each line names.
 - `projectNames` adds the client to a name that two projects share, such as `Site (Acme)` and `Site (no client)`. Before,
   both had the same label in tables, forms, messages and files, such as the alerts of the shape `threshold-alert` and the
   CSV file of `scheduled-export`. Migration: where a rule, a test or a reader of such a file compares the label
@@ -1345,6 +1350,11 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- A generated project has `tests/answers.test.ts`. It asks every page, view and action in a workspace with entries at
+  the edges of days and weeks, a second person, a running timer, breaks and time off, far from UTC, and compares each
+  answer with the one that `npm run answers` recorded. It shows a later change of an answer. A person must read the
+  recorded answers once, because the test cannot know whether they are right. In code: `edgeWorkspace` and `everyAnswer`
+  from `/testing`.
 - The report of `checkInvariants` names each plan limit that no run reached, also in `unreachedPlanLimits`. An example is
   `billable: true` in `timeEntries.create`, which needs BASIC. `planLimits` in `/testing` lists the limits of operations.
 - The generated test of a Worker with D1 runs the scheduled jobs every three hours for a week. It ran them once, at the

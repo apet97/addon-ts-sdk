@@ -1,5 +1,7 @@
 /** The words of the planted-bug report: what npm run verify prints, and what the workflow reads back from it. */
 
+import { answersTest, recordedAnswers } from "../e2e.mjs";
+
 const missedCode = "E_PLANTED_BUG";
 const undecidedCode = "E_PLANTED_UNSTABLE";
 const nothingCode = "E_PLANTED_NONE";
@@ -14,6 +16,13 @@ const complete = ({ tried, planned, onlySlow }) =>
 /** Whether the tests noticed no bug at all, although every one was tried. One part of the bugs cannot say that. */
 export const nothingNoticed = (report) =>
   complete(report) && !report.part && report.tried > 0 && !report.noticed;
+
+/**
+ * Whether the run proves that the tests miss a bug. A bug that the time limit left out is not among the missed ones, and
+ * a test file that took no part could notice one of them.
+ */
+export const provesMiss = ({ missed, skipped }) =>
+  missed.length > 0 && !skipped.length;
 
 const quoted = (text) =>
   text === undefined ? "nothing" : JSON.stringify(text);
@@ -44,6 +53,14 @@ const failures = (report) => [
     ? [[nothingCode, nothingText(report)]]
     : []),
 ];
+
+/** What to do before a test for one bug: these tests are written already and wait for the answers to compare. */
+const firstStep = ({ missed, unrecorded }) =>
+  missed.length && unrecorded
+    ? [
+        `Do this first: run npm run answers, then read ${recordedAnswers} and correct the add-on where an answer is wrong. ${answersTest} asks each page, view and action in a workspace that has most of this data, and it compares nothing until then. Commit the file.`,
+      ]
+    : [];
 
 /** The first failed test in the TAP output of a test file and its error, on one line. */
 function failure(output) {
@@ -124,8 +141,10 @@ const notes = ({ untested, unreached, untried, slow, onlySlow, worker }) => [
 /** The lines that `create-clockify-addon --planted` prints. */
 export const plantedLines = (report) => [
   ...[...report.skipped.map(leftOut), ...failures(report)].map(
-    ([code, text]) => `warning ${code} ${text}`,
+    ([code, text]) =>
+      `${code === missedCode && provesMiss(report) ? "error" : "warning"} ${code} ${text}`,
   ),
+  ...firstStep(report).map((text) => `note ${text}`),
   ...report.unseen.map(
     ({
       places,
@@ -162,6 +181,7 @@ export const plantedCheck = (report) => {
         message: [
           ...unused,
           ...failures(report).map((line) => line.join(" ")),
+          ...firstStep(report),
         ].join("\n"),
       };
 };
@@ -174,19 +194,17 @@ export function plantedVerdict(output) {
   const lines = output.split("\n");
   const summary = lines.find((line) => line.startsWith(summaryStart));
   if (!summary || /^\D*\d+ of \d+ tried/.test(summary)) return;
-  const warnings = (codes) =>
+  const found = (codes) =>
     lines
-      .filter((line) =>
-        codes.some((code) => line.startsWith(`warning ${code} `)),
-      )
-      .map((line) => line.replace(/^warning /, ""));
+      .map((line) => line.replace(/^(?:error|warning) /, ""))
+      .filter((line) => codes.some((code) => line.startsWith(code + " ")));
   const failing = [missedCode, undecidedCode, nothingCode];
-  const ok = !warnings(failing).length;
+  const ok = !found(failing).length;
   return {
     ok,
     message: [
       ...(ok ? [summary] : []),
-      ...warnings([leftOutCode, ...failing]),
+      ...found([leftOutCode, ...failing]),
     ].join("\n"),
   };
 }

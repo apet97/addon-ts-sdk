@@ -41,6 +41,7 @@ const {
 const { impactLines } = await import("../src/impact.mjs");
 const { nextSteps } = await import("../src/next-steps.mjs");
 const { openLine, openQuestions } = await import("../src/open-questions.mjs");
+const { provesMiss } = await import("../src/planted/report.mjs");
 const { shapes } = await import("../src/shapes.mjs");
 const { counted } = await import("../src/text.mjs");
 const { waysToStart } = await import("../src/ways-to-start.mjs");
@@ -81,8 +82,8 @@ ${shapes.map(({ name, take }) => `                               ${name}: ${take
                                drift-report.json of clockify-ts-sdk, take the drifted operations from it. The
                                directory is one project or a folder of projects.
   --planted                    Break a copy of the add-on on purpose, one bug at a time, run the project's tests
-                               against each copy and warn for each bug that no test notices. npm run verify uses it;
-                               --ready and --workflow verify fail on such a bug. Exit code 0 with warnings.
+                               against each copy and name each bug that no test notices. Exit code 1 when a run
+                               proved that the tests miss a bug. npm run verify, --ready and --workflow verify use it.
   --within <seconds>           With --planted: end at this time and say how many of the bugs were tried.
   --part <number>/<of>         With --planted: try one part of the bugs, such as 1/2. All parts try each bug once.
   --json                       With --ready, --impact, --planted or --workflow: print the report as JSON.
@@ -563,6 +564,9 @@ try {
         ? JSON.stringify(report, null, 2)
         : plantedLines(report).join("\n"),
     );
+    // The workflow gives its own verdict about the bugs, beside that about the other checks of npm run verify.
+    if (provesMiss(report) && !(workflowRunsInvariants in process.env))
+      process.exitCode = 1;
   } else if (values.ready) {
     if (
       positionals.length > 1 ||

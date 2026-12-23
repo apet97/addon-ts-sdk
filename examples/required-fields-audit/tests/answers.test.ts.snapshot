@@ -1,0 +1,60 @@
+exports[`POST /actions/backfill 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "status": "started",
+      "subjectId": "~"
+    },
+    "jobs": [
+      "succeeded"
+    ]
+  },
+  "member": {
+    "status": 403
+  }
+}
+`;
+
+exports[`page /components/audit 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Required fields audit",
+      "Required fields audit",
+      "This workspace requires no entry fields.",
+      "Entry changes received for you: 0.",
+      "None of your entries miss a required field."
+    ]
+  },
+  "member": {
+    "status": 200,
+    "body": [
+      "Required fields audit",
+      "Required fields audit",
+      "This workspace requires no entry fields.",
+      "Entry changes received for you: 0.",
+      "None of your entries miss a required field."
+    ]
+  }
+}
+`;
+
+exports[`page /settings 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Required fields audit",
+      "Required fields audit",
+      "Run backfill to check the last 30 days of entries for every user. Webhooks keep the result current. Run it again after the workspace requires another field.",
+      "0 entries miss a required field."
+    ]
+  },
+  "member": {
+    "status": 403,
+    "body": []
+  }
+}
+`;

@@ -2,6 +2,8 @@
 
 `npm test` runs the tests offline, with no Clockify account, API key or server. A project with a page, a view or an action gets `tests/routes.test.ts`, one test for each of them. Fill in each test: seed, call, then check the exact reply, the workspace and the failure cases.
 
+When the handlers are written, run `npm run answers`. The generated `tests/answers.test.ts` asks each page, view and action, as the owner and as a member, and writes the answers to `tests/answers.test.ts.snapshot`. Read each answer: the file shows what the code does, not what is right. Correct the code where an answer is wrong, record again and commit the file. From then on `npm test` fails when an answer changes. When a change is right, record again and read what changed. The workspace of this test (`edgeWorkspace`) has an entry at the first instant of each day, a running timer, a break, time off, a second person and a time zone 14 hours ahead of UTC.
+
 ```ts
 test("POST /api/archive-tag", async (t) => {
   const twin = await startTwin(t);

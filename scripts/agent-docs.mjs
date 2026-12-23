@@ -290,7 +290,7 @@ const commands = {
   verify:
     "Run all checks and tests. Its last step is `planted`, for at most 60 s.",
   planted:
-    "Plant each bug in a copy of the project, and warn when no test notices it.",
+    "Plant each bug in a copy of the project, and fail when no test notices it.",
 };
 
 const variables = {

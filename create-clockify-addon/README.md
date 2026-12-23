@@ -191,19 +191,19 @@ files, review the files that `npm run doctor` reports as unused, run
 because each of them checks only a part. The generator also prints what is left
 to do before it, with the handlers that are still stubs.
 
-| Command               | Behavior                                                                                                                                           |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json`, replaces files of an older generator and creates missing ones. It keeps your edits.                 |
-| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                                    |
-| `npm run spec:check`  | Also reports missing, extra, edited or outdated generated files, verify scripts and Stop hook. Both checks are read-only.                          |
-| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass.           |
-| `npm run verify`      | Adds ESLint, Prettier, the project's tests and up to 60 s of `npm run planted`. Fails while a handler with work to do is still the generated stub. |
-| `npm run planted`     | Plants bugs in copies of the project and warns for each one that no test notices. See [Planted bugs](#planted-bugs).                               |
-| `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                          |
-| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                              |
-| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                                         |
-| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).                                              |
-| `npm run deploy`      | Worker projects only: verifies, deploys with Wrangler and checks the deployed `/manifest`. See [Deploy](#deploy).                                  |
+| Command               | Behavior                                                                                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json`, replaces files of an older generator and creates missing ones. It keeps your edits.                                                             |
+| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                                                                                |
+| `npm run spec:check`  | Also reports missing, extra, edited or outdated generated files, verify scripts and Stop hook. Both checks are read-only.                                                                      |
+| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass.                                                       |
+| `npm run verify`      | Adds ESLint, Prettier, the project's tests and up to 60 s of `npm run planted`. Fails while a handler with work to do is still the generated stub, and for a planted bug that no test notices. |
+| `npm run planted`     | Plants bugs in copies of the project and fails when no test notices one of them. See [Planted bugs](#planted-bugs).                                                                            |
+| `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                                                                      |
+| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                                                                          |
+| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                                                                                     |
+| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).                                                                                          |
+| `npm run deploy`      | Worker projects only: verifies, deploys with Wrangler and checks the deployed `/manifest`. See [Deploy](#deploy).                                                                              |
 
 The generator owns `src/generated/`, `manifest.json` and the
 `build-clockify-addon` skill in `.claude/skills` and `.agents/skills`. The skill
@@ -364,7 +364,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_OLDER_TIMERS`                                   | Read `timeEntries.listInProgress` too, and take from it the timers that started before the period. `timeEntriesIn` with `running: true` does not give them. A `// older-timers: <reason>` comment accepts a read where only entries that start in the period matter.                    |
 | `E_START_UNREAD`                                   | Read the answer of `ctx.jobs.start`. An open run refuses the start and can be past the data that changed. A `// start-unread: <reason>` comment accepts a start whose work a later run does anyway.                                                                                     |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                                                                                                            |
-| `E_PLANTED_BUG`                                    | Write the check that the message names. See [Planted bugs](#planted-bugs).                                                                                                                                                                                                              |
+| `E_PLANTED_BUG`                                    | Run `npm run answers` when the message says so, then write the check that it names. See [Planted bugs](#planted-bugs).                                                                                                                                                                  |
 | `E_PLANTED_UNSTABLE`                               | Give the test fixed data. Its answers differ from run to run and hide the effect of the bug.                                                                                                                                                                                            |
 | `E_PLANTED_NONE`                                   | No test notices any planted bug. Compare an answer with a value that the test works out itself.                                                                                                                                                                                         |
 | `E_PLANTED_TEST`                                   | Run `npm test` and correct this test. If it passes there, it must not read or change the text of `src` (list your own bug in `tests/planted.json`) or need `dist`. Use free ports and own files.                                                                                        |
@@ -446,8 +446,19 @@ In a project with `"runtime": "worker"`, a test can bundle `src` and run it in a
 the bug too, so such a test counts when it fails. The check records only what runs in Node, so it says "No
 test in Node runs this code" also when a Worker runs it.
 
-A missed bug prints `warning E_PLANTED_BUG` with the place, what somebody would see, and what to
-check. `npm run verify` still passes. `npm run ready` and `--workflow verify` fail.
+A missed bug prints `error E_PLANTED_BUG` with the place, what somebody would see, and what to
+check. `npm run planted`, `npm run verify`, `npm run ready` and `--workflow verify` fail for it. When a test
+file could not take part, it could be the one that notices the bug. Then the line is a `warning`, and only
+`npm run ready` and `--workflow verify` fail.
+
+A new project has a test that notices most of these bugs. `tests/answers.test.ts` asks each page, view and
+action, as the owner and as a member, in a workspace that has the difficult cases: an entry at the first
+instant of each day, a running timer, a break, time off, a second person and a time zone 14 hours ahead of UTC.
+Run `npm run answers` when the handlers are written. It records the answers in
+`tests/answers.test.ts.snapshot`. Read them: a recorded answer shows what the code does, not that it is right.
+From then on a changed answer fails `npm test`. Until then the test is skipped, and a missed bug says so. The
+test does not cover webhooks and what jobs do later, and it does not replace `tests/routes.test.ts`, which holds
+the answers that you worked out.
 
 `npm run verify` ends with `npm run planted -- --within 60`. After 60 s it stops and prints how many
 of the bugs it tried. That is no warning. Test files that call `checkInvariants` or start a Worker run
@@ -467,8 +478,8 @@ themselves, the bug gets `warning E_PLANTED_UNSTABLE`. What comes and goes from 
 the bug: an ID that the emulator draws at random, the order of two rows that only such an ID decides, or one
 more state of a page that a test reads until a job ends. A bug without an effect is printed as a `note`,
 because the changed code can mean the same. A run without `--part` in which no test notices any
-bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` and `E_PLANTED_TIME` fail
-`npm run ready`.
+bug gives `warning E_PLANTED_NONE`. `npm run verify` passes with a warning, because the time limit or chance
+can cause it. All warnings except `E_PLANTED_TEST` and `E_PLANTED_TIME` fail `npm run ready`.
 
 All test processes start at the same time of the clock, so a shown minute is the same in each run.
 

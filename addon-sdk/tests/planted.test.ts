@@ -30,6 +30,7 @@ import { bundleAddon } from "../../create-clockify-addon/src/workflow.mjs";
 import { noWorker } from "./node-needs";
 
 const repository = resolve(import.meta.dirname, "../..");
+const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
 const modules = join(repository, "node_modules");
 const ts = createRequire(join(repository, "package.json"))(
   "typescript",
@@ -1080,6 +1081,10 @@ test("two", () => {
       /^E_PLANTED_TEST Run npm test: tests\/two\.test\.ts fails in an unchanged copy .* a bug that only this test notices counts as missed\. .* It failed in "two": 'Set A_DATABASE'\nE_PLANTED_BUG src\/a\.ts:2: /;
     expect(plantedCheck(report)).toEqual({ ok: false, message: expect.stringMatching(named) });
     expect(plantedVerdict(plantedLines(report).join("\n"))).toEqual(plantedCheck(report));
+    // The test could notice the bug, so npm run verify warns and does not fail.
+    expect(plantedLines(report)).toContainEqual(expect.stringMatching(/^warning E_PLANTED_BUG /));
+    const words = [creator, directory, "--planted"];
+    expect(spawnSync(process.execPath, words, { encoding: "utf8" })).toMatchObject({ status: 0 });
     // It is no failure of its own.
     const noticed = { ...report, ok: true, missed: [] };
     // Yet a check that passes says that it did not use the test.
@@ -1133,7 +1138,7 @@ test("adds", () => assert.equal(total(60, 30, 0), 90));`),
         shows: "[wrong ? 'Bo, Ana' : 'Ana, Bo']",
         counts: "missed",
         pairs: 3,
-        line: /^warning E_PLANTED_BUG src\/a\.ts:2: .* With it, GET \/manifest answered 200: .*Bo, Ana.* instead of .*Ana, Bo/,
+        line: /^error E_PLANTED_BUG src\/a\.ts:2: .* With it, GET \/manifest answered 200: .*Bo, Ana.* instead of .*Ana, Bo/,
       },
     ],
     [

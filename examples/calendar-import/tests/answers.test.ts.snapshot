@@ -1,0 +1,176 @@
+exports[`POST /actions/accept 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "error": "Accept a day or a week."
+    }
+  },
+  "member": {
+    "status": 400,
+    "body": {
+      "error": "Accept a day or a week."
+    }
+  }
+}
+`;
+
+exports[`POST /actions/addRule 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "project": "Select one of the listed projects."
+      }
+    }
+  },
+  "member": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "project": "Select one of the listed projects."
+      }
+    }
+  }
+}
+`;
+
+exports[`POST /actions/addRule with every field 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "project": "Select one of the listed projects."
+      }
+    }
+  },
+  "member": {
+    "status": 400,
+    "body": {
+      "errors": {
+        "project": "Select one of the listed projects."
+      }
+    }
+  }
+}
+`;
+
+exports[`POST /actions/choose 1`] = `
+{
+  "owner": {
+    "status": 400,
+    "body": {
+      "error": "Open the page again and use its buttons."
+    }
+  },
+  "member": {
+    "status": 400,
+    "body": {
+      "error": "Open the page again and use its buttons."
+    }
+  }
+}
+`;
+
+exports[`POST /actions/connect 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": {
+      "message": "Nothing changed."
+    }
+  },
+  "member": {
+    "status": 200,
+    "body": {
+      "message": "Nothing changed."
+    }
+  }
+}
+`;
+
+exports[`POST /actions/removeRule 1`] = `
+{
+  "owner": {
+    "status": 404,
+    "body": {
+      "error": "You have no such rule. Open the page again."
+    }
+  },
+  "member": {
+    "status": 404,
+    "body": {
+      "error": "You have no such rule. Open the page again."
+    }
+  }
+}
+`;
+
+exports[`page /components/calendar 1`] = `
+{
+  "owner": {
+    "status": 200,
+    "body": [
+      "Calendar import",
+      "Calendar import",
+      "Connect your calendar first. Only you can see its address and its",
+      "events. An admin cannot see them.",
+      "Rules",
+      "A rule matches a title that has its keyword as whole words. The rule",
+      "with the longest keyword wins. An event without a rule stays out of",
+      "Clockify.",
+      "No rules yet.",
+      "Keyword (required)",
+      "One or more words of the title, such as standup.",
+      "Project (required)",
+      "Hidden Project",
+      "Joined Project (Mock Client)",
+      "Public Project",
+      "Task",
+      "The name of a task of the project, or empty.",
+      "Tags",
+      "Mock Tag",
+      "Save rule",
+      "Your calendar",
+      "Private iCal address",
+      "Status: not set.",
+      "In Google Calendar: Settings, your calendar, Secret address in iCal format.",
+      "Clear the saved secret",
+      "Connect"
+    ]
+  },
+  "member": {
+    "status": 200,
+    "body": [
+      "Calendar import",
+      "Calendar import",
+      "Connect your calendar first. Only you can see its address and its",
+      "events. An admin cannot see them.",
+      "Rules",
+      "A rule matches a title that has its keyword as whole words. The rule",
+      "with the longest keyword wins. An event without a rule stays out of",
+      "Clockify.",
+      "No rules yet.",
+      "Keyword (required)",
+      "One or more words of the title, such as standup.",
+      "Project (required)",
+      "Hidden Project",
+      "Joined Project (Mock Client)",
+      "Public Project",
+      "Task",
+      "The name of a task of the project, or empty.",
+      "Tags",
+      "Mock Tag",
+      "Save rule",
+      "Your calendar",
+      "Private iCal address",
+      "Status: not set.",
+      "In Google Calendar: Settings, your calendar, Secret address in iCal format.",
+      "Clear the saved secret",
+      "Connect"
+    ]
+  }
+}
+`;

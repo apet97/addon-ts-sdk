@@ -1,4 +1,5 @@
 import { workflowRunsInvariants } from "./approval.mjs";
+import { answerDay } from "./typescript.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
 /** What a generated test adds when the spec declares outside services or operator variables: a local receiver stands in for the services and gives each variable an example value. */
@@ -463,6 +464,31 @@ export function routeTests(routes, pages = []) {
     // action the way Clockify does, with a signed token. Run them with npm test. A failing handler prints a
     // [clockify-addon] line with the cause.
     ${[...opened, ...cases].join("\n\n")}`;
+}
+
+export const answersTest = "tests/answers.test.ts";
+/** What npm run answers writes. The file name is that of node:test. */
+export const recordedAnswers = answersTest + ".snapshot";
+
+/** tests/answers.test.ts: what each page, view and action answered when somebody last read the answers. */
+export function answerTests(requests, jobs) {
+  return `import {existsSync} from "node:fs";
+    import {test, type TestContext} from "node:test";
+    import {edgeWorkspace, everyAnswer, type AnswerRequest} from "@apet97/clockify-addon-sdk/testing";
+    import {startTwin} from "./twin.js";
+
+    // What the owner and a member get in a workspace with an entry at the start of every day, a running timer, breaks,
+    // time off and a time zone far from UTC. npm run answers records it in ${recordedAnswers}. From
+    // then on, a change of an answer fails. A recorded answer is not proven right: read it.
+    const recorded = existsSync(import.meta.filename + ".snapshot") || process.execArgv.includes("--test-update-snapshots");
+
+    async function unchanged(t:TestContext, request:AnswerRequest) {
+      if (!recorded) return t.skip("no recorded answers: run npm run answers");
+      t.assert.snapshot(await everyAnswer(
+        transport => startTwin(t, {...edgeWorkspace(${JSON.stringify(answerDay)}), transport}), request${jobs ? ", {jobs:true}" : ""}));
+    }
+
+    ${requests.map(({ name, request }) => `test(${JSON.stringify(name)}, t => unchanged(t, ${JSON.stringify(request)}));`).join("\n")}`;
 }
 
 /**
