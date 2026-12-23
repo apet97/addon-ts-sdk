@@ -536,7 +536,8 @@ that a tool can read. The checks are:
   (`// expense-units: <reason>`), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
-  the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), and a `stopTimer`
+  the answer fails with `E_RAW_SEND` (`// raw-send: <reason>`), a program that the
+  code starts with `E_OUTSIDE_UNDECLARED` (`// raw-program: <reason>`), and a `stopTimer`
   in a project that never looks for the answer that another timer ended fails with
   `E_OTHER_STOPPED` (`// other-stopped: <reason>`). A `timeEntriesIn` with
   `running: true` in an add-on that never reads `timeEntries.listInProgress`

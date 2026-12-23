@@ -15,7 +15,7 @@ For a message that must arrive, read `send-message.md`. When a person types the 
 
 `npm run verify` rejects:
 
-- `fetch` by itself or a network module, and a message to an undeclared service (`E_OUTSIDE_UNDECLARED`)
+- `fetch` by itself, a network module, another program such as `curl`, and a message to an undeclared service (`E_OUTSIDE_UNDECLARED`)
 - an address in the code (`E_OUTSIDE_ADDRESS`)
 - a body or a message for a service without `sends` (`E_OUTSIDE_SENDS`)
 - a call of a service with `reads` but without an example answer (`E_OUTSIDE_ANSWERS`)
@@ -23,7 +23,7 @@ For a message that must arrive, read `send-message.md`. When a person types the 
 - a variable read from the environment (`E_VARIABLE_UNDECLARED`)
 - a send with `ctx.outside` in a job, webhook or lifecycle hook, because nobody sees that it failed (`E_RAW_SEND`): use `ctx.deliver` from a job
 
-Only `E_RAW_SEND` accepts a comment: when the handler needs the answer and a repeat does no harm, such as a search by POST, write `// raw-send: <reason>` above the call. The check does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.
+Two of them accept a comment above the call. When the handler needs the answer and a repeat does no harm, such as a search by POST, write `// raw-send: <reason>`. When a program sends nothing, write `// raw-program: <reason>`. The check does not look inside an npm package, so do not add a package that calls the service: call its HTTP API. `npm run ready` lists the packages that the handlers use.
 
 ## Who gives each value
 

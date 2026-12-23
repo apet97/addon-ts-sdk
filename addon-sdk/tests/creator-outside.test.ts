@@ -171,6 +171,17 @@ const forms = {
   reexport: ["request(to);", ["E_OUTSIDE_UNDECLARED"]],
   namespaceModule: ["https.get(to);", ["E_OUTSIDE_UNDECLARED"]],
   boundModule: ["const { get } = https;\n  get(to);", ["E_OUTSIDE_UNDECLARED"]],
+  program: ['execFileSync("curl", [to]);', ["E_OUTSIDE_UNDECLARED"]],
+  namespaceProgram: ['programs.spawn("curl", [to]);', ["E_OUTSIDE_UNDECLARED"]],
+  lateProgram: [
+    'const { exec } = await import("node:child_process");\n  exec("curl " + to);',
+    ["E_OUTSIDE_UNDECLARED"],
+  ],
+  silentProgram: ['// raw-program:\n  execFileSync("pdftotext", [to]);', ["E_OUTSIDE_UNDECLARED"]],
+  acceptedProgram: [
+    '// raw-program: it reads a local file and sends nothing\n  execFileSync("pdftotext", [to]);',
+    [],
+  ],
   offline: ["if (http.STATUS_CODES[404]) return { ok: false };", []],
   // Reads of the environment.
   boundProcess: [
@@ -249,7 +260,9 @@ const forms = {
 } as const satisfies Record<string, readonly [string, readonly string[]]>;
 
 const helperImport = 'import { send } from "../lib/send.js";';
-const formImports = `import http from "node:http";
+const formImports = `import { execFileSync } from "node:child_process";
+import * as programs from "node:child_process";
+import http from "node:http";
 import * as https from "node:https";
 import * as processes from "node:process";
 import { env } from "node:process";
