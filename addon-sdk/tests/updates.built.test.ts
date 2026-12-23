@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { checkAddonReadiness, createFromShape } from "../../create-clockify-addon/src/index.mjs";
+import { checkAddonReadiness, createFromShape } from "create-clockify-addon";
 import {
   emptyProject,
   generated,

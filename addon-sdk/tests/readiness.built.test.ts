@@ -44,6 +44,7 @@ it(
       "components.render": "pass",
       "components.headers": "pass",
       "components.access": "pass",
+      "components.managers": "pass",
       "routes.success": "pass",
       // Only admins can call its one action.
       "actions.access": "skip",

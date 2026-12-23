@@ -4,7 +4,7 @@ import { verdict } from "./verdict.mjs";
 const generatedTests = "routes.test.ts";
 
 /** Whether a request to `path` goes to the route `pattern`, such as /api/imports/:id/undo. */
-const fits = (pattern, path) => {
+export const fits = (pattern, path) => {
   const [parts, given] = [pattern, path].map((text) => text.split("/"));
   return (
     parts.length === given.length &&
