@@ -8800,8 +8800,8 @@ export interface InvariantSetting {
     /** The code of the workspace's default currency: USD, EUR or JPY, which has no decimals. */
     readonly currency: string;
     /**
-     * The installing user's first day of the week (`settings.weekStart` of `users.getCurrentUser`): MONDAY, SUNDAY or
-     * SATURDAY.
+     * The installing user's first day of the week (`settings.weekStart` of `users.getCurrentUser`, `weekStart` of
+     * `memberProfiles.get`): MONDAY, SUNDAY or SATURDAY. `users.list` says MONDAY for everybody.
      */
     readonly weekStart: "MONDAY" | "SUNDAY" | "SATURDAY";
     /**
@@ -11622,7 +11622,8 @@ export declare class HttpError extends Error {
 }
 /** Return custom HTTP headers, status or a raw body. */
 export declare function httpResponse(value: AddonResponse): HttpResult;
-export declare function response(result: Result, format?: "default" | "json"): Promise<AddonResponse>;
+/** `parentOrigin` is the Clockify origin that may frame an `Html` result. Without it, no page may. */
+export declare function response(result: Result, format?: "default" | "json", parentOrigin?: string): Promise<AddonResponse>;
 export {};
 ```
 
@@ -12605,10 +12606,10 @@ export interface WriteOnceOptions<T> {
     /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
     readonly attempts?: number;
     /**
-     * Runs before each resend of a write Clockify refused for its own rate limit. A write through a job's
-     * `ctx.clockify` already checks the job's fence before every send; pass the check here for a write sent another way.
-     * What it throws ends the helper; nothing was applied, because Clockify refused the earlier send. What it returns
-     * is ignored, so a job's `ctx.fence` fits.
+     * Runs before each resend: of a write Clockify refused for its own rate limit, and of one that never left the
+     * add-on. A write through a job's `ctx.clockify` already checks the job's fence before every send; pass the check here
+     * for a write sent another way. What it throws ends the helper; nothing was applied by the earlier send. What it
+     * returns is ignored, so a job's `ctx.fence` fits.
      */
     readonly beforeResend?: () => unknown;
     /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
@@ -15068,7 +15069,7 @@ export interface RowPart {
 }
 /**
  * The page of a long list that the viewer asks for, from the page's `ctx.request.query`. Read `limit` rows from
- * `offset`, count them all, and give both to table or list: `{ rows, total, part }`. The block shows the buttons.
+ * `offset`, count them all, and give both to table, `{ rows, total, part }`, or list, `{ items, total, part }`. The block shows the buttons.
  * Give each such list on one page its own `name`.
  */
 export declare function rowPart(query: URLSearchParams | undefined, { name, limit }?: Partial<Pick<RowPart, "name" | "limit">>): RowPart;
@@ -15180,7 +15181,8 @@ export declare class HttpError extends Error {
 }
 /** Return custom HTTP headers, status or a raw body. */
 export declare function httpResponse(value: AddonResponse): HttpResult;
-export declare function response(result: Result, format?: "default" | "json"): Promise<AddonResponse>;
+/** `parentOrigin` is the Clockify origin that may frame an `Html` result. Without it, no page may. */
+export declare function response(result: Result, format?: "default" | "json", parentOrigin?: string): Promise<AddonResponse>;
 export {};
 ```
 
