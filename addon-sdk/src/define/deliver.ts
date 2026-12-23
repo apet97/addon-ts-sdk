@@ -74,11 +74,19 @@ export interface DeliveryMessage {
   /**
    * A person's decision to try a message again: a higher number than before. It starts over a message that the
    * receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have
-   * arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
+   * arrived, with the stored body. It never repeats a delivered message. A lost answer that the spec leaves needs
+   * `notReceived` too.
    * It also ends the wait that the receiver asked for when it got this message, with a 429 for example, because the
    * person can know that the receiver answers again. If it does not, its next answer starts a new wait.
    */
   readonly attempt?: number;
+  /**
+   * A person looked at the receiver and says that it does not have the message. With a higher `attempt` than before, an
+   * `unknown` message then goes out once more with its stored body and ID, also with `leave`. Never set it because of an
+   * HTTP status such as 503: the receiver can have the message then. When the address has a `readBack`, the receiver
+   * answers instead.
+   */
+  readonly notReceived?: boolean;
 }
 
 /** Where a message stands after a call of `ctx.deliver`. `sends` counts the sends to the present address. */
@@ -107,7 +115,7 @@ export type DeliveryResult =
   /**
    * The receiver may have the message, and nobody knows: its answer was lost, or it answered 2xx and `readAnswer` could
    * not read that answer. With `leave`, and after a 2xx answer, the add-on does not send it again by itself. With
-   * `readBack`, a later call asks the receiver again.
+   * `readBack`, a later call asks the receiver again. `notReceived` sends it again after a person looked there.
    */
   | { readonly status: "unknown"; readonly reason: string; readonly sends: number };
 
@@ -534,7 +542,7 @@ export function deliveries({
         'ctx.deliver needs the answer to one question: after a lost answer, send a message again or not? Record the decision "delivery.lostAnswer" in addon.spec.json and run npm run regenerate.',
       );
     const custom = checkMessage(message);
-    const { id, sign, attempt = 1, readAnswer } = message;
+    const { id, sign, attempt = 1, notReceived = false, readAnswer } = message;
     const receiver = target(service, message.to, true);
     const readBack =
       message.readBack === undefined ? undefined : target(service, message.readBack, false);
@@ -579,7 +587,8 @@ export function deliveries({
         ),
         // A body that may have arrived never changes. Another body is safe only when nobody has the message.
         // After a 2xx answer that nobody could read, only a person may repeat the message, and only if the spec allows
-        // a repeat. The receiver answers first when it can be asked about the address that got the message.
+        // a repeat or the person says that the message did not arrive. The same word starts over a lost answer that the
+        // spec leaves. The receiver answers first when it can be asked about the address that got the message.
         sql(
           `UPDATE clockify_addon_deliveries SET
              body = CASE WHEN ${anew} THEN ? ELSE body END, state = CASE WHEN ${anew} THEN ? ELSE 'waiting' END,
@@ -588,14 +597,15 @@ export function deliveries({
              attempt = CASE WHEN attempt < ? THEN ? ELSE attempt END, address = ?, sends = 0,
              unread = 0, hold_until = 0, tried_at = NULL, updated_at = ?
            WHERE ${WHERE} AND ((address <> ? AND state = 'waiting') OR (attempt < ? AND (state IN ('waiting', 'refused')
-             OR (state = 'unknown' AND unread = 1 AND ? = 1 AND address <> ?))))`,
+             OR (state = 'unknown' AND (? = 1 OR (unread = 1 AND ? = 1)) AND address <> ?))))`,
           [
             ...[first.body, first.state, first.reason, first.due].flatMap((value) => [
               attempt,
               value,
             ]),
             ...[time, attempt, attempt, address, time, ...key],
-            ...[address, attempt, lostAnswer === "send-again" ? 1 : 0, readBack ? address : ""],
+            ...[address, attempt, notReceived ? 1 : 0, lostAnswer === "send-again" ? 1 : 0],
+            readBack ? address : "",
           ],
         ),
         sql(`SELECT * FROM clockify_addon_deliveries WHERE ${WHERE}`, key),

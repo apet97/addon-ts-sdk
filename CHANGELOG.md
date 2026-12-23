@@ -1500,6 +1500,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `ctx.deliver` takes `notReceived: true` when a person looked at the receiver and the message is not there. With a higher
+  `attempt`, a message with the status `unknown` then goes out once more under its ID, also when the spec says `leave`.
+  Before, only a new ID could send it, which a receiver cannot recognize as a repeat. The add-on itself still never sends
+  a message again after a 503 or another lost answer.
 - `ctx.links.revoke(id, { subject })` also stops the page links of a subject, at once. A link that is made later works. A
   page link can last up to 92 days (`MAX_LINK_EXPIRY_SECONDS`), where 30 was the most. A client link for 60 days that an
   admin can withdraw had to be a feed link before, whose credential lands in the logs of a server.

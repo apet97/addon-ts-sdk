@@ -865,7 +865,7 @@ export interface RedactedClockifyError extends Error {
 }
 /** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
 export declare function redactClockifyError(error: unknown): RedactedClockifyError;
-/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain. */
+/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain and error lists. */
 export declare function formatAddonError(error: unknown, { source, request, job, workspaceId }: AddonErrorContext): string;
 /** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
 export declare function logAddonError(error: unknown, context: AddonErrorContext): void;
@@ -4887,7 +4887,7 @@ export interface RedactedClockifyError extends Error {
 }
 /** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
 export declare function redactClockifyError(error: unknown): RedactedClockifyError;
-/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain. */
+/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain and error lists. */
 export declare function formatAddonError(error: unknown, { source, request, job, workspaceId }: AddonErrorContext): string;
 /** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
 export declare function logAddonError(error: unknown, context: AddonErrorContext): void;
@@ -10328,6 +10328,8 @@ export interface PgClientLike {
         rows: readonly SqlRow[];
     }>;
     release(discard?: boolean): void;
+    on?(event: "error", listener: (error: Error) => void): unknown;
+    off?(event: "error", listener: (error: Error) => void): unknown;
 }
 /** The application owns the pool and closes it after the last request. */
 export interface PgPoolLike {
@@ -12245,11 +12247,19 @@ export interface DeliveryMessage {
     /**
      * A person's decision to try a message again: a higher number than before. It starts over a message that the
      * receiver does not have, with the body of this call. With `send-again` it also starts over a message that may have
-     * arrived, with the stored body. It never repeats a delivered message, nor a lost answer that the spec leaves.
+     * arrived, with the stored body. It never repeats a delivered message. A lost answer that the spec leaves needs
+     * `notReceived` too.
      * It also ends the wait that the receiver asked for when it got this message, with a 429 for example, because the
      * person can know that the receiver answers again. If it does not, its next answer starts a new wait.
      */
     readonly attempt?: number;
+    /**
+     * A person looked at the receiver and says that it does not have the message. With a higher `attempt` than before, an
+     * `unknown` message then goes out once more with its stored body and ID, also with `leave`. Never set it because of an
+     * HTTP status such as 503: the receiver can have the message then. When the address has a `readBack`, the receiver
+     * answers instead.
+     */
+    readonly notReceived?: boolean;
 }
 /** Where a message stands after a call of `ctx.deliver`. `sends` counts the sends to the present address. */
 export type DeliveryResult = 
@@ -12284,7 +12294,7 @@ export type DeliveryResult =
 /**
  * The receiver may have the message, and nobody knows: its answer was lost, or it answered 2xx and `readAnswer` could
  * not read that answer. With `leave`, and after a 2xx answer, the add-on does not send it again by itself. With
- * `readBack`, a later call asks the receiver again.
+ * `readBack`, a later call asks the receiver again. `notReceived` sends it again after a person looked there.
  */
  | {
     readonly status: "unknown";
@@ -13459,8 +13469,8 @@ import type { Values } from "./settings.js";
 export declare const LINK_HEADER = "x-addon-link";
 /** A link that omits expiresIn stays valid for seven days. */
 export declare const DEFAULT_LINK_EXPIRY_SECONDS = 604800;
-/** No link stays valid for longer than 30 days. */
-export declare const MAX_LINK_EXPIRY_SECONDS = 2592000;
+/** No page link stays valid for longer than 92 days, which is a quarter of a year. */
+export declare const MAX_LINK_EXPIRY_SECONDS = 7948800;
 /** The query parameter that carries a feed link credential. A client can send `Authorization: Bearer <credential>` instead. */
 export declare const FEED_KEY_PARAMETER = "key";
 /** Create signed links to the add-on's public pages and feeds. */
@@ -13476,7 +13486,10 @@ export interface AddonLinks {
         readonly subject: string;
         readonly expiresIn?: number;
     }): Promise<string>;
-    /** Revoke the current URL of a feed link's subject. Returns whether one was active. Page links expire instead. */
+    /**
+     * Stop every link that exists for the subject. A link that `url` makes later works. For a feed link, returns whether one
+     * was active. The add-on does not keep its page links, so for these it always returns true.
+     */
     revoke(id: string, options: {
         readonly subject: string;
     }): Promise<boolean>;
@@ -13528,6 +13541,8 @@ type Claims = {
     readonly expiresAt: number;
     /** The feed credential's nonce. Only the subject's current nonce is accepted. */
     readonly nonce?: string;
+    /** Which revocation of the subject a page link came after. The next one stops the link. Absent before the first one. */
+    readonly revocation?: string;
 };
 export declare function linkRoutes(links?: Readonly<Record<string, Link<Uses, Values>>>): LinkRoute[];
 /**
