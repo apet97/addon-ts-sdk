@@ -1400,6 +1400,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `input.wrong` of `--ready` sends a wrong value for each query parameter alone, beside all of them together, also for the
   fields of a filter that the page shows, and for a view that reads a query which the spec does not declare. Before, a
   page passed that checks one parameter and breaks on the next.
+- `E_PARTIAL_UPDATE` of `--check` also finds a member list that the code builds again from the user IDs, as in
+  `project.memberships.map(({ userId }) => ({ userId }))`: it keeps each member and clears the hourly and cost rate of all.
+  It also follows the bodies that `list.push(…)` adds to the list of a bulk update.
 
 ### Maintainer tools
 
