@@ -2984,7 +2984,9 @@ describe("durable jobs", () => {
     await db.run(
       sql("UPDATE clockify_job_subjects SET state = 'retired' WHERE id = ?", [id("130")]),
     );
-    await expect(build("one-per-job")).rejects.toThrow(/unknown stage or state/);
+    await expect(build("one-per-job")).rejects.toThrow(
+      /unknown stage or state: job sync of workspace \S+ is in the state retired, .*Start the version that has it/,
+    );
     await db.run(
       sql("UPDATE clockify_job_subjects SET state = 'succeeded' WHERE id = ?", [id("130")]),
     );

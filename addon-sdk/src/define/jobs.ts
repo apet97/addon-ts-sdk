@@ -255,7 +255,9 @@ async function restoreOpenSlots(
         byKind.get(kind)?.machine !== current.machine ||
         !current.machine.table.states.includes(state)
       )
-        throw new AddonDefinitionError("Cannot restore a job slot for an unknown stage or state.");
+        throw new AddonDefinitionError(
+          `Cannot restore a job slot for an unknown stage or state: job ${current.machine.name} of workspace ${sqlText(row.workspace_id, "workspace_id")} is in the state ${state}, which another version of the add-on stored. Start the version that has it, or give the job a state of this version in a migration.`,
+        );
       const key = openKey(
         current.machine.table,
         {
