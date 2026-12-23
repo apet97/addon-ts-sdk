@@ -36,7 +36,7 @@ const off = dayOff(
 );
 ```
 
-`timeOff` holds the rows of `timeOff.list` from a day before to a day after, `holidays` those of `holidays.list` and `groups` those of `userGroups.list`. Each operation that you read for this belongs in `uses`, `memberProfiles.get` and `workspaces.get` too. Do not write these rules again. A half day gives its hours in `halfDayHours`, and its `period` is the whole day. Two requests can hold the same hours. A pending request is no day off.
+`timeOff` holds the rows of `timeOff.list` from a day before to a day after, `holidays` those of `holidays.list` and `groups` those of `userGroups.list`. Each operation that you read for this belongs in `uses`, `memberProfiles.get` and `workspaces.get` too. Do not write these rules again. A half day gives its hours in `halfDayHours`, and its `period` is the whole day. Two requests can hold the same hours. A night off is two requests, until midnight and from midnight, and it counts for the day on which it begins. A pending request is no day off.
 
 Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows. `distinctNames(people)` does the same for a list of people that the handler has read already. `projectNames` adds the client to the name of two projects in the same way.
 

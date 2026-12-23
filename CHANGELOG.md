@@ -284,7 +284,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   both had the same label in tables, forms, messages and files, such as the alerts of the shape `threshold-alert` and the
   CSV file of `scheduled-export`. Migration: where a rule, a test or a reader of such a file compares the label
   with the name of the project, expect the client beside a shared name, or compare the ID. The page of the shape
-  `team-report` does the same for the projects that it shows.
+  `team-report` does the same.
 - The proposal asks `delivery.freeDays` when the request speaks of reminders, a scheduled job sends messages and no
   handler reads on which days a person works. A person who works part time then gets a reminder on a free day.
   Migration: read `workingDays` with `memberProfiles.get`, or answer `any-day` with a reason.
@@ -700,6 +700,28 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
+  more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
+  before the seventh day. That stood in a line with `pass`.
+- `--deploy` warns when nobody has approved the proposal, as `--ready` does.
+- `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
+  fail. A total without this person would be wrong.
+- `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up
+  the queries that one run on D1 may send, and the other messages waited for up to 33 hours.
+- `--ready` always says why it ends. A check that breaks is a failed line with its error, and the other checks stay. The
+  check of the planted bugs tries again when it cannot delete a folder in which a process still writes.
+- `dayOff` counts a night of time off, which Clockify takes only as two requests in hours, for the day on which it begins.
+  It reads the working time of a person only when that person has time off on the day, so a form such as `P1D` no longer
+  throws for the others. `approval-nudges` leaves out only the person with such a time. Before, nobody got a reminder.
+- `scheduledWeek` does not count a run as failed when the emulator has no recorded answer for its request (HTTP 501) and no
+  other job ran at that time. The line of the job says that the run was not tested, and names the request.
+- `E_OUTSIDE_UNDECLARED` sees a program that the code starts with `node:child_process`, such as `curl`. When the program
+  sends nothing, write `// raw-program: <reason>` above the call.
+- The CSV files of `data-feeds` and `scheduled-export` come from `csv()` of the kit, so one rule decides which text gets an
+  apostrophe. Their lines end with a line feed. Migration: a reader that splits the file at a carriage return and a line
+  feed must also take a line feed alone.
+- The shape `team-report` shows the client beside a project name that two projects share, also when only one of them has
+  time in the range. It asks for `projects.list`, and so for the scope `PROJECT_READ`.
 - The advice of `E_BARE_WRITE` names the `read` of `writeOnce` for a write that does not name its record, such as
   `invoiceItems.delete`. Without it, `writeOnce` gives up after one refusal for the rate limit.
 - `npm run ready` no longer takes the word "since" in the title of a test for a test of the first day of a new rate
