@@ -8388,6 +8388,9 @@ export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
 export type { NewPerson } from "./new-person.js";
+export { planLimits, type PlanLimit } from "./plan-limits.js";
+export { edgeWorkspace, type EdgeWorkspace } from "./edge-workspace.js";
+export { everyAnswer, type AnswerRequest } from "./every-answer.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
 export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1.js";
 export { clockedWorker, scheduledWeek, type ScheduledWeek, type ScheduledWeekOptions, } from "./worker-week.js";
@@ -8429,6 +8432,7 @@ import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
 import type { InvariantRecords } from "./records.js";
 import { type OutsideReceiver } from "./outside.js";
 import { type TwinRefusal } from "./refusals.js";
+import { type PlanLimit } from "./plan-limits.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
@@ -8858,6 +8862,12 @@ export interface InvariantReport {
     readonly untried: readonly string[];
     /** Why the emulator refused a write that a handler tried and that no run made, for lack of a measured answer. */
     readonly refusedWrites: Readonly<Record<string, string>>;
+    /**
+     * What the plans from `minimalSubscriptionPlan` on do not all have, by operation of the add-on, and what no request of
+     * a run was refused for. No rule saw what the add-on does there. An add-on that never sends such a request does not
+     * meet the limit, so `ok` can be true.
+     */
+    readonly unreachedPlanLimits: readonly PlanLimit[];
 }
 /** Built-in rules, also reported by name. */
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
@@ -8974,6 +8984,11 @@ export {};
 ### testing/shown-ids.d.ts
 
 ```ts
+/**
+ * What a page says to a reader: no comment, no script, no style, no tag and no attribute, such as the value of an
+ * option. The text of a field is left out too, because a person may have typed an ID there.
+ */
+export declare const said: (html: string) => string;
 /**
  * The records of the workspace whose ID a page shows although they have a name, such as `project Site`. When two records
  * of one kind have the same name, the ID may tell them apart.
@@ -9577,6 +9592,126 @@ interface Workspace {
 /** Add a person to the emulator's workspace, like its second person but with a role of their own. Returns the ID. */
 export declare function addPerson({ workspaceId, userId, state }: Workspace, { name, role, manages, left }?: NewPerson): string;
 export {};
+```
+
+### testing/plan-limits.d.ts
+
+```ts
+import type { CapabilityEntity } from "@apet97/clockify115-sdk/capabilities";
+/** What a request can hold that needs a higher plan than the operation itself, in words. */
+export declare const planFacts: readonly (readonly [string, CapabilityEntity])[];
+/** A part of an operation that Clockify refuses on the lower plans. */
+export interface PlanLimit {
+    readonly operation: string;
+    /** The lowest plan on which Clockify accepts it. */
+    readonly requiredPlan: string;
+    /** What a request holds that needs this plan, in words. */
+    readonly needs: readonly string[];
+}
+type CanPerform = typeof import("@apet97/clockify115-sdk/capabilities").canPerform;
+/**
+ * The parts of these operations that a workspace on `plan` does not have, although it has the operation. `canPerform`
+ * is the function of `@apet97/clockify115-sdk/capabilities`, which knows the plan of each feature.
+ */
+export declare const planLimits: (canPerform: CanPerform, operations: readonly string[], plan: string) => PlanLimit[];
+/** Which plan limits of an add-on the runs reached. */
+export interface PlanWatch {
+    /** Look at a request of the add-on and at the answer. `request` still has its body. */
+    see(request: Request, response: Response, world: {
+        readonly plan: string;
+        readonly state: Readonly<Record<string, unknown>>;
+    }): Promise<void>;
+    /** The limits for which no run had a request of the add-on that Clockify refused. */
+    unreached(): PlanLimit[];
+}
+/** Watch the plan limits of these operations. `lowest` is the lowest plan that the add-on supports. */
+export declare function watchPlans(operations: readonly string[], lowest: string): Promise<PlanWatch | undefined>;
+export {};
+```
+
+### testing/edge-workspace.d.ts
+
+```ts
+/** The records that the emulator starts every workspace with, and an entry of this one. All have time on them. */
+export declare const records: {
+    readonly user: "000000000000000000000002";
+    readonly client: "000000000000000000000d01";
+    readonly project: "000000000000000000000a01";
+    readonly task: "000000000000000000000b01";
+    readonly tag: "000000000000000000000c01";
+    readonly entry: "5eed00000000000000000001";
+};
+type Money = {
+    readonly amount: number;
+    readonly currency: string;
+};
+/** A time entry as the emulator takes it. A type, because the emulator's rows have an index signature. */
+type EdgeEntry = {
+    readonly id: string;
+    readonly userId: string;
+    readonly description: string;
+    readonly projectId: string | null;
+    readonly taskId: string | null;
+    readonly tagIds: readonly string[];
+    readonly billable: boolean;
+    readonly type: string;
+    readonly hourlyRate: Money;
+    readonly costRate: Money;
+    readonly timeInterval: {
+        readonly start: string;
+        readonly end: string | null;
+        readonly duration: string | null;
+    };
+};
+/** The options for `startTwin`: the clock, the time zone of the installing user and the entries. */
+export interface EdgeWorkspace {
+    readonly now: string;
+    readonly timeZone: string;
+    readonly seed: {
+        readonly users: readonly (Record<string, unknown> & {
+            readonly id: string;
+        })[];
+        readonly entries: readonly EdgeEntry[];
+    };
+}
+/** The people of the workspace. The owner installs the add-on. */
+export declare const people: {
+    readonly owner: "000000000000000000000002";
+    readonly member: "0000000000000000000000b2";
+};
+/**
+ * A person without entries, and entries of two people around `day` (YYYY-MM-DD), in a time zone 14 hours ahead of UTC. An entry starts at the first
+ * instant of every day, in that zone and in UTC, so also at both ends of each day, week and month. All have different
+ * lengths, and some lack a description, a project and a tag and are not billable. On `day` there are also a running
+ * timer, a break, a holiday and time off. In both zones it is `day` now.
+ */
+export declare function edgeWorkspace(day: string): EdgeWorkspace;
+export {};
+```
+
+### testing/every-answer.d.ts
+
+```ts
+import type { TwinEmulator } from "./emulator.js";
+import type { OpenTwinOptions, Twin } from "./twin.js";
+/**
+ * A request of a page, a view or an action, as a person makes it. In the path and the body, `{user}`, `{client}`,
+ * `{project}`, `{task}`, `{tag}` and `{entry}` stand for the ID of such a record.
+ */
+export interface AnswerRequest {
+    readonly path: string;
+    /** `PAGE` opens a component of the manifest. */
+    readonly method: "GET" | "POST" | "PAGE";
+    readonly body?: object;
+}
+/**
+ * What the owner and a member of the workspace get for one request, and what the add-on sends to Clockify for it.
+ * `start` starts the add-on in `edgeWorkspace`, with the transport that this function gives it. With `jobs`, the add-on's
+ * scheduled jobs and its set-up run first, and the jobs that the request starts end before the next one. The generated `tests/answers.test.ts` compares the result with the recorded one.
+ */
+export declare function everyAnswer<E extends TwinEmulator>(start: (transport: OpenTwinOptions<E>["transport"]) => Promise<Twin<E>>, { method, body, ...request }: AnswerRequest, { jobs }?: {
+    readonly jobs?: boolean;
+}): Promise<Record<string, unknown>>;
 ```
 
 ### testing/entry-steps.d.ts

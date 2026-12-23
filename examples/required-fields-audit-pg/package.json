@@ -56,7 +56,7 @@
         "@apet97/clockify115-testkit": "6bbf659979d60245",
         "@types/node": "8dc122d0fa7c5405",
         "eslint": "97cc8ec7a2ae99b8",
-        "prettier": "50fb85cd4bbfa6a5",
+        "prettier": "32e952b8476065e3",
         "tsx": "ce51319b7b5bf328",
         "typescript": "664b9cece02e9dc9",
         "typescript-eslint": "321cdd9c54bc1649",
