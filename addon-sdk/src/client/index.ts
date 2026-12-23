@@ -358,12 +358,8 @@ export class ClockifyAddonClient {
       const controller = new AbortController();
       const timeoutError = new Error("Clockify add-on request timed out.");
       const timeout = setTimeout(() => controller.abort(timeoutError), this.timeoutMs);
-      const abortListeners = callerSignals.map((signal) => {
-        const listener = () => controller.abort(signal.reason);
-        signal.addEventListener("abort", listener, { once: true });
-        return { signal, listener };
-      });
-      const signal = controller.signal;
+      // The caller's signals stay on the response, so that they also end a body that the caller reads.
+      const signal = AbortSignal.any([controller.signal, ...callerSignals]);
       let response: Response | undefined;
       let retry: ClockifyAddonClientRetryInfo;
       let onAbort!: () => void;
@@ -377,9 +373,10 @@ export class ClockifyAddonClient {
       const dispatch = async (): Promise<
         { value: T } | { retry: ClockifyAddonClientRetryInfo }
       > => {
-        const stopped = callerSignals.find((signal) => signal.aborted);
-        if (stopped) throw stopped.reason;
-        const received = await this.fetch(url, {
+        signal.throwIfAborted();
+        // Workers refuse a global fetch that is called as a method of another object.
+        const { fetch } = this;
+        const received = await fetch(url, {
           ...init,
           redirect: "manual",
           headers: new Headers(requestHeaders),
@@ -438,8 +435,6 @@ export class ClockifyAddonClient {
       } finally {
         signal.removeEventListener("abort", onAbort);
         clearTimeout(timeout);
-        for (const { signal, listener } of abortListeners)
-          signal.removeEventListener("abort", listener);
       }
       this.notifyRetry(retry);
       await sleepOrAbort(retry.delayMs, callerSignals, this.sleep);
