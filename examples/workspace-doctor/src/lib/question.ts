@@ -21,7 +21,6 @@ export const questionFields = [
     name: "What looks wrong",
     value: "Anything unexpected",
     allowedValues: Object.keys(SYMPTOMS),
-    required: true,
   }),
   text({
     id: "member",
