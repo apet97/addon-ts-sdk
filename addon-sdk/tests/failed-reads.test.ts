@@ -260,8 +260,10 @@ describe("a read of Clockify that fails in a route", () => {
   );
 
   it("does not ask for a retry that cannot help", async () => {
-    const refused = (status: number, message: string, code = 1) => () =>
-      Response.json({ message, code }, { status });
+    const refused =
+      (status: number, message: string, code = 1) =>
+      () =>
+        Response.json({ message, code }, { status });
     for (const [answer, status, text] of [
       [refused(403, "Forbidden"), 403, "Clockify does not give you access to this."],
       [refused(403, "Wrong subscription plan"), 403, "The Clockify plan of this workspace"],

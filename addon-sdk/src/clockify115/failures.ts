@@ -98,14 +98,10 @@ async function providerFailure(
   }
   // Clockify also refuses with 400 what the plan leaves out, such as a report over 31 days on the plan FREE. A feature that
   // a setting turned off has the same code in the SDK, but only the text about a plan names the plan.
-  const plan =
-    code === "feature_unavailable" && messages.some((value) => /\bplan\b/i.test(value));
+  const plan = code === "feature_unavailable" && messages.some((value) => /\bplan\b/i.test(value));
   if (status === 400 && plan) return { kind: "forbidden", reason: "plan" };
   if (status === 401 || status === 403) {
-    if (
-      plan ||
-      messages.some((value) => matchesError(errors.match, "addon.plan", value.trim()))
-    )
+    if (plan || messages.some((value) => matchesError(errors.match, "addon.plan", value.trim())))
       return { kind: "forbidden", reason: "plan" };
     if (messages.some((value) => matchesError(errors.match, "addon.permission", value)))
       return { kind: "forbidden", reason: "permission" };

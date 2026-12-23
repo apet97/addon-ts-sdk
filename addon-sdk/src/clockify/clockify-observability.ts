@@ -214,7 +214,8 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
           ? "Several errors"
           : safeText(text);
     const cause = data(value, "cause");
-    const parent = cause !== undefined && remaining > 0 ? copy(cause, depth + 1, service) : undefined;
+    const parent =
+      cause !== undefined && remaining > 0 ? copy(cause, depth + 1, service) : undefined;
     const request = errorRequest(value);
     if (Array.isArray(errors)) {
       const children: RedactedClockifyError[] = [];

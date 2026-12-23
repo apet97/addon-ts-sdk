@@ -480,9 +480,9 @@ describe("ClockifyAddonClient", () => {
 
     await expect(client.request(["v1"])).rejects.toBe(sleepError);
     expect(addEventListener).toHaveBeenCalled();
-    expect(removeEventListener.mock.calls.map(([type, listener]) => [type, listener])).toStrictEqual(
-      addEventListener.mock.calls.map(([type, listener]) => [type, listener]),
-    );
+    expect(
+      removeEventListener.mock.calls.map(([type, listener]) => [type, listener]),
+    ).toStrictEqual(addEventListener.mock.calls.map(([type, listener]) => [type, listener]));
   });
 
   it("cancels a discarded retry response before sleeping and ignores cancellation failures", async () => {

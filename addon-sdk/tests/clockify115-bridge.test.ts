@@ -1219,11 +1219,7 @@ describe("sanitized SDK failures", () => {
       [401, { code: 4017, message: "Token expired" }, { kind: "expired" }],
       [401, undefined, { kind: "expired" }],
       // The time-off list of a person whom the caller may not see (live-time-off-details.json, row 97).
-      [
-        401,
-        { code: 401, message: "Unauthorized" },
-        { kind: "forbidden", reason: "permission" },
-      ],
+      [401, { code: 401, message: "Unauthorized" }, { kind: "forbidden", reason: "permission" }],
       // A project manager on the plan ENTERPRISE, where only admins see rates (repeats-project-manager-r13.json).
       [
         403,
