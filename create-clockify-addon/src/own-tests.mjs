@@ -2,6 +2,7 @@ import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupCheck } from "./cleanup.mjs";
+import { removeFolder } from "./project-tools.mjs";
 import { routesCheck } from "./tested-routes.mjs";
 import { listsCheck } from "./traffic.mjs";
 import { jobsCheck, workSeen } from "./work-seen.mjs";
