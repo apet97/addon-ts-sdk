@@ -194,8 +194,10 @@ export async function main(load, output, again) {
     {
       exampleDeliveries,
       fillWorkspace,
+      formatRefusal,
       limitedSettings,
       openTwin,
+      refusalLog,
       watchMessages,
     },
     { LINK_HEADER, redefineAddon },
@@ -228,8 +230,10 @@ export async function main(load, output, again) {
   // The twin's clock starts at this machine's time, so a handler that reads the machine's clock finds its records too.
   const now = again?.now ?? new Date().toISOString();
   const jobs = watchMessages(addon, undefined, again?.first);
+  /** The refusals that say something about the add-on, and not about a value or a failure that a check made up. */
+  const refusals = refusalLog();
+  const quiet = () => !traffic.counts("refusals");
   let emulator;
-  let unlogged;
   let limited;
   let twin;
   const isPaged = (operation) =>
@@ -298,7 +302,6 @@ export async function main(load, output, again) {
     );
     giveOddNames(emulator.state);
     limited = limitedSettings(emulator, manifest.settings);
-    ({ fetch: unlogged } = emulator);
     return timedEmulator(emulator, timed);
   };
   const traffic = watchTraffic(
@@ -511,7 +514,7 @@ export async function main(load, output, again) {
         ? `An update of the add-on reset fields that its body does not name. ${lost.join(" ")}`
         : compared
           ? "Each update of the add-on kept the fields that its body does not name."
-          : "The add-on sent no update that replaces a record.",
+          : "The add-on sent no update that replaces a record in this run.",
     });
     if (storage.db) {
       // Every table, not only the installation store: a handler may copy the token anywhere.
@@ -571,10 +574,7 @@ export async function main(load, output, again) {
         }),
         transport: (request, next) =>
           second.transport(request, () =>
-            traffic.transport(
-              request,
-              traffic.counts("refusals") ? next : unlogged,
-            ),
+            traffic.transport(request, refusals.watch(next, quiet)),
           ),
         env: {
           codec: links.codec,
@@ -650,8 +650,6 @@ export async function main(load, output, again) {
           message: "The add-on reported no errors.",
         },
   );
-  // The twin writes a line for each kind of request that the emulator refused the add-on.
-  const refusals = logs.lines.filter((line) => line.includes("E_TWIN_REFUSAL"));
   const messages = {
     now,
     senders: jobs.senders(),
@@ -659,5 +657,12 @@ export async function main(load, output, again) {
     over: jobs.over && !jobs.unclear,
     undone: jobs.leftUndone(),
   };
-  await writeFile(output, JSON.stringify({ checks, refusals, messages }));
+  await writeFile(
+    output,
+    JSON.stringify({
+      checks,
+      refusals: refusals.refusals.map(formatRefusal),
+      messages,
+    }),
+  );
 }

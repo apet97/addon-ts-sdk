@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
+import { checkAddonReadiness, createFromShape } from "../../create-clockify-addon/src/index.mjs";
 import {
+  emptyProject,
   generated,
   handlerFile,
   project,
@@ -57,6 +58,38 @@ it(
     expect(wrong.ready).toBe(false);
     expect(wrong.test.status).not.toBe(0);
     expect(wrong.test.output).toMatch(lost);
+  },
+  readinessTimeoutMs,
+);
+
+// Nothing in the workspace says what a person types into the first form, so the check makes the value up.
+it(
+  "compares the updates of a job that a form with a made-up value started",
+  async () => {
+    const { directory, at } = await emptyProject();
+    await createFromShape({ directory, shape: "bulk-fix" });
+    const kept = async () => {
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
+      return checks.find(({ id }) => id === "updates.kept");
+    };
+    expect(await kept()).toMatchObject({ status: "pass" });
+    const job = at("src/handlers/jobs.fix.ts");
+    const text = await readFile(job, "utf8");
+    const whole = "timeEntryUpdate.body(entry, change(text))";
+    expect(text).toContain(whole);
+    await writeFile(
+      job,
+      text.replace(
+        whole,
+        "{ start: entry.timeInterval!.start!, ...change(text) } /* partial-update: this test looks at what the run shows */",
+      ),
+    );
+    expect(await kept()).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(
+        /E_PARTIAL_UPDATE timeEntries\.update changed .*projectId from \S+ to nothing/,
+      ),
+    });
   },
   readinessTimeoutMs,
 );
