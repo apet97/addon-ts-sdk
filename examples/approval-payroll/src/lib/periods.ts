@@ -75,7 +75,8 @@ export interface Period {
   /** Export attempts so far, across preparations. Each attempt has its own job subject and send. */
   readonly attempts: number;
   /**
-   * Set when time changed after a send was attempted. The export is not sent again. digests holds the digest that
+   * Set when time changed after a send was attempted, and removed when the answer says that the payroll system does not
+   * have the batch. With it, the export is not sent again. digests holds the digest that
    * was last read for each person whose time changed, "" for no time left.
    */
   readonly changedAfterExport?: {

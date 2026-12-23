@@ -139,8 +139,15 @@ export async function payrollSink() {
   const committed = new Map<string, unknown>();
   const faults: SinkFault[] = [];
   let hung: (() => void) | undefined;
+  /** What happens in Clockify while the payroll system has one batch and has not answered. */
+  let meanwhile: (() => Promise<void>) | undefined;
   const receiver = await outsideReceiver(shipped.definition.outside);
-  receiver.answer = ({ method, path, headers, body: text }): OutsideAnswer => {
+  receiver.answer = async ({
+    method,
+    path,
+    headers,
+    body: text,
+  }): Promise<OutsideAnswer> => {
     const id = /^\/batches\/([0-9a-f]+)$/.exec(path)?.[1];
     if (method === "GET" && id) return committed.has(id) ? 200 : 404;
     if (method !== "POST" || path !== "/batches") return 404;
@@ -162,6 +169,9 @@ export async function payrollSink() {
       committed: commit,
     });
     if (commit) committed.set(body.batchId, body);
+    const event = meanwhile;
+    meanwhile = undefined;
+    await event?.();
     switch (fault) {
       case "fail-before":
       case "fail-after":
@@ -187,6 +197,8 @@ export async function payrollSink() {
     faults,
     /** Resolves when a hang-after request has been kept. */
     hang: () => new Promise<void>((resolve) => (hung = resolve)),
+    /** Do this once, while the payroll system has the next batch and has not answered. */
+    during: (event: () => Promise<void>) => void (meanwhile = event),
     /** Committed batches by period start. The payroll system does not deduplicate. */
     commitsOf(start: string) {
       return received.filter((item) => item.start === start && item.committed)

@@ -50,20 +50,20 @@
   {
     "bug": "a line that pays only billable time",
     "file": "src/lib/time.ts",
-    "from": "    if (end) seconds +=",
-    "to": "    if (end && entry.billable) seconds +="
+    "from": "    if (end)\n      seconds.set(",
+    "to": "    if (end && entry.billable)\n      seconds.set("
   },
   {
     "bug": "a line that counts a running timer up to now",
     "file": "src/lib/time.ts",
-    "from": "    if (end) seconds += Math.round((Date.parse(end) - began) / 1000);",
-    "to": "    seconds += Math.round(((end ? Date.parse(end) : Date.now()) - began) / 1000);"
+    "from": "    if (end)\n      seconds.set(\n        start,\n        seconds.get(start)! + Math.round((Date.parse(end) - began) / 1000),\n      );",
+    "to": "    seconds.set(\n      start,\n      seconds.get(start)! +\n        Math.round(((end ? Date.parse(end) : Date.now()) - began) / 1000),\n    );"
   },
   {
     "bug": "a line that sends the week's two instants to the entry list as they are",
     "file": "src/lib/time.ts",
-    "from": "  for await (const entry of timeEntriesIn(\n    clockify,\n    { start: new Date(from).toISOString(), end: new Date(to).toISOString() },\n    { userId: user.id, running: true, types: [\"REGULAR\"] },\n  )) {",
-    "to": "  for (const entry of (await clockify.timeEntries.listForUser({ userId: user.id, start: new Date(from).toISOString(), end: new Date(to).toISOString(), 'page-size': 200 })).filter((item) => (item.type ?? 'REGULAR') === 'REGULAR' && Date.parse(item.timeInterval.start) >= from && Date.parse(item.timeInterval.start) < to)) {"
+    "from": "  for await (const entry of timeEntriesIn(\n    clockify,\n    {\n      start: new Date(bounds(starts[0]!).from).toISOString(),\n      end: new Date(bounds(starts.at(-1)!).to).toISOString(),\n    },\n    { userId: user.id, running: true, types: [\"REGULAR\"] },\n  )) {",
+    "to": "  const from = bounds(starts[0]!).from;\n  const to = bounds(starts.at(-1)!).to;\n  for (const entry of (\n    await clockify.timeEntries.listForUser({\n      userId: user.id,\n      start: new Date(from).toISOString(),\n      end: new Date(to).toISOString(),\n      \"page-size\": 200,\n    })\n  ).filter(\n    (item) =>\n      (item.type ?? \"REGULAR\") === \"REGULAR\" &&\n      Date.parse(item.timeInterval.start) >= from &&\n      Date.parse(item.timeInterval.start) < to,\n  )) {"
   },
   {
     "bug": "a batch that names the week's first approver after a re-approval",
@@ -112,5 +112,11 @@
     "file": "src/lib/workflow.ts",
     "from": "return { ok: true, stage: result.stage, message: \"Approved.\" };",
     "to": "return { ok: true, stage: \"open\", message: \"Approved.\" };"
+  },
+  {
+    "bug": "time that changed during a refused export leaves the week stuck",
+    "file": "src/lib/jobs.ts",
+    "from": "const kept: Period = { ...current, changedAfterExport: undefined };",
+    "to": "const kept: Period = current;"
   }
 ]
