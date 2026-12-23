@@ -2,7 +2,6 @@ import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import pg from "pg";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
 import {
@@ -17,10 +16,9 @@ import {
 } from "../src/define";
 import { DEFAULT_MAX_SENDS, DELIVERY_CLAIM_MS, FIRST_RETRY_MS } from "../src/define/deliver";
 import type { OutsideEnv } from "../src/define/outside";
-import { createPostgresDatabase } from "../src/stores/postgres";
 import { sql, type SqlDatabase, type SqlStatement } from "../src/stores/sql";
-import { createSqliteDatabase } from "../src/stores/sqlite";
 import { outsideReceiver, type OutsideAnswer, type OutsideReceiver } from "../src/testing";
+import { ownDatabase, postgresUrl } from "./own-database";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -33,23 +31,6 @@ const outside = {
   chat: { address: { variable: "CHAT_API_URL" }, sends: ["the hours of each person"] },
   calendar: { address: { typedBy: "ADMINS" }, reads: ["the holidays"] },
 } as const;
-const postgresUrl = process.env.CLOCKIFY_TEST_POSTGRES_URL;
-
-async function database(store: "sqlite" | "postgres"): Promise<SqlDatabase> {
-  if (store === "sqlite") {
-    const db = createSqliteDatabase(":memory:");
-    onTestFinished(() => db.close());
-    return db;
-  }
-  const pool = new pg.Pool({ connectionString: postgresUrl });
-  const schema = "deliver_" + crypto.randomUUID().replaceAll("-", "");
-  await pool.query("CREATE SCHEMA " + schema);
-  onTestFinished(async () => {
-    await pool.query(`DROP SCHEMA ${schema} CASCADE`);
-    await pool.end();
-  });
-  return createPostgresDatabase(pool, { schema });
-}
 
 type Context = WithOutside<AddonJobContext, typeof outside>;
 type Run = (ctx: Context) => unknown;
@@ -60,7 +41,7 @@ async function bench(
   store: "sqlite" | "postgres" = "sqlite",
   { answer, ...env }: OutsideEnv & Partial<Pick<OutsideReceiver, "answer">> = {},
 ) {
-  const stored = await database(store);
+  const stored = await ownDatabase(store);
   let beforeWrite: ((statement: SqlStatement) => Promise<unknown>) | undefined;
   let queries = 0;
   const db: SqlDatabase = {
