@@ -44,6 +44,14 @@ describe("the check of the amount of an expense", { timeout: 300_000 }, () => {
       [book("expenseAmountToWire(allowance * 100)")],
       [book('toMinor(allowance, "major")')],
       [change("{ amount: allowance * 100 }")],
+      // The factor has a name, and the product becomes a text and a number again.
+      [`const CENTS_PER_UNIT = 100;\n  ${book("Math.round(allowance * CENTS_PER_UNIT)")}`],
+      [
+        book("inCents(allowance, 100)"),
+        "const inCents = (value: number, by: number) => value * by;",
+      ],
+      [book("Number((allowance * 100).toFixed(0))")],
+      [book("+(allowance * 100).toFixed(0)")],
       // The same mistake through a name, a function of the project, a spread and a write that is sent again.
       [`const cents = Math.round(allowance * 100);\n  ${book("cents")}`],
       [book("inCents(allowance)"), "const inCents = (value: number) => Math.round(value * 100);"],
@@ -62,6 +70,9 @@ describe("the check of the amount of an expense", { timeout: 300_000 }, () => {
       book("allowance * days"),
       book("round(allowance * 1.2, 2)"),
       book("Math.round(allowance * 100) / 100"),
+      book("Number(allowance.toFixed(2))"),
+      `const HOURS_PER_DAY = 8;\n  ${book("allowance * HOURS_PER_DAY")}`,
+      `const CENTS_PER_UNIT = 100;\n  ${book("Math.round(allowance * CENTS_PER_UNIT) / CENTS_PER_UNIT")}`,
       `const cents = Math.round(allowance * 100);\n  ${book("cents / 100")}`,
       book("expenseAmountToWire(allowance)"),
       `const cents = toMinor(allowance, "major");\n  ${book("toMajor(cents)")}`,
