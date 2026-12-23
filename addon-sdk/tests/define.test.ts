@@ -1286,7 +1286,7 @@ describe("verified browser and application routes", () => {
     expect(page.headers.get("content-security-policy")).toContain(
       "frame-ancestors " + parentOrigin,
     );
-    expect(await page.text()).toContain('lang="pt-br" data-clockify-theme="dark"');
+    expect(await page.text()).toContain('lang="en" data-clockify-theme="dark"');
     expect(await (await send("/actions/save")).json()).toEqual({
       workspaceId: emulator.workspaceId,
     });

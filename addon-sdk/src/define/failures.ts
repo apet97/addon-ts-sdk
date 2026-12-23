@@ -35,10 +35,7 @@ export interface SentWrites {
 /** Whose token the handler calls Clockify with, and for a page the document that shows the failure. */
 export interface FailureReader {
   readonly token: "viewer" | "installation";
-  readonly page?: Pick<
-    ComponentDocument,
-    "parentOrigin" | "title" | "theme" | "language" | "stylePath"
-  >;
+  readonly page?: Pick<ComponentDocument, "parentOrigin" | "title" | "theme" | "stylePath">;
 }
 
 interface Answer {

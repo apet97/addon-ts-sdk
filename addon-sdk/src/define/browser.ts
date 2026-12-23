@@ -62,8 +62,6 @@ function sameOrigin(request: AddonRequest, publicOrigin: string, method: "POST" 
   return method === "GET" && sites[0] === "same-origin";
 }
 
-type PageClaims = Pick<ComponentDocument, "theme" | "language">;
-
 export function registerPages(router: Router, services: Services) {
   const { plan, context, publicOrigin, verification, verifyOrigins, stores, onError } = services;
   const stylePath = Object.entries(services.definition.assets ?? {}).find(
@@ -97,8 +95,8 @@ export function registerPages(router: Router, services: Services) {
         parentOrigin: services.parentOrigin,
         stylePath,
       };
-      const refuse = (status: number, message: string, claims?: PageClaims) =>
-        scripted ? { status } : failedPage({ ...page, ...claims }, status, message);
+      const refuse = (status: number, message: string, look?: Pick<ComponentDocument, "theme">) =>
+        scripted ? { status } : failedPage({ ...page, ...look }, status, message);
       const expired = "Your session expired. Open the page again in Clockify.";
       const token = await viewer(request, scripted, subroute, services);
       if (!token) return refuse(401, expired);
@@ -107,8 +105,8 @@ export function registerPages(router: Router, services: Services) {
         requireExpiration: true,
       });
       if (!result.ok || !verifyOrigins(result.claims, request)) return refuse(401, expired);
-      const { workspaceId, addonId, user, workspaceRole, theme, language } = result.claims;
-      const look = { theme, language };
+      const { workspaceId, addonId, user, workspaceRole, theme } = result.claims;
+      const look = { theme };
       if (!workspaceId || !addonId || !user?.trim() || !workspaceRole?.trim())
         return refuse(401, expired, look);
       if (admin && !isClockifyAdminRole(workspaceRole))
