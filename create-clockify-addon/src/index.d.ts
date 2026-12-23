@@ -651,6 +651,7 @@ export interface ScopeFinding {
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
     | "E_FIELD_EMPTY"
+    | "E_DATE_TYPED"
     | "E_BODY_UNDECLARED"
     | "E_ROWS_UNSCOPED"
     | "E_WORKER_GLOBAL"

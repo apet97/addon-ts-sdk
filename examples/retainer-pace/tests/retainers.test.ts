@@ -382,10 +382,7 @@ for (const store of stores) {
         { period: "days", days: 93 },
         { days: "Enter a period from 1 to 92 days." },
       ],
-      [
-        { startDay: "2026-02-30" },
-        { startDay: "Enter the start day as YYYY-MM-DD." },
-      ],
+      [{ startDay: "2026-02-30" }, { startDay: "Enter a date as YYYY-MM-DD." }],
       [{ timeZone: "Mars/Base" }, { timeZone: "Choose a valid time zone." }],
       [
         { amount: "10" },

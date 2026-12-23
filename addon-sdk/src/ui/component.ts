@@ -36,6 +36,10 @@ export interface ComponentDocument extends Pick<
   readonly body?:
     string | Html | false | null | readonly (string | Html | false | null | undefined)[];
   readonly theme?: string;
+  /**
+   * The language of the text on this page, in which a screen reader speaks it. English when you leave it out, as the
+   * texts of the UI blocks are. Give `ctx.claims.language` only when your own text follows the language of the person.
+   */
   readonly language?: string;
   /** Same-origin ES module which calls mountClockifyComponent. */
   readonly scriptPath?: string;
@@ -133,7 +137,6 @@ export function defineComponent<C extends RenderContext = RenderContext>(
     httpResponse(
       renderComponentDocument({
         theme: ctx.claims.theme,
-        language: ctx.claims.language,
         ...(typeof spec === "function" ? spec(ctx) : spec),
         parentOrigin: ctx.parentOrigin,
       }),

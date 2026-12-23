@@ -623,7 +623,7 @@ test("the page shows every person and every step of a week with more than a thou
   assert.deepEqual(
     [
       ...(await office.page()).matchAll(
-        /<li[^>]*>(\S+): week \S+ prepare by /g,
+        /<li[^>]*>([\d-]+ [\d:]+ UTC): week \S+ prepare by /g,
       ),
     ].map(([, at]) => Date.parse(at!)),
     Array.from({ length: 1001 }, (_, index) => first + (1000 - index) * 1000),

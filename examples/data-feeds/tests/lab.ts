@@ -256,7 +256,7 @@ export function twinOptions(seed: { readonly entries: readonly Entry[] }) {
 /** The defaults of the page's create form. */
 export const CREATE_DEFAULTS = {
   name: "Feed",
-  metrics: "duration",
+  metrics: ["duration"],
   by: "project",
   range: "fixed",
   days: 1,

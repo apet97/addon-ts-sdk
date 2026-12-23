@@ -335,7 +335,7 @@ function control(form: string, field: FormField, value: unknown, error: string |
       const chosen: unknown[] = [value].flat();
       const shown = (option: string) =>
         escape(
-          field.labels && Object.hasOwn(field.labels, option) ? field.labels[option]! : option,
+          (field.labels && Object.hasOwn(field.labels, option) && field.labels[option]) || option,
         );
       const long = field.allowedValues.length > MAX_RADIOS;
       if (long && type === "radio") {
@@ -556,7 +556,7 @@ function request(path, body) {
 function failure(status, answer) {
   const message = answer?.message ?? answer?.error;
   if (status !== 401 && typeof message === "string") return message;
-  return failures[status] ?? "The request failed with HTTP " + status + ". Try again later.";
+  return failures[status] ?? "The add-on could not do this (error " + status + "). Try again later.";
 }
 async function refusal(reply) {
   const text = await reply.text();
@@ -815,6 +815,7 @@ function enhance(scope, seen = new Map()) {
     for (const button of nav.querySelectorAll("button")) {
       button.addEventListener("click", async () => {
         if (button.getAttribute("aria-disabled") === "true") return;
+        show(notice, "pending", "Loading…");
         const search = new URLSearchParams(url.search);
         search.set(nav.dataset.part, button.dataset.page);
         const problem = await draw("?" + search);
@@ -893,9 +894,11 @@ if (linked) {
 /** The stylesheet for pages that use the blocks. Serve it as a style asset. */
 export const pageStyle: string = `:root{color-scheme:light;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:light-dark(#333,#e4e4e4)}
 :root[data-clockify-theme="dark"]{color-scheme:dark;background:#1e2226}
-body{margin:0}
+body{margin:0;overflow-wrap:break-word}
 main{padding:16px}
 h1{margin:0 0 12px;font-size:18px;font-weight:500}
+h2{margin:24px 0 8px;font-size:16px;font-weight:500}
+h3{margin:16px 0 8px;font-size:14px;font-weight:500}
 p{margin:0 0 8px}
 button,input,select,textarea{font:inherit}
 button{margin:8px 8px 0 0;padding:5px 15px;border:1px solid transparent;border-radius:2px;color:#fff;background:#0277bd;cursor:pointer}
@@ -909,16 +912,19 @@ output:empty{margin:0}
 [data-notice]{position:sticky;bottom:0;background:light-dark(#fff,#1e2226)}
 [data-notice]:not(:empty){padding:8px 0}
 [data-options]{max-height:16em;overflow:auto}
-td form,li form{display:inline-block}
+form{margin:0 0 20px}
+td form,li form{display:inline-block;margin:0}
 [data-field],fieldset{margin:0 0 12px}
-fieldset{padding:0;border:0}
+fieldset{min-width:0;padding:0;border:0}
 label,legend{display:block;margin:0 0 4px;padding:0}
 [type="checkbox"]+label,[type="radio"]+label{display:inline;margin-inline-start:6px}
 input:not([type="checkbox"],[type="radio"]),select,textarea{box-sizing:border-box;width:100%;max-width:32em;padding:5px 8px;border:1px solid #767676;border-radius:2px;background:transparent;color:inherit}
-[aria-invalid="true"]{border:2px solid light-dark(#c62828,#ef9a9a)}
+:root [aria-invalid="true"]{border:2px solid light-dark(#c62828,#ef9a9a)}
+::placeholder{color:light-dark(#666,#a0a0a0);opacity:1}
 [role="region"]{overflow:auto;margin:0 0 12px}
 table{border-collapse:collapse;width:100%}
 caption{padding:0 0 4px;font-weight:500;text-align:start}
-th,td{padding:4px 8px;border-bottom:1px solid light-dark(#ddd,#3a3f44);text-align:start;vertical-align:top}
+th,td{padding:4px 8px;border-bottom:1px solid light-dark(#ddd,#3a3f44);text-align:start;vertical-align:top;max-width:min(24em,60vw)}
+td button{margin-top:0}
 nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}
 `;

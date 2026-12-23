@@ -20,6 +20,7 @@ Only the page handler draws the page. An action stores its result. When it succe
 - A page must call each action, or `npm run verify` refuses it (`E_ACTION_UNREACHABLE`). Draw a form with its path. When only a caller outside the pages uses it, name that caller in `calledBy` of the action. The proposal shows it.
 - A `table` or `list` without `total` must get all rows. `verify` refuses rows from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`).
 - Set `required: true` on a field that the `body` of the action declares without `?` (`E_FIELD_EMPTY`).
+- Ask for a day with `date()`, never with a text field that says `YYYY-MM-DD` (`E_DATE_TYPED`).
 
 ## What to write
 

@@ -28,7 +28,7 @@ const feed = { feed: "00000000-0000-4000-8000-000000000000" };
 const bodies: Readonly<Record<string, object>> = {
   "/actions/create": {
     name: "Hours by project",
-    metrics: "duration, earned",
+    metrics: ["duration", "earned"],
     by: "project",
     range: "last",
     days: 30,

@@ -239,6 +239,7 @@ only a caller outside the pages uses the action, name that caller in `calledBy`
 of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
 for a form field that a person may leave empty when the `body` of its action refuses
 an empty one: declare `string?`, or give the field `required: true`. It reports
+`E_DATE_TYPED` for a text field that asks for a day as YYYY-MM-DD: use `date()`. It reports
 `E_BODY_UNDECLARED` when the form of an action has a field that the `body` in the
 spec does not declare: the kit drops such a field. A form with a `secret` field
 needs an action without `body`, because the box that clears the secret cannot be

@@ -1,5 +1,5 @@
-import { text } from "@apet97/clockify-addon-sdk/define";
 import {
+  date,
   form,
   hidden,
   list,
@@ -193,7 +193,7 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
         id: "prepare",
         action: "/actions/prepare",
         fields: [
-          text({
+          date({
             id: "period",
             name: "Week starting (Monday)",
             value: lastWeek,
@@ -229,7 +229,7 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
           order: newestFirst,
           empty: "Nothing happened yet.",
           value: (item) =>
-            `${new Date(item.at).toISOString()}: week ${item.start}, ${item.event} by ${nameOf(config, item.by)}${item.detail ? ` (${item.detail})` : ""}`,
+            `${new Date(item.at).toISOString().slice(0, 19).replace("T", " ")} UTC: week ${item.start}, ${item.event} by ${nameOf(config, item.by)}${item.detail ? ` (${item.detail})` : ""}`,
         }),
       ),
     ],
