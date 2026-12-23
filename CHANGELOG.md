@@ -1368,6 +1368,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `onError` hears of a message of `ctx.deliver` that stopped after its last send to an address of the spec or of the
+  operator. The add-on stops about 33 hours after the service began to refuse it, for example since its secret changed.
+  The job still ended well, so nobody heard that nothing went out any more.
 - `npm run deploy` asks the D1 database which migrations ran, and does not deploy a spec that has other statements for one
   of them. The add-on refuses to start on such a database, so every installation got 503 until the next deploy.
 - `create-clockify-addon --regenerate` says when a structured setting seems to have a new ID. Each workspace keeps what it

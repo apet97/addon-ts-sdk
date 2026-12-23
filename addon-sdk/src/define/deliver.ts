@@ -662,6 +662,15 @@ export function deliveries({
       if (!row) return;
       markAdvanced(atomic);
       const { state, reason, mayHaveArrived, dueAt = null } = next;
+      // Nothing but a person moves it now. The people who type an address see that in the add-on; the owner does not.
+      if (state === "waiting" && dueAt === null && !receiver.typed)
+        reportAddonError(
+          onError,
+          new Error(
+            `The message ${id} to ${service} was not delivered, and the add-on does not send it again by itself. ${reason} When the service works again, release it as docs/guides/deployment-and-operations.md says.`,
+          ),
+          { source: "job", workspaceId },
+        );
       return resultOf({
         state,
         reason: reason ?? "",

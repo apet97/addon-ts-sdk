@@ -356,6 +356,9 @@ const sent = await ctx.deliver("receiver", {
   receiver first, unless the address changed since the send: another receiver cannot say what the first one has.
 - **A limit.** After 10 sends to one address, or `maxSends`, the add-on stops, and the message waits with
   `until: null`. The same happens with `send-again` when the receiver refuses a repeat, for example with 409.
+  With the usual 10 sends, that is about 33 hours after the first one. When the address comes from the spec or the
+  operator, `onError` hears of it, because no admin can correct it. The operator then
+  [releases the messages](deployment-and-operations.md#after-the-first-release).
 
 ## Secrets of an installation
 
