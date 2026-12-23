@@ -1,4 +1,5 @@
 import { actionsScript } from "./compile.mjs";
+import { minutesOf } from "./cron.mjs";
 import { openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
 import { hiddenFailure, withHidden } from "./outage-pages.mjs";
@@ -12,7 +13,7 @@ import { fits, routesCheck } from "./tested-routes.mjs";
 import { listsCheck, unmet } from "./traffic.mjs";
 import { watchSecrets } from "./typed-secrets.mjs";
 import { verdict } from "./verdict.mjs";
-import { peopleCheck, workDone } from "./worker-load.mjs";
+import { peopleCheck, weekHours, weekStep, workDone } from "./worker-load.mjs";
 import { jobsCheck, workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
@@ -1025,30 +1026,38 @@ export function createExercise(options) {
       return newRuns(wanted);
     };
     /**
-     * The schedules at each hour of a week. The clock only goes ahead, and the time can be up before the last hour. So one
-     * step is 25 hours: 7 steps see each day of the week, 24 each hour of the day, and 168 each hour of the week. A job
-     * that runs once a day shows each day of the week in 7 steps.
+     * The schedules at each hour of a week, or on each day when a job runs once a day. Such a job has no hour of its
+     * own, so one step is 25 hours, which is also enough after a run that went on.
      */
     const week = () => {
-      const daily = schedules.every(
-        (job) => plan.spec.jobs?.[job]?.every === "day",
+      // The SDK reconciles a projection each hour.
+      const everies = schedules.map(
+        (job) => plan.spec.jobs?.[job]?.every ?? "hour",
       );
-      const first = Math.ceil(clock.now() / hourMs) * hourMs;
+      const daily = everies.every((every) => every === "day");
+      const from = clock.now();
+      const shortest = Math.min(...everies.map(minutesOf)) * 60_000;
+      const startAt = async (at) => {
+        await there(async () => {
+          await clock.advance(at - clock.now());
+          await runSchedules();
+          await runs.settle();
+        });
+        return newRuns(jobs);
+      };
       return {
-        steps: daily ? 7 : 168,
+        steps: daily ? 7 : weekHours,
         unit: daily ? "day" : "hour",
         now: () => clock.now(),
-        async next(step) {
-          let at = first + (step + 1) * 25 * hourMs;
+        next(step) {
+          let at = daily
+            ? from + (step + 1) * 25 * hourMs
+            : weekStep(step, from);
           // A job that the kit stopped can have moved the clock past that hour. The same hour comes again.
-          while (at <= clock.now()) at += 168 * hourMs;
-          await there(async () => {
-            await clock.advance(at - clock.now());
-            await runSchedules();
-            await runs.settle();
-          });
-          return newRuns(jobs);
+          while (at <= clock.now()) at += weekHours * hourMs;
+          return startAt(at);
         },
+        follow: () => startAt(clock.now() + shortest),
       };
     };
     const start = clock.now();

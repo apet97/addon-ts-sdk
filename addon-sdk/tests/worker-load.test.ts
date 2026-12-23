@@ -3,6 +3,8 @@ import { watchTraffic } from "../../create-clockify-addon/src/traffic.mjs";
 import {
   countedDatabase,
   peopleCheck,
+  weekHours,
+  weekStep,
   workDone,
 } from "../../create-clockify-addon/src/worker-load.mjs";
 import { JobFenceError } from "../src/jobs";
@@ -126,17 +128,21 @@ it("ends with a job that does something new in each run and has no end, and says
     });
 });
 
-/** The verdict about a job with little to do now, and `runAt(step)` at each step of the week. A step takes `ms`. */
-async function weekVerdict(ms: number, runAt: (step: number) => Run) {
+/**
+ * The verdict about a job with little to do now, and `runAt(step)` at each step of the week. A step takes `ms`. `runAt`
+ * also gets how many starts have followed that step.
+ */
+async function weekVerdict(ms: number, runAt: (step: number, follows: number) => Run) {
   let now = 0;
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
   onTestFinished(() => clock.mockRestore());
   const steps: number[] = [];
+  let follows = 0;
   const monday = Date.UTC(2026, 10, 9);
   const check = await peopleCheck(
     [{ job: "store", worked: true }],
     // The first round, and each round after a stop, in which the job does the same again.
-    async () => [[steps.length ? runAt(steps.at(-1)!) : run(3)]],
+    async () => [[steps.length ? runAt(steps.at(-1)!, follows) : run(3)]],
     {
       week: {
         steps: 168,
@@ -144,8 +150,13 @@ async function weekVerdict(ms: number, runAt: (step: number) => Run) {
         now: () => monday + steps.at(-1)! * 25 * 3_600_000,
         async next(step: number) {
           steps.push(step);
+          follows = 0;
           now += ms;
-          return [[runAt(step)]];
+          return [[runAt(step, follows)]];
+        },
+        async follow() {
+          now += ms;
+          return [[runAt(steps.at(-1)!, ++follows)]];
         },
       },
       withoutStop: (act: () => Promise<unknown>) => act(),
@@ -186,12 +197,55 @@ it("ends the week when its time is up, and says how many hours it saw", async ()
   const { status, message, steps } = await weekVerdict(4_000, () => run(300));
   expect(status).toBe("pass");
   expect(message).toContain(
-    " The schedules ran at 8 of the 168 hours of a week, because this check takes at most 30 seconds for them.",
+    " The schedules ran at 7 of the 168 hours of a week, because this check takes at most 30 seconds for them.",
   );
-  expect(steps).toHaveLength(8);
+  // The first run sends more than the one before the week, so the job starts once more on that day.
+  expect(steps).toHaveLength(7);
   // The first seven steps are the seven days, so the day with too much work is among them.
   expect(await weekVerdict(4_000, (step) => (step === 6 ? stopped() : run(300)))).toMatchObject({
     status: "fail",
+  });
+});
+
+it("walks through a week in an order that meets each day first, and the hours of work before the others", () => {
+  const thursday = Date.UTC(2026, 11, 24, 10, 20);
+  const starts = Array.from({ length: weekHours }, (_, step) => new Date(weekStep(step, thursday)));
+  expect(starts[0]!.toISOString()).toBe("2026-12-28T09:00:00.000Z");
+  const hourOfWeek = (at: Date) => at.getUTCDay() * 24 + at.getUTCHours();
+  expect(new Set(starts.map(hourOfWeek)).size).toBe(168);
+  // The clock only goes ahead, also from a Monday.
+  for (const [at, start] of starts.entries())
+    if (at) expect(+start).toBeGreaterThan(+starts[at - 1]!);
+  for (const now of [Date.UTC(2026, 11, 28), Date.UTC(2026, 11, 27, 23, 59)])
+    expect(weekStep(0, now)).toBeGreaterThan(now);
+  expect(starts.slice(0, 7).map((at) => at.getUTCDay())).toEqual([1, 2, 3, 4, 5, 6, 0]);
+});
+
+it("starts a job again at once while its runs send clearly more, so it finds the heaviest one of a morning", async () => {
+  // On the first day, each run of the morning has more to do than the one before, up to the fourth.
+  const morning = [114, 187, 335, 335];
+  const { status, message, steps } = await weekVerdict(1, (step, follows) =>
+    run(step ? 17 : (morning[follows] ?? 0)),
+  );
+  expect(message).toContain(" The most: store (335 queries ");
+  expect(status).toBe("pass");
+  expect(steps).toHaveLength(168);
+  // A run that goes over the limit is found there too.
+  expect(
+    await weekVerdict(1, (step, follows) =>
+      step || follows < 2 ? run(17 + follows * 9) : stopped(),
+    ),
+  ).toMatchObject({ status: "fail", steps: [0] });
+  // One more query in each run is no reason to start it again and again.
+  let starts = 0;
+  const slow = await weekVerdict(100, () => run(200 + starts++));
+  expect(slow.steps).toHaveLength(168);
+});
+
+it("warns when the time was up before the walk saw each day of the week", async () => {
+  expect(await weekVerdict(5_000, () => run(17))).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("The schedules ran at 5 of the 168 hours of a week"),
   });
 });
 
