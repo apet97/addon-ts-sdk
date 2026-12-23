@@ -76,11 +76,13 @@ const REPAIR_RUNS = 3;
  * One process serves a run's database, so the budget that processes share through it has nothing to share. Its slots
  * follow the real clock, which stands still while a run waits.
  */
+/** What the report calls a request to an outside service, where a write to Clockify has its operation. */
+const REQUEST = "request";
 const REQUEST_BUDGET = { shared: false } as const;
-/** Virtual time between steps, so the twin's per-second rate limit applies to each step rather than to the whole run. */
-const STEP_MS = 1_000;
 /** How often a world comes again when another run sent the messages after a refused one. */
 const UNCLEAR_PLAYS = 2;
+/** Virtual time between steps, so the twin's per-second rate limit applies to each step rather than to the whole run. */
+const STEP_MS = 1_000;
 /** A bound on redelivery rounds while the world settles, so a misbehaving twin cannot loop forever. */
 const MAX_REDELIVERY_ROUNDS = 1_000;
 const MINUTE_MS = 60_000;
@@ -444,7 +446,8 @@ export interface CheckInvariantsOptions {
   readonly defaults?: { readonly [Name in DefaultName]?: DefaultChoice };
   /**
    * Why no run makes a write that a handler declares in `uses`, by the handler and the operation:
-   * `{ "jobs.close timeEntries.update": "The emulator has no answer to it." }`. Without the reason the check fails.
+   * `{ "jobs.close timeEntries.update": "The emulator has no answer to it." }`. Without the reason the check fails. An
+   * outside service that gets data counts too: `outside.mail request`.
    */
   readonly untriedWrites?: Readonly<Record<string, string>>;
   /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
@@ -595,7 +598,10 @@ export interface InvariantReport {
   readonly compared: Readonly<Record<string, number>>;
   /** The rules that compared nothing, with the record that was missing. With one, `ok` is false. */
   readonly unproved: readonly { readonly invariant: string; readonly missing: string }[];
-  /** How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`. */
+  /**
+   * How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`, and how many
+   * requests each outside service got to which the add-on sends data, such as `outside.mail request`.
+   */
   readonly writes: Readonly<Record<string, number>>;
   /**
    * The writes that no run made, without those that the suite names in `untriedWrites`. A write that the suite names and
@@ -949,13 +955,21 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   let rows = new Map<string, Row>();
   const textOf = (event: unknown, payload: unknown) =>
     `${String(event)} ${JSON.stringify(payload)}`;
-  const { addon, declared: writes } = await watchWrites(options.addon, {
+  const { addon, declared: clockifyWrites } = await watchWrites(options.addon, {
     took: (write) => count(writeCounts, write),
     during: ({ event, payload }, call, write) =>
       handled.run(rows.get(textOf(event, payload)) ?? handled.getStore(), () =>
         writing.run(write, call),
       ),
   });
+  const writes = [...clockifyWrites];
+  /** The services that get data, by the name that `writes` of the report gives their requests. */
+  const receivers = new Map(
+    Object.entries(options.addon.definition.outside ?? {})
+      .filter(([, { sends }]) => sends?.length)
+      .map(([id]) => [id, `outside.${id} ${REQUEST}`]),
+  );
+  writes.push(...receivers.values());
   const writeCounts = names(writes.map((name) => ({ name })));
   const untriedWrites = options.untriedWrites ?? {};
   knownOptions("untriedWrites", untriedWrites, writes);
@@ -1844,6 +1858,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           trace: failureTrace(message),
         };
       }
+      for (const { service } of outside.calls) {
+        const request = receivers.get(service ?? "");
+        if (request) count(writeCounts, request);
+      }
       await outside.close();
       await storage.close?.();
       zone.leave();
@@ -2116,13 +2134,18 @@ export function formatInvariantReport(report: InvariantReport): string {
     ...report.untried.map((write) => {
       const [handler, operation] = write.split(" ");
       const refused = report.refusedWrites[write];
+      if (operation === REQUEST && !report.writes[write])
+        return (
+          `No run sent anything to ${handler} in ${report.runs} runs, so a job that never sends would pass too. Add a step or a ` +
+          `record after which something is due, or say why no run sends it: untriedWrites: { ${JSON.stringify(write)}: "<reason>" }.`
+        );
       if (refused)
         return (
           `${handler} tried its write ${operation}, but ${refused}. So no rule saw what the write does, and more steps ` +
           `do not change that. Say so in the suite: untriedWrites: { ${JSON.stringify(write)}: "<reason>" }.`
         );
       return report.writes[write]
-        ? `untriedWrites says that no run makes the write ${operation} of ${handler}, but Clockify took it ${report.writes[write]} times. Remove the line.`
+        ? `untriedWrites says that no run makes the write ${operation} of ${handler}, but ${operation === REQUEST ? "the service" : "Clockify"} took it ${report.writes[write]} times. Remove the line.`
         : `${handler} never made its write ${operation} in ${report.runs} runs, so no rule saw what it does. Add a step or a ` +
             `record after which it makes it, or say why no run does: untriedWrites: { ${JSON.stringify(write)}: "<reason>" }.`;
     }),

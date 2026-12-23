@@ -342,6 +342,22 @@ describe("a refused message", { timeout: 120_000 }, () => {
     ]);
   });
 
+  it("fails a suite in which no job sends anything, and takes a reason for it", async () => {
+    // The job compares the day with a word that no day has, so it never sends.
+    const addon = hourlyJob(async (ctx) => {
+      const day = new Date(ctx.now()).toLocaleDateString("en-US", { weekday: "long" });
+      if (day !== "monday") return;
+      await ctx.deliver("chat", { id: day, to: "messages", body: { day } });
+    });
+    const report = await checkInvariants({ addon, ...suite() });
+    expect(report).toMatchObject({ ok: false, failures: [], untried: ["outside.chat request"] });
+    expect(formatInvariantReport(report)).toContain(
+      "No run sent anything to outside.chat in 4 runs, so a job that never sends would pass too.",
+    );
+    const untriedWrites = { "outside.chat request": "The rules of this suite are about pages" };
+    expect((await checkInvariants({ addon, ...suite(), untriedWrites })).ok).toBe(true);
+  });
+
   it("says that a job never had two messages in one run", async () => {
     const addon = reminders((send) => send("ana"));
     expect(await lines(() => checkInvariants({ addon, ...suite() }))).toEqual([
