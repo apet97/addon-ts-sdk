@@ -791,6 +791,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `updates.kept` of `--ready` also looks at the updates of a job or an action that got a form value which the check
   made up. Before, an Apply button after a preview could reset the project of each entry, and the report said that the
   add-on sent no update.
+- `npm run deploy` reads `[vars]` in `wrangler.toml` as a person writes it: with single quotes, indented lines and
+  comments. Before, such values counted as missing, so a production add-on went out in developer mode with another
+  address. It refuses before its first change when it cannot read a value, and says when it deploys for a developer
+  workspace.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up

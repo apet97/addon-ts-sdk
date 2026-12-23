@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { AddonSpecError, deployAddon } from "create-clockify-addon";
+import { withWorkerVar } from "../../create-clockify-addon/src/wrangler-toml.mjs";
 import { migrate, sql } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 
@@ -255,5 +256,64 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
       ...secrets,
       ADDON_KEY: expect.any(String),
     });
+  });
+
+  it.each([
+    [
+      "single quotes",
+      "[vars]\nPUBLIC_BASE_URL = 'https://addon.example.com'\nCLOCKIFY_PARENT_ORIGIN = 'https://app.clockify.me'",
+    ],
+    [
+      "indented lines and comments",
+      '  [ vars ] # production\n  PUBLIC_BASE_URL = "https://addon.example.com" # ours\n  "CLOCKIFY_PARENT_ORIGIN" = "https://app.clockify.me"',
+    ],
+  ])("keeps the production values that wrangler.toml gives with %s", async (_form, vars) => {
+    const { directory, at, calls } = await project();
+    const text = `${await readFile(at("wrangler.toml"), "utf8")}\n${vars}\n`;
+    await writeFile(at("wrangler.toml"), text);
+    const lines: string[] = [];
+    await refusal(deployAddon({ directory, force: true, log: (line) => lines.push(line) }));
+    const deployed = (await calls()).split("\n").at(-1);
+    expect(deployed).toMatch(/^deploy --config dist\/deploy\/wrangler\.toml --secrets-file \S+$/);
+    expect(lines.join("\n")).not.toContain("developer workspace");
+    expect(await readFile(at("wrangler.toml"), "utf8")).toContain(`${vars}\n`);
+  });
+
+  it("refuses before its first change when it cannot read a value of wrangler.toml, and says when it deploys for developers", async () => {
+    const { directory, at, calls } = await project();
+    const text = await readFile(at("wrangler.toml"), "utf8");
+    const origin = "CLOCKIFY_PARENT_ORIGIN";
+    for (const changed of [
+      `vars = { ${origin} = "https://app.clockify.me" }\n${text}`,
+      `vars.${origin} = "https://app.clockify.me"\n${text}`,
+      `${text}\n[vars]\n${origin} = """https://app.clockify.me"""\n`,
+    ]) {
+      await writeFile(at("wrangler.toml"), changed);
+      expect(await refusal(deployAddon({ directory, force: true }))).toContain(
+        `wrangler.toml sets ${origin} in a form that this command cannot read`,
+      );
+    }
+    expect(await calls()).toBe("");
+    // The variables of an environment are not those of this deploy.
+    await writeFile(
+      at("wrangler.toml"),
+      `${text}\n[env.production.vars]\n${origin} = "https://app.clockify.me"\n`,
+    );
+    const lines: string[] = [];
+    await refusal(deployAddon({ directory, force: true, log: (line) => lines.push(line) }));
+    expect(await calls()).toContain("--var DEVELOPER_MODE:true");
+    expect(lines.join("\n")).toContain("Deploying for a developer workspace");
+  });
+
+  it("writes a variable into the one [vars] table, also when a person wrote the table", () => {
+    const set = (toml: string) => withWorkerVar(toml, "URL", "https://a.example");
+    const url = 'URL = "https://a.example"';
+    expect(set('name = "a"\n')).toBe(`name = "a"\n\n[vars]\n${url}\n`);
+    expect(set("[vars] # production\nA = 1\n\n[triggers]\n")).toBe(
+      `[vars] # production\n${url}\nA = 1\n\n[triggers]\n`,
+    );
+    expect(set("[vars]\n  URL = 'https://$&.example' # old\n[env.a.vars]\nURL = \"b\"\n")).toBe(
+      `[vars]\n${url}\n[env.a.vars]\nURL = "b"\n`,
+    );
   });
 });

@@ -80,6 +80,12 @@ import {
   unnamedRisk,
 } from "./unnamed-records.mjs";
 import { recordRisks } from "./webhook-records.mjs";
+import {
+  setsName,
+  tomlText,
+  withWorkerVar,
+  workerVar,
+} from "./wrangler-toml.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
@@ -1432,19 +1438,14 @@ export async function bundleAddon(target, out, spec) {
  * The project's wrangler.toml, pointed at the built bundle, with `vars` added to its one [vars] table.
  */
 export function workerConfig(wrangler, entry, vars = {}) {
-  const lines = Object.entries(vars)
-    .map(([name, value]) => `${name} = ${JSON.stringify(value)}\n`)
-    .join("");
   // Top-level keys must come before the first table, so no_bundle goes right after main.
   const bundled = wrangler.replace(
-    /^main = .*$/m,
+    /^[ \t]*main[ \t]*=.*$/m,
     `main = "${entry}"\n# The bundle is already built; deploy it as is.\nno_bundle = true`,
   );
-  if (!lines) return bundled;
-  // TOML allows one [vars] table, so join the project's own when it has one.
-  return /^\[vars\][ \t]*$/m.test(bundled)
-    ? bundled.replace(/^\[vars\][ \t]*$/m, `[vars]\n${lines.trimEnd()}`)
-    : `${bundled}\n[vars]\n${lines}`;
+  return Object.entries(vars)
+    .reverse()
+    .reduce((toml, [name, value]) => withWorkerVar(toml, name, value), bundled);
 }
 
 /**
@@ -1488,18 +1489,19 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
   if (worker) {
     const wrangler = (await read(target, "wrangler.toml")) ?? "";
     if (wrangler.includes(placeholderD1)) {
-      const name = /^database_name\s*=\s*"([^"]+)"/m.exec(wrangler)?.[1];
+      const name = tomlText(wrangler, "database_name");
       blockers.push(
         `wrangler.toml has the placeholder of the D1 database ID. Run npx wrangler d1 create ${name ?? "<name>"} and write the ID that it prints there. This is the database for the preview.`,
       );
     }
     // The Worker serves its manifest only with an https PUBLIC_BASE_URL, which is the preview URL.
-    if (!/^PUBLIC_BASE_URL\s*=\s*"https:\/\//m.test(wrangler))
+    const url = workerVar(wrangler, "PUBLIC_BASE_URL", () => undefined);
+    if (!url?.startsWith("https://"))
       blockers.push(
         'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
       );
     for (const { name } of variables.filter((item) => !isWorkerSecret(item)))
-      if (!new RegExp(`^${name}\\s*=`, "m").test(wrangler))
+      if (!setsName(wrangler, name))
         blockers.push(`Set ${name} under [vars] in wrangler.toml.`);
     await writeFile(
       join(out, "wrangler.toml"),
