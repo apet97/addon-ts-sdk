@@ -49,6 +49,8 @@ A receiver can get a report twice when its answer is lost. It can drop the repea
 - It does not send to a URL that is not https on a public host.
 - It does not report a week that is not over, or a week before the last full one.
 - It does not build a week with more than 50,000 time entries.
+- It does not send a report of more than 1 MiB, which is about 5,000 projects and users together. The page shows the
+  numbers and says that the message is too large. Projects chosen in the settings make it smaller.
 - It does not round time to the workspace's rounding setting.
 - It does not convert currencies, and it does not show cost or profit.
 - It shows an ID in place of a name when Clockify does not let the add-on read the names.
