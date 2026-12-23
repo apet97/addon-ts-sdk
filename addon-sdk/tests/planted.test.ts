@@ -748,6 +748,19 @@ test("two entries", async () => assert.equal((await ids({ timeEntries: { listFor
     expect(report.missed.map(({ bug, why }) => `${bug} ${why ?? ""}`)).toContain(
       "timeEntriesIn reads another user's entries. No test has a second user, whom the add-on also meets, with entries in the period.",
     );
+    const unread = await project({
+      "src/a.ts": `import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
+type Client = Parameters<typeof timeEntriesIn>[0];
+const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
+export const entries = (client: Client) => timeEntriesIn(client, window, { types: "all", userIds: ["u1"] });
+`,
+      "tests/a.test.ts": testFile(`import { entries } from "../src/a.js";
+test("no loop over the entries", () => assert.ok(entries({} as never)));`),
+    });
+    const { missed } = await checkPlantedBugs({ directory: unread });
+    expect(missed.map(({ bug, why }) => `${bug} ${why ?? ""}`)).toContain(
+      "timeEntriesIn reads the period one week early. No test has a read of the period.",
+    );
 
     // The runtime of the copies, with a reader that has an option it does not know.
     const { helper } = await runtimeWith({ helper: "timeEntriesIn", bug: "week" });
