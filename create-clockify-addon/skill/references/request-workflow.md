@@ -21,6 +21,7 @@ Read `spec.md`. Map each sentence of the request to the spec:
 | What must it do in Clockify at installation? | A job, named in `start` of `lifecycle.installed` |
 | Where does it run? | `runtime` and `store`: `worker` with `d1` for Cloudflare, `node` with `sqlite` or `postgres` for a server |
 | Does it use a mail service, chat or calendar? | `outside`, with what the add-on sends or reads there |
+| Must another system call it, such as a CRM or a Slack command? | `links` with `feed` and `submit`: `incoming-call.md` |
 
 In the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Each of them becomes a scope, so build the smallest add-on that meets the request. Set `description`, and `key` when you know the Developer Portal key.
 

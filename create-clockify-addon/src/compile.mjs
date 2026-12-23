@@ -400,21 +400,15 @@ function declarations(spec, directory) {
     jobs: map(spec.jobs, (id, item) =>
       slot("Job", "jobs." + id, jobOptions(id, item, jobs)),
     ),
-    links: map(spec.links, (id, { submit, ...item }) => {
-      if (item.feed && submit)
-        refuse(
-          "E_SPEC_SCHEMA",
-          `links.${id}.submit`,
-          "A feed link only answers GET; remove submit.",
-        );
-      return slot("Link", "links." + id, {
+    links: map(spec.links, (id, { submit, ...item }) =>
+      slot("Link", "links." + id, {
         ...item,
         ...(!item.feed && { scriptPath: actionsScript, stylePath: pageStyle }),
         ...(submit && {
           submit: slot("LinkSubmit", `links.${id}.submit`, { uses: item.uses }),
         }),
-      });
-    }),
+      }),
+    ),
   };
   const projections = copies.map((projection) => {
     const { changed, reconciled } = spec.projections[projection.name];

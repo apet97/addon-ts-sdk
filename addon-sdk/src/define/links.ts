@@ -68,9 +68,10 @@ export type LinkContext<U extends Uses = never, S = Values> = Pick<
 };
 
 /**
- * A public page for people without a Clockify account, opened only through a signed link. With `feed: true` it is a
- * pull endpoint instead, for tools such as Excel or Power BI: GET with the credential in the `key` query parameter or
- * an `Authorization: Bearer` header returns the handler's response as it is, the URL has no expiry, and
+ * A public page for people without a Clockify account, opened only through a signed link. With `feed: true` it is an
+ * endpoint for another system instead: GET with the credential in the `key` query parameter or an `Authorization: Bearer`
+ * header returns the handler's response as it is, for tools such as Excel or Power BI. With `submit`, a POST with the same
+ * credential delivers something, such as the webhook of a CRM or a Slack command. The URL has no expiry, and
  * `ctx.links.revoke` or a new `ctx.links.url` for the same subject stops it.
  */
 export type Link<U extends Uses = never, S = Values, Body = unknown> = OperationList<U> & {
@@ -84,7 +85,10 @@ export type Link<U extends Uses = never, S = Values, Body = unknown> = Operation
   handler(ctx: LinkContext<U, S>): Result<HandlerResponse>;
   /** Validate a submission. Throw to reject it with HTTP 400. */
   readonly parseBody?: (input: unknown) => Body;
-  /** Handle a same-origin POST from the link page. */
+  /**
+   * Handle a same-origin POST from the link page, or a POST of another system to a feed. `ctx.body` is the parsed JSON, or
+   * the text of another body.
+   */
   submit?(ctx: LinkContext<U, S> & { readonly body: Body }): Result;
 };
 
@@ -137,8 +141,6 @@ export function linkRoutes(links: Readonly<Record<string, Link<Uses, Values>>> =
       throw new AddonDefinitionError(`Link ${id} declares parseBody without submit.`);
     if (spec.feed !== undefined && typeof spec.feed !== "boolean")
       throw new AddonDefinitionError(`Use true or false for feed of link ${id}.`);
-    if (spec.feed && spec.submit !== undefined)
-      throw new AddonDefinitionError(`Feed link ${id} only answers GET; remove submit.`);
     return { id, path: spec.path ?? "/links/" + id, spec };
   });
 }
@@ -289,15 +291,31 @@ export function registerLinks(router: Router, services: Services) {
     );
   for (const route of plan.links) {
     const { path, spec } = route;
+    const { submit, parseBody } = spec;
+    /** Run submit with the checked body, or answer HTTP 400. */
+    const submitted = (request: AddonRequest, ctx: LinkContext<Uses>, writes: SentWrites) => {
+      let body: unknown = request.body;
+      if (parseBody) {
+        try {
+          body = parseBody(body);
+        } catch (error) {
+          return response(rejected(error), "json");
+        }
+      }
+      return answered(request, writes, () => submit!({ ...ctx, body }), "json");
+    };
     if (spec.feed) {
-      router.registerHandler(path, "GET", async (request) => {
-        const credential = feedCredential(request);
-        const writes = { count: 0, saved: 0 };
-        const ctx = credential && (await linkContext(request, route, credential, writes));
-        if (!ctx) return { status: 401, headers: FEED };
-        const answer = await answered(request, writes, () => spec.handler(ctx));
-        return { ...answer, headers: { ...answer.headers, ...FEED } };
-      });
+      for (const method of submit ? (["GET", "POST"] as const) : (["GET"] as const))
+        router.registerHandler(path, method, async (request) => {
+          const credential = feedCredential(request);
+          const writes = { count: 0, saved: 0 };
+          const ctx = credential && (await linkContext(request, route, credential, writes));
+          if (!ctx) return { status: 401, headers: FEED };
+          const answer = await (method === "POST"
+            ? submitted(request, ctx, writes)
+            : answered(request, writes, () => spec.handler(ctx)));
+          return { ...answer, headers: { ...answer.headers, ...FEED } };
+        });
       continue;
     }
     const authorized = (request: AddonRequest, writes: SentWrites) => {
@@ -317,22 +335,14 @@ export function registerLinks(router: Router, services: Services) {
         ? confidential(await answered(request, writes, () => spec.handler(ctx)))
         : { status: 401, headers: PRIVATE };
     });
-    const submit = spec.submit;
     if (!submit) continue;
     router.registerHandler(path, "POST", async (request) => {
       if (!sameOrigin(request, publicOrigin)) return { status: 403, headers: PRIVATE };
       const writes = { count: 0, saved: 0 };
       const ctx = await authorized(request, writes);
-      if (!ctx) return { status: 401, headers: PRIVATE };
-      let body: unknown = request.body;
-      if (spec.parseBody) {
-        try {
-          body = spec.parseBody(body);
-        } catch (error) {
-          return confidential(await response(rejected(error), "json"));
-        }
-      }
-      return confidential(await answered(request, writes, () => submit({ ...ctx, body }), "json"));
+      return ctx
+        ? confidential(await submitted(request, ctx, writes))
+        : { status: 401, headers: PRIVATE };
     });
   }
 }

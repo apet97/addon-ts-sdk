@@ -151,6 +151,7 @@ Only the page handler draws the page. An action stores its result. When it succe
 | show only the newest rows | `total`, so that the page says how many there are. |
 | offer names for IDs | `{ ...dropdown({ id, name, value, allowedValues: ids }), labels }`, with `labels` from ID to name. More than 7 options show as a select list. |
 | read a file | `file({ id, name, accept })`. The action gets the text of the file, which must be UTF-8. The whole form can have 1 MiB, unless the runtime sets `maxBodyBytes`. |
+| give a file, such as a CSV or a PDF | A `form` whose action returns `csv(header, rows, { filename })` from `@apet97/clockify-addon-sdk/define`, or `httpResponse` with the bytes in `body` and the header `content-disposition: attachment; filename="…"`. The page saves the file and keeps the choices in the form. A plain link to a view answers 401. |
 | show the progress of a job | A `form` without `action`, with `fields: []` and `submit: "Refresh"`. |
 
 `page(id)` from `src/generated/pages.js` gives the title, the default style and one button for each action that needs no fields. `defineComponent` from `@apet97/clockify-addon-sdk/ui/component` returns the HTML with the frame policy.

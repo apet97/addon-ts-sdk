@@ -716,7 +716,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   bytes and `content-disposition: attachment`, the page script saves the file and keeps the choices of the form. Before, the
   page showed the whole file as the message of the action, and no link could fetch it, because a link cannot send the page
   credential.
-- `csv` takes a `filename` with letters such as `ć` or `ü`. Before, the answer failed, because a header holds only ASCII.
+- `csv` takes a `filename` with letters such as `ć` or `Ж`. Before, the answer failed, because a header cannot hold them.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.
@@ -1385,6 +1385,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- Another system can call an add-on. A link with `feed: true` and `submit` takes a POST with the credential of its URL: the
+  webhook of a CRM, a shop or GitHub, or a Slack command. It answers 401 without the current credential, and
+  `ctx.links.revoke` or a new URL stops the old one. Before, `submit` took only the form of the add-on's own page, and an
+  add-on could learn of a change outside Clockify only by asking every few minutes. Recipe: `incoming-call.md`.
 - A generated project has `tests/answers.test.ts`. It asks every page, view and action in a workspace with entries at
   the edges of days and weeks, a second person, a running timer, breaks and time off, far from UTC, and compares each
   answer with the one that `npm run answers` recorded. It shows a later change of an answer. A person must read the

@@ -11772,7 +11772,7 @@ export declare function workspaceCurrency(clockify: {
 type Cell = string | number | boolean | null | undefined;
 /**
  * A CSV file response (RFC 4180, `\n` line ends, UTF-8): the header row, then one line per row. With
- * `filename`, browsers download it under that name.
+ * `filename`, browsers download it under that name, and the page script saves it when an action returns it.
  *
  * A spreadsheet runs a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return as a formula, and people
  * write such texts in Clockify. The file has an apostrophe before it. Pass a number as a number: it stays as it is.
@@ -13445,9 +13445,10 @@ export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContex
     readonly expiresAt: number;
 };
 /**
- * A public page for people without a Clockify account, opened only through a signed link. With `feed: true` it is a
- * pull endpoint instead, for tools such as Excel or Power BI: GET with the credential in the `key` query parameter or
- * an `Authorization: Bearer` header returns the handler's response as it is, the URL has no expiry, and
+ * A public page for people without a Clockify account, opened only through a signed link. With `feed: true` it is an
+ * endpoint for another system instead: GET with the credential in the `key` query parameter or an `Authorization: Bearer`
+ * header returns the handler's response as it is, for tools such as Excel or Power BI. With `submit`, a POST with the same
+ * credential delivers something, such as the webhook of a CRM or a Slack command. The URL has no expiry, and
  * `ctx.links.revoke` or a new `ctx.links.url` for the same subject stops it.
  */
 export type Link<U extends Uses = never, S = Values, Body = unknown> = OperationList<U> & {
@@ -13461,7 +13462,10 @@ export type Link<U extends Uses = never, S = Values, Body = unknown> = Operation
     handler(ctx: LinkContext<U, S>): Result<HandlerResponse>;
     /** Validate a submission. Throw to reject it with HTTP 400. */
     readonly parseBody?: (input: unknown) => Body;
-    /** Handle a same-origin POST from the link page. */
+    /**
+     * Handle a same-origin POST from the link page, or a POST of another system to a feed. `ctx.body` is the parsed JSON, or
+     * the text of another body.
+     */
     submit?(ctx: LinkContext<U, S> & {
         readonly body: Body;
     }): Result;
@@ -15075,6 +15079,7 @@ export type PageActions = Readonly<Record<string, readonly (readonly [label: str
 /**
  * The browser module for component, settings and link pages. Serve it as a module asset.
  * It sends forms with the page credential, shows field errors and results in live regions,
+ * saves the file of an action that answers with `content-disposition: attachment`,
  * empties secret fields after a save, pages tables and lists, copies read-only values,
  * loads link page content and adds the page actions. After an action succeeds, it asks the page
  * handler for the page again and shows the new content, so the handler alone draws the page.
