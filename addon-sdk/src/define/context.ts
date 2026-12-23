@@ -71,6 +71,13 @@ export class InstallationRemoved extends Error {
   }
 }
 
+/** The status that answers a request whose handler threw this error. */
+export const statusOf = (error: unknown) =>
+  error instanceof InstallationRemoved ||
+  (error instanceof Error && error.cause instanceof InstallationRemoved)
+    ? 401
+    : 500;
+
 export type WaitUntil = (task: Promise<unknown>) => void;
 
 /**

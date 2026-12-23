@@ -13,8 +13,8 @@ import { buildPlan, type AddonPlan } from "./compile";
 import {
   continuation,
   errorReporter,
-  InstallationRemoved,
   services,
+  statusOf,
   type RuntimeEnv,
   type Services,
   type WaitUntil,
@@ -102,13 +102,10 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
       try {
         return await next(request);
       } catch (error) {
-        if (
-          error instanceof InstallationRemoved ||
-          (error instanceof Error && error.cause instanceof InstallationRemoved)
-        )
-          return { status: 401 };
+        const status = statusOf(error);
+        if (status === 401) return { status };
         reportAddonError(onError, error, { source: "router", request });
-        return { status: 500, body: "Internal Server Error" };
+        return { status, body: "Internal Server Error" };
       }
     });
     this.registerHealthEndpoint("/healthz", async () => {

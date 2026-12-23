@@ -732,6 +732,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A lifecycle call whose hook throws gives a `lifecycle` event with the status 500 and counts in `metrics().lifecycle`.
 - An action whose `body` declares a `string[]` gets the items of a list with several items as they were sent. An item with
   a comma, such as "Paris, France", came as two. A list with one item is still cut at its commas, because a text box sends
   one, so give a multiple choice IDs as its values.
