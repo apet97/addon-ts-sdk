@@ -25,6 +25,8 @@ export const recordSpecs = {
     ],
   },
   sync: {
+    // On FREE an add-on cannot add or change the time of another person.
+    minimalSubscriptionPlan: "BASIC",
     jobs: {
       sync: {
         every: "hour",
