@@ -75,6 +75,34 @@ it(
 );
 
 it(
+  "warns about a job that asks once for each person and would start over in each run with 2,000 people",
+  async () => {
+    const [over, goesOn] = await Promise.all([
+      peopleCheck(`for (const { email } of people) await ctx.clockify.users.list({ email });
+  await ctx.db.atomic(statements);`),
+      peopleCheck(
+        `const from = (await ctx.storage.get<number>("place", "next"))?.value ?? 0;
+  for (const [at, { email }] of people.entries())
+    if (at >= from) {
+      await ctx.clockify.users.list({ email });
+      await ctx.storage.put("place", "next", at + 1);
+    }
+  await ctx.storage.delete("place", "next");`,
+        "5 minutes",
+      ),
+    ]);
+    expect(over).toMatchObject({
+      status: "warn",
+      message: expect.stringMatching(
+        /^In a workspace with 2,000 people these jobs would not come to their end: store \(3\d\d queries and 30\d requests with 300\)\. .* each run of a job sends at most 1,000 queries/,
+      ),
+    });
+    expect(goesOn).toMatchObject({ status: "pass" });
+  },
+  readinessTimeoutMs,
+);
+
+it(
   "passes a job that needs fourteen runs, and fails one that does the same rows again in each run",
   async () => {
     const [parts, again] = await Promise.all([

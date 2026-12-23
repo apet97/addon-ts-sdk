@@ -471,6 +471,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   does the same again, or when it has not ended after 20 runs. The check also runs the schedules at the hours of
   a week, first at one hour of each day, because a job can have more to do on one weekday. After 30 seconds it starts no
   other hour, and it says how many of the 168 it saw.
+- `jobs.people` of `--ready` warns about a job of a Worker that fits with 300 people and does not end with 2,000: the kit
+  stops each run before the limit of D1, and the next one begins with the first person again. Before, the check passed.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a

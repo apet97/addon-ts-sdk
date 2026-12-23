@@ -35,20 +35,29 @@ const none: Run[] = [];
 
 /**
  * The verdict about the job `store`, with what it does in each round of work. The kit cannot stop it in the last round
- * when that one is `free`. With `others`, each round also changes something that is not the job's work.
+ * when that one is `free`. With `others`, each round also changes something that is not the job's work. `large` holds
+ * the rounds in which the kit stops the job as early as in a workspace of 2,000 people.
  */
 async function verdict(
   rounds: (Run | Run[])[],
-  { worked = true, free = false, others = false } = {},
+  {
+    worked = true,
+    free = false,
+    others = false,
+    large = [],
+  }: { worked?: boolean; free?: boolean; others?: boolean; large?: (Run | Run[])[] } = {},
 ) {
-  const left = [...rounds];
+  const left = [...rounds, ...large];
   const limits: boolean[] = [];
+  const sizes: number[] = [];
+  let size = 1;
   const written = new Set<string>();
   let stops = true;
   const check = await peopleCheck(
     [{ job: "store", worked }],
     async (jobs: unknown[]) => {
       limits.push(stops);
+      sizes.push(size);
       return jobs.map(() => {
         const runs = [left.shift()!].flat();
         for (const { rows } of runs) if (rows) written.add(rows);
@@ -66,17 +75,28 @@ async function verdict(
           stops = true;
         }
       },
+      async asIf(times: number, act: () => Promise<unknown>) {
+        size = times;
+        try {
+          return await act();
+        } finally {
+          size = 1;
+        }
+      },
       done: async () => [...written, others && limits.length].join(),
     },
   );
   // Only a job that the kit stopped gets more rounds.
   expect(left).toEqual([]);
-  expect(limits).toEqual(rounds.map((_, at) => !free || at < rounds.length - 1));
+  expect(limits).toEqual([...rounds, ...large].map((_, at) => !free || at < rounds.length - 1));
+  expect(sizes).toEqual([...rounds.map(() => 1), ...large.map(() => 2_000 / 300)]);
   return check;
 }
 
 it("fails a job of the add-on that sends more queries than D1 takes from one run", async () => {
-  expect(await verdict([[run(3), run(1_000)]])).toMatchObject({ status: "pass" });
+  expect(await verdict([[run(3), run(1_000)]], { large: [run(1_000)] })).toMatchObject({
+    status: "pass",
+  });
   expect(await verdict([[run(3), run(1_001)]])).toMatchObject({
     status: "fail",
     message: expect.stringContaining("too many queries to D1: store (1,001 queries and "),
@@ -128,6 +148,31 @@ it("ends with a job that does something new in each run and has no end, and says
     });
 });
 
+it("warns about a job that fits with 300 people and never ends with 2,000", async () => {
+  const early = (rows = "") => stopped(rows, 128);
+  for (const large of [
+    [early(), early()],
+    [early("part 1"), early("part 1")],
+    // Nothing starts it again.
+    [early("part 1"), none],
+  ])
+    expect(await verdict([run(318)], { large })).toMatchObject({
+      status: "warn",
+      message: expect.stringMatching(
+        /^In a workspace with 2,000 people these jobs would not come to their end: store \(318 queries and 0 requests with 300\)\. /,
+      ),
+    });
+});
+
+it("passes a job that would need more runs with 2,000 people, and does not ask about one that is small or goes on", async () => {
+  const early = [1, 2, 3].map((part) => stopped(`part ${part}`, 128));
+  // The last one sends all its queries itself, so the kit does not stop it.
+  const whole = stopped("", 302);
+  for (const large of [[run(20)], [...early, run(20)], [whole, whole]])
+    expect(await verdict([run(318)], { large })).toMatchObject({ status: "pass" });
+  expect(await verdict([run(149)])).toMatchObject({ status: "pass" });
+});
+
 /**
  * The verdict about a job with little to do now, and `runAt(step)` at each step of the week. A step takes `ms`. `runAt`
  * also gets how many starts have followed that step.
@@ -160,6 +205,7 @@ async function weekVerdict(ms: number, runAt: (step: number, follows: number) =>
         },
       },
       withoutStop: (act: () => Promise<unknown>) => act(),
+      asIf: async () => undefined,
       done: async () => "",
     },
   );
@@ -312,14 +358,14 @@ it("knows a run that the kit stopped, also when the Clockify client wraps that e
   expect(traffic.jobs.map(({ atLimit }: Run) => atLimit)).toEqual([true, true, false, false]);
 });
 
-it("counts the queries of an add-on, and hides them from the kit on request", async () => {
+it("counts the queries of an add-on, and hides them from the kit or gives it more of them on request", async () => {
   let sent = 0;
   let noted = 0;
   const send = async () => {
     sent++;
     return [];
   };
-  const { db, withoutStop } = countedDatabase(
+  const { db, withoutStop, asIf } = countedDatabase(
     { dialect: "d1", run: send, atomic: send, queries: () => sent },
     () => noted++,
   );
@@ -330,6 +376,7 @@ it("counts the queries of an add-on, and hides them from the kit on request", as
     await db.run();
     expect([noted, db.queries()]).toEqual([3, 0]);
   });
+  await asIf(2, async () => expect(db.queries()).toBe(6));
   expect(db.queries()).toBe(3);
   // An older SDK, whose database has no count of its queries, stops no job.
   expect(countedDatabase({ run: send, atomic: send }, () => 0).db).not.toHaveProperty("queries");
