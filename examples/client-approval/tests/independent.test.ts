@@ -628,6 +628,25 @@ test("A manager decides in Clockify when a request also holds expenses, because 
   assert.deepEqual(app.patches, []);
 });
 
+test("An approval counts and a link works after an admin clears the name of the approver", async (t) => {
+  for (const cleared of ["after", "before"]) {
+    const app = await start(t, BEN_WEEK);
+    const ben = await app.submit(BEN);
+    const links = await app.links();
+    const clear = () =>
+      app.post("/actions/save", { ["client-" + ACME]: "Jane" });
+    if (cleared === "before") await clear();
+    await app.answer(links["Ben/Beta"]);
+    if (cleared === "after") await clear();
+    await app.answer(links["Ben/Acme"]);
+    assert.equal(ben.status.state, "APPROVED", cleared);
+    assert.deepEqual(
+      app.patches.map(({ state }) => state),
+      ["APPROVED"],
+    );
+  }
+});
+
 test("An approval of time that changes afterwards does not count until the approver approves the new time", async (t) => {
   const app = await start(t, WEEK);
   const ben = await app.submit(BEN);

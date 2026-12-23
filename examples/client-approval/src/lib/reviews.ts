@@ -426,15 +426,20 @@ export async function sync(
     "SELECT * FROM reviews WHERE workspace_id = ? AND request_id = ? AND submitted_at = ?",
     [workspaceId, requestId, submittedAt],
   );
+  const before = (await db.run(submitted)).map(review);
+  // The settings can lose an approver after the link was made. The link still works, and an approval still counts.
+  const checked = new Set([
+    ...named.keys(),
+    ...before
+      .filter(({ phase }) => phase !== "stopped")
+      .map(({ clientId }) => clientId),
+  ]);
   const partial =
     submission.hasExpenses ||
     [...submission.clients].some(
-      (clientId) => clientId === null || !named.has(clientId),
+      (clientId) => clientId === null || !checked.has(clientId),
     );
-  if (
-    !confirmed &&
-    decisive((await db.run(submitted)).map(review), submission, partial)
-  )
+  if (!confirmed && decisive(before, submission, partial))
     return sync(ctx, requestId, ended, undefined, true);
   const present = [...submission.clients].filter((id) => id !== null);
   const removed = await audited(db, workspaceId, now, "removed", "", (op) =>

@@ -57,7 +57,7 @@ exports[`page /settings 1`] = `
     "body": [
       "Client approval",
       "Client approval",
-      "Name the person at each client who approves timesheets. When a timesheet with time for that client is submitted, the add-on prepares a link for that person. Leave a field empty for a client without an approver. A change applies to the next submissions.",
+      "Name the person at each client who approves timesheets. When a timesheet with time for that client is submitted, the add-on prepares a link for that person. Leave a field empty for a client without an approver. When you name an approver for such a client, a timesheet that waits already can get a link too. A link that exists keeps its approver, also after you change or clear the name.",
       "Mock Client",
       "Save approvers"
     ]

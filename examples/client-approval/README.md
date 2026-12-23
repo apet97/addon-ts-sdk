@@ -35,6 +35,9 @@ the `APPROVAL_WRITE` scope:
   add-on records the decisions, and a manager approves or rejects the request in Clockify.
 - The same holds for a request with expenses. A person can submit time and expenses in one request, Clockify approves
   them together, and the link page shows only time.
+- A link keeps its approver when an admin changes or clears the name in the settings, and the approval still counts.
+  When an admin names an approver for a client that had none, a timesheet that is already submitted also gets a link for
+  that client, the next time that the add-on reads it.
 - A newer submission ends all links and decisions of the older one. When the user submits a timesheet again that is
   still pending, Clockify keeps the request and adds the new time to it. The links stay, and an approval of less time
   counts as changed.

@@ -831,6 +831,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `client-approval` does not approve a request that also holds expenses. No client sees them on the link page, so the
   add-on records the decision, and a manager approves the request in Clockify. Before, the approval of the time approved
   the expenses too.
+- `client-approval` applies an approval also after an admin cleared or changed the name of the approver. The settings
+  page says what a change does to timesheets that wait already.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
   statement had up to 900 values, and D1 takes at most 100.
 - The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says
