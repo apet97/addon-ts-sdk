@@ -140,6 +140,21 @@ export const invariants = defineInvariants({
         description: "At midnight",
       });
     }
+    // Work on a project whose name another project without any time has.
+    const { id: projectId } = await post(world, "projects", undefined, {
+      name: "Site",
+      isPublic: true,
+    });
+    const { id: clientId } = await post(world, "clients", undefined, {
+      name: "Acme",
+    });
+    await post(world, "projects", undefined, { name: "Site", clientId });
+    await save(world, MEMBER, {
+      start: iso(world.now() - HOUR),
+      end: iso(world.now()),
+      description: "On site",
+      projectId,
+    });
   },
   invariants: [
     {
@@ -247,21 +262,22 @@ export const invariants = defineInvariants({
   ],
 });
 
-async function save(
+async function post(
   world: InvariantWorld,
+  path: string,
   user: string | undefined,
   body: object,
 ) {
   const response = await world.userFetch(user)(
-    new Request(
-      `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
-      {
-        method: "POST",
-        headers: { "x-api-key": "local", "content-type": "application/json" },
-        body: JSON.stringify(body),
-      },
-    ),
+    new Request(`${world.clock.url}/workspaces/${world.workspaceId}/${path}`, {
+      method: "POST",
+      headers: { "x-api-key": "local", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   );
-  if (!response.ok)
-    throw new Error(`Saving an entry returned ${response.status}.`);
+  if (!response.ok) throw new Error(await response.text());
+  return (await response.json()) as { id: string };
 }
+
+const save = (world: InvariantWorld, user: string | undefined, body: object) =>
+  post(world, "time-entries", user, body);
