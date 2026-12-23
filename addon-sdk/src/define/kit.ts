@@ -531,6 +531,8 @@ type Table = {
   readonly name: string;
   readonly columns: readonly string[];
   readonly parents: readonly string[];
+  /** A virtual table of SQLite, such as a full-text index. It refuses `RETURNING`. */
+  readonly virtual: boolean;
 };
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -542,7 +544,7 @@ async function catalogue(db: SqlDatabase): Promise<Table[]> {
   const [listColumns, listKeys] =
     db.dialect === "postgres"
       ? [
-          `SELECT c.relname AS name, a.attname AS col FROM pg_class c
+          `SELECT c.relname AS name, a.attname AS col, 0 AS virtual FROM pg_class c
             JOIN pg_attribute a ON a.attrelid = c.oid
             WHERE c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
               AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
@@ -553,7 +555,7 @@ async function catalogue(db: SqlDatabase): Promise<Table[]> {
               AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())`,
         ]
       : [
-          `SELECT m.name AS name, p.name AS col
+          `SELECT m.name AS name, p.name AS col, m.sql LIKE 'CREATE VIRTUAL TABLE%' AS virtual
             FROM sqlite_master m JOIN pragma_table_info(m.name) p
             WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'
             ORDER BY m.name, p.cid`,
@@ -563,13 +565,17 @@ async function catalogue(db: SqlDatabase): Promise<Table[]> {
         ];
   const columns = await db.run(sql(listColumns));
   const keys = await db.run(sql(listKeys));
-  const tables = new Map<string, { columns: string[]; parents: string[] }>();
-  const entry = (name: string) => {
+  const tables = new Map<string, { columns: string[]; parents: string[]; virtual: boolean }>();
+  for (const row of columns) {
+    const name = sqlText(row.name, "name");
     let found = tables.get(name);
-    if (!found) tables.set(name, (found = { columns: [], parents: [] }));
-    return found;
-  };
-  for (const row of columns) entry(sqlText(row.name, "name")).columns.push(sqlText(row.col, "col"));
+    if (!found)
+      tables.set(
+        name,
+        (found = { columns: [], parents: [], virtual: sqlInt(row.virtual, "virtual") === 1 }),
+      );
+    found.columns.push(sqlText(row.col, "col"));
+  }
   for (const row of keys)
     tables
       .get(sqlText(row.name, "name"))
@@ -623,6 +629,7 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         name,
         columns: ["workspace_id", "addon_id"],
         parents: [],
+        virtual: false,
       }));
     }
     return childrenFirst(
@@ -635,6 +642,14 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
   const addonScoped = (table: Table) => table.columns.includes("addon_id");
   const scoped = (table: Table) => (addonScoped(table) ? where : "workspace_id = ?");
   const params = (table: Table, w: string, a: string) => (addonScoped(table) ? [w, a] : [w]);
+  /** Delete the rows that meet the condition. Its statements give one row for each deleted one. */
+  function deletion({ name, virtual }: Table, condition: string, values?: readonly string[]) {
+    const removed = (statement: string) => sql(statement, values);
+    const rows = `FROM ${quote(name)} WHERE ${condition}`;
+    return virtual
+      ? [removed(`SELECT 1 AS removed ${rows}`), removed(`DELETE ${rows}`)]
+      : [removed(`DELETE ${rows} RETURNING 1 AS removed`)];
+  }
   function data(w: string, a: string, generation?: Generation, check = checkPart): WorkspaceData {
     const scope = [w, a];
     const own = installed(w, a, generation);
@@ -877,26 +892,25 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
     async purge(w, a) {
       const found = await installationTables();
       const results = await db.atomic(
-        found.map((table) =>
-          sql(
-            `DELETE FROM ${quote(table.name)} WHERE ${scoped(table)} RETURNING 1 AS removed`,
-            params(table, w, a),
-          ),
-        ),
+        found.flatMap((table) => deletion(table, scoped(table), params(table, w, a))),
       );
       return results.reduce((sum, rows) => sum + rows.length, 0);
     },
     async sweep(w, a) {
       const found = await installationTables();
       const results = await db.atomic(
-        found.map((table) => {
+        found.flatMap((table) => {
           const name = quote(table.name);
           const one = w === undefined ? undefined : params(table, w, a ?? "");
-          return sql(
-            `DELETE FROM ${name} WHERE ${one ? scoped(table) + " AND " : ""}NOT EXISTS (
+          // A row without a workspace belongs to all of them, such as a default that a migration wrote.
+          return deletion(
+            table,
+            `${one ? scoped(table) + " AND " : ""}${name}.workspace_id IS NOT NULL AND NOT EXISTS (
                SELECT 1 FROM clockify_installations i WHERE i.workspace_id = ${name}.workspace_id${
-                 addonScoped(table) ? ` AND i.addon_id = ${name}.addon_id` : ""
-               }) RETURNING 1 AS removed`,
+                 addonScoped(table)
+                   ? ` AND (${name}.addon_id IS NULL OR i.addon_id = ${name}.addon_id)`
+                   : ""
+               })`,
             one,
           );
         }),
@@ -1009,8 +1023,8 @@ export async function upgradeInstallation(
   addonId: string,
   report: (version: number, outcome: "applied" | "failed") => void = () => undefined,
 ): Promise<number[]> {
-  const last = migrations?.at(-1)?.version ?? 0;
-  if (!migrations || (await kit.dataVersion(workspaceId, addonId)) >= last) return [];
+  const last = migrations?.at(-1)?.version;
+  if (!migrations || !last || (await kit.dataVersion(workspaceId, addonId)) >= last) return [];
   return whileClaimed(kit.own(workspaceId, addonId), () =>
     runMigrations(kit, migrations, db, workspaceId, addonId, report),
   );

@@ -366,6 +366,32 @@ it("checks install migrations when the add-on is defined", () => {
   expect(() => checkInstallMigrations([{ version: 0, run: () => undefined }])).toThrow();
 });
 
+it("keeps rows that belong to every workspace, and cleans a full-text table", async () => {
+  const { kit, db, remove } = await fixture("sqlite");
+  await db!.atomic([
+    sql("CREATE TABLE templates (id INTEGER PRIMARY KEY, workspace_id TEXT, addon_id TEXT)"),
+    sql("CREATE VIRTUAL TABLE notes USING fts5(workspace_id UNINDEXED, body)"),
+    sql(
+      "INSERT INTO templates VALUES (1, NULL, NULL), (2, ?, NULL), (3, ?, ?), (4, 'gone', NULL)",
+      [W, W, A],
+    ),
+    sql("INSERT INTO notes VALUES (?, 'one'), (?, 'two'), ('gone', 'three')", [W, W]),
+  ]);
+  const templates = async () =>
+    (await db!.run(sql("SELECT id FROM templates ORDER BY id"))).map(({ id }) => id);
+  expect(await kit.sweep()).toBe(2);
+  expect(await templates()).toEqual([1, 2, 3]);
+  expect(await db!.run(sql("SELECT body FROM notes ORDER BY body"))).toEqual([
+    { body: "one" },
+    { body: "two" },
+  ]);
+  expect(await kit.purge(W, A)).toBe(3);
+  await remove();
+  expect(await kit.sweep()).toBe(1);
+  expect(await templates()).toEqual([1]);
+  expect(await kit.residual(W, A)).toEqual({});
+});
+
 it("sweeps the kit tables when the database cannot list its tables", async () => {
   const db = createSqliteDatabase(":memory:");
   const stores = await initializeClockifyStores(db);

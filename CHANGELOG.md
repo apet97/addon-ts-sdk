@@ -732,6 +732,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The start of an add-on no longer deletes rows whose `workspace_id` is `NULL`, such as defaults for all workspaces that a
+  migration wrote.
+- An add-on with a full-text (FTS5) table that has a `workspace_id` column installs, and its uninstall deletes the rows of
+  the workspace. Before, `INSTALLED` answered 500 and an uninstall left the rows in every table.
 - An install migration runs once for an installation when several processes or Worker isolates start together. Before,
   each of them ran it, so a migration that converts a stored value could convert it twice.
 - SQLite: `db.run` no longer runs inside the transaction of another caller. When two loops of one handler wrote side by
