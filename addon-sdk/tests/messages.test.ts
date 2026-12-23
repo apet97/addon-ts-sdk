@@ -16,6 +16,7 @@ import {
   defineInvariants,
   formatInvariantReport,
   INVARIANT_REFUSED_MESSAGE,
+  outsideReceiver,
   seededRandom,
   type AddonInvariant,
   type InvariantWorld,
@@ -356,6 +357,22 @@ describe("a refused message", { timeout: 120_000 }, () => {
     );
     const untriedWrites = { "outside.chat request": "The rules of this suite are about pages" };
     expect((await checkInvariants({ addon, ...suite(), untriedWrites })).ok).toBe(true);
+  });
+
+  it("asks for no message of a suite whose own receiver takes them", async () => {
+    const addon = reminders((send) => send("ana"));
+    const own = await outsideReceiver(addon.definition.outside);
+    try {
+      const report = await checkInvariants({
+        addon,
+        ...suite(),
+        env: { variables: own.variables },
+      });
+      expect(report).toMatchObject({ ok: true, untried: [] });
+      expect(own.calls.length).toBeGreaterThan(0);
+    } finally {
+      await own.close();
+    }
   });
 
   it("says that a job never had two messages in one run", async () => {

@@ -1,4 +1,9 @@
-import { redefineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
+import {
+  OUTSIDE_LOCAL_ORIGIN,
+  redefineAddon,
+  type CompiledAddon,
+  type RuntimeEnv,
+} from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
@@ -447,7 +452,8 @@ export interface CheckInvariantsOptions {
   /**
    * Why no run makes a write that a handler declares in `uses`, by the handler and the operation:
    * `{ "jobs.close timeEntries.update": "The emulator has no answer to it." }`. Without the reason the check fails. An
-   * outside service that gets data counts too: `outside.mail request`.
+   * outside service that gets data counts too: `outside.mail request`. With a receiver of the suite's own in
+   * `env.variables`, no request reaches the world, and none is asked for.
    */
   readonly untriedWrites?: Readonly<Record<string, string>>;
   /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
@@ -963,9 +969,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       ),
   });
   const writes = [...clockifyWrites];
+  // A suite with a receiver of its own sends the requests there, and the world never sees them.
+  const ownReceiver = options.env?.variables?.[OUTSIDE_LOCAL_ORIGIN] !== undefined;
   /** The services that get data, by the name that `writes` of the report gives their requests. */
   const receivers = new Map(
-    Object.entries(options.addon.definition.outside ?? {})
+    Object.entries((ownReceiver ? undefined : options.addon.definition.outside) ?? {})
       .filter(([, { sends }]) => sends?.length)
       .map(([id]) => [id, `outside.${id} ${REQUEST}`]),
   );
