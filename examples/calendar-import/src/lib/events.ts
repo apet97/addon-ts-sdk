@@ -196,8 +196,12 @@ const wholeSecond = (at: number) =>
 
 interface Times {
   readonly times: readonly Time[];
-  /** The days without an entry, with the reason. */
-  readonly none: readonly { readonly day: string; readonly note: string }[];
+  /** The days without an entry, with the reason. `why` is the reason to delete an entry that is there already. */
+  readonly none: readonly {
+    readonly day: string;
+    readonly note: string;
+    readonly why?: string;
+  }[];
   /** The working day of the person is not read yet, so nobody knows the entries. */
   readonly waits?: boolean;
 }
@@ -215,7 +219,13 @@ export function timesOf(
       ? { times: [{ day, start, end }], none: [] }
       : {
           times: [],
-          none: [{ day, note: "It has no length, so it gets no entry." }],
+          none: [
+            {
+              day,
+              note: "It has no length, so it gets no entry.",
+              why: "The event has no length now.",
+            },
+          ],
         };
   }
   const { from, until } = event.allDay
@@ -225,7 +235,7 @@ export function timesOf(
         until: addDays(dayIn(event.end - 1, timeZone), 1),
       };
   const times = [];
-  const none = [];
+  const none: Times["none"][number][] = [];
   for (let day = from; day < until; day = addDays(day, 1)) {
     const weekday = WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()] ?? "";
     if (workday?.capacity && workday.days.includes(weekday)) {
@@ -236,12 +246,18 @@ export function timesOf(
         end: wholeSecond(Date.parse(start) + workday.capacity),
       });
     } else
-      none.push({
-        day,
-        note: workday
-          ? "You do not work on this day, so it gets no entry."
-          : "The add-on reads your working day now. Open the page again in a minute.",
-      });
+      none.push(
+        workday
+          ? {
+              day,
+              note: "You do not work on this day, so it gets no entry.",
+              why: "The event is still there, but you do not work on this day now.",
+            }
+          : {
+              day,
+              note: "The add-on reads your working day now. Open the page again in a minute.",
+            },
+      );
   }
   return { times, none, waits: !workday };
 }

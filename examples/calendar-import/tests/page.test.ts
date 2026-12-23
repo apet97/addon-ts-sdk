@@ -847,3 +847,45 @@ test("the removal of the add-on deletes every row and address", async (t) => {
   assert.deepEqual(await count(), [0, 0, 0]);
   assert.equal(world.entries().length, 1);
 });
+
+test("a day that is no working day any more loses its entry with the true reason, and no other day gets it", async (t) => {
+  const why = "The event is still there, but you do not work on this day now.";
+  const world = await open(t, {
+    calendar: [event("f@x", "Acme fair", "20261211", "20261215")],
+  });
+  await world.accept("2026-12-11");
+  assert.deepEqual(world.times(), ["2026-12-11T09:00 17:00 Acme fair"]);
+  await profile(world, {
+    workCapacity: "PT8H",
+    workingDays: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY"],
+  });
+  assert.deepEqual(await notes(world), [
+    `2026-12-11 ${why} The entry is deleted.`,
+    "2026-12-12 You do not work on this day, so it gets no entry.",
+    "2026-12-13 You do not work on this day, so it gets no entry.",
+  ]);
+  // The entry of Monday is a new one, and not that of Friday.
+  assert.deepEqual(await notes(world, "day=2026-12-14&span=day"), [
+    "2026-12-14 New entry.",
+  ]);
+  await world.edit({ description: "Fair with Ann" });
+  assert.equal(
+    (await notes(world))[0],
+    `2026-12-11 ${why} You changed the entry in Clockify, so it stays.`,
+  );
+  assert.match((await world.page()).text, /There is nothing to accept/);
+  assert.deepEqual(world.times(), ["2026-12-11T09:00 17:00 Fair with Ann"]);
+});
+
+test("an event that has no length any more loses its entry with the true reason", async (t) => {
+  const world = await open(t, { calendar: [CALL] });
+  await world.accept();
+  world.events = [
+    event("a@x", "Acme call", "20261207T090000", "20261207T090000"),
+  ];
+  assert.deepEqual(await notes(world), [
+    "2026-12-07 The event has no length now. The entry is deleted.",
+  ]);
+  await world.accept();
+  assert.deepEqual(world.times(), []);
+});

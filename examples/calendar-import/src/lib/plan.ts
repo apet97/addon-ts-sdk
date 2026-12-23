@@ -250,17 +250,22 @@ export async function loadPlan(
   const lines: Line[] = [];
   const problems = new Map<string, string>();
   const source: ImportPiece<Content>[] = [];
+  /** Why an event that is still in the calendar needs no entry on a day any more. */
+  const off = new Map<string, string>();
   for (const { key, title, times, none } of events) {
     if (!relevant.has(key)) continue;
     const without = (day: string, note: string) => {
       if (inside(day)) lines.push({ occurrence: key, day, title, note });
     };
-    for (const { day, note } of none) without(day, note);
     const mine = new Map(
       rows
         .filter(({ occurrence }) => occurrence === key)
         .map((row) => [row.day, entries.get(row.entryId ?? "")]),
     );
+    for (const { day, note, why } of none) {
+      if (why) off.set(placeOf({ occurrence: key, day }), why);
+      if (!why || !mine.get(day)) without(day, note);
+    }
     const rule = ruleFor(rules, title);
     // An event that no rule matches any more keeps the project and the tags of its entry.
     let kept = [...mine.values()].find((entry) => entry !== undefined);
@@ -285,21 +290,38 @@ export async function loadPlan(
     }
   }
 
-  const plan = planImport({
-    // Every day of each event, so that an event that leaves the shown days keeps its one entry.
-    window: { from: "0000-01-01", to: "9999-12-31" },
+  const compare = (
+    pieces: readonly ImportPiece<Content>[],
+    stored: readonly Known[],
+  ) =>
+    planImport({
+      // Every day of each event, so that an event that leaves the shown days keeps its one entry.
+      window: { from: "0000-01-01", to: "9999-12-31" },
+      source: pieces,
+      stored: stored.map(({ occurrence, day, entryId, written }) => ({
+        occurrence,
+        day,
+        entryId: entryId ?? "",
+        written,
+      })),
+      current: entries,
+      fingerprint,
+      // The rows name the event that they belong to now: `followSeries` found the new one of a series that moved.
+      seriesOf: () => null,
+    });
+  const plan = compare(
     source,
-    stored: rows.map(({ occurrence, day, entryId, written }) => ({
-      occurrence,
-      day,
-      entryId: entryId ?? "",
-      written,
-    })),
-    current: entries,
-    fingerprint,
-    // The rows name the event that they belong to now: `followSeries` found the new one of a series that moved.
-    seriesOf: () => null,
-  });
+    rows.filter((row) => !off.has(placeOf(row))),
+  );
+  // Compared apart from the rest, because the event did not move from such a day to another one.
+  const ended = compare(
+    [],
+    rows.filter((row) => off.has(placeOf(row))),
+  );
+  /** Why an entry has no event on its day any more. */
+  const whyOf = (place: Place) =>
+    off.get(placeOf(place)) ??
+    "The calendar does not have the event on this day.";
   const add = (line: Omit<Line, "title">, otherDay = line.day) => {
     if (!inside(line.day) && !inside(otherDay)) return;
     const problem = line.after && problems.get(line.occurrence);
@@ -328,14 +350,14 @@ export async function loadPlan(
         note: "New entry.",
         choice: { to: "out", occurrence, day },
       });
-  for (const { occurrence, day, entryId } of plan.remove)
+  for (const { occurrence, day, entryId } of [...plan.remove, ...ended.remove])
     add({
       occurrence,
       day,
       write: "delete",
       entryId,
       before: entries.get(entryId),
-      note: "The calendar does not have the event on this day. The entry is deleted.",
+      note: `${whyOf({ occurrence, day })} The entry is deleted.`,
     });
   for (const { occurrence, day, entry, entryId, was } of plan.update) {
     const before = entries.get(entryId);
@@ -362,7 +384,10 @@ export async function loadPlan(
       );
   }
   const wanted = new Set(source.map(placeOf));
-  for (const { occurrence, day, entryId, by, moved: to } of plan.left) {
+  for (const { occurrence, day, entryId, by, moved: to } of [
+    ...plan.left,
+    ...ended.left,
+  ]) {
     const place = { occurrence, day };
     const there = wanted.has(placeOf(place));
     // The row stays at its old place. The next plan finds the new place again, also after another move.
@@ -372,7 +397,7 @@ export async function loadPlan(
         before: entries.get(entryId),
         note: there
           ? "You changed this entry in Clockify, so it stays as it is."
-          : "The calendar does not have the event on this day. You changed the entry in Clockify, so it stays.",
+          : `${whyOf(place)} You changed the entry in Clockify, so it stays.`,
       });
       if (to)
         add({

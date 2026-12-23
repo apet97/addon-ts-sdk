@@ -835,6 +835,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   page says what a change does to timesheets that wait already.
 - The link page of `client-approval` says that each line is rounded on its own when an entry has seconds. Before, a
   client saw lines that did not add up to the total.
+- `calendar-import` gives the true reason when an entry goes because the person no longer works on its day, or because
+  the event has no length any more. It said that the calendar does not have the event, or moved the entry to another day
+  of the event.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
   statement had up to 900 values, and D1 takes at most 100.
 - The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says

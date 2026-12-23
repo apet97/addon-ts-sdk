@@ -268,5 +268,17 @@
     "file": "src/lib/store.ts",
     "from": "=> state === \"creating\" && now - changedAt < SENDING_MS;",
     "to": "=> state === \"creating\" && changedAt <= now;"
+  },
+  {
+    "bug": "the entry of a day off that moves to another day of the event",
+    "file": "src/lib/plan.ts",
+    "from": "rows.filter((row) => !off.has(placeOf(row))),",
+    "to": "rows,"
+  },
+  {
+    "bug": "a false reason for the end of an entry",
+    "file": "src/lib/plan.ts",
+    "from": "off.get(placeOf(place)) ??",
+    "to": "off.get(place.day) ??"
   }
 ]

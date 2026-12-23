@@ -50,6 +50,9 @@ The next accept of the old or of the new week changes the one entry of the event
 
 - Moved, longer, shorter or renamed: the entry changes. "The entry moves from 2026-12-07 to 2026-12-09."
 - Deleted: the entry is deleted. The plan shows "Deleted" first.
+- You stop working on a weekday, or the event has no length any more: the entry of this day is deleted, also on a past
+  day, and it does not move to another day. The plan says "The event is still there, but you do not work on this day
+  now." first.
 - A series that moves as a whole, or from one event on: each entry moves with it inside its week. For a monthly or
   yearly series it moves inside its month or year.
 
