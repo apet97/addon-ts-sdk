@@ -143,6 +143,8 @@ export const readinessGuidance = {
   "pages.outage": "local check: pages answer while Clockify fails",
   "settings.limited":
     "local check: a write of the settings event comes again after a rate limit",
+  "requests.limited":
+    "local check: a request answers in time while Clockify refuses its writes",
   "lifecycle.deleted": checklist + "#lifecycle",
   "lifecycle.cleanup": checklist + "#lifecycle",
   performance:

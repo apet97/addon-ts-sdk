@@ -480,6 +480,7 @@ export async function main(load, output, again) {
         second,
         ...(typeof manifest.settings === "object" &&
           spec.lifecycle?.settingsUpdated && { limited }),
+        limits: limited,
         addPeople: () => addPeople(emulator),
         worker: counted,
         sendStranger: (path, init) =>
