@@ -722,6 +722,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   Migration: write `Date.parse(text)`.
 - `ctx.storage.put` takes a value whose type is an `interface`. Before, TypeScript refused it as
   `JsonValue`, and its message did not name the way out. A Date, a function or `undefined` in the value is refused as before.
+- `--workflow propose` lists the open questions in two groups: those for the requester, and those with a usual value that
+  the author may take. Before, it told the author to ask all of them.
+- `npm run local:new` reads the file of `--spec` and of `--request @file` from the folder where you run it. Before, it
+  looked in the new project.
 - `jobs.people` of `--ready` starts the jobs at 09:00 UTC of each day first, and goes on with the next hour when a run sends
   more queries than ever before. Before, the 30 seconds could end before the busiest hour. The check warns when they end
   before the seventh day. That stood in a line with `pass`.

@@ -41,7 +41,8 @@ const {
 } = await import("../src/index.mjs");
 const { impactLines } = await import("../src/impact.mjs");
 const { nextSteps } = await import("../src/next-steps.mjs");
-const { openLine, openQuestions } = await import("../src/open-questions.mjs");
+const { openLine, openQuestions, whoAnswers } =
+  await import("../src/open-questions.mjs");
 const { shownFile, verifyProject } = await import("../src/last-verify.mjs");
 const { complete, plantedCheck, provesMiss } =
   await import("../src/planted/report.mjs");
@@ -261,9 +262,10 @@ async function workflow(values, positionals) {
         : []),
       ...(open.length
         ? [
-            `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal is long. This command shows one question, with its example and the spec edit that answers it. Run it for each ID:`,
+            ...whoAnswers(open),
+            "The proposal is long. This command shows one question, with its example and the spec edit that answers it. Run it for each ID:",
             `  awk '/^##/ { p = /^### .${open[0].id}.:/ } p' '${result.proposal.replaceAll("'", `'\\''`)}'`,
-            "Ask the requester, write the answers in addon.spec.json, then propose again. The approval is refused until then.",
+            "Write the answers in addon.spec.json, then propose again. The approval is refused until then.",
           ]
         : [
             "Stop here: a person reviews the proposal and approves it with --workflow approve --by <name>.",

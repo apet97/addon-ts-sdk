@@ -47,6 +47,27 @@ export function openQuestions(spec) {
   ].join("\n");
 }
 
+/** The open questions of a proposal, first those that only the requester can answer, then those that have a usual value. */
+export function whoAnswers(open) {
+  const usual = new Map(
+    decisionPoints.map(({ id, suggestion }) => [id, suggestion?.choice]),
+  );
+  const ask = open.filter(({ id }) => !usual.get(id));
+  const take = open.filter(({ id }) => usual.get(id));
+  return [
+    ...(ask.length
+      ? [
+          `${counted(ask.length, "open question")} for the requester: ${ask.map(({ id }) => id).join(", ")}. Find each answer in the request, or ask.`,
+        ]
+      : []),
+    ...(take.length
+      ? [
+          `${counted(take.length, "open question")} with a usual value that you may take: ${take.map(({ id }) => `${id} (${usual.get(id)})`).join(", ")}.`,
+        ]
+      : []),
+  ];
+}
+
 /** The line of `--check`, which accepts open questions, so that the work can go on. `decisions` are its report's. */
 export function openLine(decisions) {
   const open = decisions.filter(({ by }) => by === "open");
