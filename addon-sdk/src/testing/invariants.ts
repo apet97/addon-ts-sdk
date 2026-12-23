@@ -452,8 +452,8 @@ export interface CheckInvariantsOptions {
   /**
    * Why no run makes a write that a handler declares in `uses`, by the handler and the operation:
    * `{ "jobs.close timeEntries.update": "The emulator has no answer to it." }`. Without the reason the check fails. An
-   * outside service that gets data counts too: `outside.mail request`. With a receiver of the suite's own in
-   * `env.variables`, no request reaches the world, and none is asked for.
+   * outside service that gets data counts too: `outside.mail request`. None is asked for in a suite without
+   * `invariants`, or with a receiver of its own in `env.variables`, where the world sees no request.
    */
   readonly untriedWrites?: Readonly<Record<string, string>>;
   /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
@@ -969,11 +969,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       ),
   });
   const writes = [...clockifyWrites];
-  // A suite with a receiver of its own sends the requests there, and the world never sees them.
-  const ownReceiver = options.env?.variables?.[OUTSIDE_LOCAL_ORIGIN] !== undefined;
+  // With a receiver of the suite's own, the world never sees the requests. A suite without a rule of its own, such as
+  // the generated one of the projections, is not about messages.
+  const elsewhere =
+    options.env?.variables?.[OUTSIDE_LOCAL_ORIGIN] !== undefined || !options.invariants.length;
   /** The services that get data, by the name that `writes` of the report gives their requests. */
   const receivers = new Map(
-    Object.entries((ownReceiver ? undefined : options.addon.definition.outside) ?? {})
+    Object.entries((elsewhere ? undefined : options.addon.definition.outside) ?? {})
       .filter(([, { sends }]) => sends?.length)
       .map(([id]) => [id, `outside.${id} ${REQUEST}`]),
   );

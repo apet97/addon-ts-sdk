@@ -82,6 +82,11 @@ const hourly = {
 const suite = (invariants: readonly AddonInvariant[] = []) =>
   defineInvariants({ ...failingWorld, steps: [hourly], invariants, runs: 4, length: 6 });
 
+const anyRule: AddonInvariant = {
+  name: "the job may run",
+  check: (world) => world.compared(1, "a run"),
+};
+
 const nobodyActs = {
   change: () => Promise.resolve(undefined),
   decide: () => Promise.resolve(undefined),
@@ -350,13 +355,15 @@ describe("a refused message", { timeout: 120_000 }, () => {
       if (day !== "monday") return;
       await ctx.deliver("chat", { id: day, to: "messages", body: { day } });
     });
-    const report = await checkInvariants({ addon, ...suite() });
+    const report = await checkInvariants({ addon, ...suite([anyRule]) });
     expect(report).toMatchObject({ ok: false, failures: [], untried: ["outside.chat request"] });
     expect(formatInvariantReport(report)).toContain(
       "No run sent anything to outside.chat in 4 runs, so a job that never sends would pass too.",
     );
     const untriedWrites = { "outside.chat request": "The rules of this suite are about pages" };
-    expect((await checkInvariants({ addon, ...suite(), untriedWrites })).ok).toBe(true);
+    expect((await checkInvariants({ addon, ...suite([anyRule]), untriedWrites })).ok).toBe(true);
+    // The generated suite of the projections has no rule about messages.
+    expect((await checkInvariants({ addon, ...suite() })).ok).toBe(true);
   });
 
   it("asks for no message of a suite whose own receiver takes them", async () => {
@@ -365,7 +372,7 @@ describe("a refused message", { timeout: 120_000 }, () => {
     try {
       const report = await checkInvariants({
         addon,
-        ...suite(),
+        ...suite([anyRule]),
         env: { variables: own.variables },
       });
       expect(report).toMatchObject({ ok: true, untried: [] });

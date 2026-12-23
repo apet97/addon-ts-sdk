@@ -717,8 +717,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   up to 63 s, when Clockify no longer waits. Start a job, and send the write there with `writeOnce`.
 - `checkInvariants` fails when no run sent anything to an outside service that the spec gives data to. A job that never
   sends, for example because it compares the weekday with a word that no day has, passed. Add a step after which a
-  message is due, or give the reason: `untriedWrites: { "outside.mail request": "<reason>" }`. A suite that gives the
-  add-on a receiver of its own is not asked.
+  message is due, or give the reason: `untriedWrites: { "outside.mail request": "<reason>" }`. A suite without
+  `invariants`, or one that gives the add-on a receiver of its own, is not asked.
 - `checkInvariants` fails a job that stops at a refused message also when another run beside it sends the other messages.
 - `E_MESSAGE_ID` reports an ID with the time or a random part that the code stores only after the send. A run that stops
   between the two sends the message again under another ID.
