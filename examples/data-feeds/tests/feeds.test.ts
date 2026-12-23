@@ -96,13 +96,13 @@ test("CSV quotes text, neutralises formulas and leaves unknown values empty", ()
       },
     ],
   };
-  const { body, contentType } = serialize(table, "csv", { id: "f", name: "F" });
-  assert.equal(contentType, "text/csv; charset=utf-8");
+  const { value } = serialize(table, "csv", { id: "f", name: "F" });
+  assert.equal(value.headers?.["content-type"], "text/csv; charset=utf-8");
   assert.equal(
-    body,
-    "level,project,project_name,metric,unit,currency,value,status,reasons\r\n" +
-      `row,00000000000000000000a001,"'=HYPERLINK(""x""), ""y""",earned,money,,,unknown,hidden\r\n` +
-      "total,,,earned,money,EUR,-1250,known,\r\n",
+    value.body,
+    "level,project,project_name,metric,unit,currency,value,status,reasons\n" +
+      `row,00000000000000000000a001,"'=HYPERLINK(""x""), ""y""",earned,money,,,unknown,hidden\n` +
+      "total,,,earned,money,EUR,-1250,known,\n",
   );
 });
 

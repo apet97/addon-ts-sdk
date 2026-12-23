@@ -80,8 +80,8 @@
   {
     "bug": "a feed that serves the feed's ID as its name",
     "file": "src/handlers/links.feed.ts",
-    "from": "    name: feed.name,",
-    "to": "    name: feed.id,"
+    "from": "name: feed.name }",
+    "to": "name: feed.id }"
   },
   {
     "bug": "a feed that serves duration in hours",

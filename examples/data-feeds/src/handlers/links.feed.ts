@@ -28,14 +28,6 @@ const handler: LinkHandler<"links.feed"> = async (ctx) => {
   const table = await measureReport(queryOf(feed, ctx.now()), (request) =>
     ctx.clockify.reports.summary(request),
   );
-  const { contentType, body } = serialize(table, asked as Format, {
-    id: feed.id,
-    name: feed.name,
-  });
-  return httpResponse({
-    status: 200,
-    headers: { "content-type": contentType },
-    body,
-  });
+  return serialize(table, asked as Format, { id: feed.id, name: feed.name });
 };
 export default handler;
