@@ -114,7 +114,6 @@ pages it reads. It then prepares and records nothing for that request, and the w
 | ----------------------------------- | ----------------------------------------------- |
 | `PAGE_SIZE`                         | 200 items on each Clockify page                 |
 | `MAX_PAGES`                         | 50 pages of approval requests                   |
-| `MAX_CLIENT_PAGES`                  | 4 pages of clients on the settings page         |
 | `DEFAULT_LINK_EXPIRY_SECONDS` (SDK) | 7 days                                          |
 | `MAX_ROWS` (SDK blocks)             | 1,000 reviews and 1,000 audit events on the tab |
 | `MAX_RECHECKS`                      | 10 newest requests for each time-entry event    |

@@ -379,7 +379,7 @@ for (const store of stores) {
         it.state.approvals.unshift(
           ...Array.from({ length: MAX_PAGES * PAGE_SIZE }, (_, index) => ({
             ...it.request,
-            id: index.toString(16).padStart(24, "f"),
+            id: "f" + index.toString(16).padStart(23, "0"),
             status: {
               ...it.request.status,
               updatedAt: "2027-01-01T00:00:00Z",
@@ -412,7 +412,7 @@ for (const store of stores) {
     const others = (updatedAt: string) =>
       Array.from({ length: 1_999 }, (_, index) => ({
         ...it.request,
-        id: index.toString(16).padStart(24, "f"),
+        id: "f" + index.toString(16).padStart(23, "0"),
         status: { ...it.request.status, updatedAt },
       }));
     it.state.approvals.unshift(...others("2026-01-01T00:00:00Z"));
@@ -431,7 +431,7 @@ for (const store of stores) {
     // The request is the first one of the second page until somebody decides one of the first page.
     const newer = Array.from({ length: PAGE_SIZE }, (_, index) => ({
       ...it.request,
-      id: index.toString(16).padStart(24, "f"),
+      id: "f" + index.toString(16).padStart(23, "0"),
       status: { ...it.request.status, updatedAt: "2027-01-01T00:00:00Z" },
     }));
     it.state.approvals.unshift(...newer);
@@ -923,6 +923,27 @@ for (const store of stores) {
     assert.deepEqual(cleared.body, { message: "Saved 1 approver." });
     await it.deliver();
     assert.deepEqual(await it.phases(), [`${BETA}:open`]);
+  });
+
+  test(`${store}: each of 1,000 clients can get an approver`, async (t) => {
+    const it = await lab(t, store);
+    const { clients } = it.clock.state as unknown as {
+      clients: { id: string; name: string }[];
+    };
+    const [client] = clients;
+    assert.ok(client);
+    for (let index = clients.length; index < 1_000; index++)
+      clients.push({
+        ...client,
+        id: "f" + index.toString(16).padStart(23, "0"),
+        name: `Client ${index}`,
+      });
+    const fields = [
+      ...(await it.page("/settings")).matchAll(/id="approvers-(client-\w+)"/g),
+    ].map(([, id = ""]) => [id, "Jane Doe"]);
+    assert.equal(fields.length, 1_000);
+    const saved = await it.action("/actions/save", Object.fromEntries(fields));
+    assert.deepEqual(saved.body, { message: "Saved 1000 approvers." });
   });
 
   test(`${store}: the settings page never shows a list of clients that comes in part as the whole list`, async (t) => {

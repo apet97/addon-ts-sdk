@@ -1,16 +1,11 @@
-import { COMPLETE_LIST, text } from "@apet97/clockify-addon-sdk/define";
+import { listAll, text } from "@apet97/clockify-addon-sdk/define";
 import {
   sql,
   sqlText,
   type SqlDatabase,
 } from "@apet97/clockify-addon-sdk/stores/sql";
-import { policy } from "@apet97/clockify115-sdk/behavior";
-import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import type { Context } from "../generated/context.js";
-import { PAGE_SIZE } from "./requests.js";
 
-/** Pages of clients that the settings page reads. */
-export const MAX_CLIENT_PAGES = policy.addon.approverPages;
 /** The longest approver name. */
 export const MAX_APPROVER_LENGTH = 100;
 
@@ -18,28 +13,12 @@ type Clients = Awaited<
   ReturnType<Context["settings"]["clockify"]["clients"]["list"]>
 >;
 
-/** The active clients, by name, and whether the bounded walk read all of them. A page that comes incomplete throws. */
+/** The active clients, by name. A list that comes incomplete throws. */
 export async function activeClients(
   clockify: Pick<Context["settings"]["clockify"], "clients">,
-) {
-  const clients: Clients = [];
-  let complete = true;
-  for await (const { items } of iterPages(
-    (page: PaginatedRequest) =>
-      clockify.clients.list({ ...page, archived: false }),
-    {},
-    {
-      ...COMPLETE_LIST,
-      pageSize: PAGE_SIZE,
-      maxPages: MAX_CLIENT_PAGES,
-      onTruncated: () => (complete = false),
-    },
-  ))
-    clients.push(...items);
-  return {
-    clients: clients.sort((a, b) => a.name.localeCompare(b.name)),
-    complete,
-  };
+): Promise<Clients> {
+  const clients = await listAll(clockify.clients.list, { archived: false });
+  return clients.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** One text field for each client, with the ID client-<client ID>. An empty field means no approver. */

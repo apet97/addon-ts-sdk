@@ -860,6 +860,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   company of 2,000 people the webhook of each other timesheet failed and its links answered with an error. It now reads
   up to 10,000, the newest change first, so a new timesheet is on the first page. A decision about another timesheet during
   that read no longer ends a review: the list moved up, and the request on the edge of a page was taken for withdrawn.
+- `client-approval`: every active client can get an approver. Before, the settings page listed the first 200 by name, and a
+  timesheet with time for any other client could never be approved from links.
 - `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
   `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
   answer is lost, the audit trail says that the decision is applied.
