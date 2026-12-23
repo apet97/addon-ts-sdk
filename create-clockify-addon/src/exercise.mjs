@@ -195,6 +195,11 @@ const answered = (act) =>
 const broke = (response) => response.status === 500 || late.has(response);
 const isDocument = (response) =>
   Boolean(response.headers.get("content-type")?.startsWith("text/html"));
+/** The kit's page for an error that is not Clockify's: the handler itself broke. */
+const crashed = async (response) =>
+  (await cloneOf(response).text()).includes(
+    "The add-on could not show this page.",
+  );
 /** What the kit's exampleDeliveries calls a record that the add-on cannot read. */
 const gone = "a record that is gone";
 
@@ -787,7 +792,8 @@ export function createExercise(options) {
           silent.emptied = emptied;
         }
         // The kit answers for a page that did not catch Clockify's error, with a document that says what to do.
-        if (!isPage(name) || !broke(page) || isDocument(page)) continue;
+        if (!isPage(name) || !broke(page)) continue;
+        if (isDocument(page) && !(await crashed(page))) continue;
         const why = late.has(page) ? "no answer in time" : caused[0]?.summary;
         failures.push(
           `${name.replace("GET ", "")} while Clockify answers ${status}${why ? ` (${why})` : ""}`,

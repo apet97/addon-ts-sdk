@@ -279,7 +279,7 @@ it("types the secret into both of two forms that share an action and a field, an
       values,
     }).value;
   const tables = { run: () => Promise.resolve([]) };
-  const secrets = watchSecrets(tables, "typed");
+  const secrets = watchSecrets(tables, "typed", new Set());
   const posted: unknown[] = [];
   const use = pageUse({
     pages: [{ path: "/settings" }],
