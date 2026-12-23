@@ -405,7 +405,7 @@ describe("declarations", () => {
     }
     const start = (parentOrigin: string) => defineAddon(base).instantiate({ parentOrigin, db });
     await expect(start("https://app.clockify.me/workspaces?tab=1")).rejects.toThrow(
-      /parent origin such as https:\/\/app\.clockify\.me\. Did you mean https:\/\/app\.clockify\.me\?$/,
+      /parentOrigin or CLOCKIFY_PARENT_ORIGIN to https:\/\/app\.clockify\.me, .*Did you mean https:\/\/app\.clockify\.me\?$/,
     );
     await expect(start("http://app.clockify.me")).rejects.toThrow(
       /^Set parentOrigin or CLOCKIFY_PARENT_ORIGIN .+ URL must use HTTPS/,
