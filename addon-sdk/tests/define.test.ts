@@ -2585,7 +2585,10 @@ describe("durable jobs", () => {
     if (start.status !== "started") throw Error(start.reason);
     expect(await start.completion).toMatchObject({ status: "failed", error: "The job failed." });
     expect(onError.mock.calls).toEqual([
-      [expect.objectContaining({ message: "private provider text" }), { source: "job" }],
+      [
+        expect.objectContaining({ message: "private provider text" }),
+        { source: "job", job: "publish", workspaceId: emulator.workspaceId },
+      ],
     ]);
   });
 
@@ -2666,7 +2669,7 @@ describe("durable jobs", () => {
     expect((await addon.fetchHandler(new Request(base.baseUrl + "/healthz"))).status).toBe(503);
     expect(stderr.mock.calls).toEqual([
       [expect.stringMatching(/^\[clockify-addon\] router GET \/\S+: \[redacted\]$/)],
-      ["[clockify-addon] job: [redacted]"],
+      [`[clockify-addon] job publish in workspace ${emulator.workspaceId}: [redacted]`],
       ["[clockify-addon] health GET /healthz: database unavailable"],
     ]);
   });

@@ -164,7 +164,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
           (version, outcome) => observe({ type: "migration", workspaceId, version, outcome }),
         );
       } catch (error) {
-        reportAddonError(onError, error, { source: "storage" });
+        reportAddonError(onError, error, { source: "storage", workspaceId });
         failures.push({ workspaceId, addonId, error });
       }
     }

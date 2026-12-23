@@ -1368,6 +1368,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `onError` gets the name of the job that failed and its workspace, as `context.job` and `context.workspaceId`, and the
+  log line of an add-on without `onError` names both. The line had only the text of the error, so nobody could tell from
+  the log which customer and which job a failure belonged to.
 - The generated test of a Worker with D1 runs the scheduled jobs every three hours for a week. It ran them once, at the
   time of the machine, so a job that works on Mondays ended well on a Tuesday without having done anything. The test
   prints what each job returned, and says when no run sent anything to an outside service. `clockedWorker` and

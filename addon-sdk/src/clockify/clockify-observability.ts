@@ -207,12 +207,18 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
   }
 }
 
-/** Format an add-on failure as one redacted line: its source, the request method and path, and each message in its cause chain. */
-export function formatAddonError(error: unknown, { source, request }: AddonErrorContext): string {
+/** Format an add-on failure as one redacted line: its source, the job, the workspace, the request method and path, and each message in its cause chain. */
+export function formatAddonError(
+  error: unknown,
+  { source, request, job, workspaceId }: AddonErrorContext,
+): string {
   const messages: string[] = [];
   let current: RedactedClockifyError | undefined = redactClockifyError(error);
   for (; current; current = current.cause) messages.push(current.message);
-  const where = request ? ` ${request.method} ${request.path}` : "";
+  const where =
+    (job ? ` ${job}` : "") +
+    (workspaceId ? ` in workspace ${workspaceId}` : "") +
+    (request ? ` ${request.method} ${request.path}` : "");
   return `[clockify-addon] ${source}${where}: ${messages.join(" Caused by: ")}`;
 }
 

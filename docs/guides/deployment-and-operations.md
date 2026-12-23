@@ -77,7 +77,7 @@ curl --fail-with-body "${PUBLIC_BASE_URL}/manifest"
 | Missing expected webhook token                                           | `401` before the handler                                                                                         |
 | In-memory installation or lease store                                    | State is lost on restart, and instances cannot coordinate. Do not use it in production.                          |
 | Unexpected handler, router or adapter error                              | `500`. Report it through a redacted `onError`.                                                                   |
-| A job that throws                                                        | It ends `failed` with the receipt error `The job failed.`. `onError` gets the error with `context.source` `job`. |
+| A job that throws                                                        | It ends `failed` with the receipt error `The job failed.`. `onError` gets the error, the job, and the workspace. |
 
 ## Public key rotation
 

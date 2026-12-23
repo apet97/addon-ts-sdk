@@ -468,7 +468,9 @@ export async function startRunners(
           if (!local.accepting()) return;
           void local
             .trackLookup(attempt())
-            .catch((error: unknown) => reportAddonError(onError, error, { source: "job" }));
+            .catch((error: unknown) =>
+              reportAddonError(onError, error, { source: "job", job: name, workspaceId }),
+            );
         },
         Math.min(delay, MAX_TIMER_MS),
       );
@@ -595,7 +597,8 @@ export async function startRunners(
                 `Job ${name} stopped before the limit of D1, ${D1_QUERY_LIMIT} queries in one invocation of a Worker. ` +
                   "Unless it stores how far it came, its next run starts over and stops there again. Read and write more records in each query.",
               );
-              if (!advanced) reportAddonError(onError, error, { source: "job" });
+              if (!advanced)
+                reportAddonError(onError, error, { source: "job", job: name, workspaceId });
               // A set-up that goes on lets the jobs go first that have waited longer.
               if (isSetup)
                 await putOffSetup((mark) =>
@@ -702,7 +705,7 @@ export async function startRunners(
               const fenced = denied ?? jobFenceErrorOf(error);
               if (fenced?.reason === "query-limit") await stoppedAtLimit();
               if (fenced) throw fenced;
-              reportAddonError(onError, error, { source: "job" });
+              reportAddonError(onError, error, { source: "job", job: name, workspaceId });
               // The run has failed whatever happens here. A mark that stays as it is lets the next event start the job.
               await endSetup({ error }).catch(() => undefined);
               throw error;
@@ -817,7 +820,11 @@ export async function startRunners(
   ) {
     if (setup === undefined) return;
     const task = continueSetup(setup, identity, bind, waitUntil, shared).catch((error: unknown) => {
-      reportAddonError(onError, error, { source: "job" });
+      reportAddonError(onError, error, {
+        source: "job",
+        job: setup,
+        workspaceId: identity.workspaceId,
+      });
       return undefined;
     });
     waitUntil?.(task);
