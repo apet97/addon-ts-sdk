@@ -847,6 +847,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   rate counts from the move at the earliest on a project that came from another client.
 - `client-rates` no longer promises "The client's rate comes within an hour." for a person who left. The row and the
   answer say that the rate waits until the person is active again.
+- The log and the missing rates of `client-rates` have the column "Client now", because two clients can have projects
+  with the same name.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
   statement had up to 900 values, and D1 takes at most 100.
 - The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says

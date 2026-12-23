@@ -208,5 +208,11 @@
     "file": "src/handlers/components.rates.ts",
     "from": "!works.has(userId)",
     "to": "!userId"
+  },
+  {
+    "bug": "two projects with one name that look the same",
+    "file": "src/handlers/components.rates.ts",
+    "from": "clientName(sqlText(id, \"client_id\")) || \"none\"",
+    "to": "\"none\""
   }
 ]

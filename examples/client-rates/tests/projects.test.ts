@@ -171,7 +171,7 @@ test("a person who reaches a private project through a group gets no membership,
       false,
     );
   assert.deepEqual(await lab.rows(MISSING), [
-    ["Reached", "Other User", PRIVATE],
+    ["Reached", "Other User", PRIVATE, "Acme"],
   ]);
   await lab.user("POST", `/projects/${reached}/memberships`, {
     userIds: [lab.other],
@@ -208,7 +208,9 @@ test("a project that Clockify does not answer for stops no other one, and the pa
       ids.map((id) => lab.rate(id)),
       [0, 6000, 6000],
     );
-    assert.deepEqual(await lab.rows(MISSING), [["First", "Everybody", reason]]);
+    assert.deepEqual(await lab.rows(MISSING), [
+      ["First", "Everybody", reason, "Acme"],
+    ]);
     const page = await lab.clock.sendComponent("/components/rates");
     assert.match(await page.text(), /It did not reach every project\./);
     broken = "";
@@ -522,4 +524,34 @@ test("an allowed rate of a person who left waits, and the page and the answer sa
     (await lab.rows(HAND))[0]?.[5],
     "The client's rate waits until the person is active again.",
   );
+});
+
+test("the log and the missing rates tell projects with the same name of two clients apart", async (t) => {
+  let refused = "";
+  const lab = await startLab(t, {
+    transport: async (request, next) =>
+      refused && request.method === "PUT" && request.url.includes(refused)
+        ? Response.json({ message: "No.", code: 501 }, { status: 400 })
+        : next(request),
+  });
+  const acme = await lab.client("Acme");
+  const beta = await lab.client("Beta");
+  const site = await lab.project(acme, { name: "Website" });
+  refused = await lab.project(beta, { name: "Website" });
+  await lab.save(acme, 60);
+  await lab.save(beta, 90);
+  assert.deepEqual(
+    (await lab.rows(MISSING)).map(([name, , , client]) => [name, client]),
+    [["Website", "Beta"]],
+  );
+  refused = "";
+  await lab.hour();
+  const clients = async () =>
+    (await lab.rows(LOG)).map((row) => [row[1], row[4], row[6]]);
+  assert.deepEqual(await clients(), [
+    ["Website", "90.00 USD", "Beta"],
+    ["Website", "60.00 USD", "Acme"],
+  ]);
+  await lab.edit(site, { clientId: "" });
+  assert.deepEqual((await clients())[0], ["Website", "none", "none"]);
 });

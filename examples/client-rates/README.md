@@ -80,6 +80,7 @@ currency of the client, or that of the workspace when the client has none.
 - **Rates that are missing on a project** names each project that Clockify refused or did not answer for, and each
   person who gets no own rate because they reach a private project only through a user group. One such project stops no
   other one. The next run tries again.
+- This list and the next one have a column "Client now", because two clients can have projects with the same name.
 - **What the add-on changed in Clockify** lists each write, the newest first, with the rate before and after. It says
   "(is now a member of the project)" when the add-on made the person a member, in a line of its own.
 - The lists show 25 rows at a time. "Refresh" draws the page again. The first line says when the last run ended, and
