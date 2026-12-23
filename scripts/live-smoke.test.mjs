@@ -9,6 +9,7 @@ import { twinStage } from "./live-smoke/twin.mjs";
 async function onTwin(t, example, work) {
   const requests = [];
   const stage = await twinStage(example, {
+    ...scenarios[example],
     onRequest: (request) => requests.push(request),
   });
   const log = (line) => t.diagnostic(line);
@@ -60,3 +61,49 @@ for (const [how, end] of [
         assert.ok(!names.includes(made.name), kind);
       }
     }));
+
+test("the token step repeats a 401 and records how often, and repeats nothing else", (t) =>
+  onTwin(t, "short-entries", async (stage, options) => {
+    const { fetch } = stage;
+    const token = "Clockify signs a token for the person who opens the page";
+    const run = async (...refusals) => {
+      stage.fetch = async (request) =>
+        request.url.endsWith("/token") && refusals.length
+          ? Response.json({ code: 4017 }, { status: refusals.shift() })
+          : fetch(request);
+      const steps = await runScenario(
+        { run: async () => undefined },
+        stage,
+        options,
+      );
+      return steps.find(({ step }) => step === token);
+    };
+    const { tries, refusedWith } = await run(401, 401);
+    assert.deepEqual({ tries, refusedWith }, { tries: 3, refusedWith: [4017] });
+    assert.equal((await run()).tries, 1);
+    await assert.rejects(run(403), /HTTP 403/);
+  }));
+
+test("long-entry-flag gets no event about an entry that is not of the run", (t) =>
+  onTwin(t, "long-entry-flag", async (stage, options) => {
+    const { run, ...scenario } = scenarios["long-entry-flag"];
+    let sent;
+    let tags;
+    const beside = async (tools) => {
+      const { clockify, project } = tools;
+      const before = options.requests.length;
+      // Another entry of 11 hours, which the add-on would tag.
+      const other = await clockify("POST", "time-entries", {
+        start: "2026-12-01T06:00:00Z",
+        end: "2026-12-01T17:00:00Z",
+        description: "Work of somebody",
+        projectId: project.id,
+      });
+      sent = options.requests.length - before;
+      await run(tools);
+      ({ tagIds: tags } = await clockify("GET", `time-entries/${other.id}`));
+    };
+    await runScenario({ ...scenario, run: beside }, stage, options);
+    assert.equal(sent, 0);
+    assert.deepEqual(tags ?? [], []);
+  }));

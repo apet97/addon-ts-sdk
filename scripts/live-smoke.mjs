@@ -47,8 +47,14 @@ const startedAt = new Date().toISOString();
 const requests = [];
 const onRequest = (request) => requests.push(request);
 const stage = twin
-  ? await twinStage(example, { onRequest })
-  : await liveStage(example, { hostname, workspaceId, key, onRequest });
+  ? await twinStage(example, { ...scenario, onRequest })
+  : await liveStage(example, {
+      ...scenario,
+      hostname,
+      workspaceId,
+      key,
+      onRequest,
+    });
 // Ctrl+C ends the run, and the run then deletes its records.
 const stopped = new Promise((_, reject) => {
   for (const signal of ["SIGINT", "SIGTERM"])

@@ -1,9 +1,9 @@
 // One run of a scenario on a stage: installation, the scenario, removal, and a check that nothing stays behind.
-import { until } from "./until.mjs";
+import { RUN_NAME as name } from "./host.mjs";
+import { until as untilWithin } from "./until.mjs";
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
-const name = "zz-live-smoke";
 
 /**
  * `requests` gets each request that Clockify sent to the add-on. When `stopped` rejects, the run ends and still deletes
@@ -15,14 +15,19 @@ export async function runScenario(
   { requests, log = console, stopped },
 ) {
   const { url, workspaceId, project: example } = stage;
+  // On the twin nothing takes long, so a scenario that is wrong there says so soon.
+  const until = (check, ms) =>
+    untilWithin(check, Math.min(ms, stage.patience ?? ms));
   const steps = [];
   let ended = false;
   async function step(what, run) {
     if (ended) throw new Error("The run has ended.");
     const started = Date.now();
     try {
-      const result = await run();
-      steps.push({ step: what, ms: Date.now() - started });
+      // What a step measures besides its time goes into the receipt.
+      const measured = {};
+      const result = await run(measured);
+      steps.push({ step: what, ms: Date.now() - started, ...measured });
       log.log(`ok      ${what} (${Date.now() - started} ms)`);
       return result;
     } catch (error) {
@@ -69,20 +74,29 @@ export async function runScenario(
     made.push({ kind, record });
     return record;
   }
-  /** The person's entries on a project of the run, also those that the add-on made. */
-  async function entriesOn({ id }) {
+  /** Every record of a list. Clockify gives them page by page. */
+  async function listed(path) {
     const found = [];
     for (let page = 1; ; page++) {
-      const entries = await inWorkspace(
+      const part = await inWorkspace(
         "GET",
-        `user/${person.id}/time-entries?project=${id}&page=${page}&page-size=50`,
+        `${path}${path.includes("?") ? "&" : "?"}page=${page}&page-size=50`,
       );
-      found.push(...entries.filter(({ projectId }) => projectId === id));
-      if (entries.length < 50) return found;
+      found.push(...part);
+      if (part.length < 50) return found;
     }
   }
+  /** The person's entries on a project of the run, also those that the add-on made. */
+  const entriesOn = async ({ id }) =>
+    (await listed(`user/${person.id}/time-entries?project=${id}`)).filter(
+      ({ projectId }) => projectId === id,
+    );
   /** Delete one record and read back that it is gone. */
-  async function remove({ kind, record: { id, name: called } }) {
+  async function remove(one) {
+    const { kind } = one;
+    const record = one.record ?? (await one.find());
+    if (!record) return void made.splice(made.indexOf(one), 1);
+    const { id, name: called } = record;
     if (kind === "projects")
       for (const entry of await entriesOn({ id }))
         await remove({ kind: "time-entries", record: entry });
@@ -98,7 +112,9 @@ export async function runScenario(
       ({ status }) => status === 400 || status === 404,
     );
     if (!gone) throw new Error("Clockify still shows it after the deletion.");
-    const index = made.findIndex(({ record }) => record.id === id);
+    const index = made.findIndex(
+      (other) => other === one || other.record?.id === id,
+    );
     if (index >= 0) made.splice(index, 1);
   }
 
@@ -135,13 +151,25 @@ export async function runScenario(
       );
     const token = await step(
       "Clockify signs a token for the person who opens the page",
-      async () => {
-        const response = await stage.fetch(
-          new Request(`${backendUrl}/addon/user/${person.id}/token`, {
-            method: "POST",
-            headers: { "x-addon-token": authToken },
-          }),
-        );
+      async (measured) => {
+        measured.tries = 0;
+        // Clockify refuses the installation token until it has the add-on's answer to INSTALLED, and this script sees the
+        // event before that answer leaves.
+        const response = await until(async () => {
+          measured.tries++;
+          const answer = await stage.fetch(
+            new Request(`${backendUrl}/addon/user/${person.id}/token`, {
+              method: "POST",
+              headers: { "x-addon-token": authToken },
+            }),
+          );
+          if (answer.status !== 401) return answer;
+          const { code } = await answer.json().catch(() => ({}));
+          measured.refusedWith = [
+            ...new Set([...(measured.refusedWith ?? []), code ?? "no code"]),
+          ];
+          return undefined;
+        }, 15_000);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return (await response.text()).trim();
       },
@@ -180,6 +208,17 @@ export async function runScenario(
       event,
       clockify: inWorkspace,
       entriesOn: () => entriesOn(project),
+      everybody: () => listed("users"),
+      /** Delete at the end what the add-on makes in the workspace. `find` looks for it then. */
+      deleteLater: (kind, find) => made.push({ kind, find }),
+      /** A part that a live run must not do. The receipt says that it was left out, and why. */
+      async twinOnly(what, why, work) {
+        if (stage.environment === "twin") return work();
+        steps.push({ step: what, skipped: why });
+        log.log(`skipped ${what}: ${why}`);
+      },
+      check: stage.check,
+      jobs: stage.jobs,
       entry: {
         create: (seconds, more) =>
           event("NEW_TIME_ENTRY", async () => {
@@ -200,20 +239,28 @@ export async function runScenario(
         }),
       visit: (address, init) => stage.visit(new Request(address, init)),
       shows: (what, holds, page = scenario.page) =>
-        step(`The page shows ${what}`, () =>
-          until(async () => {
+        step(`The page shows ${what}`, async () => {
+          let text;
+          return await until(async () => {
             const response = await stage.visit(
-              new Request(`${url}${page}?auth_token=${token}`),
+              new Request(
+                `${url}${page}${page.includes("?") ? "&" : "?"}auth_token=${token}`,
+              ),
             );
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const html = await response.text();
-            const text = html
+            text = html
               .replaceAll(/<(script|style)[\s\S]*?<\/\1>/g, "")
               .replaceAll(/<[^>]+>/g, " ")
               .replaceAll(/\s+/g, " ");
-            return holds(text) && { html, text };
-          }, 3 * MINUTE),
-        ),
+            return holds(text, html) && { html, text };
+          }, 3 * MINUTE).catch((error) => {
+            // The page of a real workspace stays out of the output.
+            throw stage.environment === "twin"
+              ? new Error(`${error.message} It shows: ${text}`)
+              : error;
+          });
+        }),
       press: (path, body) =>
         step(`POST ${path} is accepted`, async () => {
           const response = await stage.visit(
@@ -263,7 +310,7 @@ export async function runScenario(
         await remove(one);
       } catch (error) {
         log.error(
-          `Still there, in ${one.kind}: "${one.record.name ?? name}". ${error.message}`,
+          `Still there, in ${one.kind}: "${one.record?.name ?? name}". ${error.message}`,
         );
         process.exitCode = 1;
       }

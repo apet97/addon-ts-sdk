@@ -1252,6 +1252,14 @@ export function startAddonTunnel(options: {
   readonly timeoutMs?: number;
   readonly onRequest?: (request: TunnelRequest) => void;
   readonly env?: Record<string, string | undefined>;
+  /**
+   * Start the add-on in this process, with the environment that its own process would get, and answer its requests.
+   * An add-on for Cloudflare Workers needs it. Default: `src/index.ts` on Node.
+   */
+  readonly serveAddon?: (env: Record<string, string | undefined>) => Promise<{
+    handle(request: Request): Promise<Response>;
+    close(): Promise<unknown>;
+  }>;
 }): Promise<{
   readonly key: string;
   readonly url: string;
