@@ -21,6 +21,10 @@ The check reports the sum as `E_RAW_DAY_HOUR`. It also reports a length taken of
 
 Read the money of a row with `detailedAmount(row, "EARNED", "EARNED")` from `@apet97/clockify115-sdk/reports`. Clockify rounds the `amount` of a row to a whole minor unit, but not the parts of its total, so a sum of `amount` differs from the total. The check reports such a read as `E_ROUNDED_AMOUNT`. To show one row as Clockify shows it, write `// rounded-amount: <reason>` on the line above it.
 
+## The ID of a report row
+
+Clockify sends the ID of a group or a row as `_id`. The types have `id` too, so `group.id` compiles and is always `undefined`: an add-on that looks up clients by it finds none and says nothing. Write `String(group._id ?? "")` for a group of a summary report, where an empty text is the group without a client, project or task, and `detailedRowId(row)` from `@apet97/clockify115-sdk/reports` for a row of a detailed or expense report. The check reports `id` as `E_REPORT_ROW_ID`.
+
 ## The period of a report
 
 A report reads `dateRangeStart` and `dateRangeEnd` as wall-clock time in the `timeZone` of the request. Send `period.from` at `T00:00:00.000Z` and `period.through` at `T23:59:59.999Z` with `timeZone: period.timeZone`, as `reportQuery(ws, period)` does for a scoped client.

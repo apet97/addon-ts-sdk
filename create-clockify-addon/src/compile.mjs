@@ -548,7 +548,13 @@ const seen = [
   `  Helper: ${seenExample}`,
   `  entryFingerprint comes from "${sdk}/define". The text changes when anybody changes a field of the entry, custom fields included. A person who deletes from a page saw the entry as it was then: put the text into a hidden field beside the entry, and compare it in \`read\` of writeOnce, directly before the delete.`,
 ];
-const notes = { "timeEntries.delete": seen, "timeEntries.deleteMany": seen };
+const notes = {
+  "timeEntries.delete": seen,
+  "timeEntries.deleteMany": seen,
+  "reports.summary": [
+    `  The groups are in groupOne, and those below in children. The ID of a group is String(group._id ?? ""), empty for the group without a client, project or task. group.id compiles too, but Clockify never sends it.`,
+  ],
+};
 
 /**
  * The lines that show a handler how to run one operation. A helper that a helper-operations.json names for it

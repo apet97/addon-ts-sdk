@@ -207,6 +207,80 @@ export default handler;
   );
 });
 
+describe("the ID of a report row", () => {
+  const reads = (body: string) => `import { json } from "@apet97/clockify-addon-sdk/define";
+import {
+  detailedEntries,
+  detailedFilter,
+  detailedRowId,
+  summaryFilter,
+  summaryGroups,
+} from "@apet97/clockify115-sdk/reports";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"${view}"> = async (ctx) => {
+  const range = {
+    dateRangeStart: "2026-11-02T00:00:00.000Z",
+    dateRangeEnd: "2026-11-08T23:59:59.999Z",
+  };
+  const groups = summaryGroups(
+    await ctx.clockify.reports.summary({ ...range, summaryFilter: summaryFilter(["CLIENT"]) }),
+  );
+  const rows = detailedEntries(
+    await ctx.clockify.reports.detailed({
+      ...range,
+      detailedFilter: detailedFilter({ page: 1, pageSize: 1 }),
+    }),
+  );
+  const ids: unknown[] = [rows.map(detailedRowId), groups.length];
+${body}
+  return json({ ids });
+};
+export default handler;
+`;
+  const found = async (body: string) =>
+    (
+      await checkAddonScopes({
+        directory: await addon(["reports.summary", "reports.detailed"], reads(body)),
+      })
+    ).findings;
+
+  it(
+    "rejects id, which Clockify never sends, and accepts _id",
+    async () => {
+      // The first line is from an add-on that so made no invoice for any client and reported success.
+      for (const [body, says] of [
+        [
+          "  ids.push(groups.flatMap(({ id, duration }) => (id && duration ? [id] : [])));",
+          /reads id of a group of a summary report .*String\(group\._id \?\? ""\)/,
+        ],
+        ["  for (const group of groups) ids.push(group.id);", /a group of a summary report/],
+        [
+          "  for (const group of groups) for (const task of group.children ?? []) ids.push(task.id);",
+          /a group of a summary report/,
+        ],
+        [
+          "  for (const row of rows) ids.push(row.id);",
+          /a detailed report row .*detailedRowId\(row\)/,
+        ],
+      ] as const) {
+        const findings = await found(body);
+        expect(
+          findings.map(({ code }) => code),
+          body,
+        ).toEqual(["E_REPORT_ROW_ID"]);
+        expect(findings[0]?.message).toMatch(says);
+      }
+      expect(
+        await found(`  for (const group of groups) ids.push(group._id ?? group.id, group.name);
+  const clients = groups.map(({ _id, name }) => ({ id: _id, name }));
+  ids.push(clients.map(({ id }) => id));`),
+      ).toEqual([]);
+    },
+    timeoutMs,
+  );
+});
+
 describe("time added to the start of a local day", () => {
   const sums = (
     body: string,

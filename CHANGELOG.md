@@ -149,6 +149,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   with their IDs only (49 recorded reads), so a handler that looked for a tag in `entry.tags` compiled, passed every check
   and never did anything. Migration: compare `tagIds`, `taskId`, `projectId` and `userId`, and read `tags.list` to find a
   tag by its name.
+- `create-clockify-addon --check` reports `E_REPORT_ROW_ID` for a read of `id` of a report group or row. Clockify sends the ID
+  as `_id`, but the type of the client has `id` too, so such code compiled and always got `undefined`. Migration: write
+  `group._id`, or `detailedRowId(row)` for a detailed or expense row.
 - `create-clockify-addon --check` reports `E_EXPENSE_UNITS` for an expense whose `amount` is a value times 100. Clockify
   takes this amount in major units, but rates and invoice amounts in minor units, so the expense became 100 times too high
   and no check saw it. Migration: send the amount without the factor. In a category with a unit price it is the number of
