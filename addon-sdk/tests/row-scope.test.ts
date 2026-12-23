@@ -17,6 +17,7 @@ const spec = {
       version: 1,
       statements: [
         "CREATE TABLE notes (workspace_id TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL)",
+        "CREATE TABLE budgets (workspace_id TEXT NOT NULL, id TEXT NOT NULL, hours INTEGER NOT NULL, PRIMARY KEY (workspace_id, id))",
         "CREATE TABLE currencies (code TEXT NOT NULL PRIMARY KEY, digits INTEGER NOT NULL)",
       ],
     },
@@ -32,6 +33,16 @@ const wrong = [
   '{ sql: "UPDATE notes SET text = ? WHERE id = ?", params: ["", id] }',
   'sql("DELETE FROM notes")',
   'sql(`delete from "notes" where ${BY_ID}`, [id])',
+  // A join on the workspace keeps the workspaces apart and takes the rows of all of them.
+  "sql(`SELECT n.text, b.hours FROM notes n JOIN budgets AS b ON b.workspace_id = n.workspace_id AND b.id = n.id`)",
+  "sql(`SELECT n.text FROM notes n JOIN budgets b ON b.workspace_id = n.workspace_id WHERE b.hours > ?`, [id])",
+  "sql(`SELECT text FROM notes JOIN budgets USING (workspace_id, id) WHERE hours > 1`)",
+  "sql(`DELETE FROM notes WHERE NOT EXISTS (SELECT 1 FROM budgets b WHERE b.workspace_id = notes.workspace_id)`)",
+  'sql("SELECT text FROM notes WHERE id = ? ORDER BY workspace_id", [id])',
+  'sql("SELECT id, COUNT(*) FROM notes WHERE text <> ? GROUP BY lower(id), workspace_id LIMIT 9", [id])',
+  'sql("DELETE FROM notes WHERE id = ? RETURNING workspace_id", [id])',
+  "sql(`INSERT INTO budgets (workspace_id, id, hours) SELECT ?, id, COUNT(*) FROM notes GROUP BY id`, [id])",
+  "sql(`INSERT INTO budgets (workspace_id, id, hours) SELECT ?, id, 1 FROM notes WHERE true ON CONFLICT (workspace_id, id) DO UPDATE SET hours = 2`, [id])",
 ];
 const right = [
   'sql("SELECT text FROM notes WHERE workspace_id = ?", [id])',
@@ -39,6 +50,15 @@ const right = [
   "sql(`WITH own AS (SELECT * FROM notes WHERE workspace_id = ?) SELECT text FROM own`, [id])",
   'sql("INSERT INTO notes (workspace_id, id, text) VALUES (?, ?, ?)", [id, id, ""])',
   'sql("SELECT digits FROM currencies WHERE code = ?", [id])',
+  "sql(`SELECT n.text FROM notes n JOIN budgets b ON b.workspace_id = n.workspace_id AND b.id = n.id WHERE n.workspace_id = ?`, [id])",
+  "sql(`SELECT n.text FROM notes n JOIN budgets b ON b.id = n.id AND b.workspace_id = ? AND n.workspace_id = b.workspace_id`, [id])",
+  "sql(`SELECT text FROM notes WHERE (workspace_id, id) IN ((?, ?)) ORDER BY workspace_id`, [id, id])",
+  "sql(`SELECT text FROM notes WHERE workspace_id = CAST(? AS TEXT) GROUP BY workspace_id, text`, [id])",
+  "sql(`WITH asked(workspace_id) AS (VALUES (?)) SELECT n.text FROM notes n JOIN asked a ON a.workspace_id = n.workspace_id`, [id])",
+  "sql(`WITH asked(workspace_id) AS (VALUES (?)) SELECT text FROM notes JOIN asked USING (workspace_id)`, [id])",
+  "sql(`INSERT INTO budgets (workspace_id, id, hours) SELECT ?, id, COUNT(*) FROM notes WHERE workspace_id = ? GROUP BY id`, [id, id])",
+  "sql(`INSERT INTO budgets (workspace_id, id, hours) SELECT workspace_id, id, 1 FROM notes WHERE true ON CONFLICT DO NOTHING`)",
+  "sql(`INSERT INTO notes (workspace_id, id, text) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? AND id = ?)`, [id, id, id, id, id])",
   // The check does not see each part of these.
   'sql("SELECT text FROM notes WHERE " + condition, [id])',
   "sql(query, [id])",

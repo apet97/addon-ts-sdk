@@ -803,6 +803,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   documentation and the help pages of Clockify.
 - A command of a project that is stuck in a loop ends: `verify`, `planted` and `ready` kill a child that still runs 5
   seconds after its time limit, after a stop or after Ctrl-C.
+- The check of the queries sees a statement that names `workspace_id` without limiting it: in `ORDER BY`, `GROUP BY`
+  or `RETURNING`, in a join of two tables, and in `INSERT … SELECT`.
 - `checkInvariants` no longer blames a job that makes one total of all people and stops when the requests of one of them
   fail. A total without this person would be wrong.
 - `ctx.deliver` reads the messages that wait with one query for many. Before, 850 messages to addresses that fail used up
