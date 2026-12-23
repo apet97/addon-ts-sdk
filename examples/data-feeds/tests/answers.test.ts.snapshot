@@ -5,7 +5,7 @@ exports[`POST /actions/create 1`] = `
     "body": {
       "errors": {
         "name": "Enter a value.",
-        "metrics": "Enter a value.",
+        "metrics": "Select one or more options.",
         "by": "Select one option.",
         "range": "Select one option.",
         "days": "Enter a number.",
@@ -62,26 +62,35 @@ exports[`page /components/feeds 1`] = `
       "Each feed is a URL that Excel or Power BI can refresh on a schedule. It serves data only while the admin who defined it is still an admin. Rotate a feed to replace its URL, or revoke it to stop it.",
       "No feeds yet. Define one below.",
       "Name (required)",
-      "Metrics (required)",
-      "Separated by commas, from: entries, duration, billableDuration, earned, cost, profit. entries and billableDuration have a number only in the total lines, because Clockify reports none per group.",
-      "[metrics: duration, earned]",
+      "Columns (required)",
+      "Number of entries and Billable time have a number only in the total lines, because Clockify reports none per group.",
+      "Number of entries",
+      "[metrics: duration]",
+      "Time",
+      "Billable time",
+      "[metrics: earned]",
+      "Billable amount",
+      "Cost",
+      "Profit",
       "Group by (required)",
-      "none",
+      "one total",
       "[by: project]",
       "project",
-      "user",
+      "person",
       "client",
-      "project,user",
-      "client,project",
+      "project and person",
+      "client and project",
       "Period (required)",
-      "last: the last N days up to today. fixed: from and through.",
       "[range: last]",
-      "last",
-      "fixed",
-      "Days (required)",
+      "The last days, up to today",
+      "From one day to another",
+      "Number of last days (required)",
+      "Counts only for the last days.",
       "[days: 30]",
       "From",
+      "Counts only from one day to another.",
       "Through",
+      "Counts only from one day to another.",
       "Time zone (required)",
       "[timeZone: Pacific/Kiritimati]",
       "Only these projects",
@@ -96,19 +105,19 @@ exports[`page /components/feeds 1`] = `
       "Other User",
       "Default format (required)",
       "Add format=json or format=csv to the URL to choose per request.",
-      "json",
+      "JSON",
       "[format: csv]",
-      "csv",
-      "Create feed",
-      "Feed ID (required)",
-      "Issue a new URL",
-      "Feed ID (required)",
-      "Revoke feed"
+      "CSV",
+      "Create feed"
     ]
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Data feeds",
+      "Data feeds",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

@@ -54,7 +54,11 @@ exports[`page /settings 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Required fields audit",
+      "Required fields audit",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

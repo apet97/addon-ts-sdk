@@ -251,14 +251,20 @@ exports[`page /components/doctor 1`] = `
       "Time-zone surprise",
       "Member&#39;s email",
       "First day",
+      "Leave it empty for the seven days up to the last day.",
       "Last day",
+      "Leave it empty for today. The doctor reads at most 31 days.",
       "Explain",
       "No diagnosis yet."
     ]
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Workspace doctor",
+      "Workspace doctor",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

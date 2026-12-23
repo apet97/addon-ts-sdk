@@ -238,7 +238,9 @@ describe("Node runtime", { timeout: 20000 }, () => {
     const errorPage = await emulator.sendComponent();
     expect(errorPage.status).toBe(500);
     expect(errorPage.headers.has("request-id")).toBe(true);
-    expect(await errorPage.text()).toBe("Internal Server Error");
+    const shown = await errorPage.text();
+    expect(shown).toContain("The add-on could not show this page.");
+    expect(shown).not.toContain("[redacted]");
     expect(onError).toHaveBeenCalledOnce();
     const [error, context] = onError.mock.calls[0];
     expect(error.message).toBe("[redacted]");

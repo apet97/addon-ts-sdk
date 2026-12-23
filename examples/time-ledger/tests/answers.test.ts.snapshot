@@ -28,7 +28,11 @@ exports[`page /components/ledger 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Time ledger",
+      "Time ledger",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

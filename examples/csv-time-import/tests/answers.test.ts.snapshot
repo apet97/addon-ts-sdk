@@ -60,7 +60,11 @@ exports[`page /components/import 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "CSV import",
+      "CSV import",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

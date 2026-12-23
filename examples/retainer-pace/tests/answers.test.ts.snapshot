@@ -44,7 +44,7 @@ exports[`POST /actions/save 1`] = `
         "hours": "Enter a number.",
         "period": "Select one option.",
         "days": "Enter a number.",
-        "startDay": "Enter a value.",
+        "startDay": "Enter a date as YYYY-MM-DD.",
         "timeZone": "Enter a value.",
         "rollover": "Select one option."
       }
@@ -89,7 +89,11 @@ exports[`page /components/retainers 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Retainers",
+      "Retainers",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;
@@ -105,19 +109,19 @@ exports[`page /settings 1`] = `
       "No retainers yet. Add one with the form below.",
       "Retainer for (required)",
       "[target: project]",
-      "project",
-      "client",
+      "A project",
+      "A client",
       "Project or client (required)",
       "Its name. When two have the same name, the ID at the end of its address in Clockify.",
       "Hours in each period (required)",
       "[hours: 40]",
       "Period (required)",
       "[period: month]",
-      "month",
-      "week",
-      "days",
+      "Month",
+      "Week",
+      "A number of days",
       "Days in each period (required)",
-      "Counts only when the period is days. From 1 to 92.",
+      "Counts only when the period is a number of days. From 1 to 92.",
       "[days: 30]",
       "Start day (required)",
       "[startDay: 2026-06-01]",
@@ -125,26 +129,22 @@ exports[`page /settings 1`] = `
       "An IANA time zone, such as Europe/Berlin.",
       "[timeZone: Pacific/Kiritimati]",
       "Unused hours (required)",
-      "carry adds the hours that the previous period left unused.",
       "[rollover: none]",
-      "none",
-      "carry",
+      "End with the period",
+      "Carry over to the next period",
       "Amount in each period",
       "Optional, for example 1000.00.",
       "Currency of the amount",
-      "Save retainer",
-      "Retainer for (required)",
-      "[target: project]",
-      "project",
-      "client",
-      "Project or client (required)",
-      "Its name. When two have the same name, the ID at the end of its address in Clockify.",
-      "Remove retainer"
+      "Save retainer"
     ]
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Retainer pace",
+      "Retainer pace",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

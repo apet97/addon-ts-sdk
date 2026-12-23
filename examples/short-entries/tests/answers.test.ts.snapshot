@@ -12,7 +12,11 @@ exports[`page /components/review 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Short entries",
+      "Short entries",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

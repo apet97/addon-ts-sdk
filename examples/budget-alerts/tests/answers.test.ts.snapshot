@@ -61,7 +61,11 @@ exports[`page /components/alerts 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Budget alerts",
+      "Budget alerts",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;
@@ -91,7 +95,11 @@ exports[`page /settings 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Budget alerts",
+      "Budget alerts",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

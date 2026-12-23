@@ -69,12 +69,16 @@ exports[`page /components/rates 1`] = `
       "No client has a rate yet.",
       "No rate that a person set differs from the client&#39;s rate.",
       "Every rate is where it belongs.",
-      "Nothing yet."
+      "The add-on changed nothing in Clockify yet."
     ]
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Client rates",
+      "Client rates",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

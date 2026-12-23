@@ -30,7 +30,11 @@ exports[`page /components/reports 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Weekly reports",
+      "Weekly reports",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;
@@ -71,7 +75,11 @@ exports[`page /settings 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Weekly report",
+      "Weekly report",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

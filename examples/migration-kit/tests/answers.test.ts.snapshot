@@ -120,7 +120,11 @@ exports[`page /components/migrate 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Migration",
+      "Migration",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

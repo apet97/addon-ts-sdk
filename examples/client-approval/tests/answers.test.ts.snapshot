@@ -41,7 +41,11 @@ exports[`page /components/reviews 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Client approval",
+      "Client approval",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;
@@ -60,7 +64,11 @@ exports[`page /settings 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Client approval",
+      "Client approval",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;

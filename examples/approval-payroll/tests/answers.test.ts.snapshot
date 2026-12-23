@@ -148,7 +148,11 @@ exports[`page /settings 1`] = `
   },
   "member": {
     "status": 403,
-    "body": []
+    "body": [
+      "Approval and payroll",
+      "Approval and payroll",
+      "Only an owner or admin of the workspace can open this page."
+    ]
   }
 }
 `;
