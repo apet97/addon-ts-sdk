@@ -108,7 +108,7 @@ workspace on the STANDARD plan or higher that uses approval.
    `wrangler.toml`. Keep that file, because the next deploy needs both. The Worker makes its tables at the first
    request.
 5. Install the add-on in Clockify with the manifest URL that the command printed last. Open **Time off**, then
-   **Reminders**, type the bot token, and select **Test and save**.
+   **Reminders**, type the bot token, and select **Test and save**. When the app lacks a scope, the form names it.
 
 The cron trigger in `wrangler.toml` starts the job. When the job never ran, is late or failed, the tab says so. Then
 `wrangler tail approval-nudges` shows the log.

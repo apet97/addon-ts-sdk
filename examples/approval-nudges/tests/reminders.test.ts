@@ -130,6 +130,27 @@ test("after an admin saves a new token, the next run sends each message that wai
   );
 });
 
+test("a token without a scope that the add-on needs is not saved, and the form names the scope", async (t) => {
+  const { slack, call, outside, tab } = await startOffice(t, { token: false });
+  const save = async (scopes: string) => {
+    outside.answer = (request) =>
+      request.path.endsWith("/auth.test")
+        ? Response.json({ ok: true }, { headers: { "x-oauth-scopes": scopes } })
+        : slack.receive(request);
+    const body = { token: slack.token };
+    return call("/actions/connect", { method: "POST", body });
+  };
+  const refused = await save("chat:write,users:read");
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match(
+    JSON.stringify(refused.body),
+    /lacks the bot scope users:read\.email\./,
+  );
+  assert.match((await tab()).text, /Slack is not connected/);
+  const saved = await save("chat:write,users:read,users:read.email,im:write");
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+});
+
 test("a token that an admin saves during a run counts for the other messages of this run", async (t) => {
   const { runs, slack, call } = await startOffice(t, {
     seed: { users: people(2) },
@@ -519,27 +540,6 @@ test("a timesheet that somebody approves between two reads of a run is submitted
   );
 });
 
-test("nobody gets a reminder for a week off, or after 12:00", async (t) => {
-  const { runs, slack, tab } = await startOffice(t, {
-    seed: {
-      users: people(2),
-      // The last full week of Person 1 began 12 days ago, on a Wednesday. The weekend between the two is off anyway.
-      memberProfiles: [{ id: id(1), weekStart: "WEDNESDAY" }],
-      timeOffRequests: [
-        timeOff(1, id(1), "2026-12-09", "2026-12-11"),
-        timeOff(2, id(1), "2026-12-14", "2026-12-15"),
-      ],
-    },
-  });
-  slack.answer = () => Response.json({ ok: false, error: "account_inactive" });
-  await runs("2026-12-21T11:55:00Z");
-  slack.answer = () => Response.json({ ok: true });
-  await runs("2026-12-21T12:00:00Z", "2026-12-21T13:00:00Z");
-  assert.deepEqual(
-    slack.messages.map(({ to }) => to),
-    [OWNER, id(2)],
-  );
-  const { reasons } = await tab();
 test("a week that was submitted with expenses and no time is no timesheet", async (t) => {
   const { runs, slack, clock, user } = await startOffice(t, {
     seed: { users: [manager(1, OWNER), person(2)] },
@@ -575,6 +575,27 @@ test("a week that was submitted with expenses and no time is no timesheet", asyn
   );
 });
 
+test("nobody gets a reminder for a week off, or after 12:00", async (t) => {
+  const { runs, slack, tab } = await startOffice(t, {
+    seed: {
+      users: people(2),
+      // The last full week of Person 1 began 12 days ago, on a Wednesday. The weekend between the two is off anyway.
+      memberProfiles: [{ id: id(1), weekStart: "WEDNESDAY" }],
+      timeOffRequests: [
+        timeOff(1, id(1), "2026-12-09", "2026-12-11"),
+        timeOff(2, id(1), "2026-12-14", "2026-12-15"),
+      ],
+    },
+  });
+  slack.answer = () => Response.json({ ok: false, error: "account_inactive" });
+  await runs("2026-12-21T11:55:00Z");
+  slack.answer = () => Response.json({ ok: true });
+  await runs("2026-12-21T12:00:00Z", "2026-12-21T13:00:00Z");
+  assert.deepEqual(
+    slack.messages.map(({ to }) => to),
+    [OWNER, id(2)],
+  );
+  const { reasons } = await tab();
   assert.equal(
     reasons["Monday 2026-12-21 Person 1"],
     "Off for the whole week before",
