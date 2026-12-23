@@ -54,7 +54,12 @@ export function updateBody(operation: Operation, updates: object): string | unde
   if (!builder) return undefined;
   if (isList(operation.input))
     return `current.map((entry) => ({ id: entry.id, ...${builder}.body(entry, { ...changes }) }))`;
-  return `${builder}${builder.endsWith("Body") ? "" : ".body"}(current, { ...changes })`;
+  // The default of a custom field in one project stands in a row of the field, not in the field itself.
+  const record =
+    builder === "projectCustomFieldUpdate"
+      ? "current.projectDefaultValues?.find((row) => row.projectId === projectId) ?? {}"
+      : "current";
+  return `${builder}${builder.endsWith("Body") ? "" : ".body"}(${record}, { ...changes })`;
 }
 
 /** What the updates of an add-on changed and did not name. */
@@ -242,10 +247,18 @@ export function watchUpdates(clock: TwinEmulator): UpdateLog {
         const key = [operation.name, ...changes.map(({ field }) => field)].join(" ");
         if (!changes.length || reported.has(key)) continue;
         reported.add(key);
+        // The builder leaves an empty list of a task out, also one that the add-on names.
+        const emptied =
+          operation.builder === "taskUpdate"
+            ? changes.filter(
+                ({ was: before, is: after }) => Array.isArray(before) && isEmpty(after),
+              )
+            : [];
         lost.push(
           `E_PARTIAL_UPDATE ${operation.name} changed ${changes.map(({ field, was: before, is: after }) => `${field} from ${shown(before)} to ${shown(after)}`).join(", ")} ` +
             `in the record ${id}${typeof was.name === "string" ? ` (${shown(was.name)})` : ""}, and its body does not name ${changes.length === 1 ? "this field" : "these fields"}. Clockify resets what an update leaves out. ` +
-            `Read the record first (current), and send ${operation.body} from "@apet97/clockify115-sdk/updates". To reset a field on purpose, name it in the body.`,
+            `Read the record first (current), and send ${operation.body} from "@apet97/clockify115-sdk/updates". To reset a field on purpose, name it in the body` +
+            `${emptied.length ? `: { ...taskUpdate.body(current, { ...changes }), ${emptied.map(({ field }) => `${field}: []`).join(", ")} }` : ""}.`,
         );
       }
     }

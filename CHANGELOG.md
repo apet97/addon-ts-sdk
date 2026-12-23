@@ -732,6 +732,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The code that the handler stub, `--check` and `E_PARTIAL_UPDATE` show for `customFields.updateForProject` erased the
+  default value of the field in the project: it read the value from the custom field, which has none. It now reads the
+  project's row in `projectDefaultValues`.
+- `E_PARTIAL_UPDATE` about the `assigneeIds` or `userGroupIds` of a task told an add-on that took the last person off
+  a task to send what it already sent: `taskUpdate` leaves an empty list out of the body. The text now gives the body
+  that clears the list and passes the check.
 - A page that cannot show says why. Somebody whose token expired, who is no admin, or whose add-on is not active saw raw
   JSON or an empty frame. A page opened in Clockify now shows one sentence, with the same status. A request of the
   page's script still gets JSON.

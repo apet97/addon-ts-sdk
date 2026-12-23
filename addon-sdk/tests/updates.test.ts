@@ -145,6 +145,54 @@ describe("watchUpdates", { timeout: 30_000 }, () => {
     ]);
   });
 
+  it("says how to take the last person off a task, which the builder does not send", async () => {
+    const { clock, owner, addon, log } = workspace();
+    const task = clock.state.tasks.find(({ projectId }) => projectId === PROJECT)!;
+    const path = `/projects/${PROJECT}/tasks/${String(task.id)}`;
+    await owner("PUT", path, { name: "Paint", assigneeIds: [clock.userId] });
+    const current = await owner("GET", path);
+    const body = updates.taskUpdate.body(current, { assigneeIds: [] });
+    // Clockify accepts and clears an empty list (live-task-empty-lists.json).
+    await addon("PUT", path, { ...body, assigneeIds: [] });
+    expect((await owner("GET", path)).assigneeIds).toEqual([]);
+    expect(log.lost).toEqual([]);
+    await owner("PUT", path, { name: "Paint", assigneeIds: [clock.userId] });
+    await addon("PUT", path, { name: "Paint" });
+    expect(log.lost).toEqual([
+      expect.stringMatching(
+        /name it in the body: \{ \.\.\.taskUpdate\.body\(current, \{ \.\.\.changes \}\), assigneeIds: \[\] \}\.$/,
+      ),
+    ]);
+  });
+
+  it("keeps the default value of a project's custom field with the code that it recommends", async () => {
+    const { owner, addon, log } = workspace();
+    const fields = () => owner("GET", `/projects/${PROJECT}/custom-fields`) as Promise<unknown>;
+    const field = await owner("POST", "/custom-fields", {
+      name: "Area",
+      type: "TXT",
+      entityType: "TIMEENTRY",
+      status: "VISIBLE",
+    });
+    const path = `/projects/${PROJECT}/custom-fields/${String(field.id)}`;
+    await owner("PATCH", path, { defaultValue: "y", status: "INVISIBLE" });
+    const [current] = (await fields()) as {
+      projectDefaultValues?: { projectId: string; value: unknown }[];
+    }[];
+    const code = updateBody(operations().get("customFields.updateForProject")!, updates)!;
+    const build = new Function(
+      "projectCustomFieldUpdate",
+      "current",
+      "projectId",
+      "changes",
+      `return ${code}`,
+    ) as (...given: unknown[]) => object;
+    const body = build(updates.projectCustomFieldUpdate, current, PROJECT, { status: "VISIBLE" });
+    expect(body).toEqual({ defaultValue: "y", status: "VISIBLE" });
+    await addon("PATCH", path, body);
+    expect(log.lost).toEqual([]);
+  });
+
   it("sees a loss whose answer never came, and blames no write for what another one changed meanwhile", async () => {
     let write: (() => Promise<unknown>) | undefined;
     const { clock, owner, addon, log } = workspace(async () => {
@@ -208,6 +256,10 @@ describe("updateBody", () => {
     );
     expect(named.get("projects.updateEstimate")).toBe(
       "projectEstimateBody(current, { ...changes })",
+    );
+    // The default value of a field in a project is in a row of the field. From the field itself the builder reads none.
+    expect(named.get("customFields.updateForProject")).toBe(
+      "projectCustomFieldUpdate.body(current.projectDefaultValues?.find((row) => row.projectId === projectId) ?? {}, { ...changes })",
     );
     // timeEntriesBulkUpdate does not add the end of an entry, which Clockify needs.
     expect(named.get("timeEntries.startTimer")).toBe(
