@@ -46,7 +46,13 @@ const handler: LinkHandler<"links.review"> = async (ctx) => {
       order: (a, b) => a.start - b.start,
       empty: "No time was tracked for this client in this period.",
     })}
-    <p>Total: ${hours(total)}</p>
+    <p>
+      Total:
+      ${hours(total)}${
+        entries.some(({ seconds }) => seconds % 60) &&
+        ". Each line is rounded on its own, so the lines can add up to a little more or less than the total."
+      }
+    </p>
     ${form({
       id: "decision",
       action: ctx.request.path,

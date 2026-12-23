@@ -647,6 +647,26 @@ test("An approval counts and a link works after an admin clears the name of the 
   }
 });
 
+test("The page says that lines are rounded when an entry has seconds", async (t) => {
+  const call = (minute: number): Seed => [
+    BEN,
+    SITE,
+    `2026-12-07T09:${minute}:00Z`,
+    `2026-12-07T09:${minute + 10}:20Z`,
+    "Call",
+  ];
+  const app = await start(t, [call(10), call(25), call(40)]);
+  await app.submit(BEN);
+  const { text } = await app.open((await app.links())["Ben/Acme"]);
+  assert.match(text, /Total: 0:31\. Each line is rounded on its own/);
+  const even = await start(t, BEN_ACME);
+  await even.submit(BEN);
+  assert.doesNotMatch(
+    (await even.open((await even.links())["Ben/Acme"])).text,
+    /rounded/,
+  );
+});
+
 test("An approval of time that changes afterwards does not count until the approver approves the new time", async (t) => {
   const app = await start(t, WEEK);
   const ben = await app.submit(BEN);
