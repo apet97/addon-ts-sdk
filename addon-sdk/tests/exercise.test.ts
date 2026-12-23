@@ -188,7 +188,8 @@ it("tells the route of an ID from one with a name of its own, in each order of t
   // The emulator holds no notes, so the first route gets an ID that names nothing, and fails.
   const answer: Answer = ({ path }) =>
     path === "/api/notes/new" ? Response.json({ saved: true }) : failed();
-  const page = () => new Response('<form data-action="/api/notes/new"></form>');
+  const page = () =>
+    new Response('<form action="/api/notes/new" method="post"><button>Add</button></form>');
   for (const order of [slots, [...slots].reverse()]) {
     const { message, status } = (
       await exercise({ slots: order, answer, page, buttons: ["/api/notes/new"] })
