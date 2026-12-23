@@ -140,6 +140,18 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     expect(await calls()).toBe("");
   });
 
+  it("says before the first change that nobody has approved the proposal, and goes on", async () => {
+    const { directory, at, calls } = await project({ verify: "exit 0" });
+    await mkdir(at("workflow"));
+    await writeFile(at("workflow/PROPOSAL.md"), "# Proposal\n");
+    for (const force of [false, true]) {
+      const lines: string[] = [];
+      await refusal(deployAddon({ directory, force, log: (line) => lines.push(line) }));
+      expect(lines[1]).toMatch(/^Warning: Nobody has approved workflow\/PROPOSAL\.md\. A person /);
+    }
+    expect(await calls()).toContain("deploy ");
+  });
+
   it("deploys past a failed verify only with --force, and keeps the new ADDON_KEY out of every message", async () => {
     const { directory, at, calls } = await project();
     const lines: string[] = [];
