@@ -726,6 +726,8 @@ that a tool can read. The checks are:
   compares the record before and after each update, and names the values.
 - `input.wrong`: no page, view or action answers HTTP 500 to a missing field, a
   wrong type, a very long text, a body that is no JSON object or a wrong query.
+  The query has the parameters that the code reads and the fields of the filters
+  that a page shows, all wrong together and each one alone.
   Another answer, such as 503 with a reason, passes.
 - `pages.outage`: each page opens while every call to Clockify answers 500, and
   while it answers 429. The kit answers for a page that lets Clockify's error

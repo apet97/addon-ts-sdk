@@ -230,6 +230,53 @@ it("opens a page with words, nothing and a long text in the query that it reads"
     expect(message).toContain("GET /components/panel " + label);
 });
 
+it("opens a page with wrong values for each parameter alone, and for the fields of its filter", async () => {
+  const people: Record<string, number> = { Ana: 5 };
+  const page: Answer = ({ path }) => {
+    const query = new URL(path, "https://addon.example").searchParams;
+    // The first parameter is checked, and the second one is not.
+    if (Number.isNaN(Date.parse(query.get("day") ?? "2026-12-01")))
+      return new Response("Choose a day.", { status: 400 });
+    const person = query.get("person");
+    if (person && !(person in people)) return failed();
+    return new Response(
+      '<form><input name="day" type="date"><input name="person" type="text"></form>',
+    );
+  };
+  for (const code of [
+    "const { day, person } = ctx.query;",
+    // The kit reads the query here, so only the form of the page names the fields.
+    "const { day, person } = parseQuery(fields, ctx.request.query);",
+  ]) {
+    const { found } = await exercise({
+      page,
+      files: { "src/handlers/components.panel.ts": code },
+    });
+    const { message, status } = found("input.wrong");
+    expect(status, code).toBe("fail");
+    expect(message, code).toContain("GET /components/panel with words in its query (only person)");
+    expect(message, code).not.toContain("only day");
+  }
+});
+
+it("sends a view wrong values for the parameters that it reads without a declared query", async () => {
+  const view = {
+    id: "views.hours",
+    type: "View",
+    uses: [],
+    route: { method: "GET", path: "/views/hours", admin: false },
+    descriptor: {},
+  };
+  const answer: Answer = ({ path }) =>
+    new URL(path, "https://addon.example").searchParams.get("who") ? failed() : Response.json({});
+  const files = { "src/handlers/views.hours.ts": "const { who } = ctx.query;" };
+  const { found } = await exercise({ slots: [view], answer, files });
+  expect(found("input.wrong")).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining("GET /views/hours with words in its query"),
+  });
+});
+
 it("fails a page that breaks while Clockify answers 500 or 429, and accepts the kit's answer for it", async () => {
   const seen: number[] = [];
   const page =

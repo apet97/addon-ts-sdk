@@ -1393,6 +1393,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and a `// running-timers: <reason>` comment accepts a clock that no total takes, as in a warning about a long timer.
 - A `type` of the add-on's own data, such as the lines of a message, no longer stands for the check that leaves breaks and
   time off out of the rows of a detailed report. Only the `type` of a row does.
+- `actions.access` of `--ready` no longer passes an action that it could not try. An action whose declared body refused
+  every value is a warning. A handler that reads `ctx.request.body`, or gives `ctx` to a function of the project, is tried
+  with the forms of the pages, as one that reads `ctx.body`. Such an add-on passed although a plain member could change the
+  records of other people.
+- `input.wrong` of `--ready` sends a wrong value for each query parameter alone, beside all of them together, also for the
+  fields of a filter that the page shows, and for a view that reads a query which the spec does not declare. Before, a
+  page passed that checks one parameter and breaks on the next.
 
 ### Maintainer tools
 

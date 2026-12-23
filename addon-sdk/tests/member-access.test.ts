@@ -84,7 +84,7 @@ async function access(
     sampleOf: (_slot: object, choose: Choose) => {
       const id = field === undefined ? undefined : choose(field ?? undefined);
       tried.push(id);
-      return { path: "/actions/act", body: { id } };
+      return { path: "/actions/act", body: field === undefined ? {} : { id } };
     },
     async asOwner(first: (slot: object, form: object, request: object) => Promise<void>) {
       for (const fields of forms)
@@ -264,6 +264,63 @@ it("does not take a number beside an ID for the ID of a row", async () => {
   expect((await access(drop, { code: undeclared, db, forms: alone })).failures).toEqual([
     "POST /actions/act (a row of notes)",
   ]);
+});
+
+it("tries the forms too where the handler reads the body in another way than ctx.body", async () => {
+  const change = (id: string | undefined, { entries, update }: World) => {
+    const entry = entries.find((each) => each.id === id);
+    if (!entry) return new Response(null, { status: 400 });
+    update(entry, owner);
+    return undefined;
+  };
+  for (const code of [
+    "export default async (ctx) => ctx.request.body;",
+    "export default async ({ request }) => request.body;",
+    "export default async ({ request: { body } }) => body;",
+    "export default async (ctx) => { const { request } = ctx; return request.body; };",
+    'import { sentBy } from "../lib/sent.js";\nexport default async (ctx) => sentBy(ctx);',
+    'import * as lib from "../lib/sent.js";\nexport default async (ctx) => lib.sentBy(ctx);',
+  ]) {
+    expect((await access(change, { code, forms: ownerForms })).failures, code).toEqual([done]);
+    expect((await access(change, { code })).warnings, code).toEqual([
+      "POST /actions/act (the spec does not declare its body, and no page has a form for it)",
+    ]);
+  }
+  // This one takes nothing of the request, so it refuses for a reason of its own.
+  const code = `import { isAdmin } from "@apet97/clockify-addon-sdk/define";
+export default async (ctx) => isAdmin(ctx);`;
+  const slot = { descriptor: {} };
+  const refused = await access(() => new Response(null, { status: 400 }), { code, slot });
+  expect(refused).toMatchObject({ failures: [], warnings: [] });
+});
+
+it("says that an action with a declared body refused each value, and tries the owner's", async () => {
+  const slot = { descriptor: { body: { id: "string", status: "string" } } };
+  const refuse = () => new Response(null, { status: 400 });
+  expect(await access(refuse, { slot, field: "entries" })).toMatchObject({
+    failures: [],
+    warnings: ["POST /actions/act (it refused the values that this check entered)"],
+  });
+  // The page offers what the action takes.
+  const only = (id: string | undefined, { entries, update }: World, { status }: Body) => {
+    if (!["open", "done"].includes(status?.[0] ?? "")) return refuse();
+    update(
+      entries.find((entry) => entry.id === id)!,
+      owner,
+    );
+    return undefined;
+  };
+  const options = [{ value: "open" }, { value: "done" }];
+  const forms = [
+    [...ownerForms[0]!, { name: "status", kind: "choice", values: ["open"], options }],
+  ];
+  expect((await access(only, { slot, field: "entries", forms })).failures).toEqual([done]);
+  // An answer about the person is no refused value.
+  const denied = () => new Response(null, { status: 403 });
+  expect(await access(denied, { slot, field: "entries" })).toMatchObject({
+    failures: [],
+    warnings: [],
+  });
 });
 
 it("says which actions it could not try", async () => {
