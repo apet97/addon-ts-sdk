@@ -118,6 +118,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `create-clockify-addon --check` reports `E_ROWS_UNSCOPED` for a query on a table with a `workspace_id` column that
   does not choose its rows by it. One database holds the rows of all customers, so such a query shows, changes or
   deletes the data of another one. Migration: add `workspace_id = ?` to the `WHERE`, with `ctx.workspaceId`.
+- `create-clockify-addon --check` reports `E_SQL_VALUE` for a query that has a value of a request in its text, or an
+  unknown part between quotes. The person who enters the value could change the query and read the rows of every
+  customer. Migration: write `?` in the query and give the value to `sql(text, params)`. Take the name of a column from
+  a list in your code.
 - `create-clockify-addon --check` reports `E_BODY_UNDECLARED` for an action whose form has a field that its `body` in
   the spec does not declare, because the kit drops such a field, and for one that reads the body although its page has
   only a button without fields. Migration: declare each field of the form, and leave `body` out for a form with a

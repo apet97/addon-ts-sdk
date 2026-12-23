@@ -78,3 +78,55 @@ it.each(["sqlite", "postgres"])(
   },
   300_000,
 );
+
+const inside = [
+  "sql(`SELECT text FROM notes WHERE workspace_id = ? AND text LIKE '%${ctx.query.find}%'`, [id])",
+  'sql("SELECT text FROM notes WHERE workspace_id = \'" + id + "\'")',
+  'sql(`SELECT text FROM notes WHERE workspace_id = ? ORDER BY ${ctx.query.sort ?? "id"}`, [id])',
+  "sql(`SELECT text FROM notes WHERE workspace_id = ? ORDER BY ${sort}`, [id])",
+  "sql(`SELECT text FROM notes WHERE workspace_id = ? AND id = ${String(query.id)}`, [id])",
+  "{ sql: `DELETE FROM notes WHERE workspace_id = ? AND id = ${form(ctx.body).id}`, params: [id] }",
+  "sql(`INSERT INTO notes (workspace_id, id, text) VALUES (?, ?, '${ctx.params.text.trim()}')`, [id, id])",
+];
+const apart = [
+  'sql("SELECT text FROM notes WHERE workspace_id = ? AND text LIKE ?", [id, `%${ctx.query.find}%`])',
+  'sql(`SELECT text FROM notes WHERE workspace_id = ? AND id IN (${ids.map(() => "?").join()})`, [id, ...ids])',
+  'sql(`SELECT text FROM notes WHERE workspace_id = ? ORDER BY ${ORDERS[ctx.query.sort] ?? "id"}`, [id])',
+  "sql(`SELECT text FROM notes WHERE workspace_id = ? AND text <> '' ORDER BY ${order}`, [id])",
+  "sql(`SELECT text FROM notes WHERE workspace_id = ? AND text <> '' LIMIT ${ids.length}`, [id])",
+  'sql(`SELECT text FROM notes WHERE workspace_id = ? AND text = \'${ctx.query.kind === "a" ? "a" : "b"}\'`, [id])',
+];
+
+it("finds a query that has a value of a request in its text", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "row-scope-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await generateFromSpec({ directory, spec: { ...spec, store: "sqlite" } as AddonSpec });
+  await symlink(modules, join(directory, "node_modules"), "dir");
+  const source = [
+    'import { sql } from "@apet97/clockify-addon-sdk/stores/sql";',
+    "",
+    "type Texts = Record<string, string>;",
+    'const ORDERS: Texts = { newest: "id DESC" };',
+    "const form = (body: unknown) => body as { id: string };",
+    "",
+    "export function all(ctx: { query: Texts; params: Texts; body: unknown }, id: string, order: string) {",
+    "  const { query } = ctx;",
+    "  const { sort } = ctx.query;",
+    '  const ids = ctx.query.ids.split(",");',
+    "  return [",
+    ...[...inside, ...apart].map((statement) => `    ${statement},`),
+    "  ];",
+    "}",
+    "",
+  ];
+  await mkdir(join(directory, "src/lib"), { recursive: true });
+  await writeFile(join(directory, "src/lib/notes.ts"), source.join("\n"));
+  const { findings } = await checkAddonScopes({ directory });
+  const found = findings.filter(({ code }) => code === "E_SQL_VALUE");
+  expect(found.map(({ at }) => source[Number(at?.split(":")[1]) - 1]?.trim())).toEqual(
+    inside.map((statement) => `${statement},`),
+  );
+  expect(found[0]?.message).toBe(
+    'The query at src/lib/notes.ts:12 has a value in its text, so the person who enters the value can change the query and read or delete the rows of every customer. Write ? in the query and give the value in the list of parameters: sql("… WHERE id = ?", [value]). Take the name of a column from a list in your code.',
+  );
+}, 300_000);

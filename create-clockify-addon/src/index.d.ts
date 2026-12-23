@@ -653,6 +653,7 @@ export interface ScopeFinding {
     | "E_FIELD_EMPTY"
     | "E_BODY_UNDECLARED"
     | "E_ROWS_UNSCOPED"
+    | "E_SQL_VALUE"
     | "E_WORKER_GLOBAL"
     | "E_ROUNDED_AMOUNT"
     | "E_EXPENSE_UNITS"
@@ -782,6 +783,7 @@ export interface ScopeReport {
  * where the handler edits entries and never uses the end of one.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * A query on a table with a `workspace_id` column that does not choose its rows by it is the finding E_ROWS_UNSCOPED.
+ * A query with a value of a request in its text is the finding E_SQL_VALUE.
  * A form field that the `body` of its action does not declare is the finding E_BODY_UNDECLARED: the kit drops it.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */

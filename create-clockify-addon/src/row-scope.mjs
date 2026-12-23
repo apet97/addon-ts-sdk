@@ -1,4 +1,7 @@
-/** Queries that take the rows of every workspace. One database holds the rows of all customers of an add-on. */
+/**
+ * Queries that take the rows of every workspace, or that a person can change. One database holds the rows of all
+ * customers of an add-on.
+ */
 import { textReader, unknown } from "./code-texts.mjs";
 
 const generated = /\/src\/generated\//;
@@ -8,6 +11,11 @@ const named = /\b(?:FROM|JOIN|UPDATE)\s+(?:ONLY\s+)?((?:"[^"]+"|[\w$.])+)/gi;
 /** The part of a query that chooses rows. */
 const choice = /\b(?:WHERE|ON|USING)\b[^]*/i;
 
+/** A text with an unknown part between single quotes. */
+const quoted = /^(?:[^']|'[^'\0]*')*'[^'\0]*\0/;
+/** What a request or an event brings to a handler. */
+const inputs = new Set(["body", "params", "payload", "query", "request"]);
+
 const plain = (name) =>
   name.split(".").at(-1).replaceAll('"', "").toLowerCase();
 
@@ -15,15 +23,77 @@ const plain = (name) =>
  * `E_ROWS_UNSCOPED`: a query on a table with a `workspace_id` column that does not choose its rows by it. The check
  * reads what the code gives to `sql(…)` or writes as the `sql` of a statement. A query of which it cannot see each
  * part gets no finding. `tables` tells for each table of the add-on whether it has the column.
+ *
+ * `E_SQL_VALUE`: a query with a value in its text. That is any part between quotes that the code does not show, and
+ * elsewhere a text that comes from the request or the event of the handler.
  */
 export function rowFindings({ ts, program, checker, own, where, tables }) {
   const scoped = new Set(
     [...tables].flatMap(([name, has]) => (has ? [plain(name)] : [])),
   );
   if (!scoped.size) return [];
-  const { textsOf } = textReader({ ts, checker, own });
+  const { bare, declarationOf, textsOf } = textReader({ ts, checker, own });
   const findings = [];
+  const isParameter = (node) =>
+    ts.isIdentifier(node) &&
+    Boolean(declarationOf(node)) &&
+    ts.isParameter(declarationOf(node));
+  /** Whether an expression gives a text of the request, as it came. A test or a list between them can limit it. */
+  const isInput = (node, seen = new Set()) => {
+    node = bare(node);
+    if (!node || seen.has(node)) return false;
+    seen.add(node);
+    const from = (inner) => isInput(inner, seen);
+    if (ts.isTemplateExpression(node))
+      return node.templateSpans.some(({ expression }) => from(expression));
+    if (ts.isBinaryExpression(node)) return from(node.left) || from(node.right);
+    const type = checker.getTypeAtLocation(node);
+    const plainType =
+      ts.TypeFlags.NumberLike |
+      ts.TypeFlags.BooleanLike |
+      ts.TypeFlags.StringLiteral;
+    if (
+      (type.isUnion() ? type.types : [type]).every((t) => t.flags & plainType)
+    )
+      return false;
+    if (ts.isCallExpression(node))
+      return (
+        !node.arguments.some((item) => ts.isFunctionLike(item)) &&
+        [node.expression, ...node.arguments].some(from)
+      );
+    if (ts.isPropertyAccessExpression(node))
+      return (
+        (inputs.has(node.name.text) && isParameter(node.expression)) ||
+        from(node.expression)
+      );
+    if (ts.isElementAccessExpression(node)) return from(node.expression);
+    let declaration = ts.isIdentifier(node) && declarationOf(node);
+    if (!declaration) return false;
+    if (ts.isBindingElement(declaration)) {
+      const field = (declaration.propertyName ?? declaration.name).getText();
+      while (ts.isBindingElement(declaration))
+        declaration = declaration.parent.parent;
+      if (
+        inputs.has(field) &&
+        (ts.isParameter(declaration) || isParameter(declaration.initializer))
+      )
+        return true;
+    }
+    return (
+      ts.isVariableDeclaration(declaration) && from(declaration.initializer)
+    );
+  };
   const judge = (node) => {
+    if (isInput(node) || textsOf(node).some((text) => quoted.test(text))) {
+      const at = where(node);
+      findings.push({
+        code: "E_SQL_VALUE",
+        item: at,
+        at,
+        message: `The query at ${at} has a value in its text, so the person who enters the value can change the query and read or delete the rows of every customer. Write ? in the query and give the value in the list of parameters: sql("… WHERE id = ?", [value]). Take the name of a column from a list in your code.`,
+      });
+      return;
+    }
     const table = textsOf(node)
       .filter(
         (text) =>
