@@ -10,7 +10,7 @@ const nothingTriedCode = "E_PLANTED_TIME";
 const summaryStart = "Planted bugs: ";
 
 /** Whether all bugs were tried. A run with a time limit can end before that, or leave out what a slow test is for. */
-const complete = ({ tried, planned, onlySlow }) =>
+export const complete = ({ tried, planned, onlySlow }) =>
   tried === planned && !onlySlow.length;
 
 /** Whether the tests noticed no bug at all, although every one was tried. One part of the bugs cannot say that. */

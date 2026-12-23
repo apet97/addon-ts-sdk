@@ -4,8 +4,8 @@
 //               without a limit. When all that takes too long for one job, pieces of the bugs are items of their own.
 //   A shape     all planted bugs of a new project from it. addon-sdk/tests/shapes.test.ts runs the rest of its verify.
 // The folders decide what is in the list, so no project can lose a check between two jobs.
-// A project only warns about a planted bug that no test notices. The examples and the shapes show how to check an
-// add-on, so here such a warning fails.
+// A project only warns when a planted bug proves nothing, such as while a test takes no part. The examples and the shapes
+// show how to check an add-on, so here such a warning fails too.
 import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
@@ -57,7 +57,9 @@ const examples = readdirSync("examples")
   .filter((name) => existsSync(join("examples", name, "package.json")))
   .flatMap((name) => {
     const file = join("examples", name, "package.json");
-    const script = JSON.parse(readFileSync(file, "utf8")).scripts?.verify;
+    const { scripts = {} } = JSON.parse(readFileSync(file, "utf8"));
+    // In a project with a spec, verify runs verify:steps and keeps the result for --ready.
+    const script = scripts["verify:steps"] ?? scripts.verify;
     if (!script) throw new Error(`${file} has no verify script.`);
     const steps = script.split(" && ");
     const checks = steps.filter((step) => !plantedStep.test(step));
@@ -141,18 +143,17 @@ async function problemIn(name, cwd, command, row) {
     child.once("error", failed);
     child.once("close", (code, signal) => done(signal ?? code));
   });
-  const warnings = [];
+  const found = [];
   const show = async (input) => {
     for await (const line of createInterface({ input })) {
       console.log(`${name} | ${line}`);
-      if (line.startsWith("warning E_PLANTED")) warnings.push(line);
+      if (/^(?:error|warning) E_PLANTED/.test(line)) found.push(line);
     }
   };
   await Promise.all([show(child.stdout), show(child.stderr)]);
   const code = await ended;
+  if (found.length) return `Its tests miss planted bugs:\n${found.join("\n")}`;
   if (code !== 0) return `${command} ended with ${code}.`;
-  if (warnings.length)
-    return `Its tests miss planted bugs:\n${warnings.join("\n")}`;
 }
 
 if (option === "--list")

@@ -78,9 +78,9 @@ export const script = (directory: string, name: string) => run(directory, "npm",
  */
 export const verifyWithoutPlanted = (directory: string) => {
   const { scripts } = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
-    scripts: { verify: string };
+    scripts: { "verify:steps": string };
   };
-  const steps = scripts.verify.split(" && ");
+  const steps = scripts["verify:steps"].split(" && ");
   expect(steps.pop()).toMatch(/^npm run planted /);
   return run(directory, "sh", ["-c", steps.join(" && ")]);
 };

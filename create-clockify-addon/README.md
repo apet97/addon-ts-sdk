@@ -102,7 +102,13 @@ it adds each generated line that `.gitignore` or `.prettierignore` lacks.
 passes when you removed a line that the record has.
 
 `npm run verify` runs `typecheck` and `test` without the scripts that npm adds
-before and after them, such as `pretest`. Put each check of your own into `test`.
+before and after them, such as `pretest`. Put each check of your own into `test`. `verify` runs the script
+`verify:steps`, which has all these checks, and keeps the result of a run that passed in
+`dist/verified.json`. `npm run ready` then does not run the project's rules and the planted bugs again. The
+record counts for one day, on the same Node version, and only while every file of the project, the packages of
+the add-on kit, the Clockify SDK with its testkit and the last `npm install` are the same. In doubt,
+`npm run ready` runs all of it itself. It also does so for the rules while another check needs to see what the
+tests do, and for the planted bugs when the time limit of `verify` left some out.
 
 Save this as `addon.spec.json`.
 

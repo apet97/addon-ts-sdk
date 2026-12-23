@@ -173,8 +173,9 @@ function packageJson(
       }),
       "verify:fast": "npm run typecheck --ignore-scripts && npm run spec:check",
       // verify:fast lists an unwritten handler as pending, so that the Stop hook passes while the work goes on.
-      // verify runs the same checks and fails on it.
-      verify:
+      // verify:steps runs the same checks and fails on it. verify runs the steps and keeps the result for --ready.
+      verify: "create-clockify-addon --verify",
+      "verify:steps":
         "npm run typecheck --ignore-scripts && npm run spec:check -- --strict && npm test --ignore-scripts && npm run lint && npm run format:check && npm run planted -- --within 60",
       ...(worker && { deploy: "create-clockify-addon --deploy" }),
     },

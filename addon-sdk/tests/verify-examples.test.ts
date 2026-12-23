@@ -68,11 +68,16 @@ function run(projects: Record<string, Record<string, string> | undefined>, ...ar
 
 /** `npm run` adds the arguments of a step to its script, so the output shows them. */
 const planted = 'node -p "JSON.stringify(process.argv.slice(1))" all-bugs';
-const missed = "echo warning E_PLANTED_BUG src/a.ts:3 No test notices it.";
+const missed = "echo error E_PLANTED_BUG src/a.ts:3 No test notices it. && exit 1";
 const projects = {
   plain: { verify: "echo plain is checked" },
-  strong: { verify: "echo strong is checked && npm run planted -- limit-60", planted },
-  weak: { verify: "npm run planted && echo weak is checked", planted: missed },
+  // A generated project: its verify runs the steps in another script.
+  strong: {
+    verify: "exit 9",
+    "verify:steps": "echo strong is checked && npm run planted -- limit-60",
+    planted,
+  },
+  weak: { "verify:steps": "npm run planted && echo weak is checked", planted: missed },
   "shapes/new": { planted },
 };
 
@@ -86,12 +91,11 @@ describe("the jobs of the examples", { timeout: 300_000 }, () => {
   });
 
   it("fail on a planted bug that no test notices, also when the verify of the example fails", () => {
-    const failing = { verify: "exit 3 && npm run planted", planted: missed };
+    const failing = { "verify:steps": "exit 3 && npm run planted", planted: missed };
     const { status, stdout, stderr } = run({ failing, weak: projects.weak }, "1/1");
     expect(status).toBe(1);
     expect(stdout).toContain("\nweak | weak is checked\n");
-    const bug =
-      "Its tests miss planted bugs:\nwarning E_PLANTED_BUG src/a.ts:3 No test notices it.";
+    const bug = "Its tests miss planted bugs:\nerror E_PLANTED_BUG src/a.ts:3 No test notices it.";
     expect(stderr.trim()).toBe(
       ["failing: exit 3 ended with 3.", `failing: ${bug}`, `weak: ${bug}`].join("\n"),
     );
@@ -105,7 +109,7 @@ describe("the jobs of the examples", { timeout: 300_000 }, () => {
     );
     expect(status).toBe(1);
     expect(stderr.trim()).toBe(
-      "shapes/second: Its tests miss planted bugs:\nwarning E_PLANTED_BUG src/a.ts:3 No test notices it.",
+      "shapes/second: Its tests miss planted bugs:\nerror E_PLANTED_BUG src/a.ts:3 No test notices it.",
     );
     const [, folder] = /^shapes\/first \| (\S+) true$/m.exec(stdout) ?? [];
     expect(folder, stdout).toMatch(/shape-\w+$/);
@@ -129,7 +133,10 @@ describe("the jobs of the examples", { timeout: 300_000 }, () => {
     "take an example that is too long for one job as its checks and pieces of its planted bugs: %s has %i",
     (name, count) => {
       const pieces = Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
-      const own = { verify: "echo it is checked && npm run planted -- limit-60", planted };
+      const own = {
+        "verify:steps": "echo it is checked && npm run planted -- limit-60",
+        planted,
+      };
       const { status, stdout, stderr } = run({ [name]: own }, "1/1");
       expect(status, stderr).toBe(0);
       expect(stdout.match(/^.* \| (?:\[.*\]|it is checked)$/gm)?.toSorted()).toEqual([
@@ -162,7 +169,7 @@ describe("the jobs of the examples", { timeout: 300_000 }, () => {
   it("give the planted bugs of each project three cores on Linux, and its verify all of them", () => {
     const all = availableParallelism();
     const cores = `node -p "'cores ' + require('os').availableParallelism()"`;
-    const own = { verify: `${cores} && npm run planted`, planted: cores };
+    const own = { "verify:steps": `${cores} && npm run planted`, planted: cores };
     const { status, stdout, stderr } = run({ first: own, second: own }, "1/1");
     expect(status, stderr).toBe(0);
     const some = process.platform === "linux" ? Math.min(3, all) : all;

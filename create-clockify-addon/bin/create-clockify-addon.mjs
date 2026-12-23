@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
+import { appendFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { nodeNotice } from "../src/node-version.mjs";
 
@@ -41,7 +42,9 @@ const {
 const { impactLines } = await import("../src/impact.mjs");
 const { nextSteps } = await import("../src/next-steps.mjs");
 const { openLine, openQuestions } = await import("../src/open-questions.mjs");
-const { provesMiss } = await import("../src/planted/report.mjs");
+const { shownFile, verifyProject } = await import("../src/last-verify.mjs");
+const { complete, plantedCheck, provesMiss } =
+  await import("../src/planted/report.mjs");
 const { shapes } = await import("../src/shapes.mjs");
 const { counted } = await import("../src/text.mjs");
 const { waysToStart } = await import("../src/ways-to-start.mjs");
@@ -52,6 +55,7 @@ const HELP = `Usage: create-clockify-addon <directory> --request <text|@file> [-
        create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
        create-clockify-addon [directory] --ready [--plan PLAN] [--json]
        create-clockify-addon [directory] --impact <operation[,operation]|@drift-report.json> [--json]
+       create-clockify-addon [directory] --verify
        create-clockify-addon [directory] --planted [--within <seconds>] [--part <number>/<of>] [--json]
        create-clockify-addon [directory] --deploy [--force]
        create-clockify-addon [directory] --studio [--port <port>]
@@ -81,6 +85,8 @@ ${shapes.map(({ name, take }) => `                               ${name}: ${take
                                projects.create,tags.list, directly or through a helper. With @ and the
                                drift-report.json of clockify-ts-sdk, take the drifted operations from it. The
                                directory is one project or a folder of projects.
+  --verify                     Run npm run verify:steps, all checks of the project, and keep the result in dist. While
+                               no file and no package changes, --ready does not run the same rules and bugs again.
   --planted                    Break a copy of the add-on on purpose, one bug at a time, run the project's tests
                                against each copy and name each bug that no test notices. Exit code 1 when a run
                                proved that the tests miss a bug. npm run verify, --ready and --workflow verify use it.
@@ -344,6 +350,7 @@ try {
       impact: { type: "string" },
       deploy: { type: "boolean" },
       planted: { type: "boolean" },
+      verify: { type: "boolean" },
       within: { type: "string" },
       part: { type: "string" },
       force: { type: "boolean" },
@@ -564,9 +571,18 @@ try {
         ? JSON.stringify(report, null, 2)
         : plantedLines(report).join("\n"),
     );
+    if (process.env[shownFile] && complete(report) && !report.part)
+      appendFileSync(
+        process.env[shownFile],
+        JSON.stringify({ planted: plantedCheck(report) }) + "\n",
+      );
     // The workflow gives its own verdict about the bugs, beside that about the other checks of npm run verify.
     if (provesMiss(report) && !(workflowRunsInvariants in process.env))
       process.exitCode = 1;
+  } else if (values.verify) {
+    if (positionals.length > 1 || Object.keys(values).length > 1)
+      throw new Error("Use --verify with at most one directory.");
+    process.exitCode = await verifyProject(resolve(positionals[0] ?? "."));
   } else if (values.ready) {
     if (
       positionals.length > 1 ||

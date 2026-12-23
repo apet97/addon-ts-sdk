@@ -285,6 +285,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   bug that the time limit left out, for one that nobody can decide, and while a test file took no part. The first advice
   is `npm run answers`, when its answers are not recorded yet. Migration: run it, read the answers, and write the check
   that each line names.
+- `npm run verify` runs the new script `verify:steps` and keeps the result of a run that passed. `--ready` then does not
+  run the rules and the planted bugs again, while no file of the project and no package of the kit has changed. In doubt
+  it runs them. Migration: `npm run regenerate` writes both scripts.
 - `projectNames` adds the client to a name that two projects share, such as `Site (Acme)` and `Site (no client)`. Before,
   both had the same label in tables, forms, messages and files, such as the alerts of the shape `threshold-alert` and the
   CSV file of `scheduled-export`. Migration: where a rule, a test or a reader of such a file compares the label

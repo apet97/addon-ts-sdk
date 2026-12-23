@@ -1165,6 +1165,8 @@ export async function renderAgentDocs() {
   const { scripts } = JSON.parse(compile({})["package.json"]);
   // npm runs these after typecheck and test, so they are no commands for the agent.
   delete scripts.posttypecheck;
+  // The steps of `npm run verify`. Nobody runs them alone.
+  delete scripts["verify:steps"];
   delete scripts.posttest;
   const files = {
     ...Object.fromEntries(

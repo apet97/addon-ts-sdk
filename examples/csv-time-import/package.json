@@ -43,7 +43,8 @@
         "posttest": "177db8d9296f9114",
         "answers": "668316a9d970f5be",
         "verify:fast": "40f9a9d7e7004d20",
-        "verify": "6efef0c590b0d553"
+        "verify": "3d404833c095384b",
+        "verify:steps": "6efef0c590b0d553"
       },
       "dependencies": {
         "@apet97/clockify-addon-sdk": "dc1993d6e6c79a99",
@@ -102,12 +103,13 @@
     "format:check": "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
     "test": "node --import tsx --test tests/*.test.ts",
     "verify:fast": "npm run typecheck --ignore-scripts && npm run spec:check",
-    "verify": "npm run typecheck --ignore-scripts && npm run spec:check -- --strict && npm test --ignore-scripts && npm run lint && npm run format:check && npm run planted -- --within 60",
+    "verify": "create-clockify-addon --verify",
     "format": "prettier --write .",
     "planted": "create-clockify-addon --planted",
     "posttypecheck": "echo The add-on is done only when npm run verify passes.",
     "posttest": "echo The add-on is done only when npm run verify passes.",
-    "answers": "node --import tsx --test --test-update-snapshots tests/answers.test.ts && echo Read tests/answers.test.ts.snapshot. Is each answer right for the request."
+    "answers": "node --import tsx --test --test-update-snapshots tests/answers.test.ts && echo Read tests/answers.test.ts.snapshot. Is each answer right for the request.",
+    "verify:steps": "npm run typecheck --ignore-scripts && npm run spec:check -- --strict && npm test --ignore-scripts && npm run lint && npm run format:check && npm run planted -- --within 60"
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^2.0.0"
