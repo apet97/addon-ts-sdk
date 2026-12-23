@@ -195,7 +195,7 @@ export async function openStores(
     (error, workspaceId) =>
       report(
         new AddonStorageError(
-          `Cannot read the stored credentials of workspace ${workspaceId} with the configured token codec. If its key changed, use the key that saved them, or read them with createRotatingClockifyTokenCodec(newCodec, oldCodec).`,
+          `Cannot read the stored credentials of workspace ${workspaceId} with the configured token codec. Put back the key that saved them. To change a key, start with both: the new one in ADDON_KEY_NEW, or createRotatingClockifyTokenCodec(newCodec, oldCodec).`,
           { cause: error },
         ),
         { source: "storage" },

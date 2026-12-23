@@ -22,6 +22,7 @@ import {
   skillFiles,
 } from "./project.mjs";
 import { refuse } from "./schema.mjs";
+import { settingFields } from "./setting-advice.mjs";
 import { digest, fingerprint, formatted, listed, sameText } from "./text.mjs";
 
 const specName = "addon.spec.json";
@@ -509,6 +510,30 @@ async function foreign(directory, output, file, prefix = "") {
   return found;
 }
 
+/** What to tell about each setting that seems to have a new ID: one that is gone, beside a new one of its type. */
+async function renamedSettings(file, { settings }) {
+  // A damaged file is written again and says nothing.
+  const before = (await readJson(file).catch(() => undefined))?.settings;
+  if (!before?.tabs || !settings?.tabs) return [];
+  const [old, now] = [before, settings].map((item) =>
+    settingFields(item).map(({ field }) => field),
+  );
+  const unknownIn = (fields) => (field) =>
+    !fields.some(({ id }) => id === field.id);
+  const added = now.filter(unknownIn(old));
+  return old.filter(unknownIn(now)).flatMap(({ id, type }) => {
+    const next = added.find((field) => field.type === type);
+    return next
+      ? [
+          {
+            item: `setting ${id}`,
+            message: `The add-on does not read the values that workspaces saved under this ID, so ${next.id} starts with its default in every workspace. If ${next.id} is its new name, keep the ID ${id} and change only its name: admins never see the ID.`,
+          },
+        ]
+      : [];
+  });
+}
+
 export async function generateFromSpec(options = {}) {
   for (const option of Object.keys(dependencyOptions))
     if (
@@ -581,6 +606,8 @@ export async function generateFromSpec(options = {}) {
   const pending = [];
   const kept = [];
   const blocked = [];
+  if (before)
+    kept.push(...(await renamedSettings(at("manifest.json"), result.manifest)));
   const nextRecord = { ...structuredClone(now), kept: {} };
   /** Records a text that the project keeps: what it started from, and the newer version that it knows of. */
   const keep = (by, field, key, item, base, latest) => {

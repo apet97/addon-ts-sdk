@@ -15,6 +15,7 @@ import {
 import { createD1Database, type D1DatabaseLike } from "../stores/d1";
 import {
   configuration,
+  configuredCodec,
   configuredStore,
   enabled,
   type Bindings,
@@ -87,6 +88,7 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
       pending = compiled
         .instantiate({
           ...options,
+          codec: configuredCodec(options.codec, env),
           ...config,
           variables,
           db: injected ?? (binding && createD1Database(binding)),

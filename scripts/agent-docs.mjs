@@ -302,6 +302,8 @@ const variables = {
     "The exact Clockify origin that frames the pages: `https://app.clockify.me`, or `https://developer.clockify.me` for a developer workspace.",
   DEVELOPER_MODE:
     "`true` only with the parent origin `https://developer.clockify.me`. Startup refuses any other pair.",
+  ADDON_KEY_NEW:
+    "The next `ADDON_KEY`, only while you change the key: the start saves all stored tokens and secrets with it.",
   PORT: "The listen port. The default is 8080. `0` takes a free port.",
   DATABASE_URL: "The PostgreSQL connection URL.",
   DATABASE_PATH: "The SQLite file.",

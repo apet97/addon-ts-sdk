@@ -158,3 +158,121 @@ export function storedTables(spec, installations, kept = []) {
     readStatements(statements)
   );
 }
+
+/** Give each empty table one row, as the tables of an installation have. A table that takes none stays empty. */
+function fill(db) {
+  const tables = db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!'",
+    )
+    .all();
+  for (const { name } of tables)
+    try {
+      const table = `"${name.replaceAll('"', '""')}"`;
+      const columns = db
+        .prepare(
+          "SELECT name, type FROM pragma_table_xinfo(?) WHERE hidden = 0",
+        )
+        .all(name);
+      const names = columns.map(
+        (item) => `"${item.name.replaceAll('"', '""')}"`,
+      );
+      db.prepare(
+        `INSERT INTO ${table} (${names.join(", ")}) SELECT ${names.map(() => "?").join(", ")} WHERE NOT EXISTS (SELECT 1 FROM ${table})`,
+      ).run(
+        ...columns.map(({ type }) => (/CHAR|CLOB|TEXT/i.test(type) ? "x" : 1)),
+      );
+    } catch {
+      continue;
+    }
+}
+
+/** Run each version on tables with a row and find the first statement that such a row stops. */
+function stoppedInSqlite(migrations, installations) {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  try {
+    // The row has values of its own, so only a missing value counts.
+    db.exec(
+      `PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON; ${installations}`,
+    );
+    for (const { version, statements } of migrations) {
+      fill(db);
+      for (const [index, text] of statements.entries())
+        try {
+          db.exec(text);
+        } catch ({ message }) {
+          const [, changed, action = ""] = alter.exec(bare(text)) ?? [];
+          if (changed && /^Cannot add a NOT NULL column/.test(message))
+            return {
+              version,
+              index,
+              table: plain(changed),
+              column: columnOf(action),
+            };
+          const [, table, column] =
+            /^NOT NULL constraint failed: (.+)\.(.+)$/.exec(message) ?? [];
+          // When the statement names the column, its value comes from the row, and this one is not a real row.
+          const words = text.toLowerCase().match(/[\w$]+/g) ?? [];
+          if (column && !words.includes(column.toLowerCase()))
+            return { version, index, table, column };
+        }
+    }
+  } finally {
+    db.close();
+  }
+}
+
+const addition = new RegExp(
+  String.raw`^\s*ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?${name}([\s\S]*)`,
+  "i",
+);
+const columnOf = (action) => plain(addition.exec(action)?.[1] ?? "");
+
+/** PostgreSQL needs a server, so its statements are read as text: a new required column without a value. */
+function stoppedInText(migrations) {
+  const before = [];
+  for (const { version, statements } of migrations) {
+    const filled = readStatements(before);
+    for (const [index, text] of statements.map(bare).entries()) {
+      const [, emptied] =
+        /^\s*(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+([\w$".]+)\s*;?\s*$/i.exec(
+          text,
+        ) ?? [];
+      if (emptied) filled.delete(plain(emptied));
+      const [, changed, action = ""] = alter.exec(text) ?? [];
+      if (!changed || !filled.has(plain(changed))) continue;
+      // A comma inside of brackets belongs to a type or a check.
+      for (const part of action.split(/,(?![^(]*\))/)) {
+        const [, column, rest] = addition.exec(part) ?? [];
+        if (
+          column &&
+          !/^(?:CONSTRAINT|CHECK|UNIQUE|PRIMARY|FOREIGN|EXCLUDE)$/i.test(
+            column,
+          ) &&
+          /\bNOT\s+NULL\b/i.test(rest) &&
+          !/\b(?:DEFAULT|GENERATED|(?:BIG|SMALL)?SERIAL)\b/i.test(rest)
+        )
+          return {
+            version,
+            index,
+            table: plain(changed),
+            column: plain(column),
+          };
+      }
+    }
+    before.push(...statements);
+  }
+}
+
+/**
+ * The first statement that passes on the empty tables of a test and fails on the rows of an installation: it adds a
+ * column that must have a value, and gives those rows none. The new release then starts for nobody.
+ */
+export function stoppedByRows(spec, installations) {
+  const migrations = ownMigrations(spec);
+  if (migrations.length < 2) return;
+  return spec.store === "postgres"
+    ? stoppedInText(migrations)
+    : stoppedInSqlite(migrations, installations);
+}

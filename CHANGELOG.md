@@ -1400,6 +1400,24 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   from `/testing`.
 - The report of `checkInvariants` names each plan limit that no run reached, also in `unreachedPlanLimits`. An example is
   `billable: true` in `timeEntries.create`, which needs BASIC. `planLimits` in `/testing` lists the limits of operations.
+- `onError` hears of a message of `ctx.deliver` that stopped after its last send to an address of the spec or of the
+  operator. The add-on stops about 33 hours after the service began to refuse it, for example since its secret changed.
+  The job still ended well, so nobody heard that nothing went out any more.
+- `npm run deploy` asks the D1 database which migrations ran, and does not deploy a spec that has other statements for one
+  of them. The add-on refuses to start on such a database, so every installation got 503 until the next deploy.
+- `create-clockify-addon --regenerate` says when a structured setting seems to have a new ID. Each workspace keeps what it
+  saved under the old ID, and the add-on used the default of the new one without a word.
+- `ADDON_KEY_NEW` changes the key that encrypts the stored tokens and `ctx.secrets`. A start with both keys saves every
+  value with the new one and says in the log when the old one can go. `createRotatingClockifyTokenCodec` does the same for
+  a codec of your own. The guide said to wait until every row had been saved again, but nothing saved them, and a
+  replaced `ADDON_KEY` cut off every installation.
+- `create-clockify-addon` refuses a migration that adds a column which must have a value and gives the rows that exist
+  none. SQLite and PostgreSQL refuse such a statement only when the table has rows, so `npm run verify` passed on its
+  empty tables, and the release did not start where the add-on was installed. For `sqlite` and `d1` it runs each later
+  version on tables with a row. PostgreSQL migrations are read as text.
+- `onError` gets the name of the job that failed and its workspace, as `context.job` and `context.workspaceId`, and the
+  log line of an add-on without `onError` names both. The line had only the text of the error, so nobody could tell from
+  the log which customer and which job a failure belonged to.
 - The generated test of a Worker with D1 runs the scheduled jobs every three hours for a week. It ran them once, at the
   time of the machine, so a job that works on Mondays ended well on a Tuesday without having done anything. The test
   prints what each job returned, and says when no run sent anything to an outside service. `clockedWorker` and

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { AddonSpecError, deployAddon } from "create-clockify-addon";
+import { migrate, sql } from "../src/stores/sql";
+import { createSqliteDatabase } from "../src/stores/sqlite";
 
 const creatorBin = resolve(
   import.meta.dirname,
@@ -21,6 +23,7 @@ dir=$(cd "$(dirname "$0")/../.." && pwd)
 echo "$*" >> "$dir/wrangler.log"
 case "$1 $2" in
   "d1 info") echo '{"uuid":"${databaseId}","name":"deploy-test"}' ;;
+  "d1 execute") cat "$dir/remote.json" 2>/dev/null || { echo "no such table: clockify_migration_digests" >&2; exit 1; } ;;
   "secret list") echo "workers.api.error.script_not_found [code: 10007]" >&2; exit 1 ;;
   deploy*)
     while [ $# -gt 0 ]; do
@@ -176,6 +179,42 @@ describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
     ]);
     // The bundle is built and its config points at it.
     expect(await readFile(at("dist/deploy/wrangler.toml"), "utf8")).toContain('main = "worker.js"');
+  });
+
+  it("stops before the deploy when a migration that ran in the database has other statements now", async () => {
+    const { directory, at, calls } = await project({ verify: "true" });
+    const made = "CREATE TABLE notes (workspace_id TEXT NOT NULL, body TEXT)";
+    const spec = (...versions: string[]) =>
+      writeFile(
+        at("addon.spec.json"),
+        JSON.stringify({
+          store: "d1",
+          migrations: versions.map((text, index) => ({ version: index + 1, statements: [text] })),
+        }),
+      );
+    const text = await readFile(at("wrangler.toml"), "utf8");
+    await writeFile(at("wrangler.toml"), text.replace(placeholder, databaseId));
+    // What the first release left in D1, in the format of wrangler d1 execute --json.
+    const db = createSqliteDatabase(":memory:");
+    onTestFinished(() => db.close());
+    const migrations = [{ version: 1, statements: [made] }];
+    await migrate(db, { namespace: "addon:deploy-test", migrations });
+    const results = await db.run(sql("SELECT version, digest FROM clockify_migration_digests"));
+    await writeFile(at("remote.json"), JSON.stringify([{ results, success: true, meta: {} }]));
+
+    await spec(made.replace("body TEXT", "body TEXT, lang TEXT"));
+    const reason = await refusal(deployAddon({ directory }));
+    expect(reason).toContain("Migration 1 of addon:deploy-test ran in this database");
+    expect(reason).toContain("Nothing was deployed.");
+    expect(await calls()).not.toContain("deploy --config");
+    expect(await calls()).toContain("d1 execute deploy-test --remote --json --command SELECT");
+
+    // The next version, and a database that does not tell, do not stop the deploy.
+    await spec(made, "ALTER TABLE notes ADD COLUMN lang TEXT");
+    expect(await refusal(deployAddon({ directory }))).toContain("wrangler deploy failed");
+    await rm(at("remote.json"));
+    await spec(made.replace("body TEXT", "body TEXT, lang TEXT"));
+    expect(await refusal(deployAddon({ directory }))).toContain("wrangler deploy failed");
   });
 
   it("names a missing or malformed variable of an outside service, and sends the secret ones as Worker secrets", async () => {

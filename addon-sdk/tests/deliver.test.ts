@@ -1186,4 +1186,38 @@ describe("ctx.deliver", () => {
     expect((await it.clock.sendLifecycle("DELETED")).ok).toBe(true);
     expect(await it.rows()).toEqual([]);
   });
+
+  it("tells the owner of the add-on when a message to a declared address stops, and a released one goes out", async () => {
+    const it = await bench("send-again");
+    it.receiver.answer = () => 401;
+    const send = () => it.deliver({ to: "/messages" }, "chat");
+    let result = await send();
+    for (let sends = 1; sends < 10; sends++) {
+      it.later(DAY);
+      result = await send();
+    }
+    expect(result).toMatchObject({ status: "waiting", until: null, sends: 10 });
+    // Until then a later send could help, so nobody had to know.
+    expect(it.errors).toEqual([
+      expect.stringMatching(
+        /^The message report-1 to chat was not delivered, and the add-on does not send it again by itself\. The receiver answered HTTP 401\. The add-on stopped after 10 sends\./,
+      ),
+    ]);
+    it.receiver.answer = () => 200;
+    it.later(DAY);
+    expect(await send()).toMatchObject({ status: "waiting", until: null });
+    // The statement of docs/guides/deployment-and-operations.md.
+    await it.db.run(
+      sql(
+        "UPDATE clockify_addon_deliveries SET sends = 0, due_at = 0 WHERE service = 'chat' AND state = 'waiting' AND due_at IS NULL AND may_have_arrived = 0",
+      ),
+    );
+    expect(await send()).toEqual({ status: "delivered", sends: 1 });
+    expect(it.errors).toHaveLength(1);
+
+    // The people who typed an address see the state in the add-on, and only they can correct it.
+    it.receiver.answer = () => 401;
+    expect(await it.deliver({ id: "report-2", maxSends: 1 })).toMatchObject({ until: null });
+    expect(it.errors).toHaveLength(1);
+  });
 });

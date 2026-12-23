@@ -118,6 +118,7 @@ const variableName = /^[A-Z][A-Z0-9_]{1,63}$/;
 /** Variables with a meaning of their own in the Node and Worker runtimes. */
 const reserved = new Set([
   "ADDON_KEY",
+  "ADDON_KEY_NEW",
   "ALLOW_EPHEMERAL_STORAGE",
   "ALLOW_LOCAL_REQUEST_ORIGIN",
   "CLOCKIFY_PARENT_ORIGIN",
@@ -292,6 +293,8 @@ function continued(service: string, base: string, path: string): URL {
 export interface OutsideTarget {
   /** The whole address. It can hold a token, so do not store or log it. */
   readonly address: string;
+  /** Whether a person types the address in the add-on. Otherwise only the owner of the add-on can correct it. */
+  readonly typed: boolean;
   /** Why the add-on does not call a typed address, as far as its text tells. `call` throws it too. */
   readonly refused: OutsideAddressError | undefined;
   /**
@@ -388,6 +391,7 @@ export async function openOutside(
         );
     return {
       address: href,
+      typed,
       refused,
       async call(init, leaves, maxAnswerBytes = MAX_ANSWER_BYTES) {
         if (refused) throw refused;

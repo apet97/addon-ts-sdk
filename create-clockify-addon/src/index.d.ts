@@ -524,9 +524,12 @@ export interface AddonSpecReport {
   };
 }
 
-/** A generated file or package.json entry that the project keeps, although the generator now writes it differently or no longer writes it. */
+/**
+ * A generated file or package.json entry that the project keeps, although the generator now writes it differently or no
+ * longer writes it. Also a setting that is gone while a new one of its type came: workspaces keep what they saved for it.
+ */
 export interface KeptItem {
-  /** The file name, or for example `package.json script dev`. */
+  /** The file name, or for example `package.json script dev` or `setting limit`. */
   readonly item: string;
   readonly message: string;
 }

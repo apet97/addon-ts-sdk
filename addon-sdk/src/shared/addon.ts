@@ -24,6 +24,10 @@ export type AddonErrorSource =
 export interface AddonErrorContext {
   readonly source: AddonErrorSource;
   readonly request?: AddonRequest;
+  /** The job that failed, by its name in `jobs`. */
+  readonly job?: string;
+  /** The workspace of the job or of the install migration that failed. */
+  readonly workspaceId?: string;
   /** @deprecated Adapters omit native requests because they can contain credentials. */
   readonly nativeRequest?: unknown;
 }
@@ -117,10 +121,13 @@ export function reportAddonError(
 ): void {
   if (!reporter) return;
   try {
-    const redacted: AddonErrorContext = context.request
-      ? { source: context.source, request: redactAddonRequest(context.request) }
-      : { source: context.source };
-    reporter(error, redacted);
+    const { source, request, job, workspaceId } = context;
+    reporter(error, {
+      source,
+      ...(request && { request: redactAddonRequest(request) }),
+      ...(job !== undefined && { job }),
+      ...(workspaceId !== undefined && { workspaceId }),
+    });
   } catch {
     return;
   }

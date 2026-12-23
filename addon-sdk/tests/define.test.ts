@@ -2585,7 +2585,10 @@ describe("durable jobs", () => {
     if (start.status !== "started") throw Error(start.reason);
     expect(await start.completion).toMatchObject({ status: "failed", error: "The job failed." });
     expect(onError.mock.calls).toEqual([
-      [expect.objectContaining({ message: "private provider text" }), { source: "job" }],
+      [
+        expect.objectContaining({ message: "private provider text" }),
+        { source: "job", job: "publish", workspaceId: emulator.workspaceId },
+      ],
     ]);
   });
 
@@ -2616,7 +2619,7 @@ describe("durable jobs", () => {
       });
       const { workspaceId, addonId } = saved.ids;
       expect(await app.stores.installations.load(workspaceId, addonId)).toBeNull();
-      const message = `Cannot read the stored credentials of workspace ${workspaceId} with the configured token codec. If its key changed, use the key that saved them, or read them with createRotatingClockifyTokenCodec(newCodec, oldCodec).`;
+      const message = `Cannot read the stored credentials of workspace ${workspaceId} with the configured token codec. Put back the key that saved them. To change a key, start with both: the new one in ADDON_KEY_NEW, or createRotatingClockifyTokenCodec(newCodec, oldCodec).`;
       if (reporter === "onError") {
         expect(onError.mock.calls).toEqual([
           [expect.objectContaining({ name: "AddonStorageError", message }), { source: "storage" }],
@@ -2666,7 +2669,7 @@ describe("durable jobs", () => {
     expect((await addon.fetchHandler(new Request(base.baseUrl + "/healthz"))).status).toBe(503);
     expect(stderr.mock.calls).toEqual([
       [expect.stringMatching(/^\[clockify-addon\] router GET \/\S+: \[redacted\]$/)],
-      ["[clockify-addon] job: [redacted]"],
+      [`[clockify-addon] job publish in workspace ${emulator.workspaceId}: [redacted]`],
       ["[clockify-addon] health GET /healthz: database unavailable"],
     ]);
   });
@@ -2981,7 +2984,9 @@ describe("durable jobs", () => {
     await db.run(
       sql("UPDATE clockify_job_subjects SET state = 'retired' WHERE id = ?", [id("130")]),
     );
-    await expect(build("one-per-job")).rejects.toThrow(/unknown stage or state/);
+    await expect(build("one-per-job")).rejects.toThrow(
+      /unknown stage or state: job sync of workspace \S+ is in the state retired, .*Start the version that has it/,
+    );
     await db.run(
       sql("UPDATE clockify_job_subjects SET state = 'succeeded' WHERE id = ?", [id("130")]),
     );

@@ -15,6 +15,7 @@ import { createPostgresDatabase, type PgPoolLike } from "../stores/postgres";
 import type { SqlDatabase } from "../stores/sql";
 import {
   configuration,
+  configuredCodec,
   configuredStore,
   enabled,
   variable,
@@ -158,6 +159,7 @@ export async function serve(
       resolveHost: async (hostname) =>
         (await lookup(hostname, { all: true })).map(({ address }) => address),
       ...options,
+      codec: configuredCodec(options.codec, env),
       ...config,
       db: owned ?? options.db,
     });

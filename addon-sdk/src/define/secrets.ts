@@ -26,6 +26,9 @@ const memoryCodec = () =>
     .generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
     .then((key) => createClockifyAesGcmTokenCodec(key)));
 
+export const secretContext = (workspaceId: string, addonId: string, name: string) =>
+  JSON.stringify(["addon-secret", workspaceId, addonId, name]);
+
 /** Secrets kept in `storage`. The name and the installation are authenticated, so a value read in another place fails. */
 export function addonSecrets(
   storage: WorkspaceData,
@@ -39,7 +42,7 @@ export function addonSecrets(
     if (durable) throw new AddonStorageError("ctx.secrets needs the token codec of the SQL store.");
     return memoryCodec();
   }
-  const context = (name: string) => JSON.stringify(["addon-secret", workspaceId, addonId, name]);
+  const context = (name: string) => secretContext(workspaceId, addonId, name);
   return {
     async get(name) {
       const item = await storage.get<string>(KIT_COLLECTIONS.secrets, name);

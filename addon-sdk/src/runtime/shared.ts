@@ -1,3 +1,8 @@
+import {
+  createClockifyAesGcmTokenCodec,
+  createRotatingClockifyTokenCodec,
+  type ClockifyTokenCodec,
+} from "../clockify/clockify-installation-store";
 import { resolveClockifyPublicOrigin } from "../clockify/clockify-public-origin";
 import { DEVELOPER } from "../clockify115/origins";
 import type { CompiledAddon, RuntimeEnv, Store } from "../define";
@@ -57,6 +62,35 @@ export function configuration(
         : `Set DEVELOPER_MODE=true for the parent origin ${developerParent}.`,
     );
   return { publicOrigin, parentOrigin, developer };
+}
+
+/**
+ * The codec of the add-on. With `ADDON_KEY_NEW`, 32 random bytes in base64, it reads with either key and writes with
+ * the new one, and the start saves everything that is stored with the new key.
+ */
+export function configuredCodec(
+  codec: ClockifyTokenCodec | undefined,
+  env: Bindings,
+): ClockifyTokenCodec | undefined {
+  const next = codec && variable(env, "ADDON_KEY_NEW");
+  if (!next) return codec;
+  const bytes = /^[A-Za-z0-9+/]{43}=$/.test(next.trim())
+    ? Uint8Array.from(atob(next), (char) => char.charCodeAt(0))
+    : undefined;
+  if (bytes?.length !== 32)
+    throw new AddonDefinitionError("ADDON_KEY_NEW must be 32 random bytes in base64.");
+  let pending: Promise<ClockifyTokenCodec> | undefined;
+  const load = () =>
+    (pending ??= crypto.subtle
+      .importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"])
+      .then((key) => createClockifyAesGcmTokenCodec(key)));
+  return createRotatingClockifyTokenCodec(
+    {
+      encode: async (...args) => (await load()).encode(...args),
+      decode: async (...args) => (await load()).decode(...args),
+    },
+    codec,
+  );
 }
 
 export function configuredStore(
