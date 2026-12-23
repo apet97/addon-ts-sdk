@@ -7,7 +7,7 @@ import { expenseNote } from "./expense-units.mjs";
 import { replacingOperations, updateNote } from "./partial-updates.mjs";
 import { locate } from "./project-tools.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
-import { createdTables } from "./stored-tables.mjs";
+import { createdTables, stoppedByRows } from "./stored-tables.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
 
 export const sdk = "@apet97/clockify-addon-sdk";
@@ -746,6 +746,20 @@ export function compileSpec(
         );
       }
     }
+  }
+  const stopped =
+    versions.size > 1 &&
+    stoppedByRows(
+      spec,
+      peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+    );
+  if (stopped) {
+    const { version, index, table, column } = stopped;
+    refuse(
+      "E_SPEC_SCHEMA",
+      `migrations.${version}.statements[${index}]`,
+      `This statement fails on a table ${table} that has rows, and passes on an empty one, so the release would not start where the add-on is installed. Give the new column ${column} a DEFAULT, or a value in each copied row.`,
+    );
   }
   const { bindings, slots, projections } = declarations(spec, directory);
   /** What the SDK itself does to keep each projection: its calls, its hourly job and its table. */

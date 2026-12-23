@@ -1368,6 +1368,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `create-clockify-addon` refuses a migration that adds a column which must have a value and gives the rows that exist
+  none. SQLite and PostgreSQL refuse such a statement only when the table has rows, so `npm run verify` passed on its
+  empty tables, and the release did not start where the add-on was installed. For `sqlite` and `d1` it runs each later
+  version on tables with a row. PostgreSQL migrations are read as text.
 - `onError` gets the name of the job that failed and its workspace, as `context.job` and `context.workspaceId`, and the
   log line of an add-on without `onError` names both. The line had only the text of the error, so nobody could tell from
   the log which customer and which job a failure belonged to.
