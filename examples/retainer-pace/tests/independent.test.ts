@@ -275,6 +275,41 @@ test("a client retainer counts every person on every project of the client, and 
   assert.equal((await row("Site (project)")).Used, "3.5 h of 10.0 h");
 });
 
+test("a new period shows no amount of the period before, and an upcoming one shows its budget", async (t) => {
+  // Half an hour before December. 5 h at $100 in November.
+  const { save, pass, reconcile, row } = await workspace(
+    t,
+    "2026-11-30T23:30:00Z",
+    [
+      entry(
+        1,
+        ANA,
+        SITE,
+        "2026-11-10T09:00:00Z",
+        "2026-11-10T14:00:00Z",
+        10_000,
+      ),
+    ],
+  );
+  const amount = { amount: "1000.00", currency: "USD" };
+  await save(amount);
+  await save({ ...amount, id: APP, startDay: "2027-01-01" });
+  const november = await row("Site (project)");
+  assert.equal(november.Period, "2026-11-01 to 2026-11-30 (UTC)");
+  assert.equal(november.Amount, "$500.00 of $1,000.00");
+  await pass(HOUR);
+  const december = await row("Site (project)");
+  assert.equal(december.Period, "2026-12-01 to 2026-12-31 (UTC)");
+  assert.equal(december.Used, "0.0 h of 10.0 h");
+  assert.equal(
+    december.Amount,
+    "$1,000.00 budget. Used amount after the next reconciliation.",
+  );
+  await reconcile();
+  assert.equal((await row("Site (project)")).Amount, "$0.00 of $1,000.00");
+  assert.equal((await row("App (project)")).Amount, "$1,000.00 budget.");
+});
+
 test("the pace compares the hours used with the working days that have passed", async (t) => {
   // Noon in New York on Wednesday the 18th. November 2026 has 21 working days, and 12.5 of them have passed.
   const { save, track, row } = await workspace(t, "2026-11-18T17:00:00Z");
@@ -313,7 +348,7 @@ test("an entry across midnight counts whole in the week where it starts, in the 
   await track(ANA, SITE, "2026-11-22T01:00:00Z", "2026-11-22T02:30:00Z");
   const before = await row("Site (project)");
   assert.equal(before.Used, "3.5 h of 10.0 h");
-  assert.equal(before.Period, "2026-11-15 to 2026-11-22 (America/New_York)");
+  assert.equal(before.Period, "2026-11-15 to 2026-11-21 (America/New_York)");
   // A timer from Saturday 22:00 to Sunday 00:30 is 2.5 h of the old week.
   await track(BEN, SITE, "2026-11-22T03:00:00Z");
   await pass(2.5 * HOUR);
@@ -321,7 +356,7 @@ test("an entry across midnight counts whole in the week where it starts, in the 
     end: "2026-11-22T05:30:00Z",
   });
   const after = await row("Site (project)");
-  assert.equal(after.Period, "2026-11-22 to 2026-11-29 (America/New_York)");
+  assert.equal(after.Period, "2026-11-22 to 2026-11-28 (America/New_York)");
   assert.equal(after["Carried over"], "4.0 h"); // 10 - 3.5 - 2.5
   assert.equal(after.Used, "0.0 h of 14.0 h");
 });
