@@ -27,21 +27,59 @@ async function textOf(response) {
   return texts.join("").replace(/\s+/g, " ").trim();
 }
 
+/** The words, numbers and signs of a text. A time or a random ID keeps its number of them. */
+const wordsOf = (text) => text.match(/\w+|[^\w\s]/g) ?? [];
+/** Whether two texts have the same words, apart from the places of `changing`. */
+const sameWords = (one, other, changing = new Set()) => {
+  const [a, b] = [wordsOf(one), wordsOf(other)];
+  return (
+    a.length === b.length &&
+    a.every((word, place) => word === b[place] || changing.has(place))
+  );
+};
+/** The places of the words that differ between two texts, when both have as many words. */
+function changesOf(one, other) {
+  const [a, b] = [wordsOf(one), wordsOf(other)];
+  return new Set(
+    a.length === b.length
+      ? [...a.keys()].filter((place) => a[place] !== b[place])
+      : [],
+  );
+}
+
 /**
  * Whether a page or a view hides that Clockify failed. `failed` is the page while Clockify refused its reads. It hides the failure
  * when it reads like the page of a workspace without records, although the lists have rows that it shows otherwise.
  * `empty()` opens the page with empty lists and gives it with the operations `emptied`, and `usual()` opens it with
- * the real ones. Both are needed only for a page that answered. The result names the emptied operations.
+ * the real ones. Both are needed only for a page that answered. `later()` lets time pass: a second empty page shows
+ * which words change by themselves, such as a time, and they do not count. The result names the emptied operations.
  */
-export async function hiddenFailure(failed, { empty, usual }) {
+export async function hiddenFailure(failed, { empty, usual, later }) {
   const shown = await textOf(failed);
   if (shown === undefined) return undefined;
   const { page, emptied } = await empty();
+  const without = await textOf(page);
+  let changing;
+  // Most pages that differ here say that Clockify failed, and then they have more words or fewer.
+  if (
+    emptied.length &&
+    without !== undefined &&
+    shown !== without &&
+    wordsOf(shown).length === wordsOf(without).length
+  ) {
+    await later();
+    changing = changesOf(without, (await textOf((await empty()).page)) ?? "");
+  }
   // The usual page comes last: a page that keeps what it read has the real rows again then.
   const real = await textOf(await usual());
-  const same = emptied.length > 0 && shown === (await textOf(page));
+  const same =
+    emptied.length > 0 &&
+    without !== undefined &&
+    sameWords(shown, without, changing);
   // A page that never shows these rows says nothing wrong without them.
-  return same && real !== undefined && real !== shown ? emptied : undefined;
+  return same && real !== undefined && !sameWords(real, shown, changing)
+    ? emptied
+    : undefined;
 }
 
 /** Add to the verdict about pages that break the pages that hide a failure: `{ name, statuses, emptied }`. */

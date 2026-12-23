@@ -66,9 +66,11 @@ async function exercise({
     await writeFile(join(directory, name), text);
   }
   const visited: string[] = [];
+  let now = Date.parse("2026-12-22T00:00:00Z");
   const clock = {
     workspaceId: "00000000000000000000aa00",
-    now: () => Date.parse("2026-12-22T00:00:00Z"),
+    now: () => now,
+    advance: (ms: number) => Promise.resolve(void (now += ms)),
     userId: "00000000000000000000aa03",
     state: {
       projects: [{ id: project }],
@@ -307,6 +309,39 @@ it("fails a page that shows no records while Clockify does not answer, unless it
   });
   const said = await loaded((tags) => (tags ? { tags } : { tags: [], unread: true }));
   expect(said.status).toBe("pass");
+});
+
+it("fails a page that hides the failure below a text that changes on each request", async () => {
+  const rows = [{ name: "Urgent" }];
+  /** A page with the time or a number of its own, and its text about the tags. */
+  const outage = async (
+    changing: () => string,
+    show: (tags: { name: string }[] | undefined) => string,
+  ) => {
+    const page: Answer = async (_, clockify) => {
+      const answer = await clockify("https://api.example/v1/tags");
+      const tags = answer.ok ? ((await answer.json()) as { name: string }[]) : undefined;
+      return new Response(`<p>${changing()}</p><p>${show(tags)}</p>`, {
+        headers: { "content-type": "text/html" },
+      });
+    };
+    return (await exercise({ page, rows })).found("pages.outage");
+  };
+  const hides = (tags: { name: string }[] = []) => tags.map(({ name }) => name).join() || "None";
+  const says = (tags?: { name: string }[]) => (tags ? hides(tags) : "Unknown");
+  let opened = 0;
+  const changes: Record<string, () => string> = {
+    time: () => `Updated at ${new Date(Date.UTC(2026, 0, 1) + opened++ * 3_661_000).toISOString()}`,
+    number: () => `Request ${opened++}`,
+    id: () => `Request ${crypto.randomUUID()}`,
+  };
+  for (const [name, changing] of Object.entries(changes)) {
+    expect((await outage(changing, hides)).status, name).toBe("fail");
+    // The page with the failure has as many words as the one without records, and says something else.
+    expect((await outage(changing, says)).status, name).toBe("pass");
+    // This one never shows the rows.
+    expect((await outage(changing, () => "Hello")).status, name).toBe("pass");
+  }
 });
 
 it("fails a page that opens with a few people and breaks with many", async () => {
