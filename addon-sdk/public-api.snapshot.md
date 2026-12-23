@@ -8704,7 +8704,9 @@ export interface CheckInvariantsOptions {
     };
     /**
      * Why no run makes a write that a handler declares in `uses`, by the handler and the operation:
-     * `{ "jobs.close timeEntries.update": "The emulator has no answer to it." }`. Without the reason the check fails.
+     * `{ "jobs.close timeEntries.update": "The emulator has no answer to it." }`. Without the reason the check fails. An
+     * outside service that gets data counts too: `outside.mail request`. None is asked for in a suite without
+     * `invariants`, or with a receiver of its own in `env.variables`, where the world sees no request.
      */
     readonly untriedWrites?: Readonly<Record<string, string>>;
     /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
@@ -8853,7 +8855,10 @@ export interface InvariantReport {
         readonly invariant: string;
         readonly missing: string;
     }[];
-    /** How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`. */
+    /**
+     * How often Clockify took each write that a handler declares, such as `jobs.close timeEntries.update`, and how many
+     * requests each outside service got to which the add-on sends data, such as `outside.mail request`.
+     */
     readonly writes: Readonly<Record<string, number>>;
     /**
      * The writes that no run made, without those that the suite names in `untriedWrites`. A write that the suite names and
@@ -9148,6 +9153,8 @@ export interface FirstMessage {
     readonly place: number;
     /** How many other messages the run gave to the service after it, together with the runs beside it. */
     readonly others: number;
+    /** How many of them the run gave to it itself. */
+    readonly own: number;
     /** Whether another run of the job beside it had messages for the service. */
     readonly shared: boolean;
 }
@@ -9176,8 +9183,13 @@ export interface WatchedMessages {
     readonly over: boolean;
     /** Whether the runs beside it have ended too, so that `leftUndone` can say what is missing. */
     readonly judged: boolean;
-    /** What that run left undone, as a sentence. */
-    leftUndone(): string | undefined;
+    /**
+     * Whether that run sent none of its own other messages, and a run beside it sent them. A job that stops at a refusal
+     * does so each time. One that goes on does so only when the run beside it was quicker and left it one message.
+     */
+    readonly unclear: boolean;
+    /** What that run left undone, as a sentence. With `strict`, that is also so when it is `unclear`. */
+    leftUndone(strict?: boolean): string | undefined;
 }
 /**
  * Note the messages of the add-on's jobs. `answer` decides what a service says to each. With `refused`, a message of
@@ -9363,6 +9375,15 @@ export interface LimitedSettings {
         settled?(): Promise<unknown>;
         later?(): Promise<unknown>;
     }): Promise<string[]>;
+    /**
+     * Send the add-on one request with `send`, and refuse each of its writes until it answers. Without `send`, an admin
+     * saves the managed settings with other values. Returns the first refused write, and how long the answer took on the
+     * emulator's clock, on which an add-on of `openTwin` pauses. The emulator ends a request that gets no answer.
+     */
+    whileLimited(send?: () => Promise<unknown>): Promise<{
+        readonly write?: string;
+        ms: number;
+    }>;
 }
 /** Stand between the add-on and the emulator. Call it before the add-on starts. */
 export declare function limitedSettings(clock: TwinEmulator, settings: unknown): LimitedSettings;
