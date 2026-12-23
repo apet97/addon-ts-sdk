@@ -63,7 +63,7 @@ exports[`page /components/rates 1`] = `
       "Hourly rate (required)",
       "[rate: 0]",
       "Counts from (required)",
-      "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. On a project that came from another client, it counts from the move at the earliest. A person&#39;s own rate comes before the one for everybody.",
+      "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. On a project that came from another client, it counts from the move at the earliest. A person&#39;s own rate comes before the one for everybody, and with task rates switched on, a task&#39;s own rate comes before both.",
       "[since: 2026-06-01]",
       "Save rate",
       "No client has a rate yet.",

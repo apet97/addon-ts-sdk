@@ -44,9 +44,11 @@ its decisions are in [`addon.spec.json`](addon.spec.json).
 | It stood there at the first comparison, and equals the client's | The add-on's, also when it becomes equal later.     |
 
 The first comparison comes when an admin saves the first rate, also when the workspace has no project yet. A project
-that somebody creates later with a rate has a person's rate. That is also so for a project made from a template or as a
-copy. No recording shows whether Clockify takes the hourly rates over to it. If it does, the page lists the add-on's own
-old rate as set by hand as soon as it differs from the client's, and an admin decides.
+that somebody creates later with a rate has a person's rate. That is also so for a project made from a template,
+although Clockify takes the template's rates over to it, also those that the add-on wrote there. The page lists such a
+rate as set by hand when it differs from the rate of the new project's client, and an admin decides. When this client
+has no rate, the page does not list it, and the project keeps the price of the template's client. So keep a template
+without a client, or look at the rate of each project that you make from it.
 
 The last two rows are for a new installation. The removal deletes everything that the add-on knew, and its old rates
 stay in Clockify. When an admin saves the same rates again, they are the add-on's again, and the day goes to Clockify.
@@ -99,8 +101,8 @@ project becomes private later, the person stays a member.
 
 - It does not touch an archived project and lists none of its rates. When the project is active again, the add-on
   compares it.
-- It changes no cost rate, no task rate and no rate of the workspace. No recording shows which rate counts for a task
-  with its own one.
+- It changes no cost rate, no task rate and no rate of the workspace. While the workspace has task rates switched on, a
+  task's own rate comes before the client's, so time on such a task does not get the client's price.
 - It does not put amounts back. A day in the past changes time that a client may have paid already. The log on the page
   has the old rate of the project, not the old rate of each entry.
 - No recording shows whether Clockify changes logged time when only the day is new and the amount stays.

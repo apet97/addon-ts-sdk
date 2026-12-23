@@ -230,7 +230,7 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
                 id: "since",
                 name: "Counts from",
                 description:
-                  "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. On a project that came from another client, it counts from the move at the earliest. A person's own rate comes before the one for everybody.",
+                  "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. On a project that came from another client, it counts from the move at the earliest. A person's own rate comes before the one for everybody, and with task rates switched on, a task's own rate comes before both.",
                 value: day(ctx.now()),
                 required: true,
               }),
