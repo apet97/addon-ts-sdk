@@ -11,7 +11,12 @@
       "type": "sidebar",
       "label": "Team report",
       "accessLevel": "ADMINS",
-      "uses": ["users.getCurrentUser", "users.list", "reports.detailed"]
+      "uses": [
+        "users.getCurrentUser",
+        "users.list",
+        "projects.list",
+        "reports.detailed"
+      ]
     }
   },
   "decisions": {

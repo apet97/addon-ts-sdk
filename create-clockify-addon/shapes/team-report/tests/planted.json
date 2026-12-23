@@ -33,7 +33,7 @@
   {
     "bug": "an add-on that shows two projects with one name alike",
     "file": "src/lib/report.ts",
-    "from": "(uses.get(name) ?? 0) > 1",
-    "to": "(uses.get(name) ?? 0) > 2"
+    "from": "await projectNames(clockify)",
+    "to": "new Map(rows.map((row) => [row.projectId ?? \"\", row.projectName ?? \"\"]))"
   }
 ]
