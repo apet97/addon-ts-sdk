@@ -7,7 +7,7 @@ in the root of the repository copies them to this folder.
 
 - The sidebar page shows each person their own entries that miss a field, latest 50 first, and how many entry changes
   the add-on received for them.
-- The admin settings page counts the entries of everyone and starts the backfill, which checks the entries that started
+- The admin settings page counts the entries of everyone, names the time of the last backfill that finished and starts the backfill, which checks the entries that started
   in the last 30 days and removes entries that Clockify no longer has.
 - After that, webhooks for created, edited, deleted and restored entries update the list. For each delivery, the add-on
   reads the entry as Clockify has it now, so a repeated or late delivery does not bring back an older state. When Clockify
@@ -17,6 +17,8 @@ in the root of the repository copies them to this folder.
 
 - It does not notice by itself that the workspace requires another field: Clockify sends no webhook for that. Run the
   backfill again. A field that the workspace no longer requires leaves the list at once.
+- It does not notice by itself that a project, task or tag was deleted: Clockify takes it out of the entries and sends no
+  webhook for them. Run the backfill again. An entry that started more than 30 days ago stays off the list.
 - For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the
   backfill a minute after the last edit.
 - It does not list a running timer. Clockify itself refuses to stop a timer that misses a required project.

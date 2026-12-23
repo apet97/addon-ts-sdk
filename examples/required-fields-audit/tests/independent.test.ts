@@ -18,7 +18,8 @@ const OWNER_SEEDED =
   "2026-12-15T09:00:00Z · Own finished entry · missing project";
 const OTHER_SEEDED =
   "2026-12-15T11:00:00Z · Other finished entry · missing project";
-const NONE = "None of your entries miss a required field.";
+const NONE =
+  "No checked entry of yours misses a required field. An admin can check the last 30 days on the settings page.";
 const LIST = "Your entries that miss a required field (latest 50):";
 
 /**
@@ -253,7 +254,7 @@ test("backfill lists for each person their own entries of the last 30 days that 
     "2026-12-13T08:00:00Z · &lt;b&gt;Call&lt;/b&gt; · missing project",
     "2026-12-12T08:00:00Z · No description · missing description",
   ]);
-  assert.deepEqual((await app.settings()).slice(1), [
+  assert.deepEqual((await app.settings()).slice(2), [
     "6 entries miss a required field.",
     "Mock User: 3",
     "Other User: 3",
@@ -686,7 +687,7 @@ test("the sidebar shows the latest 50 of 61 entries and the settings page counts
   assert.equal(lines[0], OWNER_SEEDED);
   assert.equal(lines[1], "2026-12-10T14:45:00Z · Entry 59 · missing project");
   assert.equal(lines[49], "2026-12-10T02:45:00Z · Entry 11 · missing project");
-  assert.deepEqual((await app.settings()).slice(1), [
+  assert.deepEqual((await app.settings()).slice(2), [
     "62 entries miss a required field.",
     "Mock User: 61",
     "Other User: 1",
@@ -710,7 +711,7 @@ test("an entry misses only fields that the workspace requires today", async (t) 
   assert.deepEqual(await app.missing(), [
     "2026-12-14T08:00:00Z · No description · missing description",
   ]);
-  assert.deepEqual((await app.settings()).slice(1), [
+  assert.deepEqual((await app.settings()).slice(2), [
     "1 entries miss a required field.",
     "Mock User: 1",
   ]);
@@ -724,18 +725,67 @@ test("an entry misses only fields that the workspace requires today", async (t) 
 
 test("a backfill that Clockify fails keeps the list, and the next one corrects it", async (t) => {
   const app = await start(t);
+  const finished = async () => (await app.settings())[1];
+  const fails = async () => {
+    await app.pass(60_000);
+    app.clock.inject({ kind: "expired-token", caller: "addon", remaining: 50 });
+    assert.notEqual(await app.backfill(), "succeeded");
+    app.clock.clearFaults();
+  };
+  await fails();
+  assert.equal(await finished(), "No backfill has finished yet.");
   await app.backfill();
+  const first = "The last backfill finished at 2026-12-16 12:01 UTC.";
+  assert.equal(await finished(), first);
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
   lose(app);
-  await app.pass(60_000);
-  app.clock.inject({ kind: "expired-token", caller: "addon", remaining: 50 });
-  assert.notEqual(await app.backfill(), "succeeded");
-  app.clock.clearFaults();
+  await fails();
+  assert.equal(await finished(), first);
   assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
   assert.equal(await app.backfill(), "succeeded");
+  assert.equal(
+    await finished(),
+    "The last backfill finished at 2026-12-16 12:02 UTC.",
+  );
   assert.deepEqual(await app.missing(), []);
   assert.deepEqual(await app.missing({ user: OTHER, role: "member" }), [
     OTHER_SEEDED,
+  ]);
+});
+
+test("after a project is deleted, the list has its entries with the next backfill, as the settings page says", async (t) => {
+  const app = await start(
+    t,
+    { forceProjects: true },
+    {
+      seed: {
+        entries: [
+          entry(
+            OWNER,
+            "2026-12-14T08:00:00Z",
+            "2026-12-14T09:00:00Z",
+            "Work",
+            PUBLIC,
+          ),
+        ],
+      },
+    },
+  );
+  await app.backfill();
+  assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
+  const path = `/projects/${PUBLIC}`;
+  const { body } = await app.user("GET", path);
+  await app.user("PUT", path, { name: body.name, archived: true });
+  assert.ok((await app.user("DELETE", path)).status < 300);
+  assert.match(
+    (await app.settings())[0]!,
+    /again after .*, or after a project, task or tag is deleted/,
+  );
+  await app.pass(60_000);
+  await app.backfill();
+  assert.deepEqual(await app.missing(), [
+    OWNER_SEEDED,
+    "2026-12-14T08:00:00Z · Work · missing project",
   ]);
 });
 

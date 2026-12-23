@@ -37,7 +37,7 @@ const handler: ComponentHandler<"components.audit"> = async (ctx) => {
       `Entry changes received for you: ${received}.`,
       missing.length
         ? `Your entries that miss a required field (latest ${SHOWN_ENTRIES}):`
-        : "None of your entries miss a required field.",
+        : "No checked entry of yours misses a required field. An admin can check the last 30 days on the settings page.",
       ...missing.map(
         (row) =>
           `${sqlText(row.started, "started")} · ${sqlText(row.description, "description") || "No description"} · missing ${stillRequired(sqlText(row.lacks, "lacks"))}`,

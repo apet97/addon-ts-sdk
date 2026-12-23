@@ -5,7 +5,8 @@ these fields when an entry is saved, so entries from before the requirement can 
 
 - **Sidebar**: the required fields, the number of changes received for the viewer, and the viewer's own latest 50 entries
   that miss a field, with the start in UTC. Every member can open it.
-- **Settings page**: the number of these entries for each user, and the Backfill button. Only workspace admins can open it.
+- **Settings page**: the number of these entries for each user, the time of the last backfill that finished, and the
+  Backfill button. Only workspace admins can open it.
 - **Backfill**: checks the entries of every user that started in the last 30 days, and removes entries from the list that
   Clockify no longer has.
 - **Webhooks**: created, stopped, edited, deleted and restored entries update the list. For each delivery, the add-on
@@ -19,6 +20,8 @@ these fields when an entry is saved, so entries from before the requirement can 
 - It does not check required custom fields.
 - When the workspace requires another field, entries that were checked before show it only after the next backfill. When
   the workspace no longer requires a field, it leaves the list at once.
+- It does not notice by itself that a project, task or tag was deleted: Clockify takes it out of the entries and sends no
+  webhook for them. Run the backfill again. An entry that started more than 30 days ago stays off the list.
 - For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the
   backfill a minute after the last edit.
 - When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it

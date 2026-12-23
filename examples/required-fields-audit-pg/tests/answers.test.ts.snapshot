@@ -25,7 +25,7 @@ exports[`page /components/audit 1`] = `
       "Required fields audit",
       "This workspace requires no entry fields.",
       "Entry changes received for you: 0.",
-      "None of your entries miss a required field."
+      "No checked entry of yours misses a required field. An admin can check the last 30 days on the settings page."
     ]
   },
   "member": {
@@ -35,7 +35,7 @@ exports[`page /components/audit 1`] = `
       "Required fields audit",
       "This workspace requires no entry fields.",
       "Entry changes received for you: 0.",
-      "None of your entries miss a required field."
+      "No checked entry of yours misses a required field. An admin can check the last 30 days on the settings page."
     ]
   }
 }
@@ -48,7 +48,8 @@ exports[`page /settings 1`] = `
     "body": [
       "Required fields audit",
       "Required fields audit",
-      "Run backfill to check the last 30 days of entries for every user. Webhooks keep the result current. Run it again after the workspace requires another field.",
+      "Run backfill to check the last 30 days of entries for every user. Webhooks keep the result current. Run it again after the workspace requires another field, or after a project, task or tag is deleted: Clockify sends no webhook for the entries that used it.",
+      "No backfill has finished yet.",
       "0 entries miss a required field."
     ]
   },

@@ -7,9 +7,10 @@ import { page } from "../generated/pages.js";
 import { database, lacksAny } from "../lib/entries.js";
 
 const handler: ComponentHandler<"settings"> = async (ctx) => {
-  const [{ workspaceSettings }, names] = await Promise.all([
+  const [{ workspaceSettings }, names, backfill] = await Promise.all([
     ctx.clockify.workspaces.get(),
     userNames(ctx.clockify),
+    ctx.storage.get<{ at: number }>("backfill", "finished"),
   ]);
   const required = requiredEntryFields(workspaceSettings);
   const rows = await database(ctx.db).run(
@@ -31,7 +32,10 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
   return defineComponent({
     ...page("settings"),
     body: [
-      "Run backfill to check the last 30 days of entries for every user. Webhooks keep the result current. Run it again after the workspace requires another field.",
+      "Run backfill to check the last 30 days of entries for every user. Webhooks keep the result current. Run it again after the workspace requires another field, or after a project, task or tag is deleted: Clockify sends no webhook for the entries that used it.",
+      backfill
+        ? `The last backfill finished at ${new Date(backfill.value.at).toISOString().slice(0, 16).replace("T", " ")} UTC.`
+        : "No backfill has finished yet.",
       `${total} entries miss a required field.`,
       ...counts.map(({ name, missing }) => `${name}: ${missing}`),
     ],

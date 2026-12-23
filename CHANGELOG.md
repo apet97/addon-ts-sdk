@@ -832,6 +832,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   200.00 USD. The values stay the same. The layout number is 3: a report that filters on the unit `money` needs the new word.
 - The example data-feeds refuses a feed over the last days when From or Through has a day. It dropped the two days without
   a word.
+- The examples required-fields-audit and required-fields-audit-pg say when the last backfill finished, or that none has
+  finished yet: a failed one looked like one that found nothing. The page tells the admin to run it again after a project,
+  task or tag is deleted. The sidebar says "No checked entry of yours", because it knows only the entries that it checked.
 - The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
   rounds the time in reports. The hours beside them are rounded.
 - The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
