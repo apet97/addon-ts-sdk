@@ -409,6 +409,13 @@ What the kit's work costs in a workspace of 300 people, when Clockify answers af
 | The first copy of a projection, 100 entries for each person | 8.5 s | 302                  | 468        |
 | The hourly correction of a projection, when nothing changed | 8.5 s | 302                  | 436        |
 
+In a workspace of 2,000 people the same work needs about 2,000 requests, which take 50 seconds at the kit's 40 requests
+a second. So a page cannot read everybody's entries there: let a job or a projection store what the page shows. On a
+Worker a job that reads everybody's entries in one run never ends above about 800 people, because it needs more than the
+850 queries after which the kit stops it. A projection goes on where it stopped: its first copy of 2,000 people took
+four runs in the emulator, which is a quarter of an hour. The detailed report (`clockify.reports.detailed`) needs one
+request for each 200 entries, however many people there are.
+
 `ctx.deliver` spends three queries on each message that it sends, one on a message that is not due yet, and none on one
 that ended or waits for a person. So one run of a Worker sends about 280 messages, and the next one goes on with the
 others: 300 people get one message each in two runs, and 1,000 people in four. The same test counts this, and also that
