@@ -138,6 +138,7 @@ async function start(t: TestContext, entries: readonly Seed[]) {
 
   // The entries that a request covers: those of the period that had ended at the submission. A later entry is not in it.
   const covered = new Map<string, readonly string[]>();
+  const expensed = new Set<string>();
   const inside = ({ id, dateRange, owner }: Approval) => {
     let ids = covered.get(id);
     if (!ids) {
@@ -199,7 +200,9 @@ async function start(t: TestContext, entries: readonly Seed[]) {
               isLocked: false,
             };
           }),
-          expenses: [],
+          expenses: expensed.has(approvalRequest.id)
+            ? [{ id: "0000000000000000000000f1", total: 480_000 }]
+            : [],
         })),
       );
       const meanwhile = overlap;
@@ -315,6 +318,8 @@ async function start(t: TestContext, entries: readonly Seed[]) {
       return request;
     },
     /** The person submits the pending week again: the same request then also holds what ended since. */
+    /** The request also holds an expense, as one that names no type can. */
+    expense: ({ id }: Approval) => void expensed.add(id),
     submitAgain({ id }: Approval) {
       covered.delete(id);
     },
@@ -604,6 +609,22 @@ test("A manager decides in Clockify when a timesheet has time for no client or f
       /Decision recorded, not applied.*time that no approver checks/i,
     );
   }
+  assert.deepEqual(app.patches, []);
+});
+
+test("A manager decides in Clockify when a request also holds expenses, because no approver sees them", async (t) => {
+  const app = await start(t, BEN_ACME);
+  const ben = await app.submit(BEN);
+  const link = (await app.links())["Ben/Acme"];
+  // The expense joins the request after the approver opened the page.
+  await app.open(link);
+  app.expense(ben);
+  assert.match((await app.decide(link)).text, /not applied in Clockify/);
+  assert.match(
+    await app.status("Ben", "Acme"),
+    /Decision recorded, not applied.*expenses, which no approver sees/i,
+  );
+  assert.equal(ben.status.state, "PENDING");
   assert.deepEqual(app.patches, []);
 });
 

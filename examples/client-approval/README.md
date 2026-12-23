@@ -33,6 +33,8 @@ the `APPROVAL_WRITE` scope:
   end, and their links stop working.
 - A timesheet with time for no client, or for a client without an approver, has time that no approver checks. The
   add-on records the decisions, and a manager approves or rejects the request in Clockify.
+- The same holds for a request with expenses. A person can submit time and expenses in one request, Clockify approves
+  them together, and the link page shows only time.
 - A newer submission ends all links and decisions of the older one. When the user submits a timesheet again that is
   still pending, Clockify keeps the request and adds the new time to it. The links stay, and an approval of less time
   counts as changed.
@@ -51,7 +53,7 @@ can match there. An event from Clockify that names the decided state also confir
 without one, unless the entries changed after the approval. The tab shows each complete decision that the add-on did not apply as "Decision recorded, not applied",
 with the reason:
 
-- the timesheet has time that no approver checks
+- the timesheet has time or expenses that no approver checks
 - the add-on has no permission to change approval requests (HTTP 401 or 403)
 - the request no longer exists (HTTP 404)
 - the request is no longer pending, after a newer submission or another decision

@@ -36,8 +36,8 @@ export function gone() {
 }
 
 /**
- * The open review that a link opens, with the client's entries as Clockify has them now, and whether some time of
- * the timesheet has no approver. Undefined when the link no longer works: it was used, renewed or stopped, or a
+ * The open review that a link opens, with the client's entries as Clockify has them now, and whether a part of the
+ * timesheet has no approver. Undefined when the link no longer works: it was used, renewed or stopped, or a
  * newer submission or Clockify ended it. The SDK refuses an expired link before the handler runs.
  */
 export async function opened(ctx: Context["links.review"]) {
