@@ -732,6 +732,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- An action whose `body` declares a `string[]` gets the items of a list with several items as they were sent. An item with
+  a comma, such as "Paris, France", came as two. A list with one item is still cut at its commas, because a text box sends
+  one, so give a multiple choice IDs as its values.
 - `planImport` no longer takes the next event of a series for the new place of a cancelled one when it knows only one event
   on each side and a person changed or deleted the entry. The next event was never booked. It is in `held` now, until a
   later run can tell.

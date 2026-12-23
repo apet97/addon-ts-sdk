@@ -5,7 +5,7 @@ Let the SDK check the request. Do not parse it in the handler.
 ## The fields of a request
 
 - Declare `"query": { "start": "date", "end": "date", "top": "integer?" }` on a view or action, and `"body": { "from": "date", "userIds": "string[]" }` on an action. `ctx.query` and `ctx.body` hold the typed values. A missing or malformed field answers 400 with `{ errors: { <field>: <message> } }`.
-- The types are `string`, `date` (a real YYYY-MM-DD day), `number`, `integer`, `boolean` and `string[]`. Add `?` when a person can leave the field empty: `string` refuses an empty text, and `string?` gives `undefined`.
+- The types are `string`, `date` (a real YYYY-MM-DD day), `number`, `integer`, `boolean` and `string[]`. Add `?` when a person can leave the field empty: `string` refuses an empty text, and `string?` gives `undefined`. A `string[]` with one item is cut at its commas, because a text box sends one item. So give a multiple choice IDs as its values, or read it with `parseForm`.
 - Declare each field that the handler needs: the kit drops a field that `body` does not declare (`E_BODY_UNDECLARED`). A button sends no fields.
 - For a form with a `secret` field, leave `body` out, because the box that clears the secret cannot be declared. `parseForm` then checks every field.
 - An action with no required field gets a generated button, unless your code names its path, as your own form does. After you draw such a form, run `npm run regenerate`.
