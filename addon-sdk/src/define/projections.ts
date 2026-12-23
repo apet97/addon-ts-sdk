@@ -726,7 +726,8 @@ async function readRows(
     conditions.push("started_at < ?");
     params.push(filter.startedBefore);
   }
-  for (const [field, wanted] of Object.entries(filter.where ?? {})) {
+  const where: Record<string, unknown> = filter.where ?? {};
+  for (const [field, wanted] of Object.entries(where)) {
     const column =
       field === "userId"
         ? "user_id"
