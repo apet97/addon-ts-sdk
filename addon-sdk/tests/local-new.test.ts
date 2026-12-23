@@ -22,9 +22,10 @@ it("starts no project with a build that is not of the source beside it, and link
   // The creator asks for npm install where it finds no packages.
   write(
     "create-clockify-addon/bin/create-clockify-addon.mjs",
-    `import { existsSync } from "node:fs";
+    `import { existsSync, writeFileSync } from "node:fs";
 const [directory, option, file] = process.argv.slice(2);
 if (option === "--spec" && !existsSync(file)) throw new Error("no " + file);
+if (option === "--spec") writeFileSync(directory + "/wrangler.toml", "");
 console.log("created, packages:", existsSync(directory + "/node_modules"));
 `,
   );
@@ -68,10 +69,14 @@ console.log("created, packages:", existsSync(directory + "/node_modules"));
   });
   // The file is where the command ran, not in the new directory.
   writeFileSync(join(home, "addon.spec.json"), "{}");
-  expect(node("scripts/local-new.mjs", "from-spec", "--spec", "addon.spec.json")).toEqual({
+  const worker = node("scripts/local-new.mjs", "from-spec", "--spec", "addon.spec.json");
+  expect(worker).toEqual({
     status: 0,
     output: expect.stringContaining("created, packages: true"),
   });
+  // npm start of a Worker project would end with "wrangler: not found".
+  expect(worker.output).toContain("npx wrangler@4 dev");
+  expect(start().output).not.toContain("wrangler");
   // What the editor or the system puts there is no source.
   write("addon-sdk/src/.DS_Store", "x");
   expect(start().status).toBe(0);

@@ -60,7 +60,7 @@ curl --fail-with-body "${PUBLIC_BASE_URL}/healthz"
 curl --fail-with-body "${PUBLIC_BASE_URL}/manifest"
 ```
 
-- The generated Node add-on registers `GET /healthz`. The Worker template has no health route.
+- A generated add-on answers `GET /healthz` on Node and on Workers.
 - `/healthz` requires a parent origin. With all features, it also requires an installation store, an idempotency store with `claimState` and an `onWebhook` handler (optional in ephemeral mode).
 - `readinessCheck` of `startNodeAddon(environment, dependencies)` probes your database or queue after those checks.
 - Ready gives HTTP 200 and `{"status":"ok"}`. A failed or throwing check gives HTTP 503 and `{"status":"unavailable"}`.

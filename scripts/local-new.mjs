@@ -46,6 +46,13 @@ const { status, error } = spawnSync(
 if (error) throw error;
 // The creator has said what is wrong.
 if (status !== 0) process.exit(status ?? 1);
+if (
+  existsSync(join(directory, "wrangler.toml")) &&
+  !existsSync(join(modules, ".bin/wrangler"))
+)
+  console.log(
+    "This checkout has no wrangler, which npm start and npm run deploy need. Start the add-on with npx wrangler@4 dev. To deploy, run npm install --global wrangler@4 first.",
+  );
 console.log(
   `Do not run npm install in ${directory}: its node_modules links to this checkout. Run the steps of the request workflow there with npx create-clockify-addon . --workflow <step>.`,
 );

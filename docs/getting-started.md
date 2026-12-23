@@ -101,7 +101,7 @@ In a second terminal, request `GET /manifest`:
 curl http://localhost:8080/manifest
 ```
 
-The response is the manifest with the schema version, the public base URL and the pages, webhooks and lifecycle routes of the spec. In a Worker project, `npm start` runs `wrangler dev`.
+The response is the manifest with the schema version, the public base URL and the pages, webhooks and lifecycle routes of the spec. In a Worker project, `npm start` runs `wrangler dev` on port 8787. The checkout has no wrangler: run `npx wrangler@4 dev` there.
 
 `npm run studio` shows the add-on without Clockify: it installs it in an emulated workspace and opens each page.
 
