@@ -1388,6 +1388,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   asked for a scheduled job that reads only the projection, `records.handEdits` for a write in `changed` or `reconciled`,
   and a page or view that every person can open is a risk when only admins may see the hours. Before, the proposal said
   nothing in these cases.
+- The answer `skipped` to `period.runningTimers` also counts for the rows of a projection: `row.endedAt ?? ctx.now()` in a
+  total fails `--check`. Code that skips each timer before it counts no longer fails, in whatever way it writes the skip,
+  and a `// running-timers: <reason>` comment accepts a clock that no total takes, as in a warning about a long timer.
+- A `type` of the add-on's own data, such as the lines of a message, no longer stands for the check that leaves breaks and
+  time off out of the rows of a detailed report. Only the `type` of a row does.
 
 ### Maintainer tools
 

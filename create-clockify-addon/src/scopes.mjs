@@ -1233,7 +1233,7 @@ function analyse(ts, directory, catalog, library = false) {
               ...reading,
               at: where(node),
               ...(reading.decision === "period.timeZone" && {
-                wide: true,
+                accept: wideWindow,
                 reason: escapeReason(node, wideWindow.escape),
               }),
             });
@@ -1295,6 +1295,7 @@ function analyse(ts, directory, catalog, library = false) {
     zoneSource: zones.zoneSource,
     isReportRow,
     escapeReason,
+    callsTo: (called) => time?.callsTo(called) ?? [],
   });
   return {
     program,
@@ -1443,6 +1444,10 @@ function readHandler(
           timerReads.includes(operation) && !withoutTimers.includes(via),
       ),
   );
+  /** Whether a projection keeps running timers, so that a row of it can lack an end. */
+  const keepsTimers = Object.values(spec.projections ?? {}).some(
+    ({ running }) => running,
+  );
   for (const file of files) {
     const reached = analysis.reach(file);
     const clients = hook ? new Set(reached?.clients) : new Set();
@@ -1475,6 +1480,7 @@ function readHandler(
       const choice = spec.decisions?.[call.decision]?.choice;
       if (call.against && call.against !== choice) continue;
       if (timersToo && call.reading === "skipped") continue;
+      if (call.kept && !keepsTimers) continue;
       const place = `${call.decision} ${call.at}`;
       if (reported.has(place)) continue;
       reported.add(place);
@@ -1617,18 +1623,18 @@ function callFindings(
       { fact: `${id} calls ${operation} directly at ${at}.`, reason },
     );
   }
-  for (const { decision, reading, how, at, wide, reason } of shown) {
+  for (const { decision, reading, how, at, accept, reason } of shown) {
     const choice = spec.decisions?.[decision]?.choice;
     // A list of types can also be sorted out in the code, after a read of all. A rule of the add-on's own is in words.
     if (!choice || [reading, "chosen", "custom"].includes(choice)) continue;
     // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
     if (reading === "viewer" && choice === "user") continue;
     const finding = contradicted(id, decision, reading, how, choice, at);
-    if (wide) finding.message += ` ${wideWindow.advice}`;
+    if (accept) finding.message += ` ${accept.advice}`;
     report(finding, {
       fact: `${shows(id, decision, reading, how, at)}.`,
       reason,
-      escape: wideWindow.escape,
+      escape: accept?.escape,
     });
   }
   for (const item of timing) {

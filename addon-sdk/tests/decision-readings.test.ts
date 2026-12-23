@@ -33,7 +33,9 @@ export function lengthOf({ timeInterval: { start, end } }: Entry, now: number) {
   if (!end) return now - Date.parse(start);
   return Date.parse(end) - Date.parse(start);
 }
-export const record = (value: unknown) => value as Record<string, unknown>;`;
+export const record = (value: unknown) => value as Record<string, unknown>;
+export const all: number[] = [];
+export const first = async (): Promise<Entry> => ({ timeInterval: { start: "" } });`;
   const each = (body: string, running = "true") => `  let total = 0;
   const week = dayWindow("2026-11-02", "2026-11-08", "UTC");
   for await (const entry of timeEntriesIn(ctx.clockify, week, { userId, types: "all", running: ${running} })) {
@@ -60,6 +62,29 @@ export const record = (value: unknown) => value as Record<string, unknown>;`;
     open: `  const open = await listAll(ctx.clockify.timeEntries.listInProgress);
   if (open.length > 9) return {};
 ${each(`total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`, "false")}`,
+    // Each of these tests an end, and the time of a timer still counts.
+    kept: each(`const { end } = entry.timeInterval;
+    const hours = (end ? Date.parse(end) : ctx.now()) - start;
+    if (!end) {
+      total += hours;
+      continue;
+    }
+    total += hours;`),
+    late: each(`const { end } = entry.timeInterval;
+    const hours = (end ? Date.parse(end) : ctx.now()) - start;
+    total += hours;
+    if (!end) continue;`),
+    listed: each(`const { end } = entry.timeInterval;
+    const hours = (end ? Date.parse(end) : ctx.now()) - start;
+    if (!end) {
+      shared.all.push(hours);
+      continue;
+    }`),
+    elsewhere:
+      each(`if (!timer.timeInterval.start || !(await shared.first()).timeInterval.end) continue;
+    total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`),
+    warns: each(`const length = (${end} ? Date.parse(${end}) : ctx.now()) - start;
+    if (length > 36_000_000) await ctx.storage.put("long", entry.id, { length });`),
     // Neither one can tell a timer from a finished entry.
     number: each("total += start > 0 ? 1 : 0;"),
     edit: each("await ctx.clockify.timeEntries.delete({ timeEntryId: entry.id });"),
@@ -86,6 +111,23 @@ ${each(`total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`, "false")}`
     age: each(`const age = ${end} ? 0 : ctx.now() - start;
     if (age > 36_000_000) await ctx.storage.put("long", userId, { age });`),
     later: each("total += start > 0 ? 1 : 0;", "ctx.now() > 0"),
+    // A warning about a long timer, which then leaves.
+    watch: each(`const { end } = entry.timeInterval;
+    const length = Date.parse(end ?? new Date(ctx.now()).toISOString()) - start;
+    const hours = length / 3_600_000;
+    if (!end) {
+      if (hours > 10) await ctx.storage.put("long", userId, { hours });
+      continue;
+    }
+    total += hours;`),
+    // The rest of a planned entry does not count yet.
+    clip: each(`if (!${end}) continue;
+    const until = Date.parse(${end}) > ctx.now() ? ctx.now() : Date.parse(${end});
+    total += until - start;`),
+    clipInside: each(`const until = ${end};
+    if (until != null) total += (Date.parse(until) > ctx.now() ? ctx.now() : Date.parse(until)) - start;`),
+    clipChoice: each(`const { end } = entry.timeInterval;
+    total += end ? (Date.parse(end) > ctx.now() ? ctx.now() : Date.parse(end)) - start : 0;`),
     // This read gives no timer, so the clock never counts one.
     finished: each("total += shared.lengthOf(entry, ctx.now());", "false"),
   };
@@ -107,6 +149,62 @@ ${each(`total += (${end} ? Date.parse(${end}) : ctx.now()) - start;`, "false")}`
     expect(found.texts["number"]).toContain(
       "at src/handlers/jobs.number.ts:12 (timeEntriesIn with running: true, and no code here looks for an entry without an end)",
     );
+  });
+
+  it("accepts a clock under a comment with a reason", async () => {
+    const warns = counts.warns.replace(
+      "const length",
+      "// running-timers: only for the warning\n    const length",
+    );
+    const { findings, escapes } = await checked(
+      { warns, bare: warns.replace(" only for the warning", "") },
+      {
+        uses,
+        head,
+        decisions: { "period.runningTimers": { choice: "skipped", by: "answered" } },
+      },
+    );
+    expect(findings.map(({ item }) => item)).toEqual(["jobs.bare"]);
+    expect(findings[0]!.message).toContain("write a // running-timers: <reason> comment");
+    expect(escapes).toEqual([
+      expect.objectContaining({ item: "jobs.warns", reason: "only for the warning" }),
+    ]);
+  });
+
+  it("does not count one that a projection keeps", async () => {
+    const rows = (body: string) => `  let total = 0;
+  for (const row of await projections.entries.rows(ctx, { startedFrom: 0 })) {
+    ${body}
+  }
+  return { total };`;
+    const jobs = {
+      choice: rows("total += (row.endedAt ?? ctx.now()) - row.startedAt;"),
+      named: rows(`const { startedAt, endedAt } = row;
+    const end = endedAt === null ? ctx.now() : endedAt;
+    total += end - startedAt;`),
+      // The finished entries of another read say nothing about the rows.
+      both: rows(`total += (row.endedAt ?? ctx.now()) - row.startedAt;`).replace(
+        "  let total = 0;",
+        each(`total += ${end} ? 1 : 0;`, "false").replace("\n  return { total };", ""),
+      ),
+      skips: rows("if (row.endedAt !== null) total += row.endedAt - row.startedAt;"),
+      clip: rows(`if (row.endedAt === null) continue;
+    total += (row.endedAt > ctx.now() ? ctx.now() : row.endedAt) - row.startedAt;`),
+    };
+    const report = async (choice: string, running: boolean) => {
+      const { findings } = await checked(jobs, {
+        uses,
+        head: 'import { projections } from "../generated/projections.js";',
+        projections: { entries: { source: "timeEntries", fields: ["projectId"], running } },
+        decisions: { "period.runningTimers": { choice, by: "answered" } },
+      });
+      return findings
+        .filter(({ message }) => message.includes("counts a timer that still runs"))
+        .map(({ item }) => item);
+    };
+    expect(await report("skipped", true)).toEqual(["jobs.choice", "jobs.named", "jobs.both"]);
+    // Such a table has no timer.
+    expect(await report("skipped", false)).toEqual([]);
   });
 
   it("may count one for the other answer", async () => {
@@ -327,7 +425,14 @@ export const sum = ({ timeEntries }: ClockifyApi.DetailedReportResponse) =>
 export interface Row {
   readonly type?: string;
   readonly timeInterval?: { readonly duration?: number };
-}`;
+}
+export interface Kind {
+  readonly type?: string;
+}
+export const isWork = (row: Kind) => row.type === "REGULAR";
+export type Line = { type: "header"; text: string } | { type: "row"; text: string };
+export const text = (lines: readonly Line[]) =>
+  lines.map((line) => (line.type === "header" ? line.text.toUpperCase() : line.text)).join();`;
   const rows = (body: string) => `  const report = await ctx.clockify.reports.detailed({
     dateRangeStart: "2026-11-02T00:00:00.000Z",
     dateRangeEnd: "2026-11-08T23:59:59.999Z",
@@ -347,6 +452,9 @@ export interface Row {
     // The type of something else says nothing about a row.
     other: rows(`await ctx.storage.put("columns", "hours", { type: "number" });
   total = detailedEntries(report).length;`),
+    message:
+      rows(`for (const row of detailedEntries(report)) total += row.timeInterval?.duration ?? 0;
+  await ctx.storage.put("text", "last", { text: shared.text([{ type: "row", text: String(total) }]) });`),
   };
   const work = {
     skips: rows(`for (const row of detailedEntries(report)) {
@@ -357,6 +465,9 @@ export interface Row {
     if (type === "REGULAR") total += timeInterval?.duration ?? 0;`),
     typed: rows(`for (const row of (report.timeentries ?? []) as shared.Row[])
     if (row.type === "REGULAR") total += row.timeInterval?.duration ?? 0;`),
+    cast: rows(`for (const { type } of (report.timeentries ?? []) as shared.Kind[])
+    if (type === "REGULAR") total += 1;`),
+    asked: rows("total = detailedEntries(report).filter((row) => shared.isWork(row)).length;"),
     // The amounts of the report's own total have no row.
     totals: rows("total = report.totals?.length ?? 0;"),
   };

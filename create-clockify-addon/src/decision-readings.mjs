@@ -1,6 +1,7 @@
 import { client, sdk } from "./compile.mjs";
 import { isChoice } from "./resource-flow.mjs";
 import { bare, elementName, memberName, returned } from "./syntax.mjs";
+import { countedTimer, timersLeftOut } from "./timers-left-out.mjs";
 import { wideWindow } from "./viewer-zone.mjs";
 
 /** The helpers of the client that give a person's entries, running timers too. */
@@ -34,6 +35,7 @@ export function decisionReadings({
   zoneSource,
   isReportRow,
   escapeReason,
+  callsTo,
 }) {
   const typesOf = (node) => {
     const type = checker.getTypeAtLocation(node);
@@ -99,6 +101,22 @@ export function decisionReadings({
     const { name, owner } = readOf(node);
     return (name === "end" || name === "duration") && isInterval(owner);
   };
+  /** Whether a node reads the end that a projection keeps of an entry, which is null for a running timer. */
+  const isKeptEnd = (node) => {
+    const { name, owner } = readOf(node);
+    return (
+      name === "endedAt" &&
+      typesOf(owner).some((type) =>
+        type
+          .getProperty(name)
+          ?.declarations?.some(
+            (item) => packageOf(item.getSourceFile().fileName) === sdk,
+          ),
+      )
+    );
+  };
+  const isAnyEnd = (node) => isEnd(node) || isKeptEnd(node);
+  const leavesOut = timersLeftOut({ ts, checker, sourcesOf, isEnd: isAnyEnd });
   /** Whether a node is the time of the read: `ctx.now()`, `new Date()`, or a name such as `now`. */
   const isClock = (node) =>
     (ts.isCallExpression(node) &&
@@ -134,14 +152,22 @@ export function decisionReadings({
       ? sourcesOf(node.name)
       : [];
   }
-  /** Among these values, the clock that stands where another one has the end of an entry. */
+  /**
+   * Among these values, the clock that stands where another one has the end of an entry, with the ends that the others
+   * read. `kept` tells that each of these comes from a projection.
+   */
   function clockForEnd(values) {
     const times = values.filter(isTime);
-    return times.some((value) => comesFrom(value, isEnd))
-      ? times.find(
-          (value) => comesFrom(value, isClock) && !comesFrom(value, isEnd),
-        )
-      : undefined;
+    const ends = [];
+    const collect = (node) => isAnyEnd(node) && void ends.push(node);
+    for (const value of times) comesFrom(value, collect);
+    const clock =
+      ends.length &&
+      times.find(
+        (value) => comesFrom(value, isClock) && !comesFrom(value, isAnyEnd),
+      );
+    if (!clock || leavesOut(clock, ends)) return;
+    return { clock, kept: !ends.some(isEnd) };
   }
 
   /** The object literal that an expression stands for, when the code shows just one. */
@@ -268,7 +294,7 @@ export function decisionReadings({
         reading: source.reading,
         how: `a report request with timeZone: ${source.how}`,
         node: zone,
-        wide: true,
+        accept: wideWindow,
         reason: escapeReason(zone, wideWindow.escape),
       });
     const archived = valueOf(literal, "archived");
@@ -295,10 +321,58 @@ export function decisionReadings({
   function isRowType(node) {
     const { name, owner } = readOf(node);
     if (name !== "type") return false;
-    const from = typesOf(owner).flatMap(
+    const types = typesOf(owner);
+    const from = types.flatMap(
       (type) => type.getProperty("type")?.declarations ?? [],
     );
-    return isReportRow(owner) || !from.length || from.some(own);
+    return (
+      isReportRow(owner) ||
+      !from.length ||
+      (from.some(own) &&
+        (types.some((type) => type.getProperty("timeInterval")) ||
+          isFromRows(owner)))
+    );
+  }
+  /** Whether a value, or the pattern that takes it apart, comes from the rows of a detailed report. */
+  function isFromRows(input, seen = new Set()) {
+    let node = ts.isObjectBindingPattern(input)
+      ? input.parent
+      : bare(ts, input);
+    if (seen.has(node)) return false;
+    seen.add(node);
+    const from = (items) => items.some((item) => isFromRows(item, seen));
+    if (isRows(node) || isReportRow(node)) return true;
+    if (
+      memberName(ts, node) !== undefined ||
+      ts.isElementAccessExpression(node)
+    )
+      return from([node.expression]);
+    if (ts.isAwaitExpression(node)) return from([node.expression]);
+    if (ts.isCallExpression(node))
+      return from([node.expression, ...node.arguments]);
+    if (ts.isConditionalExpression(node) || ts.isBinaryExpression(node))
+      return from(options(node));
+    if (ts.isIdentifier(node))
+      node = checker.getSymbolAtLocation(node)?.valueDeclaration ?? node;
+    while (ts.isBindingElement(node)) node = node.parent.parent;
+    if (ts.isVariableDeclaration(node)) {
+      const loop = node.parent.parent;
+      return ts.isForOfStatement(loop)
+        ? from([loop.expression])
+        : from(
+            ts.isIdentifier(node.name)
+              ? sourcesOf(node.name)
+              : [node.initializer].flatMap((item) => item ?? []),
+          );
+    }
+    if (!ts.isParameter(node)) return false;
+    // `rows.filter((row) => …)` gives a row to its function.
+    const fn = node.parent;
+    const index = fn.parameters.indexOf(node);
+    return from([
+      ...(ts.isCallExpression(fn.parent) ? [fn.parent.expression] : []),
+      ...callsTo(fn).flatMap((call) => call.arguments[index] ?? []),
+    ]);
   }
   /** Whether a node gives the rows of a detailed report. */
   const isRows = (node) => {
@@ -382,14 +456,18 @@ export function decisionReadings({
       node,
     });
     // Code that asks for finished entries alone gets no timer, so its clock counts none.
-    if (timers.length || others || !finished)
-      for (const clock of clocks)
-        found.push(
-          counted(
+    const getsTimers = timers.length || others || !finished;
+    for (const { clock, kept } of clocks)
+      if (kept || getsTimers)
+        found.push({
+          ...counted(
             clock,
             `${short(clock.getText())} in place of the end that a timer lacks`,
           ),
-        );
+          kept,
+          accept: countedTimer,
+          reason: escapeReason(clock, countedTimer.escape),
+        });
     if (!clocks.length && !looksAtEnd)
       for (const { node, how } of timers)
         found.push(
