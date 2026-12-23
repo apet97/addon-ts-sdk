@@ -104,6 +104,16 @@ test("long-entry-flag gets no event about an entry that is not of the run", (t) 
       ({ tagIds: tags } = await clockify("GET", `time-entries/${other.id}`));
     };
     await runScenario({ ...scenario, run: beside }, stage, options);
+    // Nor a delivery that does not name its event or its entry.
+    for (const body of ["{}", "null", "no JSON"]) {
+      const { status } = await stage.visit(
+        new Request(`${stage.url}/webhooks/new-time-entry`, {
+          method: "POST",
+          body,
+        }),
+      );
+      assert.equal(status, 205, body);
+    }
     assert.equal(sent, 0);
     assert.deepEqual(tags ?? [], []);
   }));
