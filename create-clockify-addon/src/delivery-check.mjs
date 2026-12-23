@@ -124,8 +124,11 @@ function changesIn(analysis, input, inMessage, instant = true) {
     !(from.parent.flags & ts.NodeFlags.Const)
   )
     return;
+  const sent = sendOf(analysis, node);
   let elsewhere = false;
   const look = (use) => {
+    // The code that follows the send in its function comes too late: a run that stops between the two forgets the ID.
+    if (sent && use.pos >= sent.end && use.end <= sent.within.end) return;
     if (
       ts.isIdentifier(use) &&
       use.text === node.text &&
@@ -141,6 +144,23 @@ function changesIn(analysis, input, inMessage, instant = true) {
   };
   look(from.getSourceFile());
   return elsewhere ? undefined : of(from.initializer);
+}
+
+/** The call of `ctx.deliver` that a value goes into, with its end and the function around it. */
+function sendOf({ ts, checker }, node) {
+  let call = node.parent;
+  while (call && !ts.isCallExpression(call) && !ts.isFunctionLike(call))
+    call = call.parent;
+  if (
+    !call ||
+    !ts.isCallExpression(call) ||
+    !isDeliver(checker, call.expression)
+  )
+    return;
+  let within = call.parent;
+  while (!ts.isFunctionLike(within) && !ts.isSourceFile(within))
+    within = within.parent;
+  return { end: call.end, within };
 }
 
 /** A message that nobody learns about, or that no later call can find again. */
