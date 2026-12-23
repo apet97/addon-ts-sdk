@@ -148,12 +148,18 @@ export async function makePlan(ctx: Reader, profiles: number): Promise<Plan> {
     if (!profile) return without(UNREAD);
     const schedule = scheduleOf(person, profile, rules);
     const off = (on: string) => reasonOff(on, schedule, daysOff);
-    const today = off(day);
-    if (today || day !== monday) return without(today);
-    const week = lastWeek(day, schedule);
-    return sevenDays(week.from).every(off)
-      ? without("Off for the whole week before")
-      : { ...turn, week, reason: undefined };
+    try {
+      const today = off(day);
+      if (today || day !== monday) return without(today);
+      const week = lastWeek(day, schedule);
+      return sevenDays(week.from).every(off)
+        ? without("Off for the whole week before")
+        : { ...turn, week, reason: undefined };
+    } catch (error) {
+      // One answer of Clockify in another form, such as a working time, holds up one person only.
+      if (!(error instanceof RangeError)) throw error;
+      return without(error.message);
+    }
   });
   await storePlan(db, ctx, {
     now,
