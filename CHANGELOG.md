@@ -1383,6 +1383,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   delivery again after an error, as for a webhook, so such an add-on made an expense twice without a word from the check.
 - `--check` reads a query that the code builds in steps (`let text = "SELECT …"; text += " WHERE workspace_id = ?"`) with
   all its steps. It read only the first one, so it refused a right query with `E_ROWS_UNSCOPED`.
+- `E_BODY_UNDECLARED` looks only at the body of the request. It also took `const { subject, body } = reminder()` for it.
 
 ### Maintainer tools
 

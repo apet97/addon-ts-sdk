@@ -111,6 +111,39 @@ it("names each field of a form that never reaches its action", async () => {
   ]);
 });
 
+it("takes no other value named body for the body of the request", async () => {
+  const { directory, write } = await project();
+  const action = (code: string) =>
+    write(
+      "components.panel.actions.refresh",
+      handlerFile("Action", "components.panel.actions.refresh", `${code}\n  return { message };`),
+    );
+  const found = async () =>
+    (await checkAddonScopes({ directory })).findings
+      .filter(({ code }) => code === "E_BODY_UNDECLARED")
+      .map(({ item }) => item);
+  await write("components.panel", page("connect", "rename"));
+  await write("components.panel.actions.connect", reads("connect", hook));
+  await write("components.panel.actions.rename", reads("rename", field("name")));
+  for (const right of [
+    `const mail = () => ({ subject: "Hours", body: "Send them." });
+  const { subject, body } = mail();
+  const message = subject + body;`,
+    `const show = ({ subject, body }: { subject: string; body: string }) => subject + body;
+  const message = show({ subject: "Hours", body: "Send them." });`,
+  ]) {
+    await action(right);
+    expect(await found(), right).toEqual([]);
+  }
+  for (const wrong of [
+    "const { body } = ctx;\n  const message = String(body);",
+    "const { body: sent } = ctx.request;\n  const message = String(sent);",
+  ]) {
+    await action(wrong);
+    expect(await found(), wrong).toEqual(["components.panel.actions.refresh"]);
+  }
+});
+
 it("says how an action reads the box that clears a secret", async () => {
   await expect(
     generateFromSpec({
