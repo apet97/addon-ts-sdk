@@ -32,6 +32,8 @@ const wrong = [
   '{ sql: "UPDATE notes SET text = ? WHERE id = ?", params: ["", id] }',
   'sql("DELETE FROM notes")',
   'sql(`delete from "notes" where ${BY_ID}`, [id])',
+  "sql(cut, [id])",
+  "sql(longer)",
 ];
 const right = [
   'sql("SELECT text FROM notes WHERE workspace_id = ?", [id])',
@@ -42,6 +44,11 @@ const right = [
   // The check does not see each part of these.
   'sql("SELECT text FROM notes WHERE " + condition, [id])',
   "sql(query, [id])",
+  // A later step adds the workspace, or can.
+  "sql(steps, [id])",
+  'sql("SELECT text FROM notes" + where, [id])',
+  "sql(replaced)",
+  "sql(open)",
   // No query, only a text about one.
   '{ sql: "", params: [], label: "Delete from notes" }',
 ];
@@ -60,6 +67,20 @@ it.each(["sqlite", "postgres"])(
       'const BY_ID = "id = ?";',
       'const NEWEST = "SELECT text FROM notes ORDER BY id DESC";',
       "",
+      'let cut = "SELECT text FROM notes WHERE id = ?";',
+      'if (OWN) cut += " LIMIT 1";',
+      'let longer = "SELECT text FROM notes";',
+      'if (OWN) longer = longer + " LIMIT 1";',
+      'let steps = "SELECT text FROM notes";',
+      'if (OWN) steps += " JOIN currencies ON true";',
+      'steps += " WHERE workspace_id = ?";',
+      'let where = "";',
+      'where = " WHERE workspace_id = ?";',
+      'let replaced = "DELETE FROM notes WHERE workspace_id = ?";',
+      'replaced = "DELETE FROM notes WHERE id = 1";',
+      'let open = "SELECT text FROM notes";',
+      "for (const name of process.argv) open += ` AND ${name} = 1`;",
+      "",
       "export const all = (id: string, condition: string, query: string) => [",
       ...[...wrong, ...right].map((statement) => `  ${statement},`),
       "];",
@@ -73,7 +94,7 @@ it.each(["sqlite", "postgres"])(
       wrong.map((statement) => `${statement},`),
     );
     expect(found[0]?.message).toBe(
-      "The query at src/lib/notes.ts:8 takes the rows of every workspace in notes, so one customer sees or changes the data of another. Add workspace_id = ? to its WHERE, and give it ctx.workspaceId.",
+      "The query at src/lib/notes.ts:22 takes the rows of every workspace in notes, so one customer sees or changes the data of another. Add workspace_id = ? to its WHERE, and give it ctx.workspaceId.",
     );
   },
   300_000,
