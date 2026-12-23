@@ -297,12 +297,13 @@ export function rejected(error: unknown): Result {
     : httpResponse({ status: 400 });
 }
 
-export async function checked(run: () => Result): Promise<HandlerResult> {
+/** The answer of a handler, with its own refusals as JSON. Without `asJson`, an HttpError is for the caller. */
+export async function checked(run: () => Result, asJson = true): Promise<HandlerResult> {
   try {
     return await run();
   } catch (error) {
     if (error instanceof FormError) return rejected(error);
-    if (error instanceof HttpError) return json({ error: error.message }, error.status);
+    if (asJson && error instanceof HttpError) return json({ error: error.message }, error.status);
     throw error;
   }
 }

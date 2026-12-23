@@ -11,10 +11,11 @@ import { queryObject, readBody, readQuery, windowOfDays } from "./inputs";
 import type { QueryValue } from "./handlers";
 import { assetTypes } from "./compile";
 import type { Services } from "./context";
-import { answerFailure } from "./failures";
+import { answerFailure, failedPage } from "./failures";
 import { requestTime } from "./request-time";
-import { response } from "./responses";
+import { HttpError, response } from "./responses";
 import type { Router } from "./lifecycle";
+import type { ComponentDocument } from "../ui/component";
 
 // The peer stays behind a lazy import, so a Worker bundle without it still starts.
 const loadDates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/dates"));
@@ -61,6 +62,8 @@ function sameOrigin(request: AddonRequest, publicOrigin: string, method: "POST" 
   return method === "GET" && sites[0] === "same-origin";
 }
 
+type PageClaims = Pick<ComponentDocument, "theme" | "language">;
+
 export function registerPages(router: Router, services: Services) {
   const { plan, context, publicOrigin, verification, verifyOrigins, stores, onError } = services;
   const stylePath = Object.entries(services.definition.assets ?? {}).find(
@@ -88,19 +91,34 @@ export function registerPages(router: Router, services: Services) {
       const scripted = subroute || headers(request, ClockifyHeaders.ADDON_TOKEN).length > 0;
       if (scripted && !sameOrigin(request, publicOrigin, method))
         return { status: credentials(request) ? 403 : 401 };
+      // A person who opens the page sees this answer in Clockify's frame. The page script has its own words.
+      const page = {
+        title: (spec as { label?: string }).label ?? services.definition.name,
+        parentOrigin: services.parentOrigin,
+        stylePath,
+      };
+      const refuse = (status: number, message: string, claims?: PageClaims) =>
+        scripted ? { status } : failedPage({ ...page, ...claims }, status, message);
+      const expired = "Your session expired. Open the page again in Clockify.";
       const token = await viewer(request, scripted, subroute, services);
-      if (!token) return { status: 401 };
+      if (!token) return refuse(401, expired);
       const result = await verifyClockifyToken(verification.parser, token, {
         ...verification,
         requireExpiration: true,
       });
-      if (!result.ok || !verifyOrigins(result.claims, request)) return { status: 401 };
-      const { workspaceId, addonId, user, workspaceRole } = result.claims;
+      if (!result.ok || !verifyOrigins(result.claims, request)) return refuse(401, expired);
+      const { workspaceId, addonId, user, workspaceRole, theme, language } = result.claims;
+      const look = { theme, language };
       if (!workspaceId || !addonId || !user?.trim() || !workspaceRole?.trim())
-        return { status: 401 };
-      if (admin && !isClockifyAdminRole(workspaceRole)) return { status: 403 };
+        return refuse(401, expired, look);
+      if (admin && !isClockifyAdminRole(workspaceRole))
+        return refuse(403, "Only an owner or admin of the workspace can open this page.", look);
       if ((await stores.installations.getStatus(workspaceId, addonId)) !== "ACTIVE")
-        return { status: 403 };
+        return refuse(
+          403,
+          "The add-on is not active in this workspace. Ask a workspace admin.",
+          look,
+        );
       const writes = { count: 0, saved: 0 };
       const ctx = await context(request, { ...result.claims, workspaceId, addonId }, spec, {
         viewer: token,
@@ -120,37 +138,28 @@ export function registerPages(router: Router, services: Services) {
       const zone = result.claims.timezone;
       const timeZone = typeof zone === "string" && zone.trim() ? zone.trim() : "UTC";
       const dates = await loadDates().catch(() => undefined);
+      const run = () =>
+        spec.handler({
+          ...ctx,
+          userId: user,
+          body,
+          query,
+          params: request.params ?? {},
+          timeZone,
+          days(from: string, to?: string, other = timeZone) {
+            if (!dates) throw new Error("ctx.days needs @apet97/clockify115-sdk installed.");
+            return windowOfDays(dates.startOfDayIn, from, to, other);
+          },
+        });
       try {
-        return await response(
-          checked(() =>
-            spec.handler({
-              ...ctx,
-              userId: user,
-              body,
-              query,
-              params: request.params ?? {},
-              timeZone,
-              days(from: string, to?: string, other = timeZone) {
-                if (!dates) throw new Error("ctx.days needs @apet97/clockify115-sdk installed.");
-                return windowOfDays(dates.startOfDayIn, from, to, other);
-              },
-            }),
-          ),
-          subroute ? "json" : "default",
-        );
+        return await response(checked(run, scripted), subroute ? "json" : "default");
       } catch (error) {
-        const { theme, language } = result.claims;
-        const page = !subroute && {
-          title: (spec as { label?: string }).label ?? services.definition.name,
-          parentOrigin: services.parentOrigin,
-          theme,
-          language,
-          stylePath,
-        };
+        if (!scripted && error instanceof HttpError)
+          return refuse(error.status, error.message, look);
         return answerFailure(
           error,
           request,
-          { token: "viewer", ...(page && { page }) },
+          { token: "viewer", ...(!scripted && { page: { ...page, ...look } }) },
           writes,
           onError,
         );

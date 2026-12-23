@@ -2033,7 +2033,7 @@ export const invariants = defineInvariants({
       ],
       [
         new Response(null, { status: 503 }),
-        "The request failed with HTTP 503. Try again later.",
+        "The add-on could not do this (error 503). Try again later.",
         "failed",
       ],
       [

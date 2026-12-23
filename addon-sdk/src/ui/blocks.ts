@@ -556,7 +556,7 @@ function request(path, body) {
 function failure(status, answer) {
   const message = answer?.message ?? answer?.error;
   if (status !== 401 && typeof message === "string") return message;
-  return failures[status] ?? "The request failed with HTTP " + status + ". Try again later.";
+  return failures[status] ?? "The add-on could not do this (error " + status + "). Try again later.";
 }
 async function refusal(reply) {
   const text = await reply.text();

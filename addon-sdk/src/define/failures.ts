@@ -181,9 +181,16 @@ function answer(failure: Failure, repeatable: boolean, { token, page }: FailureR
   };
 }
 
+/** The document that a person who opens a page sees in Clockify's frame when the page cannot show. */
+export const failedPage = (
+  page: NonNullable<FailureReader["page"]>,
+  status: number,
+  body: string,
+): AddonResponse => ({ ...renderComponentDocument({ ...page, body }), status });
+
 /**
  * Answer a Clockify failure that a page, view, action, link or feed handler lets through. An error that is not
- * Clockify's is thrown again.
+ * Clockify's is thrown again, except for a page, where a person would read "Internal Server Error".
  *
  * A failure that passes by itself answers 503 with `Retry-After`, so that a machine caller tries again. Every other
  * one answers a status without `Retry-After`: 400 with Clockify's message for a write that the client did not send,
@@ -208,15 +215,21 @@ export async function answerFailure(
     reply = { status: 404, message: "Clockify has no record with that ID." };
   } else {
     const failure = await clockifyFailure(error);
-    if (!failure) throw error;
+    if (!failure && !reader.page) throw error;
     reportAddonError(onError, error, { source: "router", request });
-    reply = answer(failure, !check, reader);
-    check = done(writes, asked(failure));
+    reply = failure
+      ? answer(failure, !check, reader)
+      : {
+          status: SERVER_ERROR,
+          message:
+            "The add-on could not show this page. Open it again later. If it fails again, tell the add-on developer.",
+        };
+    check = done(writes, failure && asked(failure));
   }
   const { status, retryAfter } = reply;
   const message = check ? `${sentence(reply.message)} ${check}` : reply.message;
   const base = reader.page
-    ? renderComponentDocument({ ...reader.page, body: message })
+    ? failedPage(reader.page, status, message)
     : await response(json({ error: message }));
   return {
     ...base,
